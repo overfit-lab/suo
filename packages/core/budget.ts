@@ -1,0 +1,117 @@
+import { DateTime } from "luxon";
+import {
+  newInputTokens,
+  quotaFields,
+  type QuotaKey,
+} from "../contracts/policies.ts";
+import { Store, Problem } from "../storage/index.ts";
+
+export type Lane = "interactive" | "background" | "autonomous";
+
+export function validateQuota(key: QuotaKey, value: unknown) {
+  if (value === "") return;
+  const cost = key === "cost";
+  const valid =
+    typeof value === "string" &&
+    (cost ? /^\d+(\.\d+)?$/ : /^\d+$/).test(value) &&
+    (cost
+      ? Number.isFinite(Number(value))
+      : Number.isSafeInteger(Number(value)));
+  if (!valid)
+    throw new Problem(
+      `请为「${quotaFields[key].title}」填写有效${cost ? "金额" : "整数"}，或留空。`,
+    );
+}
+
+function quota(prefs: Record<string, string>, key: QuotaKey) {
+  const raw = prefs[key];
+  if (raw == null || raw === "") return Infinity;
+  const value = Number(raw);
+  return value === 0 && quotaFields[key].period === "turn" ? Infinity : value;
+}
+
+const dailyKey = {
+  autonomous: "dailyAutonomous",
+  background: "dailyBackground",
+} as const;
+export function allowance(s: Store, lane: Lane, now = Date.now()) {
+  if (lane === "interactive") return Infinity;
+  const prefs = s.prefs();
+  const limit = quota(prefs, dailyKey[lane]);
+  if (!Number.isFinite(limit) || limit === 0) return limit;
+  const start = DateTime.fromMillis(now, { zone: prefs.timezone }).startOf(
+    "day",
+  );
+  const count = s.db
+    .prepare(
+      `SELECT count(*) AS n FROM items WHERE kind='usage' AND json_extract(payload,'$.lane')=? AND json_extract(payload,'$.created')>=? AND json_extract(payload,'$.created')<?`,
+    )
+    .get(lane, start.toMillis(), start.plus({ days: 1 }).toMillis())!;
+  return Math.max(0, limit - Number(count.n));
+}
+
+function quotaMessage(key: QuotaKey, limit: number) {
+  return `已达到你设置的「${quotaFields[key].title}」${limit}。可在「设置 → 记忆与学习 → 运行额度」中调整或清空。`;
+}
+
+export class Budget {
+  private store: Store;
+  private id: string;
+  private usage = {
+    requests: 0,
+    tools: 0,
+    summaryRequests: 0,
+    compactions: 0,
+    recoveries: 0,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: 0,
+    reported: false,
+  };
+  constructor(s: Store, runId: string, chat: string, lane: Lane) {
+    this.store = s;
+    this.id = "usage_" + runId;
+    if (lane !== "interactive" && allowance(s, lane) === 0) {
+      const key = dailyKey[lane];
+      throw new Problem(quotaMessage(key, quota(s.prefs(), key)), 429);
+    }
+    s.put("usage", { chat, runId, lane, ...this.usage }, this.id);
+  }
+  tool() {
+    this.store.patch(this.id, { tools: ++this.usage.tools });
+  }
+  compact(recovery: boolean) {
+    if (recovery) this.usage.recoveries++;
+    this.usage.compactions++;
+    this.store.patch(this.id, this.usage);
+  }
+  request(kind: "reply" | "summary" = "reply") {
+    const u = this.usage;
+    const prefs = this.store.prefs();
+    const tokens = quota(prefs, "tokens");
+    const cost = quota(prefs, "cost");
+    if (newInputTokens(u) + u.output >= tokens)
+      throw new Problem(quotaMessage("tokens", tokens), 429);
+    if (u.cost >= cost) throw new Problem(quotaMessage("cost", cost), 429);
+    if (kind === "summary") u.summaryRequests++;
+    this.store.patch(this.id, {
+      requests: ++u.requests,
+      summaryRequests: u.summaryRequests,
+    });
+  }
+  record(usage: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    cost: { total: number };
+  }) {
+    for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const)
+      this.usage[key] += usage[key] || 0;
+    this.usage.cost += usage.cost.total || 0;
+    this.usage.reported = true;
+    this.store.patch(this.id, this.usage);
+  }
+}

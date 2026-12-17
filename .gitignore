@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+.env*
+!.env.example
+.suo/
+credentials.json
+credentials.json.*.tmp
+coverage/
+test-results/
+.npm/

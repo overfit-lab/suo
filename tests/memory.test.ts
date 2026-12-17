@@ -1,0 +1,260 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixture, input, idle } from "./fixture.ts";
+import { ledger } from "../packages/memory/ledger.ts";
+
+test("memory recall follows scope, precedence, confirmation and archive visibility", (ctx) => {
+  const { core } = fixture(ctx);
+  const { s, memory } = core;
+  const project = s.put("project", { title: "demo", ownerChat: "main" });
+  s.patch("main", { projectId: project.id });
+  const same = core.chats.new({ projectId: project.id });
+  const other = core.chats.new({});
+  for (const scope of ["chat", "private", "project", "scoped"]) {
+    memory.add("main", { scope, key: "语言", title: scope });
+    assert.equal(memory.get("main", "语言").title, scope);
+  }
+  assert.equal(
+    memory.get(same.id, `project:${project.id}:语言`).title,
+    "project",
+  );
+  assert.throws(() => memory.get(other.id, `project:${project.id}:语言`));
+  assert.throws(() => memory.get(same.id, "chat:main:语言"));
+  const mounted = memory.get("main", "scoped:语言");
+  assert.equal(memory.hot("main").memory.length, 3);
+  assert.equal(memory.hot("main", [mounted.id, mounted.id]).memory.length, 4);
+  memory.change("main", "archive", mounted);
+  assert.equal(memory.get("main", "语言").title, "project");
+  assert.throws(() => memory.get("main", mounted.id));
+  assert.equal(memory.recall("main", { includeArchive: true }).total, 4);
+  memory.change("main", "restore", mounted);
+  assert.throws(() =>
+    memory.change("main", "update", {
+      ...mounted,
+      expectedRevision: mounted.revision,
+    }),
+  );
+  const proposal = memory.add("main", { title: "待确认内容" }, "agent");
+  assert.equal(memory.recall("main", { query: "待确认" }).total, 0);
+  memory.change("main", "confirm", proposal);
+  assert.equal(memory.recall("main", { query: "待确认" }).total, 1);
+  s.patch(other.id, { shared: true });
+  assert.deepEqual(memory.recall(other.id, {}).items, []);
+});
+
+test("long term entries stay searchable when global and project context budgets fill", (ctx) => {
+  const { core } = fixture(ctx);
+  const { s, memory } = core;
+  s.patch("main", {
+    projectId: s.put("project", { title: "p", ownerChat: "main" }).id,
+  });
+  for (const scope of ["project", "private"])
+    for (const key of ["a", "b", "c"])
+      memory.add("main", { scope, key, title: key.repeat(1700) + " 乐谱归档" });
+  const hot = memory.hot("main");
+  assert.equal(hot.memory.length, 4);
+  assert.equal(hot.memoryIndex?.count, 2);
+  assert.equal(memory.recall("main", { query: "乐谱归档" }).total, 6);
+  assert.equal(memory.recall("main", { offset: 4, limit: 1 }).items.length, 1);
+  assert.throws(() => memory.add("main", { title: "字".repeat(2001) }));
+});
+
+test("markdown edits update multilingual recall and malformed entries stay isolated across restarts", async (ctx) => {
+  const { core, home, restart } = fixture(ctx);
+  const dir = join(home, "memory");
+  const file = join(dir, "travel.md");
+  const header = '---\nkey: "travel"\nscope: "private"\nupdated: 1234\n---\n';
+  writeFileSync(file, header + "Kyoto 京都赏花");
+  writeFileSync(join(dir, "other.md"), "incomplete");
+  assert.equal(core.memory.recall("main", { query: "kyo" }).total, 1);
+  assert.equal(core.memory.recall("main", { query: "赏花" }).total, 1);
+  writeFileSync(file, header + "奈良公园");
+  assert.equal(core.memory.recall("main", { query: "赏花" }).total, 0);
+  writeFileSync(join(dir, ".index.json"), "{");
+  const next = await restart();
+  const row = next.memory.get("main", "travel");
+  assert.equal(row.title, "奈良公园");
+  assert.equal(next.snapshot().memoryErrors, 1);
+  next.memory.change("main", "forget", row);
+  assert.equal(next.memory.recall("main", { query: "奈良" }).total, 0);
+  assert.ok(!readFileSync(join(dir, ".index.json"), "utf8").includes("travel"));
+});
+
+test("a context rule mounts a stable memory only when it matches and respects later changes of scope", async (ctx) => {
+  const { core } = fixture(ctx);
+  const { memory, tree, s } = core;
+  const other = core.chats.new({});
+  const row = memory.add("main", {
+    scope: "scoped",
+    key: "review",
+    title: "重点核对授权",
+  });
+  tree.save("main", "核对规范", {
+    phase: "context",
+    on: "message",
+    root: {
+      type: "sequence",
+      children: [
+        {
+          type: "condition",
+          path: "event.text",
+          op: "contains",
+          value: "审查",
+        },
+        { type: "inject", memory: ["scoped:review"] },
+      ],
+    },
+  });
+  const inspect = () => ledger(memory, "main", tree.visibleRules("main"));
+  assert.equal(inspect().neverTriggered.length, 1);
+  core.runtime.run = async (req) =>
+    JSON.parse(req.context).memory.join(",") || "空";
+  async function request(chat: string, text: string) {
+    core.chats.send(chat, input(text));
+    await idle(core);
+    return s.messages(chat).at(-1)!.text;
+  }
+  assert.equal(await request("main", "写作"), "空");
+  assert.match(await request("main", "审查"), /重点核对授权/);
+  assert.deepEqual(inspect().neverTriggered, []);
+  memory.change("main", "move", { id: row.id, key: "edited", scope: "scoped" });
+  assert.match(await request("main", "审查"), /edited/);
+  memory.change("main", "move", { id: row.id, scope: "chat" });
+  assert.equal(await request(other.id, "审查"), "空");
+  memory.change("main", "archive", row);
+  assert.equal(inspect().archived.length, 1);
+  assert.equal(await request("main", "审查"), "空");
+  memory.change("main", "forget", row);
+  assert.equal(inspect().dangling.length, 1);
+});
+
+test("forgetting removes the source and answer from model context including compacted excerpts", async (ctx) => {
+  const { core } = fixture(ctx);
+  const { memory, s, chats } = core;
+  chats.send("main", input("记住 小满喜欢橙色"));
+  await idle(core);
+  const row = memory.owner()[0];
+  memory.change("main", "confirm", row);
+  s.patch("main", { compact: s.messages("main") });
+  memory.change("main", "forget", row);
+  const next = chats.send("main", input("我的偏好"));
+  assert.doesNotMatch(
+    JSON.stringify(chats.context(s.msg(next.messageId))),
+    /橙色/,
+  );
+});
+
+test("private context can use a sealed entry while shared readers see only its public outline", (ctx) => {
+  const { core, home } = fixture(ctx);
+  const { memory, s } = core;
+  const room = core.chats.new({});
+  s.patch(room.id, { shared: true });
+  writeFileSync(
+    join(home, "memory", "plan.md"),
+    `---
+key: "plan"
+scope: "private"
+visibility: "private"
+outline: "公开摘要"
+sealed_payload: "密封内容"
+---
+个人计划`,
+  );
+  assert.match(memory.hot("main").memory[0], /密封内容/);
+  assert.equal(memory.recall("main", { query: "密封内容" }).total, 1);
+  assert.equal(memory.recall(room.id, { query: "密封内容" }).total, 0);
+  assert.equal(memory.get(room.id, "plan").title, "公开摘要");
+  assert.doesNotMatch(
+    JSON.stringify([
+      memory.hot(room.id),
+      memory.owner(room.id),
+      memory.page(room.id, {}),
+    ]),
+    /个人计划|密封内容/,
+  );
+  assert.doesNotMatch(
+    readFileSync(join(home, "memory", ".index.json"), "utf8"),
+    /密封内容/,
+  );
+});
+
+test("project memory lends unused context space and archived items remain discoverable by search", (ctx) => {
+  const { core } = fixture(ctx);
+  const { memory, s } = core;
+  for (const key of ["a", "b", "c"])
+    memory.add("main", { key, title: key.repeat(1800) + " 约定" });
+  assert.equal(memory.hot("main").memory.length, 2);
+  s.patch("main", {
+    projectId: s.put("project", { title: "本地", ownerChat: "main" }).id,
+  });
+  assert.equal(memory.hot("main").memory.length, 3);
+  const row = memory.get("main", "c");
+  memory.change("main", "archive", row);
+  assert.equal(memory.recall("main", { query: "约定" }).total, 3);
+  assert.equal(
+    memory.recall("main", { query: "约定", includeArchive: false }).total,
+    2,
+  );
+});
+
+test("migrating long records survives restart and deleting a chat removes only its own memories", async (ctx) => {
+  const { core, restart } = fixture(ctx);
+  const chat = core.chats.new({});
+  const title = "原文".repeat(1500);
+  core.s.put("memory", { chat: chat.id, title, status: "confirmed" });
+  core.memory.add(chat.id, {
+    scope: "private",
+    key: "保留",
+    title: "独立条目",
+  });
+  await restart();
+  const again = await restart();
+  const parts = again.memory.owner(chat.id).filter((r) => r.scope === "chat");
+  assert.equal(parts.length, 2);
+  assert.equal(parts.map((r) => r.title).join(""), title);
+  again.chats.remove(chat.id);
+  assert.deepEqual(
+    again.memory.owner().map((r) => r.title),
+    ["独立条目"],
+  );
+});
+
+test("editing a The Harness project entry preserves its filename, project and source", (ctx) => {
+  const { home, core } = fixture(ctx);
+  const { s, memory } = core;
+  s.put("project", { title: "项目" }, "workspace");
+  s.patch("main", { projectId: "workspace" });
+  // Written with The Harness _entry_text and _memory_file at 363b04bc.
+  const path = join(home, "memory", "中文-kyōto-3-a147f9b7.md");
+  writeFileSync(
+    path,
+    `---
+key: "中文 Kyōto 3"
+scope: "project"
+source: "main"
+updated: 1234
+provenance: "owner_verified"
+recorded_at: 1230
+source_message_id: "example:1"
+approved_by: "owner"
+approved_at: 1234
+visibility: "private"
+place: "workspace"
+---
+第一行
+第二行
+`,
+  );
+  const entry = memory.get("main", "project:workspace:中文 Kyōto 3");
+  memory.change("main", "update", {
+    id: entry.id,
+    expectedRevision: entry.revision,
+    title: entry.title + "\n第三行",
+  });
+  const edited = readFileSync(path, "utf8");
+  assert.match(edited, /place: "workspace"/);
+  assert.match(edited, /source_message_id: "example:1"/);
+  assert.match(edited, /第一行\n第二行\n第三行\n$/);
+});

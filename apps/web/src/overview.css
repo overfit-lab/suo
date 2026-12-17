@@ -1,0 +1,362 @@
+.tree-browser,
+.tree-browser [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tree-browser {
+  margin: 0 0 15px;
+  flex-wrap: wrap;
+}
+.tree-browser [role="group"] {
+  border-radius: 11px;
+  background: var(--side);
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--line);
+}
+.tree-browser button[aria-pressed="true"] {
+  box-shadow: 0 1px 3px #101b270f;
+  background: var(--paper);
+  color: var(--accent);
+}
+.tree-search {
+  position: relative;
+  flex: 1 0 min(235px, 100%);
+  max-width: 430px;
+}
+.tree-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.tree-search input {
+  padding-left: 36px;
+  height: 39px;
+}
+.tree-map .branch-list {
+  padding: 6px 16px;
+}
+.branch-list .tree-rule {
+  background: var(--paper);
+  border-radius: 0;
+  border: 0;
+}
+.branch-list .tree-rule + .tree-rule {
+  border-top: 1px solid var(--line);
+}
+.branch-list .rule-open:hover {
+  color: var(--accent);
+}
+.branch-list .rule-open {
+  padding-left: 0;
+}
+.tree-overview.tree-page {
+  max-width: 1140px;
+  padding-top: 24px;
+}
+.tree-map {
+  padding: clamp(12px, 2.5vw, 30px);
+  background-color: color-mix(in srgb, var(--side) 72%, var(--paper));
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 16px 16px;
+  container-type: inline-size;
+}
+.tree-origin,
+.tree-limb {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  position: relative;
+  box-shadow: 0 2px 5px #18232e05;
+  min-width: 0;
+}
+.tree-origin,
+.tree-limb header,
+.branch-label,
+.tree-leaf,
+.branch-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tree-origin {
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--mint) 60%, var(--paper));
+}
+.tree-origin button,
+.branch-dialog [data-variant="default"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+.tree-origin button:hover,
+.branch-dialog [data-variant="default"]:hover {
+  filter: brightness(1.13);
+}
+.branch-label {
+  flex: 1;
+  justify-content: start;
+  text-align: left;
+}
+.tree-origin b {
+  font-size: 17px;
+}
+.tree-map small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 2px;
+  display: block;
+}
+.tree-limbs {
+  --indent: 36px;
+  padding-left: calc(2 * var(--indent));
+}
+.tree-map section.tree-limb {
+  padding: 0;
+}
+.tree-map .tree-limb {
+  --tone: var(--accent);
+  margin-top: 16px;
+}
+.tree-limbs > .tree-limb::before,
+.tree-limbs > .tree-limb::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: calc(-1 * var(--indent));
+  width: var(--indent);
+  border-left: 1.5px solid var(--wire);
+}
+.tree-limbs > .tree-limb::before {
+  top: -18px;
+  height: 55px;
+  border-bottom: 1.5px solid var(--wire);
+  border-bottom-left-radius: 12px;
+}
+.tree-limbs > .tree-limb:not(:last-child)::after {
+  top: 21px;
+  bottom: -1px;
+}
+.tree-map .tree-limb[data-branch="safety"] {
+  --tone: #bc7b28;
+}
+.tree-map .tree-limb[data-branch="context_assembly"] {
+  --tone: #547dcc;
+}
+.tree-map .tree-limb[data-branch="self_maintenance"] {
+  --tone: #9974c4;
+}
+.tree-limb header {
+  padding: 12px 18px;
+  min-height: 74px;
+}
+.branch-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  flex: none;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 10%, var(--paper));
+}
+.branch-icon svg {
+  width: 19px;
+  height: 19px;
+}
+.branch-label b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.branch-label:hover b {
+  color: var(--tone);
+}
+.branch-chevron {
+  color: var(--muted);
+}
+[aria-expanded="true"] .branch-chevron {
+  transform: rotate(90deg);
+}
+.tree-leaves,
+.branch-summary {
+  border-top: 1px solid var(--line);
+  padding: 14px;
+}
+.tree-leaves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 10px;
+}
+.tree-leaf {
+  padding: 13px;
+  border-radius: 10px;
+  background: var(--side);
+  justify-content: space-between;
+  font-size: 13px;
+  text-align: left;
+  border: 1px solid transparent;
+}
+.tree-rule {
+  padding: 0 8px 0 0;
+  gap: 4px;
+}
+.tree-rule .rule-open {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px 4px 13px 13px;
+  border-radius: 10px;
+  flex: 1;
+  justify-content: space-between;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.rule-open > svg {
+  color: var(--muted);
+}
+.tree-rule:focus-within,
+.tree-rule:hover {
+  border-color: var(--tone);
+}
+.tree-leaf > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.tree-map [data-slot="switch"][data-state="checked"] {
+  background: var(--tone);
+}
+.tree-map .custom-branch {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+.branch-summary {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.branch-summary button {
+  min-width: 0;
+  max-width: 100%;
+}
+.branch-dialog {
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  gap: 20px;
+  border-radius: 18px;
+  background: var(--paper);
+}
+.branch-form {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.branch-pair,
+.branch-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.branch-pair > :only-child,
+.branch-pair > :nth-child(3) {
+  grid-column: 1/-1;
+}
+.branch-options {
+  margin-top: 7px;
+}
+.branch-options button:only-child {
+  grid-column: 1/-1;
+}
+.branch-options button {
+  justify-content: flex-start;
+  font-weight: 400;
+  height: 40px;
+}
+.branch-options button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--mint);
+  color: var(--accent);
+}
+.branch-form legend {
+  font-size: 14px;
+}
+.branch-form p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.branch-dialog [data-slot="dialog-footer"] {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+@container (max-width:620px) {
+  .tree-limbs {
+    --indent: 12px;
+  }
+  .tree-limb header,
+  .tree-origin {
+    padding: 12px;
+    gap: 7px;
+  }
+  .tree-limb header > small,
+  .branch-icon,
+  .tree-origin img {
+    display: none;
+  }
+  .branch-label {
+    gap: 6px;
+  }
+  .tree-leaves {
+    padding: 8px;
+    gap: 6px;
+  }
+  .tree-origin .branch-label small {
+    display: none;
+  }
+  .tree-origin b {
+    font-size: 15px;
+  }
+  .tree-origin button {
+    padding-inline: 10px;
+  }
+  .tree-limb header button[data-size="sm"] {
+    padding-inline: 6px;
+  }
+  .tree-limb header button[data-size="sm"] svg {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .branch-dialog {
+    padding: 16px;
+    gap: 14px;
+  }
+  .branch-form {
+    gap: 12px;
+  }
+  .branch-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .branch-options button {
+    padding-inline: 8px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .branch-dialog [data-slot="dialog-footer"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .branch-dialog [data-slot="dialog-footer"] button {
+    padding-inline: 6px;
+  }
+  .branch-dialog [data-slot="dialog-footer"] svg {
+    display: none;
+  }
+}

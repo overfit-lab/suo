@@ -1,0 +1,106 @@
+import { z } from "zod";
+export interface Item {
+  id: string;
+  kind: string;
+  chat: string;
+  title: string;
+  created: number;
+  updated: number;
+  revision: number;
+  [key: string]: any;
+}
+export interface Message {
+  reference?: { chat: string; id: string; text: string } | null;
+  id: string;
+  chat: string;
+  seq: number;
+  role: "user" | "assistant" | "system";
+  text: string;
+  created: number;
+  source: string;
+  status: string;
+  meta: Record<string, any>;
+}
+export interface Snapshot {
+  chats: Item[];
+  tasks: Item[];
+  topics: Item[];
+  files: Item[];
+  memoryErrors: number;
+  intentions: Item[];
+  usage: Item[];
+  inbox: Item[];
+  schedules: Item[];
+  projects: Item[];
+  rules: Item[];
+  skills: Item[];
+  connectors: Item[];
+  approvals: Item[];
+  runs: Item[];
+  operations: Partial<Item>[];
+  attempts: Item[];
+  preferences: Record<string, string>;
+  backends: string[];
+  workerBackends: string[];
+  sandbox: string;
+  searchServices: { id: string; local: boolean; environment: boolean }[];
+  keys: string[];
+  cursor: number;
+  [k: string]: any;
+}
+export const workspaceDirectory = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4096)
+  .describe("项目目录的绝对路径或 ~/ 开头的路径");
+
+export const workspaceAccess = z.enum(["read", "write", "shell"]);
+export type WorkspaceAccess = z.infer<typeof workspaceAccess>;
+export const taskAccess = z
+  .object({
+    web: z.boolean().default(false),
+    workspace: workspaceAccess.or(z.literal("none")).optional(),
+  })
+  .strict();
+export const idSchema = z.string().regex(/^[\w-]{1,100}$/);
+export const postMessage = z
+  .object({
+    text: z.string().trim().max(65536).default(""),
+    clientMessageId: idSchema,
+    attachmentIds: z.array(idSchema).max(12).default([]),
+    topicHint: idSchema.optional(),
+    focusRevision: z.number().int().optional(),
+    historyRevision: z.number().int().nonnegative().optional(),
+    replyTo: idSchema.optional(),
+    mode: z.enum(["queue", "steer"]).default("queue"),
+  })
+  .strict()
+  .refine((d) => d.text || d.attachmentIds.length, "消息不能为空");
+const rewindTarget = z.object({
+  messageId: idSchema,
+  lastMessageId: idSchema,
+  clientMessageId: idSchema,
+});
+export const rewindMessage = z.discriminatedUnion("mode", [
+  rewindTarget.extend({ mode: z.literal("rewind") }).strict(),
+  rewindTarget.extend({ mode: z.literal("retry") }).strict(),
+  rewindTarget
+    .extend({ mode: z.literal("edit"), text: z.string().trim().max(65536) })
+    .strict(),
+]);
+export const createChat = z
+  .object({
+    title: z.string().trim().max(120).optional(),
+    relation: z.enum(["new", "sub"]).default("new"),
+    mode: z.enum(["fork", "fresh"]).default("fresh"),
+    parentId: idSchema.optional(),
+    sourceConversationId: idSchema.optional(),
+    throughSeq: z.number().int().positive().optional(),
+    projectId: idSchema.optional(),
+    backend: z.string().max(180).optional(),
+    prompt: z.string().max(65536).optional(),
+  })
+  .strict();
+export { commands, slashHelp } from "./commands.ts";
+export { backendLabels, labelOf, stateLabels } from "./labels.ts";

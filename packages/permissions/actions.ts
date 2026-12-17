@@ -1,0 +1,327 @@
+import { effectTitles } from "./effects.ts";
+import { directoryPermission } from "../contracts/workspace.ts";
+import {
+  checkWorkspaceRules,
+  approveWorkspace,
+  type WorkspaceChoice,
+} from "./workspace.ts";
+import {
+  commandEffect,
+  verdict,
+  type ActionPolicy,
+  type ActionGrant,
+} from "./mode.ts";
+import { expireApproval } from "./expire.ts";
+import { finishAction } from "../events/outcomes.ts";
+import type { Life } from "../core/life.ts";
+import { err } from "../core/problem.ts";
+import { ensure, Problem, digest } from "../storage/index.ts";
+import type { Item } from "../contracts/index.ts";
+function checkApproval(work: Life, chat: string, type: string, details: any) {
+  ensure(
+    work.tree.decide("approval", type, chat, { action: details }).approval ===
+      "ask",
+    "行为树已拒绝该权限请求",
+    403,
+  );
+}
+export function approval(
+  this: Life,
+  chat: string,
+  type: string,
+  title: string,
+  details: any,
+) {
+  checkApproval(this, chat, type, details);
+  return this.s.put("approval", {
+    chat,
+    title,
+    type,
+    details,
+    status: "pending",
+    hash: digest(details),
+    expires:
+      Date.now() +
+      (type === "native" || details.source === "code_mode" ? 120000 : 86400000),
+  });
+}
+export async function checkAction(
+  this: Life,
+  chat: string,
+  name: string,
+  details: Record<string, unknown>,
+  signal: AbortSignal,
+  policy: ActionPolicy = {},
+): Promise<ActionGrant> {
+  const plan = policy.workspace;
+  const workspace = plan && "request" in plan ? plan.request : undefined;
+  const evaluateEffect = () =>
+    policy.shell
+      ? commandEffect(
+          this.s,
+          String(details.directory),
+          (details.args as { command: string }).command,
+        )
+      : policy.effect;
+  const effect = evaluateEffect();
+  const action = {
+    ...details,
+    ...(policy.shell ? { shell: true } : {}),
+    ...(effect ? { effect } : {}),
+    name,
+    ...(workspace ? { workspace, directory: workspace.target?.directory } : {}),
+  };
+  const checks = this.tree.evaluate("before_action", name, chat, { action });
+  if (workspace) {
+    if (workspace.task) checkWorkspaceRules(this, chat, action);
+    const declined = "用户已拒绝访问该目录，请停止申请并说明情况";
+    ensure(
+      !this.s
+        .byStatus("approval", "denied", chat)
+        .some(
+          ({ details: prior }) =>
+            prior.workspace &&
+            prior.runId === details.runId &&
+            (!prior.directory ||
+              !action.directory ||
+              prior.directory === action.directory),
+        ),
+      declined,
+      403,
+    );
+    const row = await waitForOwner(
+      this,
+      chat,
+      directoryPermission.title,
+      action,
+      signal,
+    );
+    signal.throwIfAborted();
+    ensure(
+      row.status === "approved" && row.workspaceGrant,
+      row.status === "denied" ? declined : "目录申请已过期",
+      403,
+    );
+    return { workspace: row.workspaceGrant };
+  }
+  const required = checks.some((check) =>
+    check.result.plan.some((step) => step.type === "ask"),
+  );
+  if (policy.approval || policy.external) {
+    const decision = verdict(policy.mode, effect ?? "irreversible");
+    if (!required && decision === "allow") {
+      checkApproval(this, chat, policy.external ? "mcp" : "native", action);
+      return { external: policy.external };
+    }
+  }
+  if (!policy.external && (policy.approval || required)) {
+    const row = await waitForOwner(
+      this,
+      chat,
+      policy.shell && effect
+        ? `请求${effectTitles[effect]}`
+        : policy.approval || `确认执行 ${name}`,
+      action,
+      signal,
+    );
+    signal.throwIfAborted();
+    ensure(row.status === "approved", "未获得操作授权", 403);
+    this.tree.evaluate("before_action", name, chat, { action });
+    if (policy.shell)
+      ensure(
+        evaluateEffect() === effect,
+        "命令涉及的项目已更新，请重新确认",
+        409,
+      );
+  }
+  return { workspace: plan && "grant" in plan ? plan.grant : undefined };
+}
+export async function nativeApproval(
+  this: Life,
+  chat: string,
+  title: string,
+  details: unknown,
+  signal: AbortSignal,
+) {
+  return (
+    (await waitForOwner(this, chat, title, details, signal)).status ===
+    "approved"
+  );
+}
+function waitForOwner(
+  work: Life,
+  chat: string,
+  title: string,
+  details: unknown,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const a = work.approval(chat, "native", title, details ?? {});
+  return new Promise<Item>((resolve) => {
+    const done = () => {
+      work.waiting.delete(a.id);
+      clearTimeout(timer);
+      signal.removeEventListener("abort", expire);
+      resolve(work.s.need(a.id, "approval"));
+    };
+    const expire = () => {
+      expireApproval(work.s, a);
+      done();
+    };
+    const timer = setTimeout(expire, a.expires - Date.now());
+    work.waiting.set(a.id, done);
+    if (signal.aborted) expire();
+    else signal.addEventListener("abort", expire, { once: true });
+  });
+}
+export async function afterAction(
+  this: Life,
+  chat: string,
+  id: string,
+  name: string,
+) {
+  try {
+    await this.fire(
+      chat,
+      { id, kind: name, action: { name, status: "completed" } },
+      "after_action",
+    );
+  } catch (error) {
+    this.s.inbox(chat, "操作已完成，后续规则未能执行", err(error), {
+      ref: id,
+    });
+  }
+}
+// Direct calls return a durable receipt. A live JS cell can instead await
+// the same decision and consume the result of the single remote invocation.
+export function requestMcp(
+  this: Life,
+  op: Item,
+  details: Record<string, unknown>,
+  cell?: AbortSignal,
+) {
+  const a = this.s.tx(() => {
+    const approval = this.approval(op.chat, "mcp", op.title, {
+      ...details,
+      operationId: op.id,
+    });
+    this.s.patch(op.id, {
+      status: "waiting_approval",
+      approval: approval.id,
+    });
+    return approval;
+  });
+  if (!cell) return { status: "pending_approval", id: a.id };
+  return new Promise<unknown>((resolve, reject) => {
+    const cancel = () => {
+      expireApproval(this.s, a);
+      this.waiting.delete(a.id);
+      reject(cell.reason);
+    };
+    this.waiting.set(a.id, (allowed, result) => {
+      this.waiting.delete(a.id);
+      cell.removeEventListener("abort", cancel);
+      if (allowed && result !== undefined) resolve(JSON.parse(result));
+      else reject(new Problem(result || "外部工具未获批准", 403));
+    });
+    if (cell.aborted) cancel();
+    else cell.addEventListener("abort", cancel, { once: true });
+  });
+}
+export async function decide(
+  this: Life,
+  id: string,
+  allow: boolean,
+  hash: string,
+  revision: number,
+  choice: WorkspaceChoice = {},
+) {
+  const a = this.s.need(id, "approval");
+  ensure(
+    a.status === "pending" &&
+      a.expires > Date.now() &&
+      a.revision === revision &&
+      a.hash === hash &&
+      digest(a.details) === hash,
+    "批准已失效或内容改变",
+    409,
+  );
+  const d = a.details;
+  if (allow) checkApproval(this, a.chat, a.type, d);
+  const operation = this.s.tx(() => {
+    const workspaceGrant =
+      allow && a.type === "native" && d.workspace
+        ? approveWorkspace(this, a, choice)
+        : undefined;
+    this.s.patch(
+      id,
+      {
+        status: allow ? "approved" : "denied",
+        workspaceGrant,
+      },
+      revision,
+    );
+    if (a.type === "mcp" && d.operationId) {
+      const pending = this.s.need(d.operationId, "operation");
+      ensure(
+        pending.approval === id &&
+          pending.status === "waiting_approval" &&
+          pending.chat === a.chat,
+        "审批对应的操作已失效",
+        409,
+      );
+      return allow
+        ? this.s.patch(pending.id, { status: "running" })
+        : finishAction(this.s, pending, "denied");
+    }
+    ensure(!allow || a.type === "native", "缺少执行记录");
+  });
+  if (a.type === "native") {
+    this.waiting.get(id)?.(allow);
+    return { allowed: allow };
+  }
+  if (!allow) {
+    this.waiting.get(id)?.(false);
+    return this.s.add(a.chat, "system", `已拒绝「${a.title}」`);
+  }
+  if (a.type === "mcp") {
+    ensure(operation, "缺少执行记录");
+    return { result: await invokeMcp(this, operation, d, a) };
+  }
+  throw new Problem("未找到审批类型");
+}
+
+export async function invokeMcp(
+  work: Life,
+  op: Item,
+  details: Record<string, any>,
+  approval?: Item,
+) {
+  const { chat } = op;
+  const { name, connector, args, hash } = details;
+  let result: string;
+  try {
+    if (approval)
+      work.tree.evaluate("before_action", name, chat, { action: details });
+    result = await work.mcp.call(connector, name, args, hash);
+    work.s.tx(() => {
+      finishAction(work.s, op, "completed", { result });
+      if (approval)
+        work.s.add(
+          chat,
+          "system",
+          `已执行 ${approval.title}\n${result.slice(0, 3000)}`,
+        );
+    });
+  } catch (e) {
+    work.s.tx(() => {
+      finishAction(work.s, op, "needs_review", { error: err(e) });
+      work.s.inbox(chat, "外部执行结果待核对", err(e), { ref: op.id });
+    });
+    if (approval) work.waiting.get(approval.id)?.(false, err(e));
+    throw e;
+  }
+  await work.afterAction(chat, op.id, name);
+  if (approval) work.waiting.get(approval.id)?.(true, result);
+  return result;
+}

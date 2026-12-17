@@ -1,0 +1,5 @@
+export function err(error: unknown) {
+  return (error instanceof Error ? error.message : String(error))
+    .replace(/(bearer\s+|sk-)[\w.\-]+/gi, "[已隐藏]")
+    .slice(0, 1000);
+}

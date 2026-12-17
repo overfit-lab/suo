@@ -1,0 +1,300 @@
+import { namedEffect } from "../permissions/effects.ts";
+import type { Browser, Page, ElementHandle } from "playwright";
+import { z } from "zod";
+import { ensure } from "../storage/index.ts";
+import { publicUrl, requestPage } from "./web.ts";
+import type { Expose } from "./index.ts";
+
+// The function runs inside Chromium. Its result is also checked after consent.
+function describe(el: Element) {
+  return {
+    role: el.getAttribute("role") || el.tagName.toLowerCase(),
+    name: (
+      el.getAttribute("aria-label") ||
+      el.getAttribute("placeholder") ||
+      el.textContent ||
+      ""
+    )
+      .trim()
+      .slice(0, 80),
+    url: el instanceof HTMLAnchorElement ? el.href : "",
+    type:
+      el instanceof HTMLInputElement ? el.type : el.getAttribute("type") || "",
+  };
+}
+
+// One disposable profile per run. Subresources use the same pinned transport
+// as web_fetch. Chromium has no direct DNS or WebSocket fallback.
+export function browserTool(
+  expose: Expose,
+  signal: AbortSignal,
+  interactive: boolean,
+  enabled: () => boolean,
+) {
+  let browser: Browser | undefined, page: Page | undefined;
+  let busy = false,
+    requests = 0,
+    bytes = 0,
+    serial = 0;
+  let redirect: URL | undefined;
+  const controls = new Map<
+    number,
+    {
+      handle: ElementHandle<Element>;
+      info: ReturnType<typeof describe>;
+      pageUrl: string;
+    }
+  >();
+  const close = async () => {
+    const current = browser;
+    browser = page = undefined;
+    controls.clear();
+    await current?.close();
+  };
+  signal.addEventListener("abort", () => void close().catch(() => {}), {
+    once: true,
+  });
+  async function start() {
+    const { chromium } = await import("playwright");
+    signal.throwIfAborted();
+    try {
+      browser = await chromium.launch({
+        headless: true,
+        args: [
+          "--host-resolver-rules=MAP * ~NOTFOUND",
+          "--disable-quic",
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          "--disable-background-networking",
+          "--disable-extensions",
+        ],
+      });
+    } catch {
+      throw new Error(
+        "浏览器无法启动，请检查 Chromium 及所需系统库（npx playwright install --with-deps chromium）",
+      );
+    }
+    if (signal.aborted) {
+      await close();
+      signal.throwIfAborted();
+    }
+    const context = await browser!.newContext({
+      serviceWorkers: "block",
+      acceptDownloads: false,
+      permissions: [],
+    });
+    await context.routeWebSocket("**/*", (ws) => ws.close());
+    await context.route("**/*", async (route) => {
+      try {
+        const req = route.request();
+        const method = req.method();
+        ensure(
+          enabled() && ++requests <= 180 && bytes < 20 * 1024 * 1024,
+          "浏览器请求已停用或超出限额",
+        );
+        ensure(["GET", "HEAD"].includes(method), "浏览器只允许读取请求");
+        ensure(
+          !["media", "font", "image"].includes(req.resourceType()),
+          "跳过媒体资源",
+        );
+        const headers = await req.allHeaders();
+        const response = await requestPage(
+          publicUrl(req.url()),
+          AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+          {
+            method,
+            headers: Object.fromEntries(
+              Object.entries(headers).filter(([k]) =>
+                [
+                  "accept",
+                  "accept-language",
+                  "user-agent",
+                  "cookie",
+                  "origin",
+                  "referer",
+                ].includes(k),
+              ),
+            ),
+          },
+        );
+        bytes += response.body.length;
+        ensure(bytes <= 20 * 1024 * 1024 && enabled(), "读取已停用或超出限额");
+        const safe: Record<string, string> = {};
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (
+            value &&
+            ![
+              "connection",
+              "transfer-encoding",
+              "content-length",
+              "content-encoding",
+              "alt-svc",
+              "upgrade",
+              "location",
+            ].includes(key)
+          )
+            safe[key] = Array.isArray(value) ? value.join("\n") : value;
+        }
+        // Reopen redirects as new navigations so Playwright cannot skip the
+        // address check on later hops or forward the previous origin's cookies.
+        if (
+          response.status >= 300 &&
+          response.status < 400 &&
+          response.headers.location
+        ) {
+          ensure(
+            req.isNavigationRequest() && req.frame() === page?.mainFrame(),
+            "拒绝子资源重定向",
+          );
+          redirect = publicUrl(
+            new URL(response.headers.location, req.url()).href,
+          );
+          await route.fulfill({
+            status: 200,
+            contentType: "text/html",
+            body: "<html><body></body></html>",
+          });
+          return;
+        }
+        await route.fulfill({
+          status: response.status,
+          headers: safe,
+          body: response.body,
+        });
+      } catch {
+        await route.abort().catch(() => {});
+      }
+    });
+    page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    context.on("page", (other) => {
+      if (other !== page) void other.close().catch(() => {});
+    });
+    page.on("dialog", (dialog) => void dialog.dismiss().catch(() => {}));
+  }
+  expose(
+    "browser",
+    interactive
+      ? "浏览公开网页。open 需 url；read 返回正文、链接与编号（offset 读取后续内容）；click 需最新 ref；fill 需最新 ref 和 text；scroll 需 pixels；wait 需 ms；back、close 无参数。"
+      : "浏览公开网页。open 需 url；read 返回正文（offset 读取后续内容）；scroll 需 pixels；wait 需 ms；close 无参数。",
+    {
+      action: interactive
+        ? z.enum([
+            "open",
+            "read",
+            "click",
+            "fill",
+            "scroll",
+            "wait",
+            "back",
+            "close",
+          ])
+        : z.enum(["open", "read", "scroll", "wait", "close"]),
+      url: z.string().max(4096).optional(),
+      ref: z.number().int().positive().optional(),
+      text: z.string().max(2000).optional(),
+      pixels: z.number().int().min(-5000).max(5000).default(700),
+      ms: z.number().int().min(1).max(5000).default(500),
+      offset: z.number().int().nonnegative().default(0),
+    },
+    async (a, active) => {
+      ensure(!busy, "请依次操作同一浏览器");
+      ensure(enabled(), "浏览器已关闭", 403);
+      busy = true;
+      const abort = () => void close().catch(() => {});
+      active.addEventListener("abort", abort, { once: true });
+      try {
+        if (a.action === "close") {
+          await close();
+          return { closed: true };
+        }
+        if (a.action === "open") {
+          redirect = publicUrl(a.url);
+          if (!page) await start();
+        }
+        ensure(page, "请先打开网页");
+        if (a.action === "click" || a.action === "fill") {
+          const control = controls.get(a.ref);
+          ensure(
+            control &&
+              control.pageUrl === page.url() &&
+              JSON.stringify(await control.handle.evaluate(describe)) ===
+                JSON.stringify(control.info),
+            "页面已改变，请重新读取",
+          );
+          if (a.action === "click")
+            await control.handle.click({ timeout: 5000 });
+          else {
+            ensure(typeof a.text === "string", "请提供输入内容");
+            await control.handle.fill(a.text, { timeout: 5000 });
+          }
+        }
+        if (a.action === "scroll") await page.mouse.wheel(0, a.pixels);
+        if (a.action === "back")
+          await page.goBack({ waitUntil: "domcontentloaded" });
+        if (a.action === "wait") await page.waitForTimeout(a.ms);
+        for (let hop = 0; redirect; hop++) {
+          ensure(hop <= 5, "网页重定向过多");
+          const target: URL = redirect;
+          redirect = undefined;
+          await page.goto(target.href, {
+            waitUntil: "domcontentloaded",
+            timeout: 20000,
+          });
+        }
+        await Promise.all(
+          [...controls.values()].map((el) => el.handle.dispose()),
+        );
+        controls.clear();
+        const locator = page.locator(
+          "a[href]:visible,button:visible,input:visible,textarea:visible,select:visible,[role=button]:visible",
+        );
+        const n = Math.min(await locator.count(), 36);
+        const refs = [];
+        for (let i = 0; i < n; i++) {
+          const handle = await locator.nth(i).elementHandle({ timeout: 1500 });
+          if (!handle) continue;
+          const info = await handle.evaluate(describe);
+          const ref = ++serial;
+          controls.set(ref, { handle, info, pageUrl: page.url() });
+          refs.push({ ref, ...info, url: info.url.slice(0, 300) });
+        }
+        const end = a.offset + 6500;
+        const text = await page
+          .locator("body")
+          .evaluate(
+            (el, { offset, end }) =>
+              (el as HTMLElement).innerText.slice(offset, end + 1),
+            { offset: a.offset, end },
+          );
+        return {
+          url: page.url(),
+          title: (await page.title()).slice(0, 200),
+          text: text.slice(0, 6500),
+          nextOffset: text.length > 6500 ? end : null,
+          elements: refs,
+        };
+      } finally {
+        busy = false;
+        active.removeEventListener("abort", abort);
+      }
+    },
+    {
+      read: true,
+      effect: (a) =>
+        a.action === "click"
+          ? namedEffect(controls.get(a.ref)?.info.name || "")
+          : "change",
+      approval: (a) => {
+        if (a.action !== "click" && a.action !== "fill") return;
+        const control = controls.get(a.ref);
+        ensure(control, "请重新读取页面并选择有效编号");
+        const { name, role, type, url } = control.info;
+        ensure(
+          type !== "password" && type !== "file",
+          "不能在浏览器中填写密码或上传文件",
+        );
+        return `在 ${control.pageUrl} 中${a.action === "fill" ? "填写" : "点击"}「${name || role}」${url ? " → " + url : ""}`;
+      },
+    },
+  );
+}

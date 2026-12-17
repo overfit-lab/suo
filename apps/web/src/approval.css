@@ -1,0 +1,40 @@
+.approval-card {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: 14px;
+}
+.thread .approval-card {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--control-line);
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 0 3px 12px #122f2108;
+}
+.approval-card small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.approval-card .lucide-folder-open {
+  color: var(--accent);
+}
+
+.approval-card .approval-command {
+  min-width: 0;
+  max-height: 34vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.75rem;
+  background: var(--mint);
+  border-radius: 10px;
+  font-size: 13px;
+  user-select: text;
+}
+button.to-latest.pending {
+  border-radius: 999px;
+  color: var(--accent);
+}

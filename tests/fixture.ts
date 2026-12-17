@@ -1,0 +1,38 @@
+import { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Suo } from "../packages/core/index.ts";
+import { uid } from "../packages/storage/index.ts";
+import { installAssistant } from "./assistant.ts";
+export function fixture(ctx: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), "suo-test-"));
+  let core = new Suo(home);
+  installAssistant(core);
+  ctx.after(async () => {
+    await core.close();
+    rmSync(home, { force: true, recursive: true });
+  });
+  return {
+    core,
+    home,
+    restart: async () => {
+      await core.close();
+      core = new Suo(home);
+      installAssistant(core);
+      core.recover();
+      return core;
+    },
+  };
+}
+export async function idle(core: Suo) {
+  core.drain();
+  for (let tries = 0; tries < 200; tries++) {
+    if (!core.active.size && !core.s.queue().length) return;
+    await sleep(10);
+  }
+  assert.fail("queue timed out");
+}
+export const input = (text: string) => ({ text, clientMessageId: uid() });

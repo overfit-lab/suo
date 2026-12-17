@@ -1,0 +1,393 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import type { BrowserFixture } from "./browser.ts";
+export async function workspaceFlows({
+  page,
+  message,
+  button,
+  core,
+  url,
+  errors,
+  root,
+  capture,
+  checkDropdowns,
+  checkPageScroll,
+}: BrowserFixture) {
+  await button("自动化").click();
+  await button("返回聊天").click();
+  await button("更多").click();
+  await page.getByRole("menuitem", { name: "设置" }).click();
+  assert.doesNotMatch(
+    await page.locator(".page-content").innerText(),
+    /MCP|ACP|沙盒|history_search|bubblewrap/,
+  );
+  await page.getByRole("heading", { name: "通用" }).waitFor();
+  await page.mouse.move(0, 0);
+  await checkDropdowns();
+  await capture("suo-settings");
+  await page.getByLabel("你的称呼").fill("小梭");
+  const saved = page.waitForResponse(
+    (response) => response.url().endsWith("/actions") && response.ok(),
+  );
+  await page.getByLabel("你的称呼").press("Enter");
+  await saved;
+  assert.equal(core.s.prefs().name, "小梭");
+  await page.getByRole("radio", { name: "深色" }).click();
+  await page.locator("html[data-theme=dark]").waitFor();
+  await page.waitForTimeout(250);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await checkDropdowns();
+  await capture("suo-settings-mobile");
+  await page.getByRole("radio", { name: "跟随系统" }).click();
+  await page.locator("html[data-theme=light]").waitFor();
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.getByRole("combobox", { name: "时区" }).click();
+  await page.getByPlaceholder("搜索时区").fill("Tokyo");
+  await page.getByRole("option", { name: "Asia/Tokyo" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await button("助手").click();
+  await page.getByRole("combobox", { name: "当前聊天" }).waitFor();
+  await checkDropdowns();
+  await button("联网").click();
+  const searchService = page.getByRole("combobox", {
+    name: "搜索服务",
+    exact: true,
+  });
+  await searchService.click();
+  await page.getByRole("option", { name: "关闭搜索" }).click();
+  await searchService.filter({ hasText: "关闭搜索" }).waitFor();
+  assert.equal(core.s.prefs()["search.provider"], "off");
+  await searchService.click();
+  await page.getByRole("option", { name: "自动选择" }).click();
+  await searchService.filter({ hasText: "自动选择" }).waitFor();
+  const searchKey = page.getByLabel("Tavily 密钥");
+  await searchKey.fill("search-test");
+  await searchKey.press("Enter");
+  await page.getByText("已保存在本机", { exact: true }).waitFor();
+  assert.equal(await searchKey.inputValue(), "");
+  await page.getByRole("switch", { name: "读取网页" }).click();
+  await page
+    .getByRole("switch", { name: "读取网页", checked: false })
+    .waitFor();
+  await page.getByRole("switch", { name: "读取网页" }).click();
+  await page.getByRole("switch", { name: "读取网页", checked: true }).waitFor();
+  await page
+    .locator("[data-sonner-toast]")
+    .first()
+    .waitFor({ state: "hidden" });
+  await page.mouse.move(0, 0);
+  await checkDropdowns();
+  await capture("suo-web-settings");
+  const routing = page.getByRole("combobox", { name: / 网络搜索$/ });
+  await routing.click();
+  await page.getByRole("option", { name: "使用梭" }).click();
+  await routing.filter({ hasText: "使用梭" }).waitFor();
+  assert.equal(
+    core.s.prefs()[`web.${core.runtime.installed()[0]}.search`],
+    "suo",
+  );
+  await page.setViewportSize({ width: 320, height: 540 });
+  await checkPageScroll("联网");
+  await checkDropdowns();
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await button("应用连接").click();
+  await button("添加应用").click();
+  await page.getByLabel("应用连接地址").waitFor();
+  await button("取消").click();
+  await button("技能").click();
+  await button("回聊天教梭新技能").waitFor();
+  await page
+    .getByRole("navigation", { name: "设置分类" })
+    .getByRole("button", { name: "模型服务" })
+    .click();
+  await button("OpenCode Go").waitFor();
+  await page.mouse.move(0, 0);
+  await capture("suo-services");
+  await page.setViewportSize({ width: 320, height: 400 });
+  await checkPageScroll("服务列表");
+  const list = page.locator(".page-scroll");
+  const previousPosition = await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  assert.ok(previousPosition > 0);
+  await button("Groq").click();
+  await page.getByRole("heading", { name: "Groq" }).waitFor();
+  assert.equal(await list.evaluate((el) => el.scrollTop), 0);
+  await button("返回模型服务").click();
+  await button("Groq").waitFor();
+  assert.ok(
+    Math.abs((await list.evaluate((el) => el.scrollTop)) - previousPosition) <=
+      1,
+    "返回模型服务时恢复列表滚动位置",
+  );
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await button("OpenCode Go").click();
+  await page.getByText(/使用 OpenCode Go 订阅/).waitFor();
+  await capture("suo-providers");
+  await checkDropdowns();
+  await page.getByLabel("API Key", { exact: true }).fill("local-go-fixture");
+  await button("仅保存").click();
+  await button("OpenCode Go").click();
+  await page.getByText(/密钥已保存在本机/).waitFor();
+  await page.reload();
+  await page.getByText(/密钥已保存在本机/).waitFor();
+  assert.equal(
+    await page.getByLabel("API Key", { exact: true }).inputValue(),
+    "",
+  );
+  assert.doesNotMatch(await page.content(), /local-go-fixture/);
+  assert.equal(core.runtime.key("opencode-go"), "local-go-fixture");
+  await capture("suo-key-saved");
+  await button("移除密钥").click();
+  await button("移除").click();
+  await button("DeepSeek").click();
+  assert.notEqual(core.runtime.key("opencode-go"), "local-go-fixture");
+  await page.getByText(/直连 DeepSeek/).waitFor();
+  await page.goBack();
+  await button("自定义服务").click();
+  await page.getByRole("combobox", { name: "接口协议" }).click();
+  await page.getByRole("option", { name: "OpenAI Responses" }).click();
+  await page.getByRole("switch", { name: "支持调整推理强度" }).click();
+  await page.getByLabel("服务名称").fill("测试网关");
+  await page.getByLabel("API 地址").fill("https://example.invalid/v1");
+  await page
+    .getByLabel("模型 ID 列表")
+    .fill("very-long-model-name/".repeat(4) + "model\ndemo");
+  await page.setViewportSize({ width: 320, height: 720 });
+  await checkDropdowns();
+  await checkPageScroll("自定义模型服务");
+  await page.getByRole("combobox", { name: "使用的模型" }).click();
+  await page.getByRole("listbox").waitFor();
+  assert.ok(
+    await page
+      .getByRole("listbox")
+      .evaluate(
+        (element) =>
+          element.scrollWidth <= element.clientWidth &&
+          element.getBoundingClientRect().right <= innerWidth,
+      ),
+  );
+  await page.getByRole("option", { name: "demo", exact: true }).click();
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.locator("[name=key]").fill("fixture-custom");
+  await button("仅保存").click();
+  await page
+    .locator(".provider-list button")
+    .filter({ hasText: "测试网关" })
+    .waitFor();
+  await button("测试网关").click();
+  await page.getByText(/密钥已保存在本机/).waitFor();
+  await page.getByLabel("API 地址").fill("https://other.invalid/v1");
+  await page.getByText(/保存新地址会移除旧密钥/).waitFor();
+  await page.getByLabel("API 地址").fill("https://example.invalid/v1/");
+  await page.getByText(/密钥已保存在本机/).waitFor();
+  await page
+    .getByRole("combobox", { name: "接口协议" })
+    .filter({ hasText: "OpenAI Responses" })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("switch", { name: "支持调整推理强度" }).isChecked(),
+    true,
+  );
+  await page.getByRole("combobox", { name: "使用的模型" }).click();
+  await page.getByRole("option", { name: "demo", exact: true }).click();
+  const branchId = new URL(page.url()).searchParams.get("chat")!;
+  const mainBackend = core.s.need("main").backend;
+  await button("保存并使用").click();
+  await button("确认使用").click();
+  await page.getByText("已切换模型").waitFor();
+  assert.match(core.s.need(branchId).backend, /^pi\/custom_.*\/demo$/);
+  assert.equal(core.s.need("main").backend, mainBackend);
+  await page
+    .locator(".provider-list button")
+    .filter({ hasText: "OpenAI" })
+    .click();
+  await page.getByRole("combobox", { name: "使用的模型" }).click();
+  await page.getByPlaceholder("搜索模型").fill("gpt-4.1");
+  await page.getByRole("option", { name: "gpt-4.1", exact: true }).click();
+  await button("保存并使用").click();
+  await button("确认使用").click();
+  await button("OpenAI").waitFor();
+  assert.equal(core.s.need(branchId).backend, "pi/openai/gpt-4.1");
+  await button("返回聊天").click();
+  assert.deepEqual(errors, []);
+  console.log("Web flows passed");
+  await page.locator("input[type=file]").setInputFiles(
+    ["a", "b"].map((name) => ({
+      name: name + ".csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("name,total\n" + name + ",100"),
+    })),
+  );
+  await page.locator(".composer").getByText("b.csv").waitFor();
+  await message.fill("合并报价");
+  await button("日程").click();
+  await button("切换页面").click();
+  await page.getByRole("menuitem", { name: "文件" }).click();
+  await page.getByRole("heading", { name: "文件" }).waitFor();
+  await button("返回聊天").click();
+  assert.equal(await message.inputValue(), "合并报价");
+  await page.locator(".composer").getByText("b.csv").waitFor();
+  await button("发送").click();
+  const download = page.waitForEvent("download");
+  await page.locator(".log").getByText("汇总.csv", { exact: true }).click();
+  const file = await download;
+  assert.equal(file.suggestedFilename(), "汇总.csv");
+  assert.equal(await file.failure(), null);
+  await button("日程").click();
+  await button("下个月").click();
+  await page.locator(".month button:not(.outside)").nth(12).click();
+  assert.match(await page.getByLabel("提醒时间").inputValue(), /-13T09:00$/);
+  await page.getByPlaceholder("添加日程").fill("方案评审");
+  await button("添加").click();
+  await page
+    .locator(".month")
+    .getByText(/方案评审/)
+    .waitFor();
+  await page.mouse.move(0, 0);
+  const month = (await page.getByLabel("提醒时间").inputValue()).slice(0, 7);
+  const samples = [
+    ["04T10:00", "项目周会"],
+    ["07T14:30", "客户回访"],
+    ["15T15:00", "整理报价"],
+    ["21T16:00", "提交月报"],
+    ["25T10:30", "签订合同"],
+  ].map(([date, title]) => core.schedule("main", title, month + "-" + date));
+  await page
+    .locator(".month")
+    .getByText(/签订合同/)
+    .waitFor();
+  await page
+    .locator("[data-sonner-toast]")
+    .first()
+    .waitFor({ state: "hidden" });
+  await capture("suo-calendar");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture("suo-calendar-mobile");
+  assert.ok(
+    await page
+      .locator(".page-scroll")
+      .evaluate((el) => el.scrollWidth === el.clientWidth),
+  );
+  await page.setViewportSize({ width: 1366, height: 900 });
+  for (const sample of samples) core.s.del(sample.id);
+  await page
+    .locator(".month")
+    .getByText(/签订合同/)
+    .waitFor({ state: "detached" });
+  await button("今天").click();
+  await button("查看全部").click();
+  await button("取消提醒").click();
+  await page.locator(".page-content").getByText("暂无记录").waitFor();
+  await button("返回聊天").click();
+  const consent = core.approval("main", "mcp", "本地测试", { name: "fixture" });
+  await page.getByText(/项操作等待/).click();
+  await button("拒绝").click();
+  await button("拒绝").waitFor({ state: "hidden" });
+  assert.equal(core.s.need(consent.id).status, "denied");
+  await button("返回聊天").click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(
+    () => document.documentElement.dataset.theme === "dark",
+  );
+  await page.waitForTimeout(300);
+  await capture("suo-dark");
+  await page.goto(url + "/?chat=missing");
+  await page.getByText("此聊天已不可用").waitFor();
+  assert.equal(await message.count(), 0);
+  await button("返回主对话").click();
+  await message.waitFor();
+  await message.fill("重载后保留");
+  await page.reload();
+  await message.waitFor();
+  assert.equal(await message.inputValue(), "重载后保留");
+  assert.deepEqual(errors, []);
+  console.log(
+    "File transfer, scheduling, approvals, dark theme and recovery passed",
+  );
+  if (core.skills.engine !== "unavailable") {
+    const directory = join(root, "watch");
+    mkdirSync(directory);
+    await button("更多").click();
+    await page.getByRole("menuitem", { name: "项目" }).click();
+    await page.getByPlaceholder("添加项目").fill("供应商报价");
+    await button("添加").click();
+    await button("绑定目录").click();
+    await page.getByRole("textbox", { name: "绑定项目目录" }).fill(directory);
+    await button("绑定").click();
+    await button("解除绑定").waitFor();
+    assert.equal(core.s.all("project")[0].watch, false);
+    await button("监听 CSV 目录").click();
+    await page
+      .getByRole("textbox", { name: "本地目录的绝对路径" })
+      .fill(directory);
+    await button("下一步").click();
+    await button("确认").click();
+    await button("停止监听").waitFor();
+    await button("返回聊天").click();
+    await button("任务").click();
+    await page.getByPlaceholder("添加任务").fill("核对工作区资料");
+    await button("交给助手处理").click();
+    await page.getByRole("checkbox", { name: "允许联网查阅资料" }).click();
+    await page.getByLabel("项目目录权限").selectOption("read");
+    await button("添加").click();
+    await page.getByText("核对工作区资料", { exact: true }).waitFor();
+    const assigned = core.s
+      .all("task")
+      .find((task) => task.title === "核对工作区资料")!;
+    assert.deepEqual(assigned.access, { web: true, workspace: "read" });
+    assert.equal(assigned.status, "pending_dispatch");
+    await page
+      .locator("section")
+      .filter({ hasText: "核对工作区资料" })
+      .getByRole("button", { name: "任务详情" })
+      .click();
+    await page.getByText("联网查阅 · 允许").waitFor();
+    await page.getByText("项目目录 · 只读").waitFor();
+    await button("返回聊天").click();
+    await message.fill("/advanced");
+    await message.press("Enter");
+    await page.getByRole("tab", { name: "技能" }).click();
+    await button("新建技能").click();
+    await page.getByPlaceholder("名称").fill("核验计价");
+    await button("保存").click();
+    await button("自测").click();
+    await button("试运行并核验").click();
+    const sample = page.getByRole("textbox", { name: "输入真实样本 JSON" });
+    await sample.fill("{");
+    await button("试运行").click();
+    await page.getByRole("alert").waitFor();
+    await sample.fill('{"row":{"amount":200}}');
+    await button("试运行").click();
+    await page.getByText(/"total": 212/).waitFor();
+    await button("返回聊天").click();
+    await button("自动化").click();
+    await page.getByRole("tab", { name: "技能" }).click();
+    await button("用自己的数据试一试").click();
+    await page.getByLabel("金额", { exact: true }).fill("300");
+    await button("试运行").click();
+    await page.getByText("318", { exact: true }).waitFor();
+    assert.doesNotMatch(
+      await page.locator(".page-content").innerText(),
+      /JSON|program\.mjs|sandbox|sha256/,
+    );
+    await button("核验正确").click();
+    await button("停用").waitFor();
+    await button("返回聊天").click();
+    await button("自动化").click();
+    await page.getByText("从目录自动处理 CSV").click();
+    await button("启用自动处理").click();
+    await page.getByText("核验计价 · 供应商报价").waitFor();
+    await button("返回聊天").click();
+    writeFileSync(join(directory, "quote.csv"), "amount\n200\n");
+    await page
+      .getByText("处理结果-quote.csv", { exact: true })
+      .waitFor({ timeout: 12000 });
+    assert.equal(core.s.all("execution").at(0)?.status, "completed");
+    assert.deepEqual(errors, []);
+    console.log("Browser skill onboarding and watched CSV automation passed");
+  }
+}

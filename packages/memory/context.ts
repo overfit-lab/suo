@@ -1,0 +1,53 @@
+// The Harness memory_context uses newest-first prefix packing and lends
+// remaining space to project entries first. Explicit references are separate.
+import type { Entry, Files } from "./files.ts";
+const budget = 4000;
+const indexBudget = 2000;
+const noticeLimit = 8;
+export function hotView(
+  files: Files,
+  rows: Entry[],
+  hasProject: boolean,
+  shared: boolean,
+) {
+  const active = rows.filter((r) => !r.archived && r.scope !== "scoped");
+  const project = active.filter((r) => r.scope === "project");
+  const other = active.filter((r) => r.scope !== "project");
+  const kept = new Map<string, string>();
+  function pack(source: Entry[], space: number) {
+    let count = 0;
+    for (const row of source) {
+      let text = files.text(row, shared);
+      if (row.provenance === "peer")
+        text = `[来自 ${row.source_place || "其他参与者"}，仅供参考] ${text}`;
+      const cost = [...row.key].length + [...text].length + 8;
+      if (cost > space) break;
+      space -= cost;
+      kept.set(row.id, `[${row.address}] ${text}`);
+      count++;
+    }
+    source.splice(0, count);
+    return space;
+  }
+  const spare = pack(other, budget);
+  if (hasProject) {
+    const rest = pack(project, budget) + spare;
+    pack(other, pack(project, rest));
+  }
+  const overflow = active.filter((row) => !kept.has(row.id));
+  const availableViaRecall: string[] = [];
+  let left = indexBudget;
+  for (const row of overflow.slice(0, noticeLimit)) {
+    const line = `[${row.address}] ${[...(row.outline || files.text(row, shared))].slice(0, 80).join("")}`;
+    left -= [...line].length + 2;
+    if (left < 0) break;
+    availableViaRecall.push(line);
+  }
+  const archived = rows.filter((r) => r.archived).length,
+    scoped = rows.filter((r) => !r.archived && r.scope === "scoped").length;
+  const memoryIndex =
+    overflow.length || archived || scoped
+      ? { archived, scoped, count: overflow.length, availableViaRecall }
+      : undefined;
+  return { kept, memoryIndex };
+}

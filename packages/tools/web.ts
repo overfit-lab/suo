@@ -1,0 +1,321 @@
+import { lookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
+import ipaddr from "ipaddr.js";
+import { parseHTML } from "linkedom";
+import { z } from "zod";
+import { ensure, Problem } from "../storage/index.ts";
+import type { Credentials } from "../storage/credentials.ts";
+
+const searchKeys = {
+  tavily: "TAVILY_API_KEY",
+  brave: "BRAVE_API_KEY",
+  exa: "EXA_API_KEY",
+} as const;
+export const searchService = z.enum(["tavily", "brave", "exa"]);
+type Service = z.infer<typeof searchService>;
+export class Search {
+  readonly credentials: Credentials;
+  constructor(credentials: Credentials) {
+    this.credentials = credentials;
+  }
+  key(service: Service) {
+    return (
+      this.credentials.get("search." + service) ||
+      process.env[searchKeys[service]]
+    );
+  }
+  services() {
+    return searchService.options.map((id) => ({
+      id,
+      local: !!this.credentials.get("search." + id),
+      environment: !!process.env[searchKeys[id]],
+    }));
+  }
+  provider(setting: string) {
+    if (setting === "auto")
+      return searchService.options.find((name) => this.key(name)) ?? "exa";
+    ensure(setting !== "off", "网络搜索已停用", 403);
+    return searchService.parse(setting);
+  }
+  async query(
+    setting: string,
+    query: string,
+    count: number,
+    signal: AbortSignal,
+  ) {
+    const service = this.provider(setting);
+    const key = this.key(service);
+    ensure(key || service === "exa", `请在联网设置中填写 ${service} 密钥`);
+    const headers: Record<string, string> = { Accept: "application/json" };
+    let endpoint: string, body: unknown;
+    if (service === "tavily") {
+      endpoint = "https://api.tavily.com/search";
+      headers.Authorization = "Bearer " + key;
+      body = { query, max_results: count };
+    } else if (service === "brave") {
+      endpoint =
+        "https://api.search.brave.com/res/v1/web/search?" +
+        new URLSearchParams({ q: query, count: String(count) });
+      headers["X-Subscription-Token"] = key!;
+    } else if (key) {
+      endpoint = "https://api.exa.ai/search";
+      headers["x-api-key"] = key;
+      body = {
+        query,
+        numResults: count,
+        contents: { text: { maxCharacters: 1500 } },
+      };
+    } else {
+      endpoint = "https://mcp.exa.ai/mcp";
+      headers.Accept = "application/json, text/event-stream";
+      body = {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "web_search_exa",
+          arguments: { query, numResults: count },
+        },
+      };
+    }
+    if (body) headers["Content-Type"] = "application/json";
+    const res = await fetch(endpoint, {
+      method: body ? "POST" : "GET",
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Problem(`${service} 搜索失败（HTTP ${res.status}）`);
+    }
+    ensure(res.body, "搜索无响应");
+    const raw = (await collect(res.body)).toString();
+    let rows: any[];
+    if (service === "exa" && !key) {
+      const frame = raw.trimStart().startsWith("{")
+        ? raw
+        : raw
+            .split(/\r?\n/)
+            .filter(
+              (line) => line.startsWith("data:") && line.includes('"result"'),
+            )
+            .at(-1)
+            ?.slice(5);
+      ensure(frame, "Exa 没有返回有效结果");
+      const payload = JSON.parse(frame);
+      ensure(
+        !payload.error &&
+          !payload.result?.isError &&
+          Array.isArray(payload.result?.content),
+        "Exa 暂时不可用，请稍后重试或设置密钥",
+      );
+      rows = payload.result.content.flatMap((part: any) =>
+        String(part.text || "")
+          .split(/(?=^Title:\s*)/m)
+          .map((block) => ({
+            title: block.match(/^Title:[ \t]*(.*)/m)?.[1],
+            url: block.match(/^URL:[ \t]*(\S+)/m)?.[1],
+            text: block
+              .replace(/^(Title|URL|ID|Author):.*$/gm, "")
+              .replace(/^(Highlights|Text|Summary):/gm, "")
+              .trim(),
+          })),
+      );
+    } else {
+      const payload = JSON.parse(raw);
+      rows =
+        service === "brave" ? (payload.web?.results ?? []) : payload.results;
+    }
+    ensure(Array.isArray(rows), "搜索服务响应异常");
+    const seen = new Set<string>();
+    const results = [];
+    for (const row of rows) {
+      if (typeof row?.url !== "string" || !URL.canParse(row.url)) continue;
+      const url = new URL(row.url);
+      url.hash = "";
+      if (
+        !["https:", "http:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        seen.has(url.href)
+      )
+        continue;
+      seen.add(url.href);
+      results.push({
+        title: String(row.title ?? "").slice(0, 240),
+        url: url.href,
+        text: String(row.content ?? row.description ?? row.text ?? "").slice(
+          0,
+          900,
+        ),
+        provider: service,
+      });
+      if (results.length === count) break;
+    }
+    return results;
+  }
+}
+async function collect(source: AsyncIterable<Uint8Array>) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of source) {
+    total += chunk.length;
+    ensure(total <= 4 * 1024 * 1024, "网页响应超过 4 MiB");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+export function publicUrl(raw: string) {
+  ensure(URL.canParse(raw), "无效网址");
+  const url = new URL(raw);
+  ensure(
+    ["https:", "http:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.href.length <= 4096,
+    "只允许标准端口的公开 HTTP(S) 地址",
+    403,
+  );
+  return url;
+}
+// Resolve once per hop. The socket uses the validated IP; the URL supplies Host and TLS SNI.
+export async function requestPage(
+  url: URL,
+  signal: AbortSignal,
+  options: { method?: string; headers?: Record<string, string> } = {},
+) {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const addresses = await lookup(host, { all: true, verbatim: false });
+  ensure(
+    addresses.length &&
+      addresses.every((row) => {
+        const ip = ipaddr.parse(row.address);
+        return (
+          ip.range() === "unicast" &&
+          (ip.kind() === "ipv4" || (ip.toByteArray()[0] & 224) === 32)
+        );
+      }),
+    "禁止访问本机、内网或保留地址",
+    403,
+  );
+  signal.throwIfAborted();
+  const addr = addresses[0];
+  const transport = url.protocol === "https:" ? https : http;
+  const response = await new Promise<http.IncomingMessage>(
+    (resolve, reject) => {
+      const req = transport.request(
+        url,
+        {
+          signal,
+          agent: false,
+          family: addr.family,
+          lookup: (_name, _opts, cb) => cb(null, addr.address, addr.family),
+          method: options.method ?? "GET",
+          headers: {
+            "user-agent": "Suo/1.0",
+            ...options.headers,
+            "accept-encoding": "identity",
+            host: url.host,
+          },
+        },
+        resolve,
+      );
+      req.once("error", reject);
+      req.end();
+    },
+  );
+  const body = await collect(response);
+  return { status: response.statusCode!, headers: response.headers, body };
+}
+export async function webFetch(
+  raw: string,
+  offset: number,
+  signal: AbortSignal,
+) {
+  let url = publicUrl(raw);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+  for (let hop = 0; hop <= 5; hop++) {
+    const { status, headers, body } = await requestPage(url, deadline);
+    if ([301, 302, 303, 307, 308].includes(status) && headers.location) {
+      url = publicUrl(new URL(headers.location, url).href);
+      continue;
+    }
+    ensure(status >= 200 && status < 300, `网页返回 HTTP ${status}`);
+    const type = headers["content-type"] ?? "";
+    ensure(
+      /^(?:text\/|application\/(?:[\w.-]+\+)?(?:json|xml|javascript|xhtml\+xml))/i.test(
+        type,
+      ),
+      "只支持文本网页",
+    );
+    const charset = type.match(/charset=["']?([\w.-]+)/i)?.[1] ?? "utf-8";
+    let text = new TextDecoder(charset).decode(body);
+    let title = "";
+    const links = [];
+    if (type.includes("html")) {
+      const { document } = parseHTML(text);
+      title = document.title;
+      for (const el of document.querySelectorAll(
+        "script,style,noscript,template,svg,head,[hidden]",
+      ))
+        el.remove();
+      for (const el of document.querySelectorAll("a[href]")) {
+        const href = el.getAttribute("href")!;
+        if (!URL.canParse(href, url)) continue;
+        const target = new URL(href, url);
+        if (/^https?:$/.test(target.protocol) && target.href.length < 500)
+          links.push({
+            text: el.textContent?.trim().slice(0, 80),
+            url: target.href,
+          });
+        if (links.length >= 12) break;
+      }
+      for (const el of document.querySelectorAll(
+        "p,div,li,br,tr,h1,h2,h3,h4,article",
+      ))
+        el.append("\n");
+      text = (document.documentElement?.textContent ?? "")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\s*\n\s*/g, "\n")
+        .trim();
+    }
+    const end = offset + 9000;
+    return {
+      url: url.href,
+      title: title.slice(0, 240),
+      text: text.slice(offset, end),
+      links,
+      nextOffset: end < text.length ? end : null,
+    };
+  }
+  throw new Problem("网页重定向过多");
+}
+
+// Native capabilities are controlled by each ACP adapter. Never fall back to
+// another search service on a disabled route, a permission error or a quota error.
+export function webPolicy(
+  prefs: Record<string, string>,
+  backend: string,
+  allowWeb?: boolean,
+) {
+  const pi = !backend || backend.startsWith("pi/");
+  const search = pi ? "suo" : (prefs[`web.${backend}.search`] ?? "native");
+  const browser = pi ? "suo" : (prefs[`web.${backend}.browser`] ?? "native");
+  return {
+    search:
+      allowWeb === false || prefs["search.provider"] === "off" ? "off" : search,
+    browser:
+      allowWeb === false ||
+      (browser === "suo" && prefs["web.browser"] === "off")
+        ? "off"
+        : browser,
+    fetch:
+      allowWeb !== false &&
+      prefs["web.fetch"] === "on" &&
+      (pi || browser === "suo"),
+  };
+}

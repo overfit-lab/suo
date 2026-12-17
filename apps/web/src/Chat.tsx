@@ -1,0 +1,476 @@
+import { ApprovalCard } from "./ApprovalCard";
+import {
+  MessageGroup,
+  Message as ChatMessage,
+  MessageContent,
+} from "./components/ui/message";
+import { Bubble, BubbleContent } from "./components/ui/bubble";
+import { ScrollArea } from "./components/ui/scroll-area";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "./components/ui/popover";
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from "./components/ui/collapsible";
+import { Dialog, DialogTitle, DialogContent } from "./components/ui/dialog";
+import { Textarea } from "./components/ui/textarea";
+import { Input } from "./components/ui/input";
+import {
+  Command,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from "./components/ui/command";
+import {
+  ArrowDown,
+  ArrowUp,
+  FileText,
+  Paperclip,
+  Square,
+  X,
+} from "lucide-react";
+import Markdown from "react-markdown";
+import gfm from "remark-gfm";
+import { action, type Message } from "./api";
+import { IconButton } from "./components/Actions";
+import { Button } from "./components/ui/button";
+import { ComposerOptions } from "./ComposerOptions";
+import { Landscape } from "./Landscape";
+import type { Workspace } from "./main";
+import { useChat } from "./useChat";
+import { Avatar, renderMessage, actionLabel } from "./ChatRow";
+export function Chat(work: Workspace) {
+  const state = useChat(work);
+  const {
+    data,
+    panel,
+    chat,
+    show,
+    edit,
+    error,
+    away,
+    setAway,
+    text,
+    files,
+    attach,
+    reply,
+    quote,
+    busy,
+    result,
+    output,
+    drag,
+    setDrag,
+    suggest,
+    highlight,
+    highlightCommand,
+    textarea,
+    upload,
+    log,
+    follow,
+    messages,
+    empty,
+    suggestions,
+    running,
+    branch,
+    load,
+    change,
+    send,
+    add,
+    shortcuts,
+  } = state;
+  return (
+    <div
+      className={"conversation " + (empty ? "welcome" : "")}
+      inert={!!panel}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setDrag(true);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        void add(event.dataTransfer.files);
+      }}
+    >
+      {drag && (
+        <div className="drop" onDragLeave={() => setDrag(false)}>
+          松开以上传文件
+        </div>
+      )}
+      {empty ? (
+        <div className="greeting">
+          <Landscape />
+          <h1>{chat.id === "main" ? "你好，我是梭" : chat.title}</h1>
+          <p>
+            {chat.id === "main"
+              ? "今天有什么需要我帮忙的？"
+              : "在这里开始一段新的对话"}
+          </p>
+          {!(chat.backend || data.preferences["agent.default"]) && (
+            <Button
+              variant="outline"
+              onClick={() => show("设置", "assistants")}
+            >
+              连接模型或选择助手
+            </Button>
+          )}
+        </div>
+      ) : (
+        <ScrollArea
+          className="log-frame"
+          viewportProps={{
+            className: "log",
+            ref: log,
+            "aria-label": "聊天记录",
+            role: "region",
+            tabIndex: 0,
+            onScroll: (event) => {
+              const el = event.currentTarget;
+              follow.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+              setAway(!follow.current);
+            },
+          }}
+        >
+          <MessageGroup className="column thread">
+            {error && <p>{error.message}</p>}
+            {branch && chat.mode === "fork" && (
+              <Collapsible>
+                <CollapsibleTrigger>
+                  分支起点 ·{" "}
+                  {
+                    data.chats.find(
+                      (row) => row.id === chat.sourceConversationId,
+                    )?.title
+                  }{" "}
+                  · 第 {chat.throughSeq} 条
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  {branch.snapshot.map((msg: Message) => (
+                    <p key={msg.id}>
+                      {msg.role === "user" ? "我" : "梭"} · {msg.text}
+                    </p>
+                  ))}
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+            {messages[0]?.seq > 1 && (
+              <Button variant="ghost" className="mx-auto flex" onClick={load}>
+                加载更早的消息
+              </Button>
+            )}
+            {messages.map((row, index) => renderMessage(state, row, index))}
+            {running && (
+              <article className="assistant live" aria-busy="true">
+                <ChatMessage>
+                  <Avatar />
+                  <MessageContent className="message-body">
+                    <Bubble variant="ghost">
+                      <BubbleContent>
+                        <div className="markdown">
+                          {running.text ? (
+                            <Markdown
+                              remarkPlugins={[gfm]}
+                              components={{
+                                img: ({ alt }) => <span>{alt}</span>,
+                              }}
+                            >
+                              {running.text}
+                            </Markdown>
+                          ) : (
+                            <span className="animate-pulse">
+                              {actionLabel(
+                                data.operations.find(
+                                  (item) =>
+                                    item.runId === running.id &&
+                                    item.status === "running",
+                                )?.title,
+                              )}
+                              …
+                            </span>
+                          )}
+                        </div>
+                      </BubbleContent>
+                    </Bubble>
+                  </MessageContent>
+                </ChatMessage>
+              </article>
+            )}
+            {!panel &&
+              work.inlineApprovals.map((row) => (
+                <ApprovalCard key={row.id} row={row} data={data} />
+              ))}
+          </MessageGroup>
+        </ScrollArea>
+      )}
+      {messages.filter((row) => row.role === "user").length > 1 && (
+        <nav className="timeline" aria-label="跳到消息">
+          {messages
+            .filter((row) => row.role === "user")
+            .slice(-22)
+            .map((row) => (
+              <Button
+                variant="plain"
+                size="plain"
+                key={row.id}
+                title={row.text.slice(0, 80)}
+                aria-label={"跳到 " + (row.text.slice(0, 36) || "附件")}
+                onClick={() => {
+                  follow.current = false;
+                  document
+                    .getElementById("msg-" + row.id)
+                    ?.scrollIntoView({ block: "center", behavior: "smooth" });
+                }}
+              >
+                <span />
+              </Button>
+            ))}
+        </nav>
+      )}
+      <div className="column compose-area">
+        {!empty && away && (
+          <Button
+            size={work.inlineApprovals.length ? "sm" : "icon"}
+            variant="ghost"
+            className={
+              work.inlineApprovals.length ? "to-latest pending" : "to-latest"
+            }
+            aria-label={
+              work.inlineApprovals.length ? "查看待审批操作" : "回到最新消息"
+            }
+            onClick={() => {
+              follow.current = true;
+              log.current?.scrollTo({
+                top: log.current.scrollHeight,
+                behavior: "smooth",
+              });
+            }}
+          >
+            <ArrowDown />
+            {!!work.inlineApprovals.length &&
+              `${work.inlineApprovals.length} 项待审批`}
+          </Button>
+        )}
+        {chat.detached ? (
+          <p>工作区已解除绑定 · 只读历史</p>
+        ) : chat.archived ? (
+          <Button onClick={() => edit({ archived: false })}>恢复聊天</Button>
+        ) : (
+          <>
+            <div className="composer">
+              <Popover
+                open={suggestions.length > 0}
+                onOpenChange={(open) => {
+                  if (!open) suggest(false);
+                }}
+              >
+                <PopoverContent
+                  className="commands"
+                  side="top"
+                  align="start"
+                  collisionPadding={10}
+                  onOpenAutoFocus={(event) => event.preventDefault()}
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                  onInteractOutside={(event) => {
+                    if (event.target === textarea.current)
+                      event.preventDefault();
+                  }}
+                >
+                  <Command
+                    className="h-auto"
+                    label="快捷操作"
+                    shouldFilter={false}
+                    value={highlight || suggestions[0]?.[0] || ""}
+                    onValueChange={highlightCommand}
+                  >
+                    <CommandList>
+                      {suggestions.map(([cmd, title]) => (
+                        <CommandItem
+                          value={cmd}
+                          onSelect={() => {
+                            change("");
+                            show(title);
+                          }}
+                          key={cmd}
+                        >
+                          {title}{" "}
+                          <CommandShortcut className="tracking-normal">
+                            {cmd}
+                          </CommandShortcut>
+                        </CommandItem>
+                      ))}
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+                {(reply || files.length > 0) && (
+                  <div className="compose-extras">
+                    {reply && (
+                      <div className="row">
+                        <blockquote className="truncate">
+                          {reply.text || "已引用附件"}
+                        </blockquote>
+                        <IconButton
+                          label="取消引用"
+                          onClick={() => quote(undefined)}
+                        >
+                          <X />
+                        </IconButton>
+                      </div>
+                    )}
+                    {files.map((row) => (
+                      <Button
+                        variant="plain"
+                        size="plain"
+                        key={row.id}
+                        className="attachment"
+                        onClick={() =>
+                          attach(files.filter((file) => file !== row))
+                        }
+                      >
+                        <FileText />
+                        {row.title}
+                        <X />
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <PopoverAnchor asChild>
+                  <Textarea
+                    ref={textarea}
+                    aria-label="消息"
+                    placeholder="给梭发消息，或输入 / 查看快捷操作"
+                    readOnly={busy}
+                    rows={1}
+                    value={text}
+                    onChange={(event) => change(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.nativeEvent.isComposing ||
+                        event.keyCode === 229
+                      )
+                        return;
+                      if (event.key === "Escape") suggest(false);
+                      if (
+                        suggestions.length &&
+                        !event.shiftKey &&
+                        (event.key === "ArrowDown" || event.key === "ArrowUp")
+                      ) {
+                        event.preventDefault();
+                        const current = Math.max(
+                          0,
+                          suggestions.findIndex(([cmd]) => cmd === highlight),
+                        );
+                        const delta = event.key === "ArrowDown" ? 1 : -1;
+                        highlightCommand(
+                          suggestions[
+                            (current + delta + suggestions.length) %
+                              suggestions.length
+                          ][0],
+                        );
+                        return;
+                      }
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        if (suggestions.length) {
+                          const title =
+                            suggestions.find(
+                              ([cmd]) => cmd === highlight,
+                            )?.[1] || suggestions[0][1];
+                          change("");
+                          show(title);
+                          return;
+                        }
+                        void send();
+                      }
+                    }}
+                  />
+                </PopoverAnchor>
+              </Popover>
+              <div className="toolbar">
+                <Input
+                  type="file"
+                  ref={upload}
+                  hidden
+                  multiple
+                  onChange={(event) => add(event.target.files)}
+                />
+                <IconButton
+                  label="添加附件"
+                  disabled={busy}
+                  onClick={() => upload.current?.click()}
+                >
+                  <Paperclip />
+                </IconButton>
+                <ComposerOptions {...{ chat, data, edit, show, panel }} />
+                {running &&
+                  text.trim() &&
+                  !reply &&
+                  !files.length &&
+                  !text.startsWith("/") && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => send("steer")}
+                    >
+                      补充指令
+                    </Button>
+                  )}
+                {running && !text && !files.length ? (
+                  <IconButton
+                    label="停止"
+                    className="send"
+                    onClick={() => action(chat.id, "stop")}
+                  >
+                    <Square fill="currentColor" />
+                  </IconButton>
+                ) : (
+                  <IconButton
+                    label="发送"
+                    className="send"
+                    disabled={busy || (!text.trim() && !files.length)}
+                    onClick={() => send()}
+                  >
+                    <ArrowUp />
+                  </IconButton>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+        {empty && (
+          <div className="shortcuts">
+            {shortcuts.map(([label, Icon, prefix]) => (
+              <Button
+                variant="plain"
+                size="plain"
+                key={label}
+                onClick={() => {
+                  change(prefix + text);
+                  textarea.current?.focus();
+                }}
+              >
+                <Icon />
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      {!panel && result && (
+        <Dialog open onOpenChange={(open) => !open && output("")}>
+          <DialogContent
+            aria-describedby={undefined}
+            className="max-h-[85dvh] overflow-auto"
+          >
+            <DialogTitle>命令结果</DialogTitle>
+            <pre>{result}</pre>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}

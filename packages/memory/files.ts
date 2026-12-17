@@ -1,0 +1,303 @@
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { digest, ensure, uid } from "../storage/index.ts";
+
+// Adapted from The Harness, harness_agent/memory/state.py. See LICENSE.
+export const entryChars = 2000;
+export const scopes = z.enum(["private", "project", "chat", "scoped"]);
+export const keySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[^\p{C}:]+$/u);
+export const bodySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (text) => Array.from(text).length <= entryChars,
+    `记忆最长 ${entryChars} 字`,
+  );
+const header = z
+  .object({
+    key: keySchema,
+    scope: scopes,
+    source: z.string().nullish(),
+    generated_key: z.boolean().optional(),
+    source_message_id: z.string().optional(),
+    source_place: z.string().optional(),
+    recorded_at: z.number().optional(),
+    updated: z.number().optional(),
+    status: z.enum(["proposed", "confirmed"]).default("confirmed"),
+    chat: z.string().optional(),
+    place: z.string().optional(),
+    visibility: z.enum(["private", "shared"]).default("shared"),
+    provenance: z.enum(["own", "peer", "owner_verified"]).optional(),
+    approved_at: z.number().optional(),
+    approved_by: z.string().optional(),
+    archived_at: z.number().optional(),
+    archive_reason: z.string().optional(),
+    outline: z.string().optional(),
+    sealed_payload: z.string().optional(),
+    revision: z.number().int().positive().default(1),
+    id: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{1,120}$/)
+      .optional(),
+  })
+  .refine((h) =>
+    h.scope === "project" ? !!h.place : h.scope !== "chat" || !!h.chat,
+  );
+export type Head = z.infer<typeof header>;
+export function address(h: Pick<Head, "scope" | "key" | "chat" | "place">) {
+  const prefix = {
+    private: "global",
+    project: `project:${h.place}`,
+    chat: `chat:${h.chat}`,
+    scoped: "scoped",
+  };
+  return `${prefix[h.scope]}:${h.key}`;
+}
+function filename(h: Head) {
+  const slug = h.key
+    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  const target =
+    h.scope === "chat" ? h.chat : h.scope === "project" ? h.place : "";
+  const seed = h.scope === "private" ? h.key : `${h.scope}:${target}:${h.key}`;
+  // The Harness hashes the canonical JSON string, including its quotes.
+  const suffix = digest(JSON.stringify(seed)).slice(0, 8);
+  return `${Array.from(slug).slice(0, 48).join("") || "entry"}-${suffix}.md`;
+}
+export function atomic(path: string, content: string) {
+  const temp = path + "." + uid() + ".tmp";
+  try {
+    writeFileSync(temp, content, { flag: "wx", mode: 0o600, flush: true });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+function parse(data: string) {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
+    data.replaceAll("\r\n", "\n"),
+  );
+  ensure(match, "请检查记忆文件格式");
+  const meta: Record<string, unknown> = {};
+  for (const line of match[1].split("\n")) {
+    const colon = line.indexOf(":");
+    if (colon < 1) continue;
+    const raw = line.slice(colon + 1).trim();
+    const key = line.slice(0, colon).trim();
+    try {
+      meta[key] = JSON.parse(raw);
+    } catch {
+      meta[key] = raw;
+    }
+  }
+  return { head: header.parse(meta), body: bodySchema.parse(match[2]) };
+}
+export type Entry = Head & {
+  id: string;
+  file: string;
+  address: string;
+  stamp: string;
+  updated: number;
+  archived: boolean;
+  preview: string;
+};
+export class Files {
+  dir: string;
+  entries = new Map<string, Entry>();
+  byAddress = new Map<string, Entry>();
+  errors: string[] = [];
+  private signature = "";
+  private stamps = new Map<string, Entry>();
+  constructor(home: string) {
+    this.dir = join(home, "memory");
+    for (const path of [this.dir, join(this.dir, "archive")]) {
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+      ensure(lstatSync(path).isDirectory(), "请检查记忆目录");
+    }
+    this.finishMove();
+    this.loadCache();
+    this.refresh();
+  }
+  private loadCache() {
+    // Only reuse metadata for unchanged files. A broken index is disposable.
+    const path = join(this.dir, ".index.json");
+    try {
+      if (!lstatSync(path).isFile()) return;
+      const { schema, entries, hash } = JSON.parse(readFileSync(path, "utf8"));
+      if (schema !== 1 || digest(entries) !== hash) return;
+      for (const [file, entry] of Object.entries(entries) as [
+        string,
+        Entry,
+      ][]) {
+        if (
+          !entry.sealed_payload &&
+          typeof entry.preview === "string" &&
+          entry.file === file &&
+          entry.address === address(header.parse(entry))
+        )
+          this.stamps.set(file, entry);
+      }
+    } catch {
+      this.stamps.clear();
+    }
+  }
+  private finishMove() {
+    const marker = join(this.dir, ".move.json");
+    if (!existsSync(marker)) return;
+    const { from, to, hash } = JSON.parse(readFileSync(marker, "utf8"));
+    for (const name of [from, to])
+      ensure(
+        typeof name === "string" && /^(archive\/)?[^/\\]+\.md$/.test(name),
+        "请检查记忆移动记录",
+      );
+    const dest = join(this.dir, to);
+    if (existsSync(dest) && digest(readFileSync(dest)) === hash)
+      rmSync(join(this.dir, from), { force: true });
+    rmSync(marker);
+  }
+  refresh() {
+    const files = new Map<string, Entry>();
+    const errors: string[] = [];
+    for (const prefix of ["", "archive/"]) {
+      const dir = join(this.dir, prefix);
+      ensure(lstatSync(dir).isDirectory(), "请检查记忆目录");
+      for (const name of readdirSync(dir).sort()) {
+        if (!name.endsWith(".md")) continue;
+        const file = prefix + name;
+        const path = join(this.dir, file);
+        try {
+          const stat = lstatSync(path, { bigint: true });
+          ensure(stat.isFile() && stat.size < 1000000n, "记忆文件无效");
+          const stamp = [stat.ctimeNs, stat.mtimeNs, stat.size].join("-");
+          const cached = this.stamps.get(file);
+          if (cached?.stamp === stamp) {
+            files.set(file, cached);
+            continue;
+          }
+          const { head, body } = parse(readFileSync(path, "utf8"));
+          const { sealed_payload, ...publicHead } = head;
+          files.set(file, {
+            ...publicHead,
+            visibility: sealed_payload ? "private" : head.visibility,
+            revision:
+              cached && cached.revision >= head.revision
+                ? cached.revision + 1
+                : head.revision,
+            updated: head.updated ?? Number(stat.mtimeMs) / 1000,
+            id: head.id || "memory_" + digest(address(head)).slice(0, 20),
+            address: address(head),
+            file,
+            archived: !!prefix,
+            preview: [...body].slice(0, 48).join(""),
+            stamp,
+          });
+        } catch {
+          errors.push(file);
+        }
+      }
+    }
+    const signature = digest([
+      [...files.values()].map((r) => r.stamp),
+      [...files.keys()],
+      errors,
+    ]);
+    const path = join(this.dir, ".index.json");
+    if (
+      signature === this.signature &&
+      existsSync(path) &&
+      lstatSync(path).isFile() &&
+      digest(readFileSync(path)) === this.indexDigest
+    )
+      return;
+    this.entries.clear();
+    this.byAddress.clear();
+    for (const row of files.values()) {
+      if (this.entries.has(row.id) || this.byAddress.has(row.address)) {
+        errors.push(row.file);
+        continue;
+      }
+      this.entries.set(row.id, row);
+      this.byAddress.set(row.address, row);
+    }
+    this.errors = errors;
+    this.signature = signature;
+    this.stamps = files;
+    const data = JSON.stringify({
+      schema: 1,
+      entries: Object.fromEntries(files),
+      hash: digest(Object.fromEntries(files)),
+      errors,
+    });
+    this.indexDigest = digest(data);
+    atomic(path, data);
+  }
+  private indexDigest = "";
+  read(row: Entry) {
+    const path = join(this.dir, row.file);
+    ensure(lstatSync(path).isFile(), "请检查记忆文件");
+    const data = parse(readFileSync(path, "utf8"));
+    ensure(address(data.head) === row.address, "记忆已更新，请刷新", 409);
+    return data;
+  }
+  text(row: Entry, shared = false) {
+    if (shared && row.outline) return row.outline;
+    const { head, body } = this.read(row);
+    if (shared) {
+      ensure(
+        head.visibility === "shared" && !head.sealed_payload,
+        "请选择公开记忆",
+      );
+      return body;
+    }
+    const sealed = head.sealed_payload;
+    return sealed && !body.includes(sealed)
+      ? `${body} [sealed: ${sealed}]`
+      : body;
+  }
+  write(meta: Head, text: string, prior?: Entry) {
+    const head = header.parse(meta);
+    const body = bodySchema.parse(text);
+    const file = (head.archived_at ? "archive/" : "") + filename(head);
+    const path = join(this.dir, file);
+    ensure(prior?.file === file || !existsSync(path), "同名记忆已存在", 409);
+    const data =
+      "---\n" +
+      Object.entries(head)
+        .filter(([k, v]) => v != null && !(k === "status" && v === "confirmed"))
+        .map(([k, v]) => `${k}: ${JSON.stringify(v)}\n`)
+        .join("") +
+      "---\n" +
+      body +
+      "\n";
+    if (prior && prior.file !== file)
+      atomic(
+        join(this.dir, ".move.json"),
+        JSON.stringify({ from: prior.file, to: file, hash: digest(data) }),
+      );
+    atomic(path, data);
+    this.finishMove();
+    this.refresh();
+    return this.byAddress.get(address(head))!;
+  }
+  remove(row: Entry) {
+    rmSync(join(this.dir, row.file));
+    this.refresh();
+  }
+}
