@@ -6,6 +6,28 @@ import { replay } from "../packages/events/index.ts";
 import { uid } from "../packages/storage/index.ts";
 import { registry } from "../packages/tools/index.ts";
 
+test("a submitted message is acknowledged before its turn starts", async (ctx) => {
+  const { core } = fixture(ctx);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  core.runtime.run = async () => {
+    started.resolve();
+    await release.promise;
+    return "完成";
+  };
+  const clientMessageId = uid();
+  const ack = core.submit("main", { text: "立即显示", clientMessageId }, "web");
+  assert.equal(core.live.size, 0);
+  assert.equal(ack.message.id, ack.messageId);
+  assert.equal(ack.message.text, "立即显示");
+  assert.equal(ack.message.status, "queued");
+  assert.equal(ack.message.meta.clientMessageId, clientMessageId);
+  await started.promise;
+  release.resolve();
+  await idle(core);
+  assert.equal(core.s.msg(ack.messageId).status, "done");
+});
+
 test("the tree can consume messages, delegated requests and dispatched work without invoking a model", async (ctx) => {
   const { core } = fixture(ctx);
   const { s, tree } = core;

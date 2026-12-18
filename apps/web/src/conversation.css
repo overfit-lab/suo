@@ -339,6 +339,29 @@ input::placeholder {
 .user-text:empty {
   display: none;
 }
+.pending-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pending-failure {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #c65849;
+}
+.pending-actions {
+  display: flex;
+  gap: 2px;
+}
+.pending-actions button {
+  height: 26px;
+  padding-inline: 8px;
+  font-size: 12px;
+}
 .log .system [data-slot="bubble-content"] {
   font-size: 14px;
   padding: 10px 14px;

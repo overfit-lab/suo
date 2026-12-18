@@ -11,6 +11,7 @@ import { ensure } from "../storage/index.ts";
 const concurrency = { foreground: 6, background: 2 };
 
 export class Suo extends Life {
+  drainScheduled = false;
   start() {
     this.recover();
     this.timer = setInterval(() => {
@@ -70,6 +71,14 @@ export class Suo extends Life {
       keys: this.runtime.configured(),
       cursor: s.cursor(),
     };
+  }
+  scheduleDrain() {
+    if (this.closed || this.drainScheduled) return;
+    this.drainScheduled = true;
+    setImmediate(() => {
+      this.drainScheduled = false;
+      this.drain();
+    });
   }
   drain() {
     if (this.closed) return;
@@ -177,7 +186,7 @@ export class Suo extends Life {
       this.live.delete(m.chat);
       this.active.delete(m.chat);
       s.emit("run.settled", m.chat, run.id);
-      setImmediate(() => this.drain());
+      this.scheduleDrain();
     }
   }
   background = background;
@@ -232,10 +241,12 @@ export class Suo extends Life {
         });
       }
     }
-    this.drain();
+    this.scheduleDrain();
+    const row = this.s.msg(m.id);
     return {
       ...ack,
-      delivery: this.s.msg(m.id).meta.steerRun ? "steering" : "queued",
+      delivery: row.meta.steerRun ? "steering" : "queued",
+      message: { ...row, reference: this.chats.reference(row) },
     };
   }
 }

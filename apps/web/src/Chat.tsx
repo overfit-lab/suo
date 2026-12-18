@@ -78,6 +78,7 @@ export function Chat(work: Workspace) {
     log,
     follow,
     messages,
+    timeline,
     empty,
     suggestions,
     running,
@@ -168,7 +169,9 @@ export function Chat(work: Workspace) {
                 加载更早的消息
               </Button>
             )}
-            {messages.map((row, index) => renderMessage(state, row, index))}
+            {timeline.map((row, index) =>
+              renderMessage(state, row, timeline[index - 1]),
+            )}
             {running && (
               <article className="assistant live" aria-busy="true">
                 <ChatMessage>

@@ -189,6 +189,33 @@ test("direct Web, persistent CLI and SSE replay share a server", async (ctx) => 
   ).json();
   assert.equal(data.messages[0].source, "cli");
 });
+test("message requests acknowledge with the stored message before processing", async (ctx) => {
+  const { core, url } = await setup(ctx);
+  const gate = Promise.withResolvers<void>();
+  ctx.after(() => gate.resolve());
+  core.runtime.run = async () => {
+    await gate.promise;
+    return "回复";
+  };
+  const clientMessageId = uid();
+  const request = () =>
+    fetch(url + "/conversations/main/messages", {
+      method: "POST",
+      headers: { "x-suo": "1", "content-type": "application/json" },
+      body: JSON.stringify({ text: "先显示出来", clientMessageId }),
+    });
+  const response = await request();
+  assert.equal(response.status, 202);
+  const receipt = await response.json();
+  assert.equal(receipt.messageId, receipt.message.id);
+  assert.equal(receipt.message.text, "先显示出来");
+  assert.equal(receipt.message.status, "queued");
+  assert.equal(receipt.message.meta.clientMessageId, clientMessageId);
+  const repeated = await (await request()).json();
+  assert.equal(repeated.messageId, receipt.messageId);
+  assert.equal(core.s.messages("main").length, 1);
+  gate.resolve();
+});
 test(
   "ACP sessions use the real Suo MCP bridge with per-role tools",
   { timeout: 25000 },

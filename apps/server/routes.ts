@@ -125,7 +125,7 @@ export function registerRoutes({
   route("POST", "/conversations", (_, body) => {
     if (body.backend) backend(core, body.backend);
     const c = core.chats.new(body);
-    core.drain();
+    core.scheduleDrain();
     return { id: c.id, conversationId: c.id, revision: c.revision };
   });
   route("GET", "/conversations/:id", (id) => s.need(id, "chat"));
@@ -185,7 +185,7 @@ export function registerRoutes({
   route("POST", "/conversations/:id/rewind", (id, body, _query, cli) => {
     ensure(!cli, "请在网页中修改聊天", 403);
     const result = core.chats.rewind(id, body);
-    if (result.messageId) core.drain();
+    if (result.messageId) core.scheduleDrain();
     return result;
   });
   route("GET", "/messages/:id", (id) => {
@@ -226,7 +226,7 @@ export function registerRoutes({
       body.op,
       body.args || {},
     );
-    core.drain();
+    core.scheduleDrain();
     return result;
   });
   route("GET", "/memory/:id/index", (id) => core.memory.catalog(id));

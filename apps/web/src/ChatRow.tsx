@@ -39,7 +39,11 @@ export function Avatar({ error = false }: { error?: boolean }) {
   );
 }
 
-export function renderMessage(state: ChatState, row: Message, index: number) {
+export function renderMessage(
+  state: ChatState,
+  row: Message,
+  previous?: Message,
+) {
   const {
     data,
     chat,
@@ -62,8 +66,17 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
     revise,
   } = state;
   const user = row.role === "user";
+  const optimistic = row.meta.pending === true;
+  const pending = optimistic
+    ? state.pending.find(
+        (item) => item.clientMessageId === row.meta.clientMessageId,
+      )
+    : undefined;
   const own =
-    user && ["web", "cli"].includes(row.source) && !row.meta.suppressed;
+    user &&
+    !optimistic &&
+    ["web", "cli"].includes(row.source) &&
+    !row.meta.suppressed;
   const source = !user && messages.find((msg) => msg.id === row.meta.replyTo);
   const canRetry =
     !user &&
@@ -93,7 +106,7 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
       key={row.id}
     >
       {day.format(row.created) !==
-        day.format(messages[index - 1]?.created ?? Date.now()) && (
+        day.format(previous?.created ?? Date.now()) && (
         <div className="day-label">{day.format(row.created)}</div>
       )}
       <ChatMessage align={user ? "end" : "start"}>
@@ -131,6 +144,8 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
                 <a className="attachment" key={id} href={download(id)}>
                   <FileText />
                   {data.files.find((file) => file.id === id)?.title ||
+                    pending?.attachments.find((file) => file.id === id)
+                      ?.title ||
                     "下载附件"}
                 </a>
               ))}
@@ -250,6 +265,43 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
                   )}
                 </div>
               )}
+              {optimistic && pending?.state === "sending" && (
+                <small className="pending-note">发送中…</small>
+              )}
+              {optimistic && pending?.state === "failed" && (
+                <div className="pending-failure">
+                  <small>{pending.failure?.reason || "发送失败"}</small>
+                  <div className="pending-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        state.retryPending(row.meta.clientMessageId)
+                      }
+                    >
+                      重试
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        state.editPending(row.meta.clientMessageId)
+                      }
+                    >
+                      编辑
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        state.discardPending(row.meta.clientMessageId)
+                      }
+                    >
+                      移除
+                    </Button>
+                  </div>
+                </div>
+              )}
               {row.status === "steering" && <small>正在补充指令</small>}
               {row.status === "queued" && (
                 <Button
@@ -262,12 +314,12 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
                   排队中 · 撤回
                 </Button>
               )}
-              {["failed", "cancelled"].includes(row.status) && (
+              {!optimistic && ["failed", "cancelled"].includes(row.status) && (
                 <small>{stateLabels[row.status]}</small>
               )}
             </BubbleContent>
           </Bubble>
-          {!editHere && (
+          {!editHere && !optimistic && (
             <MessageFooter className="message-actions">
               <time
                 title={timestamp(row.created, data.preferences.timezone)}

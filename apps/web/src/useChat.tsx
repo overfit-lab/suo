@@ -1,10 +1,18 @@
 import { assistantName } from "../../../packages/contracts/profile";
-import { useState, useRef, useLayoutEffect, useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ListChecks, NotebookPen, CalendarDays } from "lucide-react";
-import { api, refresh, query, flash, type Item, type Message } from "./api";
+import { Bell, CalendarDays, ListChecks, NotebookPen } from "lucide-react";
+import { api, flash, query, refresh, type Item, type Message } from "./api";
 import { confirmChoice } from "./components/Decision";
+import {
+  pendingRow,
+  type DeliveryMode,
+  type Feed,
+  type MessageDraft,
+} from "./messaging";
+import { usePendingMessages } from "./usePendingMessages";
 import type { Workspace } from "./main";
+
 const slashPages = new Map([
   ["/task list", "任务"],
   ["/schedule list", "日程"],
@@ -16,12 +24,8 @@ const slashPages = new Map([
   ["/settings", "设置"],
 ]);
 
-type Feed = {
-  messages: Message[];
-  live: { id: string; text: string; activity?: Message["activity"] } | null;
-  historyRevision: number;
-};
 type Revision = "edit" | "retry" | "rewind";
+
 export function useChat({
   data,
   inlineApprovals,
@@ -34,50 +38,62 @@ export function useChat({
   create,
   target,
 }: Workspace) {
-  const base = `conversations/${chat.id}`,
-    key = "draft:" + chat.id;
+  const base = `conversations/${chat.id}`;
+  const key = "draft:" + chat.id;
   const { data: feed, error } = useQuery({
     queryKey: ["messages", chat.id],
     queryFn: () => api<Feed>(base + "/messages"),
   });
   const [past, history] =
-      useState<Pick<Feed, "historyRevision" | "messages">>(),
-    [editing, setEditing] = useState<{
-      id: string;
-      text: string;
-      tail: string;
-    }>(),
-    [away, setAway] = useState(false),
-    [text, write] = useState<string>(localStorage.getItem(key) || ""),
-    [files, attach] = useState<Item[]>([]),
-    [reply, quote] = useState<Message>(),
-    [busy, lock] = useState(false),
-    [result, output] = useState(""),
-    [drag, setDrag] = useState(false),
-    [hint, suggest] = useState(false),
-    [highlight, highlightCommand] = useState("");
-  const textarea = useRef<HTMLTextAreaElement>(null),
-    upload = useRef<HTMLInputElement>(null),
-    log = useRef<HTMLDivElement>(null),
-    follow = useRef(true),
-    attempt = useRef({ body: "", id: "" }),
-    position = useRef(0),
-    located = useRef("");
+    useState<Pick<Feed, "historyRevision" | "messages">>();
+  const [editing, setEditing] = useState<{
+    id: string;
+    text: string;
+    tail: string;
+  }>();
+  const [away, setAway] = useState(false);
+  const [text, write] = useState<string>(localStorage.getItem(key) || "");
+  const [files, attach] = useState<Item[]>([]);
+  const [reply, quote] = useState<Message>();
+  const [busy, lock] = useState(false);
+  const [result, output] = useState("");
+  const [drag, setDrag] = useState(false);
+  const [hint, suggest] = useState(false);
+  const [highlight, highlightCommand] = useState("");
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const upload = useRef<HTMLInputElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const position = useRef(0);
+  const located = useRef("");
+
   const older =
     past && past.historyRevision === feed?.historyRevision
       ? past.messages
       : undefined;
-  const first = feed?.messages[0]?.seq || Infinity,
-    messages = [
-      ...(older || []).filter((row) => row.seq < first),
-      ...(feed?.messages || []),
-    ],
-    last = messages.at(-1)?.seq,
-    empty =
-      feed &&
-      !messages.length &&
-      !inlineApprovals.length &&
-      chat.mode !== "fork";
+  const first = feed?.messages[0]?.seq || Infinity;
+  const messages = [
+    ...(older || []).filter((row) => row.seq < first),
+    ...(feed?.messages || []),
+  ];
+  const last = messages.at(-1)?.seq;
+  const pendingApi = usePendingMessages({
+    chatId: chat.id,
+    messages,
+    focusRevision: chat.focusRevision,
+    historyRevision: feed?.historyRevision,
+  });
+  const pending = pendingApi.pending;
+  const timeline = [
+    ...messages,
+    ...pending.map((item) => pendingRow(item, chat.id)),
+  ];
+  const empty =
+    feed &&
+    !messages.length &&
+    !pending.length &&
+    !inlineApprovals.length &&
+    chat.mode !== "fork";
   const suggestions =
     !panel && hint && text.startsWith("/")
       ? [...slashPages].filter(
@@ -107,12 +123,14 @@ export function useChat({
     writable &&
     !busy &&
     !running &&
+    !pending.some((item) => item.state === "sending") &&
     !messages.some((msg) => ["running", "queued"].includes(msg.status));
   const { data: branch } = useQuery({
     queryKey: ["branch", chat.id, chat.sourceConversationId],
     queryFn: () => api<Item>(base),
     enabled: chat.mode === "fork",
   });
+
   useLayoutEffect(() => {
     const input = textarea.current;
     if (input && !panel) {
@@ -120,6 +138,7 @@ export function useChat({
       input.style.height = input.scrollHeight + "px";
     }
   }, [text, empty, panel]);
+
   useLayoutEffect(() => {
     const element = log.current;
     if (!element || panel) return;
@@ -129,6 +148,7 @@ export function useChat({
     observer.observe(element);
     return () => observer.disconnect();
   }, [empty, panel]);
+
   useEffect(() => {
     const read = () => {
       if (
@@ -143,6 +163,7 @@ export function useChat({
     document.addEventListener("visibilitychange", read);
     return () => document.removeEventListener("visibilitychange", read);
   }, [last, chat.read, panel]);
+
   async function load() {
     if (!messages[0] || messages[0].seq <= 1) return;
     const rows = await api(base + "/messages?beforeSeq=" + messages[0].seq);
@@ -159,6 +180,11 @@ export function useChat({
       messages: [...rows.messages, ...messages],
     });
   }
+
+  const pendingState = pending
+    .map((item) => item.clientMessageId + ":" + item.state)
+    .join(",");
+
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || !feed || panel) return;
@@ -191,7 +217,9 @@ export function useChat({
     branch,
     panel,
     feed?.historyRevision,
+    pendingState,
   ]);
+
   useEffect(() => {
     if (feed && editing && !messages.some((msg) => msg.id === editing.id))
       setEditing(undefined);
@@ -203,6 +231,7 @@ export function useChat({
     )
       quote(undefined);
   }, [feed?.historyRevision]);
+
   function change(value: string) {
     highlightCommand("");
     write(value);
@@ -210,63 +239,39 @@ export function useChat({
     else localStorage.removeItem(key);
     suggest(value.startsWith("/"));
   }
-  async function send(mode: "queue" | "steer" = "queue") {
-    if (busy || (!text.trim() && !files.length)) return;
+
+  async function runCommand() {
+    if (files.length) return flash("命令不能携带附件");
+    const trimmed = text.trim();
+    const page = slashPages.get(trimmed);
+    if (page) {
+      change("");
+      show(page);
+      return;
+    }
+    if (trimmed === "/advanced") {
+      change("");
+      show("高级配置");
+      return;
+    }
     lock(true);
-    suggest(false);
     try {
-      if (text.trim().startsWith("/")) {
-        if (files.length) return flash("命令不能携带附件");
-        const page = slashPages.get(text.trim());
-        if (page) {
-          change("");
-          show(page);
-          return;
-        }
-        if (text.trim() === "/advanced") {
-          change("");
-          show("高级配置");
-          return;
-        }
-        const command = (confirmation?: { hash: string; revision: number }) =>
-          api("commands", {
-            chat: chat.id,
-            text,
-            confirmed: !!confirmation,
-            confirmation,
-          });
-        let row = await command();
-        if (row.confirm) {
-          if (!(await confirmChoice(row.text, { title: "核对命令" }))) return;
-          row = await command({ hash: row.hash, revision: row.revision });
-        }
-        if (row.open) {
-          await query.refetchQueries({ queryKey: ["snapshot"] });
-          go(row.open);
-        } else output(row.text || "操作成功");
-      } else {
-        const body = {
-          mode,
+      const command = (confirmation?: { hash: string; revision: number }) =>
+        api("commands", {
+          chat: chat.id,
           text,
-          attachmentIds: files.map((row) => row.id),
-          replyTo: reply?.id,
-          focusRevision: chat.focusRevision,
-          historyRevision: feed?.historyRevision,
-        };
-        if (attempt.current.body !== JSON.stringify(body))
-          attempt.current = {
-            body: JSON.stringify(body),
-            id: crypto.randomUUID(),
-          };
-        const receipt = await api(base + "/messages", {
-          ...body,
-          clientMessageId: attempt.current.id,
+          confirmed: !!confirmation,
+          confirmation,
         });
-        attempt.current.body = "";
-        if (mode === "steer" && receipt.delivery === "queued")
-          flash("已排队，将在当前回复结束后处理");
-        follow.current = true;
+      let row = await command();
+      if (row.confirm) {
+        if (!(await confirmChoice(row.text, { title: "核对命令" }))) return;
+        row = await command({ hash: row.hash, revision: row.revision });
       }
+      if (row.open) {
+        await query.refetchQueries({ queryKey: ["snapshot"] });
+        go(row.open);
+      } else output(row.text || "操作成功");
       change("");
       attach([]);
       quote(undefined);
@@ -277,6 +282,48 @@ export function useChat({
       lock(false);
     }
   }
+
+  async function send(mode: DeliveryMode = "queue") {
+    if (busy || (!text.trim() && !files.length)) return;
+    suggest(false);
+    if (text.trim().startsWith("/")) {
+      await runCommand();
+      return;
+    }
+    const draft: MessageDraft = {
+      text: text.trim(),
+      attachments: files,
+      replyTo: reply,
+      mode,
+    };
+    change("");
+    attach([]);
+    quote(undefined);
+    follow.current = true;
+    pendingApi.send(draft);
+    requestAnimationFrame(() => textarea.current?.focus());
+  }
+
+  function retryPending(clientMessageId: string) {
+    pendingApi.retry(clientMessageId);
+  }
+
+  function discardPending(clientMessageId: string) {
+    pendingApi.discard(clientMessageId);
+  }
+
+  function editPending(clientMessageId: string) {
+    const item = pending.find((row) => row.clientMessageId === clientMessageId);
+    if (!item) return;
+    if (text || files.length || reply)
+      return flash("请先发送或清空输入框中的内容");
+    pendingApi.discard(clientMessageId);
+    change(item.text);
+    attach(item.attachments);
+    quote(item.replyTo);
+    requestAnimationFrame(() => textarea.current?.focus());
+  }
+
   async function revise(row: Message, mode: Revision) {
     if (!feed || !tail || !revisable) return;
     const restore = mode === "rewind" && row.role === "user";
@@ -319,6 +366,7 @@ export function useChat({
         lastMessageId: mode === "edit" ? editing?.tail : tail.id,
         text: mode === "edit" ? editing?.text : undefined,
       });
+      pendingApi.clear();
       if (restore) {
         change(row.text);
         attach(
@@ -348,6 +396,7 @@ export function useChat({
       lock(false);
     }
   }
+
   async function add(list: FileList | null) {
     setDrag(false);
     if (!list || busy) return;
@@ -370,12 +419,14 @@ export function useChat({
       if (upload.current) upload.current.value = "";
     }
   }
+
   const shortcuts = [
     ["查看日程", CalendarDays, "今天有什么安排？"],
     ["添加待办", ListChecks, "待办 "],
     ["设置提醒", Bell, "明早 9 点提醒我"],
     ["记下想法", NotebookPen, "记住 "],
   ] as const;
+
   return {
     name: data.preferences.persona || assistantName,
     data,
@@ -413,6 +464,8 @@ export function useChat({
     log,
     follow,
     messages,
+    timeline,
+    pending,
     empty,
     suggestions,
     running,
@@ -425,6 +478,9 @@ export function useChat({
     load,
     change,
     send,
+    retryPending,
+    editPending,
+    discardPending,
     revise,
     add,
     shortcuts,

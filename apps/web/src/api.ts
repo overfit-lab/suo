@@ -14,6 +14,22 @@ export const query = new QueryClient({
 export function flash(text: string) {
   toast(text, { id: text });
 }
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  retryable: boolean;
+  constructor(
+    message: string,
+    options: { status: number; code?: string; retryable?: boolean },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = options.status;
+    this.code = options.code ?? "";
+    this.retryable =
+      options.retryable ?? (options.status === 0 || options.status >= 500);
+  }
+}
 export async function api<T = any>(
   path: string,
   body?: any,
@@ -33,13 +49,17 @@ export async function api<T = any>(
   } catch {
     const reason = "连接中断，请检查本机服务。草稿仍会保留。";
     if (method !== "GET") flash(reason);
-    throw new Error(reason);
+    throw new ApiError(reason, { status: 0, code: "NETWORK" });
   }
   const data = await res.json();
   if (!res.ok) {
     const reason = data.message || "请求失败";
     if (method !== "GET") flash(reason);
-    throw new Error(reason);
+    throw new ApiError(reason, {
+      status: res.status,
+      code: data.code,
+      retryable: data.retryable,
+    });
   }
   return data;
 }
