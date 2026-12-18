@@ -1,0 +1,219 @@
+import { ensure, uid, Problem } from "../storage/index.ts";
+import { webPolicy } from "../tools/web.ts";
+import {
+  configure,
+  type Controls,
+  type Session,
+} from "./options.ts";
+import { systemPrompt, externalTurn } from "./prompt.ts";
+import { spawn } from "node:child_process";
+import { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { mkdirSync, rmSync } from "node:fs";
+import {
+  client,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+} from "@agentclientprotocol/sdk";
+import type { Request, Runtimes } from "./index.ts";
+
+export type Probe = Pick<Request, "runId" | "backend" | "signal" | "selection"> & {
+  probe: true;
+};
+
+/** 通过外部 ACP 助手运行请求；probe 时为选项探测。 */
+export async function runAcp(
+  runtime: Runtimes,
+  req: Request | Probe,
+): Promise<string | Controls> {
+  const probe = "probe" in req;
+  const adapter = runtime.adapters[req.backend];
+  ensure(
+    Array.isArray(adapter) && adapter.length,
+    "这台设备找不到所选助手，请重新选择。",
+  );
+  const cwd = join(runtime.home, "runtime", req.runId);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  const env = Object.fromEntries(
+    [
+      "PATH",
+      "HOME",
+      "LANG",
+      "USER",
+      "USERPROFILE",
+      "SystemRoot",
+      "TMPDIR",
+      "APPDATA",
+      "LOCALAPPDATA",
+    ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
+  );
+  const web = webPolicy(
+    runtime.store?.prefs() ?? {},
+    req.backend,
+    probe ? undefined : req.allowWeb,
+  );
+  if (req.backend === "codex" && web.search !== "native")
+    env.CODEX_CONFIG = JSON.stringify({ web_search: "disabled" });
+  const disabled = [
+    ...(web.search === "native" ? [] : ["WebSearch"]),
+    ...(web.browser === "native" ? [] : ["WebFetch"]),
+  ];
+  const proc = spawn(adapter[0], adapter.slice(1), {
+    cwd,
+    env,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let output = "";
+  proc.stderr.resume();
+  proc.on("error", () => {
+    proc.stdout.destroy();
+  });
+  proc.stdin.on("error", () => {});
+  const token = uid("bridge") + uid("scope");
+  if (!probe) runtime.bridges.set(token, req.tools);
+  const app = client({ name: "suo" })
+    .onNotification("session/update", ({ params }) => {
+      const data = params.update;
+      if (
+        !probe &&
+        sessionId &&
+        params.sessionId === sessionId &&
+        (data.sessionUpdate === "tool_call" ||
+          data.sessionUpdate === "tool_call_update" ||
+          data.sessionUpdate === "plan")
+      )
+        req.progress?.(data);
+      if (
+        data.sessionUpdate === "agent_message_chunk" &&
+        data.content.type === "text"
+      ) {
+        output += data.content.text;
+        if (!probe) req.delta(data.content.text);
+      }
+    })
+    .onRequest("session/request_permission", async ({ params }) => {
+      const option = params.options.find((opt) => opt.kind === "allow_once");
+      const ok =
+        !probe &&
+        option &&
+        (await req.permission(
+          params.toolCall.title || "外部 Agent 请求权限",
+          params.toolCall.rawInput,
+        ));
+      if (ok)
+        return {
+          outcome: {
+            outcome: "selected" as const,
+            optionId: option.optionId,
+          },
+        };
+      return { outcome: { outcome: "cancelled" as const } };
+    });
+  const conn = app.connect(
+    ndJsonStream(
+      Writable.toWeb(proc.stdin),
+      Readable.toWeb(proc.stdout) as ReadableStream<Uint8Array>,
+    ),
+  );
+  let sessionId = "";
+  const cancel = () => {
+    if (sessionId)
+      void conn.agent.notify("session/cancel", { sessionId }).catch(() => {});
+    proc.kill();
+  };
+  req.signal.addEventListener("abort", cancel, { once: true });
+  const startup = setTimeout(() => {
+    proc.kill("SIGKILL");
+    conn.close();
+  }, 20000);
+  try {
+    const init = await conn.agent.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: "suo", version: "0.2.1" },
+    });
+    ensure(init.protocolVersion === PROTOCOL_VERSION, "不兼容的 ACP 协议");
+    const mcpServers =
+      !probe && runtime.url
+        ? [
+            {
+              name: "suo",
+              command: process.execPath,
+              args: [
+                fileURLToPath(
+                  new URL("../../apps/mcp-bridge/index.ts", import.meta.url),
+                ),
+              ],
+              env: [
+                { name: "SUO_BRIDGE_URL", value: runtime.url },
+                { name: "SUO_BRIDGE_TOKEN", value: token },
+              ],
+            },
+          ]
+        : [];
+    const system = probe
+      ? ""
+      : systemPrompt(mcpServers.length ? req : { ...req, tools: {} }, web);
+    const caps = init.agentCapabilities?.sessionCapabilities as
+      { systemPrompt?: object } | undefined;
+    const elevated = !!caps?.systemPrompt && !!system;
+    const session = await conn.agent.request<Session>("session/new", {
+      ...(elevated
+        ? {
+            systemPrompt: {
+              mode: "append",
+              content: [{ type: "text", text: system }],
+            },
+          }
+        : {}),
+      cwd,
+      mcpServers,
+      ...(req.backend === "claude" && disabled.length
+        ? {
+            _meta: { claudeCode: { options: { disallowedTools: disabled } } },
+          }
+        : {}),
+    });
+    sessionId = session.sessionId;
+    const controls = await configure(
+      session,
+      req.selection || {},
+      (method, params) => conn.agent.request(method, params),
+    );
+    if (probe) return controls;
+    clearTimeout(startup);
+    await conn.agent.request("session/prompt", {
+      sessionId,
+      prompt: [
+        {
+          type: "text",
+          text: [!elevated && system, externalTurn(req.context, req.input)]
+            .filter(Boolean)
+            .join("\n\n"),
+        },
+      ],
+    });
+    req.signal.throwIfAborted();
+    ensure(output, "Agent 未回复，请检查认证和运行环境");
+    return output;
+  } catch (error) {
+    if (req.signal.aborted) throw req.signal.reason;
+    if (error instanceof Problem) throw error;
+    throw new Error(
+      "助手连接失败。请检查应用是否已安装并登录，或切换其他助手。",
+      { cause: error },
+    );
+  } finally {
+    clearTimeout(startup);
+    req.signal.removeEventListener("abort", cancel);
+    runtime.bridges.delete(token);
+    conn.close();
+    proc.kill();
+    if (probe) rmSync(cwd, { force: true, recursive: true });
+    setTimeout(() => {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+    }, 1500).unref();
+  }
+}

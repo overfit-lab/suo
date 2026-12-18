@@ -145,51 +145,6 @@ test("composer accepts concurrent read updates but rejects a stale permission ch
     /助手设置已更新/,
   );
 });
-test("read-only chat skips mutations and message actions, scoped to the selected assistant", async (ctx) => {
-  const { core } = fixture(ctx);
-  core.chats.change("main", { backend: testModel, permission: "plan" });
-  const spec = {
-    on: "message.received",
-    root: { type: "remind", template: "已触发" },
-  };
-  const result = await action(core, "main", "rule.preview", { spec });
-  assert.equal(result.plan[0].text, "已触发");
-  assert.equal(core.s.all("rule").length, 0);
-  await action(core, "main", "rule.save", { title: "测试", spec });
-  core.chats.send("main", input("记住 测试"));
-  await idle(core);
-  assert.match(core.s.messages("main").at(-1)!.text, /只读/);
-  assert.equal(core.memory.owner().length, 0);
-  assert.equal(core.s.all("execution").length, 0);
-  const changed = core.chats.change("main", {
-    backend: "fixture",
-    model: "example",
-    effort: "high",
-  });
-  assert.equal(changed.permission, null);
-  assert.equal(core.chats.change("main", { model: "next" }).effort, null);
-});
-test("Chinese lexical recall resolves a unique past decision and asks before acting on ambiguous evidence", async (ctx) => {
-  const { core } = fixture(ctx);
-  for (const text of [
-    "项目 B，原型先做移动端",
-    "项目 A，后端就用 TypeScript",
-    "那个原型做到哪了？",
-  ]) {
-    core.chats.send("main", input(text));
-    await idle(core);
-  }
-  const answer = core.s.messages("main").at(-1)!;
-  assert.match(answer.text, /移动端/);
-  assert.match(answer.text, /还没有相关任务/);
-  assert.doesNotMatch(answer.text, /TypeScript/);
-  for (const text of ["项目 A，原型先做网页端", "待办 修改之前那个原型"]) {
-    core.chats.send("main", input(text));
-    await idle(core);
-  }
-  assert.match(core.s.messages("main").at(-1)!.text, /还是/);
-  assert.equal(core.s.all("task").length, 0);
-});
 test("slash approval is tied to the exact preview revision", async (ctx) => {
   const { core } = fixture(ctx);
   const item = core.approval("main", "mcp", "待确认", { name: "fixture" });

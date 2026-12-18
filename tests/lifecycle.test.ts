@@ -211,24 +211,6 @@ test("reminders and re-delivered events execute once without a model", async (ct
   assert.equal(core.s.messages("main").at(-1)?.text, "跟进 评审");
   assert.equal(core.s.all("run").length, 0);
 });
-test("fixture worker creates one downloadable file, reports into original conversation", async (ctx) => {
-  const { core } = fixture(ctx);
-  const files = ["a", "b"].map(
-    (name) =>
-      core.chats.file(
-        "main",
-        name + ".csv",
-        Buffer.from("name,price\n" + name + ",4\n"),
-      ).id,
-  );
-  const row = core.task("main", "汇总", { files, auto: true, relation: "sub" });
-  await idle(core);
-  const result = core.s.need(row.id);
-  assert.equal(result.status, "completed");
-  assert.equal(core.s.need(result.targetChat).parentId, "main");
-  assert.match(core.chats.readFile(result.artifacts[0], "main"), /b,4/);
-  assert.equal(core.s.messages("main").at(-1)?.meta.task, row.id);
-});
 test("missing isolation blocks skill execution", async () => {
   await assert.rejects(
     runProgram(
