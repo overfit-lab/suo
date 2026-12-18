@@ -1,3 +1,4 @@
+import { resolveTopic } from "./topics.ts";
 import { permissionValues } from "../contracts/permissions.ts";
 import type { Memory } from "../memory/index.ts";
 import { reference, context, short } from "./assembly.ts";
@@ -30,43 +31,6 @@ export function sanitize(row: Item): Item {
       ? { localTrusted: !!trust && trust === row.hash }
       : {}),
   };
-}
-const segmenter = new Intl.Segmenter("zh-CN", { granularity: "word" });
-function recall(text: string, topics: Item[]) {
-  const terms = new Set(
-    Array.from(segmenter.segment(text.slice(0, 240)))
-      .filter(
-        (token) =>
-          token.isWordLike &&
-          token.segment.length > 1 &&
-          !/^(那个|这个|什么|怎么|上次|现在|之前|昨天|今天|项目|进度|继续|上回|做到|哪儿|事情|确认|已经|决定|一下|哪一步)$/.test(
-            token.segment,
-          ),
-      )
-      .map((token) => token.segment),
-  );
-  if (!terms.size) return [];
-  const ranks = topics
-    .map((topic) => {
-      const content = (
-        topic.title +
-        " " +
-        (topic.checkpoint || "")
-      ).toLowerCase();
-      return {
-        topic,
-        score: [...terms].reduce(
-          (score, term) => score + (content.includes(term) ? term.length : 0),
-          0,
-        ),
-      };
-    })
-    .filter((row) => row.score > 0)
-    .sort((left, right) => right.score - left.score);
-  return ranks
-    .filter((row) => row.score >= ranks[0].score * 0.8)
-    .slice(0, 5)
-    .map((row) => row.topic);
 }
 export const chatChanges = z
   .object({
@@ -183,11 +147,6 @@ export class Chats {
       );
     if ("model" in changes && changes.model !== chat.model)
       changes.effort ??= null;
-    ensure(
-      chat.type !== "place" ||
-        !("archived" in changes || "projectId" in changes),
-      "请从项目管理工作区",
-    );
     ensure(!(id === "main" && changes.archived), "主对话不可归档");
     if (changes.projectId) this.s.need(changes.projectId, "project");
     if (changes.focus)
@@ -212,7 +171,7 @@ export class Chats {
   }
   remove(id: string, rev?: number) {
     const c = this.s.need(id, "chat");
-    ensure(id !== "main" && c.type !== "place", "此聊天不可删除", 409);
+    ensure(id !== "main", "此聊天不可删除", 409);
     ensure(!rev || rev === c.revision, "记录已变化", 409);
     ensure(
       !this.s
@@ -231,12 +190,11 @@ export class Chats {
       409,
     );
     ensure(
-      !this.s.all("project").some((row) => row.ownerChat === id && row.watch) &&
-        !this.s
-          .all("task")
-          .some((row) => row.targetChat === id && row.status === "running") &&
+      !this.s
+        .all("task")
+        .some((row) => row.targetChat === id && row.status === "running") &&
         !this.s.all("execution", id).some((row) => row.status === "running"),
-      "请先停止监听和执行中的任务",
+      "请先停止执行中的任务",
       409,
     );
     const files = this.s.all("file", id);
@@ -381,56 +339,13 @@ export class Chats {
       ensure(!quote || quote.chat === id, "引用不属于此聊天");
       for (const file of body.attachmentIds)
         ensure(this.s.need(file, "file").chat === id, "附件不属于这个聊天");
-      const separate = /^(插个事|另外一件事|临时任务|顺便帮我)/.test(body.text);
-      const selected = body.topicHint || quote?.meta.topic;
-      let topic = selected || (separate ? null : chat.focus);
-      const candidates: Item[] = [];
-      if (selected)
-        ensure(
-          this.s.need(selected, "topic").chat === id,
-          "话题不属于这个聊天",
-        );
-      if (!selected && !separate && !chat.fixed && source !== "automation") {
-        const named = body.text.match(
-          /项目\s*([A-Za-z0-9_-]+|[\u4e00-\u9fa5]{1,8}?)(?=的|先|[，,。\s]|$)/i,
-        );
-        const normalize = (value: string) =>
-          value.toLowerCase().replace(/\s/g, "");
-        const text = normalize(body.text);
-        const topics = this.s.all("topic", id);
-        for (const row of topics) {
-          const name = normalize(row.title),
-            alias = name.replace(/^项目/, "");
-          const direct = text.indexOf(name);
-          if (
-            (direct >= 0 &&
-              !/[a-z0-9_-]/.test(text[direct + name.length] || "")) ||
-            ["回到", "接着聊", "再聊", "继续聊"].some(
-              (prefix) =>
-                text.includes(prefix + alias) &&
-                !/[a-z0-9_-]/.test(text.split(prefix + alias)[1]?.[0] || ""),
-            )
-          )
-            candidates.push(row);
-        }
-        if (
-          named &&
-          !candidates.some(
-            (row) => normalize(row.title) === normalize("项目" + named[1]),
-          )
-        )
-          candidates.push(
-            this.topic(id, `项目 ${named[1]}`, { automatic: true }),
-          );
-        if (
-          !candidates.length &&
-          !quote &&
-          /那个|之前|上次|哪了|进度|做到哪|还差/.test(text)
-        )
-          candidates.push(...recall(text, topics));
-        if (candidates.length === 1) topic = candidates[0].id;
-        else if (candidates.length > 1) topic = null;
-      }
+      const { topic, candidates, separate } = resolveTopic(
+        this,
+        chat,
+        body,
+        quote,
+        source,
+      );
       if (
         topic &&
         !quote &&

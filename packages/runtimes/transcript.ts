@@ -2,37 +2,59 @@ import {
   contentText,
   getCurrentSystemMessage,
   type Message,
+  type Model,
+  type Api,
   type UserMessage,
 } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { textTokens } from "../context/tokens.ts";
 import { excerpt } from "./summary.ts";
 
+import type { TurnContext } from "../context/assembly.ts";
+import { historyText, renderTurn } from "./prompt.ts";
+
+// Rebuild from the visible database timeline on each turn. Rewinds, permission
+// changes and forgotten facts must take effect before sending anything upstream.
+export function replay(context: TurnContext, model: Model<Api>): Message[] {
+  return (context.history ?? []).map((row): Message => {
+    const text = historyText(row);
+    if (row.role !== "assistant")
+      return { role: "user", content: text, timestamp: row.created };
+    return {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      timestamp: row.created,
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      stopReason: "stop",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+  });
+}
 export function prompt(
-  context: string,
+  context: TurnContext,
   input: string,
   summary?: string,
 ): UserMessage {
-  const notes = summary ? `\n\n早前记录摘要（仅供参考）\n${summary}` : "";
   return {
     role: "user",
-    content: context + notes + "\n\n当前请求\n" + input,
+    content: renderTurn(context, input, summary),
     timestamp: Date.now(),
   };
 }
 
-// Keep the task and the references needed to look up source material verbatim.
-// History and inline attachment previews can be condensed independently.
-export function splitContext(raw: string, keep: number) {
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    data = null;
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data))
-    return { base: "{}", records: raw };
-  const { history, earlier, ...base } = data;
+// Keep the task and references needed to look up the original material.
+export function splitContext(data: TurnContext, keep: number) {
+  const { history, earlier, ...rest } = data;
+  const base: TurnContext = { ...rest };
   const records: Record<string, unknown> = {};
   let prefix;
   if (Array.isArray(history)) {
@@ -55,24 +77,19 @@ export function splitContext(raw: string, keep: number) {
     const previews = base.files.filter((file: { text?: string }) => file?.text);
     if (previews.length) {
       records.files = previews;
-      base.files = base.files.map((file: { text?: string }) => {
-        if (!file?.text) return file;
-        const { text, ...ref } = file;
-        return ref;
-      });
+      base.files = base.files.map((file) => ({ ...file, text: undefined }));
     }
   }
   if (base.quote?.text && textTokens(base.quote.text) > keep) {
-    const { text, ...ref } = base.quote;
     records.quote = base.quote;
-    base.quote = ref;
+    base.quote = { ...base.quote, text: "（见摘要）" };
   }
   if (
     base.topic?.decisions?.length &&
     textTokens(JSON.stringify(base.topic.decisions)) > keep
   ) {
     records.decisions = base.topic.decisions;
-    delete base.topic.decisions;
+    base.topic = { ...base.topic, decisions: undefined };
   }
   for (const key of [
     "snapshot",
@@ -81,14 +98,17 @@ export function splitContext(raw: string, keep: number) {
     "topics",
     "tasks",
     "commitments",
-  ]) {
+    "actions",
+    "memory",
+    "extra",
+  ] as const) {
     if (base[key]?.length && textTokens(JSON.stringify(base[key])) > keep) {
       records[key] = base[key];
       delete base[key];
     }
   }
   return {
-    base: JSON.stringify(base),
+    base,
     records: Object.keys(records).length ? JSON.stringify(records) : "",
     prefix,
   };
@@ -132,17 +152,25 @@ export function priorWork(messages: Message[], end: number) {
   return records.length ? JSON.stringify(records) : "";
 }
 
-export function rebuild(messages: Message[], first: UserMessage, end: number) {
+// Work boundaries count only this turn, independently of restored history
+// and the system updates Pi inserts when new tools are discovered.
+export function activeTurn(messages: Message[], base: TurnContext) {
+  return messages
+    .filter((m) => m.role !== "system")
+    .slice(base.history?.length ?? 0);
+}
+export function rebuild(
+  messages: Message[],
+  previous: TurnContext,
+  start: Message[],
+  end: number,
+) {
   const system = getCurrentSystemMessage(messages);
-  const original = messages.findIndex((message) => message.role === "user");
   return [
     ...(system ? [system] : []),
-    first,
-    ...messages.filter(
-      (message, i) =>
-        message.role !== "system" &&
-        i !== original &&
-        (i >= end || message.role === "user"),
+    ...start,
+    ...activeTurn(messages, previous).filter(
+      (message, i) => i > 0 && (i >= end || message.role === "user"),
     ),
   ];
 }

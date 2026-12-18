@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { Dropdown, IconButton, type MenuItem } from "./components/Actions";
 import { Button } from "./components/ui/button";
-import { api, refresh, type Item } from "./api";
+import { ended, api, refresh, type Item } from "./api";
 import { askValue, confirmChoice } from "./components/Decision";
 import type { Workspace } from "./main";
 export function navigation(
@@ -35,8 +35,8 @@ export function navigation(
   drawer: (show: boolean) => void,
 ) {
   const { data, chat, show, go, edit, create, panel } = work;
-  const unread = data.inbox.filter((row) => !row.read).length,
-    approvals = data.approvals.filter((row) => row.status === "pending").length;
+  const unread = data.inbox.unread,
+    approvals = data.approvals.length;
   const sections = [
     ["搜索", Search],
     ["收件箱", Inbox],
@@ -59,10 +59,7 @@ export function navigation(
     onClick: () => show(name),
   }));
   const visible = data.chats.filter((row) => !row.archived);
-  const activeTasks = data.tasks.filter(
-    (task) => !["completed", "cancelled", "failed"].includes(task.status),
-  );
-  const recent = visible.filter((row) => row.id !== chat.id).slice(0, 2);
+  const activeTasks = data.tasks.filter((task) => !ended(task));
   function menu(row: Item) {
     const items: MenuItem[] = [
       {
@@ -76,7 +73,7 @@ export function navigation(
         },
       },
     ];
-    if (!row.parentId && !row.archived && row.type !== "place")
+    if (!row.parentId && !row.archived)
       items.push({
         label: "新建子聊天",
         icon: <MessagesSquare />,
@@ -106,7 +103,7 @@ export function navigation(
             throughSeq: row.lastSeq,
           }),
       });
-    if (row.id !== "main" && row.type !== "place")
+    if (row.id !== "main")
       items.push(
         {
           label: row.pinned ? "取消置顶" : "置顶",
@@ -212,8 +209,11 @@ export function navigation(
             <Icon />
             {name}
             {name === "搜索" && <Kbd>Ctrl K</Kbd>}
-            {name === "收件箱" && Math.max(unread, approvals) > 0 && (
-              <Badge className="ml-auto">{Math.max(unread, approvals)}</Badge>
+            {name === "任务" && activeTasks.length > 0 && (
+              <Badge className="ml-auto">{activeTasks.length}</Badge>
+            )}
+            {name === "收件箱" && unread + approvals > 0 && (
+              <Badge className="ml-auto">{unread + approvals}</Badge>
             )}
           </Button>
         ))}
@@ -235,6 +235,8 @@ export function navigation(
         variant="plain"
         size="plain"
         className="account"
+        aria-label="打开设置"
+        aria-current={panel === "设置" ? "page" : undefined}
         onClick={() => {
           drawer(false);
           show("设置");
@@ -243,10 +245,10 @@ export function navigation(
         <span aria-hidden="true">
           {(data.preferences.name || "我").slice(0, 1)}
         </span>
-        {data.preferences.name || "个人空间"}
-        <Settings2 className="ml-auto" />
+        <span className="truncate">{data.preferences.name || "个人空间"}</span>
+        <Settings2 className="ml-auto" /> 设置
       </Button>
     </aside>
   );
-  return { sidebar, pageMenu, menu, recent, activeTasks, unread, approvals };
+  return { sidebar, pageMenu, menu, activeTasks, unread, approvals };
 }

@@ -1,5 +1,6 @@
+import { conversationLists } from "../contracts/behavior.ts";
 import { z } from "zod";
-import { eventNames } from "../contracts/policies.ts";
+import { eventNames, learningCapabilities } from "../contracts/policies.ts";
 import type { Life } from "../core/life.ts";
 import { ensure, uid } from "../storage/index.ts";
 import { sanitize } from "../context/index.ts";
@@ -22,7 +23,7 @@ export function conversationTools(
     "history_search",
     "检索本聊天原文",
     { query: text },
-    (a) => s.search(a.query, chat, 10).filter((row) => !row.meta.suppressed),
+    (a) => s.search(a.query, chat, 10, "assistant"),
     { read: true },
   );
   expose(
@@ -36,15 +37,7 @@ export function conversationTools(
     },
     { read: true },
   );
-  for (const [kind, name] of Object.entries({
-    task: "任务",
-    topic: "话题",
-    commitment: "承诺",
-    schedule: "提醒",
-
-    rule: "规则",
-    skill: "技能",
-  })) {
+  for (const [kind, name] of Object.entries(conversationLists)) {
     expose(
       kind + "_list",
       `当前聊天的${name}列表`,
@@ -129,37 +122,7 @@ export function conversationTools(
     (a) => {
       ensure(a.id === s.need(chat).projectId, "无权读取");
       const p = s.need(a.id);
-      return { title: p.title, id: p.id, watch: p.watch };
-    },
-    { read: true },
-  );
-  expose(
-    "source_list",
-    "已授权事件来源",
-    {},
-    () =>
-      s
-        .all("project")
-        .filter((p) => p.watch && p.ownerChat === chat)
-        .map((p) => ({
-          id: p.id,
-          title: p.title,
-          kind: "workspace.csv_imported",
-        })),
-    { read: true },
-  );
-  expose(
-    "source_get",
-    "工作区事件字段",
-    { id },
-    (a) => {
-      const row = s.need(a.id, "project");
-      ensure(row.watch && row.ownerChat === chat, "无权读取");
-      return {
-        id: a.id,
-        kind: "workspace.csv_imported",
-        fields: ["rows", "fileId", "fileName", "fileVersion", "workspaceId"],
-      };
+      return { title: p.title, id: p.id };
     },
     { read: true },
   );
@@ -312,7 +275,11 @@ export function conversationTools(
     "tree_get",
     "查看梭的行为树、内置事件以及本聊天可见的规则与开关",
     {},
-    () => ({ ...work.tree.forAgent(chat), events: eventNames, guide: ruleGuide }),
+    () => ({
+      ...work.tree.forAgent(chat),
+      events: eventNames,
+      guide: ruleGuide,
+    }),
     { read: true },
   );
   expose(
@@ -322,36 +289,41 @@ export function conversationTools(
     (a) => tick(a.root, { event: a.event }),
     { read: true },
   );
-  expose(
-    "tree_evolve",
-    "创建或替换行为树规则。definition 结构见 tree_get 返回的 guide；修改前用 rule_simulate 验证，修改已有规则时带上 id、revision 和完整 definition。删除规则用 tree_remove。",
-    {
-      title: text,
-      definition: obj,
-      id: id.optional(),
-      revision: z.number().optional(),
-    },
-    (a) => work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
-  );
-  expose(
-    "tree_remove",
-    "删除当前聊天的一条规则及其全部子节点。id 和 revision 来自 tree_get。",
-    { id, revision: z.number().int().positive() },
-    (a) => work.tree.remove(chat, a.id, a.revision, false),
-    {
-      effect: "delete",
-      approval: (a) => {
-        const rule = work.tree.deletionTarget(chat, a.id, a.revision, false);
-        return `删除规则「${rule.title}」及其全部子节点`;
+  const learning = learningCapabilities(s.prefs()["learning.mode"]);
+  if (learning.author) {
+    expose(
+      "tree_evolve",
+      "创建或替换行为树规则。definition 结构见 tree_get 返回的 guide；修改前用 rule_simulate 验证，修改已有规则时带上 id、revision 和完整 definition。删除规则用 tree_remove。",
+      {
+        title: text,
+        definition: obj,
+        id: id.optional(),
+        revision: z.number().optional(),
       },
-    },
-  );
-  expose(
-    "skill_learn",
-    '提交说明或 ESM 程序技能。程序技能同时提供 program 与 test：program 导出 main(input) 返回 {status:"ok",data}；test 导出 main() 返回 true；可选 check 导出 main({input,result}) 返回 true；test 与 check 可导入同目录的 ./program.mjs。examples 为 {input,expected} 样例。',
-    { ...skillSchema.shape, priorId: id.optional() },
-    (a) => work.skills.learn(chat, a, a.priorId, runId),
-  );
+      (a) =>
+        work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
+    );
+    expose(
+      "tree_remove",
+      "删除当前聊天的一条规则及其全部子节点。id 和 revision 来自 tree_get。",
+      { id, revision: z.number().int().positive() },
+      (a) => work.tree.remove(chat, a.id, a.revision, false),
+      {
+        effect: "delete",
+        approval: (a) => {
+          const rule = work.tree.deletionTarget(chat, a.id, a.revision, false);
+          return `删除规则「${rule.title}」及其全部子节点`;
+        },
+      },
+    );
+    expose(
+      "skill_learn",
+      '提交说明或 ESM 程序技能。程序技能同时提供 program 与 test：program 导出 main(input) 返回 {status:"ok",data}；test 导出 main() 返回 true；可选 check 导出 main({input,result}) 返回 true；test 与 check 可导入同目录的 ./program.mjs。examples 为 {input,expected} 样例。',
+      { ...skillSchema.shape, priorId: id.optional() },
+      (a) => work.skills.learn(chat, a, a.priorId, runId),
+    );
+  }
+  if (!learning.execute) return;
   expose("skill_test", "在隔离环境执行测试", { id }, (a, active) =>
     work.skills.test(own(a.id, "skill").id, active),
   );
@@ -360,7 +332,9 @@ export function conversationTools(
     "执行程序技能或试运行待验证版本",
     { id, input: obj },
     (a, active) =>
-      work.skills.execute(own(a.id, "skill").id, a.input, active, false, true),
+      work.skills.execute(own(a.id, "skill").id, a.input, active, {
+        trial: true,
+      }),
   );
   expose(
     "skill_check",

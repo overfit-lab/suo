@@ -37,6 +37,15 @@
 .markdown {
   min-width: 0;
   overflow-wrap: anywhere;
+  text-autospace: normal;
+  text-spacing-trim: space-first;
+}
+.markdown :is(p, li) {
+  text-wrap: pretty;
+}
+.markdown :is(pre, code) {
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
 }
 .markdown > :first-child {
   margin-top: 0;
@@ -65,16 +74,54 @@
 .markdown p,
 .markdown ul,
 .markdown ol {
-  margin-bottom: 9px;
+  margin-bottom: 12px;
 }
 .markdown ul,
 .markdown ol {
   list-style: revert;
   padding-left: 24px;
 }
-.markdown h1,
-.markdown h2,
-.markdown h3,
+.markdown :is(h1, h2, h3, h4) {
+  margin: 1.3em 0 0.5em;
+  font-weight: 630;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.markdown h1 {
+  font-size: 1.4em;
+}
+.markdown h2 {
+  font-size: 1.22em;
+}
+.markdown h3 {
+  font-size: 1.09em;
+}
+.markdown li + li {
+  margin-top: 0.38em;
+}
+.markdown :is(p, ul, ol) + p {
+  margin-top: 1em;
+}
+.markdown pre {
+  overflow: auto;
+  padding: 16px 18px;
+  line-height: 1.58;
+  border-radius: 12px;
+  margin: 14px 0;
+  background: var(--side);
+  font-size: 0.88em;
+}
+.markdown th {
+  background: var(--side);
+  text-align: left;
+}
+.markdown table {
+  margin-block: 16px;
+  font-size: 0.92em;
+}
+.markdown a {
+  text-underline-offset: 3px;
+}
 h3 {
   line-height: 1.7;
   font-size: 18px;
@@ -293,7 +340,7 @@ header {
 .modal section,
 .page-content section,
 .details section,
-[data-slot="collapsible"]:not(.receipt) {
+[data-slot="collapsible"] {
   border-top: 1px solid var(--line);
   margin-top: 14px;
   padding: 14px 0 0;
@@ -356,4 +403,20 @@ pre code {
 .back-chat:hover,
 nav button[aria-current="page"] {
   background: var(--hover);
+}
+
+.details .line {
+  justify-content: flex-start;
+  gap: 10px;
+  align-items: center;
+  margin-block: 8px;
+}
+.details .line svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--muted);
+}
+.details .line svg:last-child {
+  margin-left: auto;
 }

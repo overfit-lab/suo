@@ -1,16 +1,21 @@
 import { useState, useDeferredValue } from "react";
 import { DateTime } from "luxon";
 import { useQuery } from "@tanstack/react-query";
-import { api, timestamp, type Item, type Message } from "./api";
+import { ended, api, timestamp, type Item, type Message } from "./api";
 import type { Workspace } from "./main";
 export function usePanel(work: Workspace) {
   const { chat, data, go, panel, edit, show } = work;
   const [value, set] = useState(""),
     search = useDeferredValue(value.trim());
-  const [done, archive] = useState(false);
+  const selected = (
+    panel === "任务" ? data.tasks : panel === "日程" ? data.schedules : []
+  ).find((r) => r.id === work.item);
+  const [done, archive] = useState(() => (selected ? ended(selected) : false));
   const zone = data.preferences.timezone;
   const [date, selectDate] = useState<DateTime>(() =>
-    DateTime.now().setZone(zone),
+    panel === "日程" && selected
+      ? DateTime.fromMillis(selected.at, { zone })
+      : DateTime.now().setZone(zone),
   );
   const [allDays, setAllDays] = useState(false);
   const calendar = panel === "日程";
@@ -37,7 +42,6 @@ export function usePanel(work: Workspace) {
     项目: "project.add",
   };
   const group: Record<string, Item[]> = {
-    收件箱: data.inbox,
     任务: data.tasks,
     日程: data.schedules.slice().sort((left, right) => left.at - right.at),
     文件: data.files,
@@ -54,14 +58,9 @@ export function usePanel(work: Workspace) {
         DateTime.fromMillis(row.at, { zone }).hasSame(date, "day"),
     )
     .filter((row) => !["话题", "文件"].includes(panel) || row.chat === chat.id)
-    .filter(
-      (row) =>
-        !["任务", "日程"].includes(panel) ||
-        done === ["completed", "done", "cancelled"].includes(row.status),
-    );
+    .filter((row) => !["任务", "日程"].includes(panel) || done === ended(row));
   const title = (id: string) =>
     data.chats.find((row) => row.id === id)?.title || "聊天已删除";
-  const approvals = data.approvals.filter((row) => row.status === "pending");
   const time = (ms: number) => timestamp(ms, data.preferences.timezone);
   const { preferences } = data;
   const agent = chat.backend || preferences["agent.default"];
@@ -97,7 +96,6 @@ export function usePanel(work: Workspace) {
     split,
     rows,
     title,
-    approvals,
     time,
     preferences,
     agent,

@@ -32,6 +32,7 @@ export function useEvents(
           ? {
               ...old,
               live: {
+                ...(old.live?.id === row.id ? old.live : {}),
                 ...row,
                 text:
                   (old.live?.id === row.id ? old.live.text : "") + row.delta,

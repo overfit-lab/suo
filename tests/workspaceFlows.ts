@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { personalSkill } from "./personalSkill.ts";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import type { BrowserFixture } from "./browser.ts";
@@ -14,10 +15,9 @@ export async function workspaceFlows({
   checkDropdowns,
   checkPageScroll,
 }: BrowserFixture) {
-  await button("自动化").click();
+  await button("打开自动化").click();
   await button("返回聊天").click();
-  await button("更多").click();
-  await page.getByRole("menuitem", { name: "设置" }).click();
+  await button("打开设置").click();
   assert.doesNotMatch(
     await page.locator(".page-content").innerText(),
     /MCP|ACP|沙盒|history_search|bubblewrap/,
@@ -224,7 +224,7 @@ export async function workspaceFlows({
   );
   await page.locator(".composer").getByText("b.csv").waitFor();
   await message.fill("合并报价");
-  await button("日程").click();
+  await button("打开日程").click();
   await button("切换页面").click();
   await page.getByRole("menuitem", { name: "文件" }).click();
   await page.getByRole("heading", { name: "文件" }).waitFor();
@@ -237,7 +237,7 @@ export async function workspaceFlows({
   const file = await download;
   assert.equal(file.suggestedFilename(), "汇总.csv");
   assert.equal(await file.failure(), null);
-  await button("日程").click();
+  await button("打开日程").click();
   await button("下个月").click();
   await page.locator(".month button:not(.outside)").nth(12).click();
   assert.match(await page.getByLabel("提醒时间").inputValue(), /-13T09:00$/);
@@ -281,7 +281,10 @@ export async function workspaceFlows({
   await button("今天").click();
   await button("查看全部").click();
   await button("取消提醒").click();
-  await page.locator(".page-content").getByText("暂无记录").waitFor();
+  await page
+    .locator(".page-content")
+    .getByText("这段时间没有待提醒的日程")
+    .waitFor();
   await button("返回聊天").click();
   const consent = core.approval("main", "mcp", "本地测试", { name: "fixture" });
   await page.getByText(/项操作等待/).click();
@@ -309,26 +312,18 @@ export async function workspaceFlows({
     "File transfer, scheduling, approvals, dark theme and recovery passed",
   );
   if (core.skills.engine !== "unavailable") {
-    const directory = join(root, "watch");
+    const directory = join(root, "project");
     mkdirSync(directory);
-    await button("更多").click();
-    await page.getByRole("menuitem", { name: "项目" }).click();
-    await page.getByPlaceholder("添加项目").fill("供应商报价");
+    await button("打开项目").click();
+    await page.getByPlaceholder("添加项目").fill("读书笔记");
     await button("添加").click();
     await button("绑定目录").click();
     await page.getByRole("textbox", { name: "绑定项目目录" }).fill(directory);
     await button("绑定").click();
     await button("解除绑定").waitFor();
-    assert.equal(core.s.all("project")[0].watch, false);
-    await button("监听 CSV 目录").click();
-    await page
-      .getByRole("textbox", { name: "本地目录的绝对路径" })
-      .fill(directory);
-    await button("下一步").click();
-    await button("确认").click();
-    await button("停止监听").waitFor();
+    assert.equal(core.s.all("project")[0].directory, directory);
     await button("返回聊天").click();
-    await button("任务").click();
+    await button("打开任务").click();
     await page.getByPlaceholder("添加任务").fill("核对工作区资料");
     await button("交给助手处理").click();
     await page.getByRole("checkbox", { name: "允许联网查阅资料" }).click();
@@ -352,7 +347,13 @@ export async function workspaceFlows({
     await message.press("Enter");
     await page.getByRole("tab", { name: "技能" }).click();
     await button("新建技能").click();
-    await page.getByPlaceholder("名称").fill("核验计价");
+    const { title, ...definition } = personalSkill;
+    await page.getByPlaceholder("名称").fill(title);
+    const editor = page.locator('textarea[name="source"]');
+    assert.deepEqual(JSON.parse(await editor.inputValue()), {
+      description: "",
+    });
+    await editor.fill(JSON.stringify(definition));
     await button("保存").click();
     await button("自测").click();
     await button("试运行并核验").click();
@@ -360,34 +361,23 @@ export async function workspaceFlows({
     await sample.fill("{");
     await button("试运行").click();
     await page.getByRole("alert").waitFor();
-    await sample.fill('{"row":{"amount":200}}');
+    await sample.fill(JSON.stringify({ title: " 整理笔记 " }));
     await button("试运行").click();
-    await page.getByText(/"total": 212/).waitFor();
+    await page.getByText(/"事项": "整理笔记"/).waitFor();
     await button("返回聊天").click();
-    await button("自动化").click();
-    await page.getByRole("tab", { name: "技能" }).click();
+    await button("打开设置").click();
+    await button("技能").click();
     await button("用自己的数据试一试").click();
-    await page.getByLabel("金额", { exact: true }).fill("300");
+    await page.getByLabel("title", { exact: true }).fill(" 周末读书 ");
     await button("试运行").click();
-    await page.getByText("318", { exact: true }).waitFor();
+    await page.getByText("周末读书", { exact: true }).waitFor();
     assert.doesNotMatch(
       await page.locator(".page-content").innerText(),
       /JSON|program\.mjs|sandbox|sha256/,
     );
     await button("核验正确").click();
     await button("停用").waitFor();
-    await button("返回聊天").click();
-    await button("自动化").click();
-    await page.getByText("从目录自动处理 CSV").click();
-    await button("启用自动处理").click();
-    await page.getByText("核验计价 · 供应商报价").waitFor();
-    await button("返回聊天").click();
-    writeFileSync(join(directory, "quote.csv"), "amount\n200\n");
-    await page
-      .getByText("处理结果-quote.csv", { exact: true })
-      .waitFor({ timeout: 12000 });
-    assert.equal(core.s.all("execution").at(0)?.status, "completed");
     assert.deepEqual(errors, []);
-    console.log("Browser skill onboarding and watched CSV automation passed");
+    console.log("Project permissions and personal skill verification passed");
   }
 }

@@ -1,3 +1,4 @@
+import { toolNames } from "../../packages/contracts/toolNames.ts";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
@@ -16,11 +17,12 @@ const rpc = async (body: object) => {
 };
 const server = new McpServer({ name: "suo", version: "0.2.1" });
 const { tools, resources } = await rpc({ op: "list" });
+const names = toolNames(false);
 const registered = new Map<string, () => void>();
 function syncTools(entries: typeof tools) {
-  const names = new Set(entries.map((entry: { name: string }) => entry.name));
+  const active = new Set(entries.map((entry: { name: string }) => entry.name));
   for (const [name, remove] of registered) {
-    if (names.has(name)) continue;
+    if (active.has(name)) continue;
     remove();
     registered.delete(name);
   }
@@ -28,7 +30,7 @@ function syncTools(entries: typeof tools) {
     if (registered.has(tool.name)) continue;
     const inputSchema = z.fromJSONSchema(tool.schema) as z.ZodObject;
     const entry = server.registerTool(
-      "suo_" + tool.name,
+      names.exposed(tool.name),
       { description: tool.description, inputSchema },
       async (args) => {
         const data = await rpc({ op: "call", name: tool.name, args });

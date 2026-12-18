@@ -1,3 +1,6 @@
+import { activityFor } from "../../packages/core/activity.ts";
+import { readProfile, writeProfile } from "../../packages/storage/profile.ts";
+import { inboxPage } from "../../packages/core/inbox.ts";
 import { searchService } from "../../packages/tools/web.ts";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
@@ -249,6 +252,9 @@ export async function createServer(home: string, dev = false) {
     });
   }
   const pending = new Set<string>();
+  route("GET", "/profile/:id", (id) => readProfile(s, id));
+  route("PATCH", "/profile/:id", (id, body) => writeProfile(s, id, body));
+  route("GET", "/inbox", (_, __, q) => inboxPage(s, q.filter, q.before));
   route("GET", "/bootstrap", () => core.snapshot());
   route("POST", "/assistants/refresh", () => core.runtime.installed(true));
   route("GET", "/health", () => ({ ok: true, web: dev || existsSync(ui) }));
@@ -318,16 +324,24 @@ export async function createServer(home: string, dev = false) {
   );
   route("GET", "/conversations/:id/messages", (id, _body, q) => {
     const c = s.need(id, "chat");
+    const messages = s.messages(
+      id,
+      Number(q.beforeSeq) || undefined,
+      Math.min(250, Math.max(1, +q.limit || 100)),
+      q.topicId,
+    );
+    const live = core.live.get(id);
+    const turns = activityFor(s, id, messages, live?.id);
     return {
-      messages: s
-        .messages(
-          id,
-          Number(q.beforeSeq) || undefined,
-          Math.min(250, Math.max(1, +q.limit || 100)),
-          q.topicId,
-        )
-        .map((row) => ({ ...row, reference: core.chats.reference(row) })),
-      live: core.live.get(id) || null,
+      messages: messages.map((row) => ({
+        ...row,
+        reference: core.chats.reference(row),
+        activity:
+          row.role !== "user" && !row.meta.suppressed
+            ? turns.get(row.meta.runId)
+            : undefined,
+      })),
+      live: live ? { ...live, activity: turns.get(live.id) } : null,
       historyRevision: c.historyRevision || 0,
       revision: c.revision,
     };

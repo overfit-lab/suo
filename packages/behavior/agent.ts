@@ -1,3 +1,4 @@
+import { externalProgress } from "../runtimes/progress.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Budget } from "../core/budget.ts";
@@ -68,9 +69,45 @@ export async function agentReply(
       : undefined,
   );
   const extra = decision.selected.flatMap((item) =>
-    item.result.plan.map((node) => node.text).filter(Boolean),
+    item.result.plan
+      .map((node) => node.text)
+      .filter((text): text is string => !!text),
   );
-  const context = JSON.stringify({ ...ctx, extra, instructions });
+  const tools = registry(this, chat.id, run.id, ctrl.signal, {
+    backend,
+    limited: !interactive,
+    budget,
+    readOnly,
+  });
+  const project =
+    tools.read &&
+    !tools.read.external &&
+    current.chat.projectId &&
+    s.get(current.chat.projectId);
+  const skills =
+    tools.skill_run && !tools.skill_run.external
+      ? s
+          .byStatus("skill", "effective", chat.id)
+          .filter((skill) => skill.enabled)
+          .slice(-10)
+          .map(({ id, title, description }) => ({
+            id,
+            title,
+            description: description.slice(0, 200),
+          }))
+      : undefined;
+  const context = {
+    ...ctx,
+    extra,
+    instructions,
+    skills,
+    workspace: project
+      ? {
+          title: project.title,
+          directory: project.binding ? project.directory : undefined,
+        }
+      : undefined,
+  };
   s.patch(run.id, {
     context: {
       topic: ctx.topic?.title,
@@ -82,15 +119,9 @@ export async function agentReply(
           ].filter(Boolean),
         ),
       ],
-      files: ctx.files.map((f: any) => f.title),
-      size: context.length,
+      files: ctx.files.map((f) => f.title),
+      size: JSON.stringify(context).length,
     },
-  });
-  const tools = registry(this, chat.id, run.id, ctrl.signal, {
-    backend,
-    limited: !interactive,
-    budget,
-    readOnly,
   });
   const text = await this.runtime.run({
     runId: run.id,
@@ -115,6 +146,7 @@ export async function agentReply(
             { runId: run.id, args: details },
             ctrl.signal,
           ),
+    progress: externalProgress(s, run),
     delta: (delta) => {
       stream.text += delta;
       this.s.events.emit("delta", { chat: chat.id, id: run.id, delta });

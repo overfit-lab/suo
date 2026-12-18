@@ -1,3 +1,4 @@
+import { clock } from "../context/assembly.ts";
 import { Budget } from "../core/budget.ts";
 import { finishTask } from "../events/outcomes.ts";
 import type { Suo } from "../core/index.ts";
@@ -86,13 +87,18 @@ export async function background(this: Suo, task: Item) {
             input: task.goal,
             signal: ctrl.signal,
             permission: async () => false,
-            context: JSON.stringify({
+            context: {
+              source: "worker",
+              ...clock(s),
               title: task.title,
-              files: task.files,
-              goal: task.goal,
+              files: task.files.map((id: string) => ({
+                id,
+                title: s.need(id, "file").title,
+                text: undefined,
+              })),
               checkpoint: task.checkpoint,
               instructions,
-            }),
+            },
             delta: () => {},
             tools,
           });
@@ -100,13 +106,15 @@ export async function background(this: Suo, task: Item) {
           const latest = s.need(task.id);
           const question = latest.question;
           const delivery = latest.submission?.summary || out;
-          const files = s
-            .all("file", task.chat)
-            .filter((f) => f.runId === runId)
-            .map((f) => f.id);
+          const files =
+            latest.submission?.files ??
+            s
+              .all("file", task.chat)
+              .filter((f) => f.runId === runId)
+              .map((f) => f.id);
           const status = question
             ? "waiting_input"
-            : latest.submission && files.length
+            : latest.submission
               ? "completed"
               : "needs_review";
           s.tx(() => {
@@ -117,6 +125,7 @@ export async function background(this: Suo, task: Item) {
             const body = question || delivery;
             s.add(task.chat, "system", `${task.title}\n${body}`, {
               task: task.id,
+              topic: task.topic,
               files,
             });
             if (target !== task.chat)

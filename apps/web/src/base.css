@@ -108,9 +108,7 @@ body,
 }
 body {
   font:
-    14px/1.55 Inter,
-    -apple-system,
-    BlinkMacSystemFont,
+    14px/1.55 system-ui,
     "PingFang SC",
     "Microsoft YaHei",
     "Noto Sans CJK SC",
@@ -158,7 +156,6 @@ small {
 h1 {
   font-weight: 600;
   font-size: 30px;
-  letter-spacing: -0.03em;
 }
 .shell,
 .app-status {
@@ -336,7 +333,7 @@ kbd {
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
-.account span {
+.account span[aria-hidden] {
   width: 32px;
   height: 32px;
   background: #dce9e1;

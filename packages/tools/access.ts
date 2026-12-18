@@ -25,6 +25,7 @@ export function workspaceAccessTools(
   signal: AbortSignal,
   tools: Tools,
   expose: Expose,
+  exposedName: (id: string) => string,
   readOnly: boolean,
   worker?: Item,
   planning = false,
@@ -66,7 +67,7 @@ export function workspaceAccessTools(
     return {
       directory: grant.directory,
       access,
-      tools: [...mounted],
+      tools: [...mounted].map(exposedName),
       bound: !!grant.binding,
     };
   }

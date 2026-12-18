@@ -240,7 +240,7 @@ test("checkpoint recovery resumes isolated reading and holds tasks with side eff
   assert.equal(next.s.need(review).status, "needs_review");
   let checkpoint = "";
   next.runtime.run = async (req) => {
-    checkpoint = JSON.parse(req.context).checkpoint.next;
+    checkpoint = req.context.checkpoint!.next!;
     return "已汇总";
   };
   await idle(next);
@@ -257,7 +257,7 @@ test("a rule passes its requested work to the model and an event stays consumed 
     on: "message.received",
     root: { type: "wake", reason: "只列出差异" },
   });
-  core.runtime.run = async (req) => JSON.parse(req.context).instructions;
+  core.runtime.run = async (req) => req.context.instructions!;
   core.chats.send("main", input("比较两个方案"));
   await idle(core);
   assert.equal(s.messages("main").at(-1)?.text, "只列出差异");

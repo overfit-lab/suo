@@ -1,3 +1,4 @@
+import { inboxCounts } from "./inbox.ts";
 import { background } from "../tasks/background.ts";
 import { agentReply, replyScope } from "../behavior/agent.ts";
 import { eventFacts, record } from "../events/index.ts";
@@ -46,31 +47,15 @@ export class Suo extends Life {
       topics: s.all("topic"),
       files: s.all("file", undefined, 300),
       memoryErrors: this.memory.files.errors.length,
-      inbox: s.all("inbox", undefined, 300),
+      inbox: inboxCounts(s),
       schedules: s.all("schedule"),
       projects: s.all("project"),
       rules: s.all("rule"),
       skills: s.all("skill").map(sanitize),
       connectors: s.all("connector").map(sanitize),
-      approvals: s.all("approval", undefined, 100),
-      runs: s.currentRuns(80),
-      operations: s
-        .all("operation", undefined, 120)
-        .map(
-          ({ id, title, chat, status, runId, created, updated, repeated }) => ({
-            id,
-            title,
-            chat,
-            status,
-            runId,
-            repeated,
-            created,
-            updated,
-          }),
-        ),
+      approvals: s.byStatus("approval", "pending"),
       attempts: s.all("attempt", undefined, 80),
       intentions: s.all("intention"),
-      usage: s.all("usage", undefined, 100),
       commitments: s.all("commitment"),
       preferences: s.prefs(),
       searchServices: this.search.services(),
@@ -84,7 +69,6 @@ export class Suo extends Life {
       ),
       keys: this.runtime.configured(),
       cursor: s.cursor(),
-      live: [...this.live.values()],
     };
   }
   drain() {

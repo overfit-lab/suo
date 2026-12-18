@@ -1,8 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { personalSkill } from "./personalSkill.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { action, slash } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
@@ -255,7 +253,6 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
       {},
       core.skills.engine,
       undefined,
-      false,
       150,
     ),
     /超时/,
@@ -292,60 +289,37 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
     /已经停用/,
   );
 });
-test("tested skill runs on CSV import after restart, dedupes files and groups invalid rows", async (ctx) => {
+test("verified personal skills handle events once across restarts and flag missing input", async (ctx) => {
   const { core, restart } = fixture(ctx);
   if (core.skills.engine === "unavailable") return ctx.skip("No sandbox");
-  const dir = mkdtempSync(join(tmpdir(), "suo-incoming-"));
-  ctx.after(() => rmSync(dir, { force: true, recursive: true }));
-  const project = await action(core, "main", "project.add", { title: "报价" });
-  await action(core, "main", "project.bind", {
-    id: project.id,
-    directory: dir,
-    confirmed: true,
-    watch: true,
-  });
-  const skill = core.skills.learn("main", {
-    title: "折扣",
-    description: "人民币折扣",
-    program: `export function main({row}){return row.currency==='CNY'?{status:'ok',data:{price:row.price*.8}}:{status:'needs_input',reason:'未知币种'}}`,
-    test: `import {main as run} from './program.mjs';export function main(){return run({row:{price:10,currency:'CNY'}}).data.price===8}`,
-    check: `export function main({result}){return [result].flat().every(item=>item.status!=='ok'||Number.isFinite(item.data.price))}`,
-  });
+  const skill = core.skills.learn("main", personalSkill);
   const tested = await core.skills.test(skill.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);
   const proof = await action(core, "main", "skill.verify", {
     id: skill.id,
-    input: { row: { price: 100, currency: "CNY" } },
+    input: { title: " 复习 " },
   });
-  assert.equal(proof.result.data.price, 80);
+  assert.equal(proof.result.data.事项, "复习");
   await action(core, "main", "skill.confirm", {
     id: skill.id,
     run: proof.run,
     passed: true,
   });
-  core.tree.save("main", "报价导入", {
-    on: "workspace.csv_imported",
-    scope: { workspaceId: project.id },
-    root: {
-      type: "skill",
-      each: "event.rows",
-      skillId: skill.id,
-      version: skill.version,
-    },
+  core.tree.save("main", "整理到期事项", {
+    on: "schedule.due",
+    root: { type: "skill", skillId: skill.id, version: skill.version },
   });
+  const event = { kind: "schedule.due", id: uid(), title: " 还书 " };
+  await core.fire("main", event);
   const next = await restart();
-  const csv = "price,currency\n100,CNY\n";
-  writeFileSync(join(dir, "in.csv"), csv);
-  await next.poll(Date.now() + 5000);
-  writeFileSync(join(dir, "in.csv"), csv);
-  await next.poll(Date.now() + 5000);
-  assert.equal(next.s.all("file").length, 1);
-  assert.match(next.chats.readFile(next.s.all("file")[0].id, "main"), /80,CNY/);
-  writeFileSync(join(dir, "bad.csv"), "price,currency\n20,EUR\n90,USD");
-  await next.poll(Date.now() + 5000);
-  assert.equal(next.s.all("file").length, 1);
+  await next.fire("main", event);
   assert.equal(
-    next.s.all("inbox").filter((row) => row.body.includes("未知币种")).length,
+    next.s.messages("main").filter((m) => m.text.includes("还书")).length,
+    1,
+  );
+  await next.fire("main", { kind: event.kind, id: uid(), title: "" });
+  assert.equal(
+    next.s.all("inbox").filter((row) => row.body.includes("请补充事项")).length,
     1,
   );
   assert.equal(next.s.all("run").length, 0);

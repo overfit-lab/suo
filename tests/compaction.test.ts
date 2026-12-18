@@ -171,7 +171,7 @@ test("consecutive tool calls are recorded without saving arguments, blocking exe
     second = tools();
   for (const scope of [first, first, second, first])
     await scope.history_search.call(args);
-  const { operations } = core.snapshot();
+  const operations = core.s.all("operation");
   assert.equal(operations.length, 4);
   assert.ok(operations.every((op) => op.status === "completed"));
   assert.equal(operations.filter((op) => op.repeated === 3).length, 1);
@@ -182,10 +182,7 @@ test("consecutive tool calls are recorded without saving arguments, blocking exe
   await first.history_search.call(args);
   await first.history_search.call({ query: "another" });
   await first.history_search.call(args);
-  assert.equal(
-    core.snapshot().operations.filter((op) => op.repeated).length,
-    1,
-  );
+  assert.equal(core.s.all("operation").filter((op) => op.repeated).length, 1);
 });
 
 test("a long conversation reuses the history summary and excludes withdrawn messages and other topics", async (ctx) => {

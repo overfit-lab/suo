@@ -109,8 +109,7 @@ test("a context rule mounts a stable memory only when it matches and respects la
   });
   const inspect = () => ledger(memory, "main", tree.visibleRules("main"));
   assert.equal(inspect().neverTriggered.length, 1);
-  core.runtime.run = async (req) =>
-    JSON.parse(req.context).memory.join(",") || "空";
+  core.runtime.run = async (req) => req.context.memory!.join(",") || "空";
   async function request(chat: string, text: string) {
     core.chats.send(chat, input(text));
     await idle(core);
@@ -199,21 +198,22 @@ test("project memory lends unused context space and archived items remain discov
   );
 });
 
-test("migrating long records survives restart and deleting a chat removes only its own memories", async (ctx) => {
+test("chat memories survive restart and deleting a chat removes only its own memories", async (ctx) => {
   const { core, restart } = fixture(ctx);
   const chat = core.chats.new({});
-  const title = "原文".repeat(1500);
-  core.s.put("memory", { chat: chat.id, title, status: "confirmed" });
+  const title = "原文".repeat(1000);
+  core.memory.add(chat.id, { title, scope: "chat" });
   core.memory.add(chat.id, {
     scope: "private",
     key: "保留",
     title: "独立条目",
   });
-  await restart();
   const again = await restart();
   const parts = again.memory.owner(chat.id).filter((r) => r.scope === "chat");
-  assert.equal(parts.length, 2);
-  assert.equal(parts.map((r) => r.title).join(""), title);
+  assert.deepEqual(
+    parts.map((r) => r.title),
+    [title],
+  );
   again.chats.remove(chat.id);
   assert.deepEqual(
     again.memory.owner().map((r) => r.title),

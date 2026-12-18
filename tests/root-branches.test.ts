@@ -116,7 +116,7 @@ test("matching siblings run in order and share one explicit assistant turn, inde
         .map((m) => m.text),
       ["甲", "乙"],
     );
-    calls.push(JSON.parse(req.context).instructions);
+    calls.push(req.context.instructions!);
     return "综合回复";
   };
   for (const [order, text] of [

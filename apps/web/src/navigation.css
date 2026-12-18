@@ -70,36 +70,11 @@
   font-weight: 550;
   color: var(--ink);
 }
-.shell:not(.closed) .switcher .recent {
-  display: none;
-}
+
 .tools-bar {
+  margin-left: auto;
   gap: 4px;
   padding-inline: 0;
-}
-.tools-bar .sep {
-  height: 18px;
-  background: var(--line);
-}
-.task-count {
-  background: var(--side);
-  height: 32px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-}
-.recent {
-  min-width: 0;
-  max-width: 140px;
-  padding: 5px 12px;
-}
-.task-count {
-  margin-left: auto;
-  padding: 0 14px;
-  gap: 7px;
-  white-space: nowrap;
-}
-.task-count:hover {
-  background: var(--side);
 }
 i {
   display: inline-block;
@@ -109,18 +84,14 @@ i {
   border-radius: 50%;
   background: #51b39a;
 }
-.task-count i:not(.active) {
-  background: #a1a1a5;
-}
+
 .tools-bar i {
   position: absolute;
   bottom: 6px;
   right: 5px;
   outline: 2px solid var(--paper);
 }
-.tools-bar .sep {
-  margin: 0 6px;
-}
+
 .pending {
   align-self: center;
   margin: 0 10px 6px;
@@ -133,14 +104,9 @@ i {
   border-radius: 20px;
   font-size: 13px;
 }
-@container (max-width:1120px) {
-  .switcher .recent {
-    display: none;
-  }
-}
+
 @container (max-width:760px) {
-  .tools-bar :is(button:not(:last-child), .sep),
-  .task-count span,
+  .tools-bar button:not(:last-child),
   .timeline {
     display: none;
   }
@@ -150,4 +116,12 @@ i {
   .column {
     width: calc(100% - 32px);
   }
+}
+
+.topbar .back-chat {
+  margin-left: auto;
+  gap: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--ink);
 }

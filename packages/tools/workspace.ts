@@ -1,3 +1,4 @@
+import { textPage } from "./pages.ts";
 import {
   sensitive,
   verifyWorkspace,
@@ -324,12 +325,7 @@ export function workspaceTools(
     { path: file, offset: z.number().int().nonnegative().default(0) },
     (a) => {
       const { content, hash } = readText(locate(root(), a.path));
-      const end = a.offset + 12000;
-      return {
-        text: content.slice(a.offset, end),
-        hash,
-        nextOffset: end < content.length ? end : null,
-      };
+      return { hash, ...textPage(content, a.offset, 12000, { hash }) };
     },
     { read: true },
   );

@@ -11,7 +11,7 @@ export async function promptApproval(approval: Item, rl: Interface | null) {
   console.error("\n" + JSON.stringify(approval.title));
   if (workspace) {
     console.error(directorySummary(approval.details));
-    if (workspace.canBind) console.error(labels.binding);
+    console.error(labels.binding);
   } else {
     if (approval.details.shell) console.error(commandWarning);
     if (directory) console.error("目录 · " + JSON.stringify(directory));
@@ -32,12 +32,10 @@ export async function promptApproval(approval: Item, rl: Interface | null) {
     : (await rl.question("项目目录（留空拒绝） ")).trim();
   if (selected === "") return { allow: false };
   const response = (
-    await rl.question(
-      `y ${labels.once}${workspace.canBind ? ` / b ${labels.bind}` : ""} / N ${labels.deny} `,
-    )
+    await rl.question(`y ${labels.once} / b ${labels.bind} / N ${labels.deny} `)
   )
     .trim()
     .toLowerCase();
-  const bind = response === "b" && workspace.canBind;
+  const bind = response === "b";
   return { allow: response === "y" || bind, bind, directory: selected };
 }

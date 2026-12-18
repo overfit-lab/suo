@@ -2,17 +2,8 @@ import { useState } from "react";
 import { ScrollArea } from "./components/ui/scroll-area";
 import { Switch } from "./components/ui/switch";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import {
-  ShieldCheck,
-  Layers,
-  GitFork,
-  Clock3,
-  LockKeyhole,
-  ChevronRight,
-  Plus,
-  Pencil,
-  Workflow,
-} from "lucide-react";
+import { LockKeyhole, Plus, Pencil } from "lucide-react";
+import { RadialTree, groups } from "./RadialTree";
 import type { Tree } from "../../../packages/behavior/index.ts";
 import type { Parent } from "../../../packages/contracts/behavior";
 import { action, api, ruleScope } from "./api";
@@ -31,12 +22,6 @@ import { CreateBranch } from "./CreateBranch";
 import { kinds, summary } from "./TreeNodes";
 import { triggerTitle, type Draft } from "./treeDraft";
 
-const builtin = {
-  safety: [ShieldCheck, "决定哪些操作需要你的批准"],
-  context_assembly: [Layers, "选择交给助手的资料"],
-  dispatch: [GitFork, "按顺序处理剩余事件，首个匹配的规则生效"],
-  self_maintenance: [Clock3, "处理到期事项和操作结果"],
-} as const;
 function CustomBranch({
   branch,
   data,
@@ -49,7 +34,11 @@ function CustomBranch({
   const children = root.children;
   const nodes = children ?? [root];
   return (
-    <section className="tree-limb custom-branch" aria-label={rule.title}>
+    <aside
+      role="region"
+      className="map-panel custom-branch"
+      aria-label={rule.title}
+    >
       <header>
         <Button
           variant="plain"
@@ -57,9 +46,6 @@ function CustomBranch({
           className="branch-label"
           onClick={() => open(draft)}
         >
-          <span className="branch-icon">
-            <Workflow />
-          </span>
           <span>
             <b>{rule.title}</b>
             <small>
@@ -108,7 +94,7 @@ function CustomBranch({
           );
         })}
       </div>
-    </section>
+    </aside>
   );
 }
 
@@ -128,6 +114,17 @@ export function TreeOverview({
     placeholderData: keepPreviousData,
   });
   const branches = filterBranches(root?.children || [], view.search);
+  const selected = branches.find(
+    (b) =>
+      b.id === view.selected ||
+      (b.kind === "builtin" &&
+        b.children.some((child) => child.id === view.selected)),
+  );
+  const branch =
+    view.selected === "root" && !view.search
+      ? undefined
+      : (selected ?? branches.find((b) => b.id === "dispatch") ?? branches[0]);
+  const active = selected ? view.selected : (branch?.id ?? "root");
   return (
     <ScrollArea
       className="page-frame"
@@ -142,141 +139,116 @@ export function TreeOverview({
         <div className="row tree-heading">
           <h1>行为树</h1>
           <small>所有聊天共享</small>
+          <Button onClick={() => create("root")}>
+            <Plus />
+            新建分支
+          </Button>
         </div>
         <TreeBrowser {...view} />
         {error ? (
           <Button onClick={() => refetch()}>重新加载</Button>
+        ) : !root ? (
+          <p role="status">正在读取行为树…</p>
+        ) : view.list ? (
+          <RuleList branches={branches} {...props} />
+        ) : !branches.length ? (
+          <p role="status">没有匹配的分支或规则。</p>
         ) : (
-          root && (
-            <div className="tree-shell tree-map">
-              <div className="tree-origin">
-                <span className="branch-label">
-                  <img width="32" alt="" src="/mark.svg" />
-                  <span>
-                    <b>{root.title} · 根节点</b>
-                    <small>各分支独立判断，匹配的根分支优先处理事件。</small>
-                  </span>
-                </span>
-                <Button onClick={() => create("root")}>
-                  <Plus />
-                  新建分支
-                </Button>
-              </div>
-              {view.list ? (
-                <RuleList branches={branches} {...props} />
-              ) : (
-                <div className="tree-limbs">
-                  {!branches.length && (
-                    <p className="tree-limb p-4">没有匹配的分支或规则。</p>
-                  )}
-                  {branches.map((branch) => {
-                    if (branch.kind === "custom")
-                      return (
-                        <CustomBranch
-                          key={branch.id}
-                          branch={branch}
-                          data={data}
-                          chat={chat}
-                          open={open}
-                        />
-                      );
-                    const { id, title, children } = branch;
-                    const [Icon, description] = builtin[id];
-                    const visible = view.visible(id);
-                    return (
-                      <section
-                        className="tree-limb"
-                        key={id}
-                        aria-label={title}
-                        data-branch={id}
-                      >
-                        <header>
-                          <Button
-                            variant="plain"
-                            size="plain"
-                            className="branch-label"
-                            aria-expanded={visible}
-                            onClick={() => view.toggle(id)}
-                          >
-                            <ChevronRight className="branch-chevron" />
-                            <span className="branch-icon">
-                              <Icon />
-                            </span>
-                            <span>
-                              <b>{title}</b>
-                              <small>{description}</small>
-                            </span>
-                          </Button>
-                          <small>{children.length} 个节点</small>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            aria-label={`在${title}添加规则`}
-                            onClick={() => create(id)}
-                          >
-                            <Plus />
-                            添加规则
-                          </Button>
-                        </header>
-                        {visible && (
-                          <div className="tree-leaves">
-                            {children.map(
-                              ({
-                                id,
-                                rule,
-                                title,
-                                description,
-                                enabled,
-                                locked,
-                              }) =>
-                                rule ? (
-                                  <RuleRow
-                                    key={id}
-                                    rule={rule}
-                                    enabled={enabled}
-                                    {...props}
-                                  />
-                                ) : (
-                                  <div key={id} className="tree-leaf">
-                                    <span>
-                                      <b>{title}</b>
-                                      <small>{description}</small>
-                                    </span>
-                                    {locked ? (
-                                      <LockKeyhole aria-label="固定节点" />
-                                    ) : (
-                                      <Switch
-                                        aria-label={title}
-                                        checked={enabled}
-                                        onCheckedChange={async (next) => {
-                                          try {
-                                            await action(
-                                              chat.id,
-                                              "tree.toggle",
-                                              {
-                                                id,
-                                                enabled: next,
-                                                expectedRevision: root.revision,
-                                              },
-                                            );
-                                          } finally {
-                                            await refetch();
-                                          }
-                                        }}
-                                      />
-                                    )}
-                                  </div>
-                                ),
-                            )}
-                          </div>
-                        )}
-                      </section>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )
+          <div className="tree-shell tree-map">
+            <RadialTree
+              branches={branches}
+              view={view}
+              active={active}
+              open={open}
+            />
+            {!branch ? (
+              <aside className="map-panel">
+                <h2>{root.title} · 根节点</h2>
+                <p>各分支独立判断，匹配的根分支优先处理事件。</p>
+                {branches.map((b) => (
+                  <Button
+                    variant="ghost"
+                    key={b.id}
+                    onClick={() => view.select(b.id)}
+                  >
+                    {b.title}
+                  </Button>
+                ))}
+              </aside>
+            ) : branch.kind === "custom" ? (
+              <CustomBranch branch={branch} {...props} />
+            ) : (
+              <aside
+                className="map-panel"
+                role="region"
+                aria-label={branch.title}
+                key={branch.id}
+              >
+                <header>
+                  <h2>{branch.title}</h2>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`在${branch.title}添加规则`}
+                    onClick={() => create(branch.id)}
+                  >
+                    <Plus />
+                    添加规则
+                  </Button>
+                </header>
+                <p>{groups[branch.id][1]}</p>
+                {branch.children.map(
+                  ({ id, rule, title, description, enabled, locked }) => (
+                    <div
+                      key={id}
+                      className="node-detail"
+                      data-selected={active === id}
+                      ref={(el) => {
+                        if (el && active === id) {
+                          const wrap = el.parentElement!;
+                          if (wrap.scrollHeight > wrap.clientHeight)
+                            wrap.scrollTop =
+                              el.offsetTop -
+                              wrap.clientHeight / 2 +
+                              el.clientHeight / 2;
+                        }
+                      }}
+                    >
+                      {rule ? (
+                        <RuleRow rule={rule} enabled={enabled} {...props} />
+                      ) : (
+                        <div className="tree-leaf">
+                          <button onClick={() => view.select(id)}>
+                            <b>{title}</b>
+                            <small>{description}</small>
+                          </button>
+                          {locked ? (
+                            <LockKeyhole aria-label="固定节点" />
+                          ) : (
+                            <Switch
+                              aria-label={title}
+                              checked={enabled}
+                              onCheckedChange={async (next) => {
+                                try {
+                                  await action(chat.id, "tree.toggle", {
+                                    id,
+                                    enabled: next,
+                                    expectedRevision: root.revision,
+                                  });
+                                } finally {
+                                  await refetch();
+                                }
+                              }}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ),
+                )}
+              </aside>
+            )}
+          </div>
         )}
         {creating && (
           <CreateBranch
@@ -284,7 +256,10 @@ export function TreeOverview({
             chat={chat.id}
             data={data}
             close={(saved) => {
-              if (saved) view.showNew(creating);
+              if (saved) {
+                view.showNew(creating);
+                view.select(saved);
+              }
               create(undefined);
             }}
             edit={(draft) => {

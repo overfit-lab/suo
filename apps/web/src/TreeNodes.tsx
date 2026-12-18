@@ -5,7 +5,6 @@ import {
   NativeSelectOption,
 } from "./components/ui/native-select";
 import { Label } from "./components/ui/label";
-import { Checkbox } from "./components/ui/checkbox";
 import { Textarea } from "./components/ui/textarea";
 import { Input } from "./components/ui/input";
 import {
@@ -335,15 +334,6 @@ export function NodeFields({
           </Label>
           <p>使用程序技能的规则仅在技能所属聊天生效。</p>
           {!skills.length && <p>在自动化页面启用技能后即可选择。</p>}
-          <Label>
-            <Checkbox
-              checked={node.each === "event.rows"}
-              onCheckedChange={(checked) =>
-                patch({ each: checked === true ? "event.rows" : undefined })
-              }
-            />
-            逐行处理表格
-          </Label>
         </>
       );
     case "inject":

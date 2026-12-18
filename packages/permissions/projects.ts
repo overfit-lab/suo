@@ -96,37 +96,16 @@ export function bindProject(
   chat: string,
   project: Item,
   target: Directory,
-  watch: boolean,
 ) {
   const same = project.binding && sameDirectory(project, target);
-  ensure(
-    !project.watch || (same && chat === project.ownerChat),
-    "请先关闭原有监听",
-  );
-  return s.tx(() => {
-    let place = project.place;
-    if (watch && !place)
-      place = s.put("chat", {
-        title: project.title + " · 工作区",
-        named: true,
-        type: "place",
-        projectId: project.id,
-        focusRevision: 0,
-        backend: "",
-      }).id;
-    if (place)
-      s.add(place, "system", watch ? "已开始监听 CSV 文件" : "已暂停监听");
-    return s.patch(project.id, {
-      ...target,
-      binding: same ? project.binding : uid("binding"),
-      watch,
-      ownerChat: chat,
-      place,
-    });
+  return s.patch(project.id, {
+    ...target,
+    binding: same ? project.binding : uid("binding"),
+    ownerChat: chat,
   });
 }
 
-// Linking an existing project preserves its owner, watchers and prior grants.
+// Linking an existing project preserves its owner and prior grants.
 export function linkDirectory(
   s: Store,
   chat: string,
@@ -143,7 +122,7 @@ export function linkDirectory(
       current && (!current.directory || current.directory === target.directory)
         ? current
         : createProject(s, chat, basename(target.directory));
-    bindProject(s, chat, project, target, false);
+    bindProject(s, chat, project, target);
   }
   return boundProject(s, chat)!;
 }

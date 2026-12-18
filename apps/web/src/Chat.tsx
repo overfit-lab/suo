@@ -1,3 +1,9 @@
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "./components/ui/tooltip";
+import { Progress } from "./Activity";
 import { ApprovalCard } from "./ApprovalCard";
 import {
   MessageGroup,
@@ -33,20 +39,20 @@ import {
   Square,
   X,
 } from "lucide-react";
-import Markdown from "react-markdown";
-import gfm from "remark-gfm";
-import { action, type Message } from "./api";
+import { Reply } from "./Reply";
+import { assistantSetup, action, type Message } from "./api";
 import { IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { ComposerOptions } from "./ComposerOptions";
 import { Landscape } from "./Landscape";
 import type { Workspace } from "./main";
 import { useChat } from "./useChat";
-import { Avatar, renderMessage, actionLabel } from "./ChatRow";
+import { Avatar, renderMessage } from "./ChatRow";
 export function Chat(work: Workspace) {
   const state = useChat(work);
   const {
     data,
+    name,
     panel,
     chat,
     show,
@@ -103,7 +109,7 @@ export function Chat(work: Workspace) {
       {empty ? (
         <div className="greeting">
           <Landscape />
-          <h1>{chat.id === "main" ? "你好，我是梭" : chat.title}</h1>
+          <h1>{chat.id === "main" ? "你好，我是" + name : chat.title}</h1>
           <p>
             {chat.id === "main"
               ? "今天有什么需要我帮忙的？"
@@ -112,9 +118,9 @@ export function Chat(work: Workspace) {
           {!(chat.backend || data.preferences["agent.default"]) && (
             <Button
               variant="outline"
-              onClick={() => show("设置", "assistants")}
+              onClick={() => show("设置", assistantSetup(data).section)}
             >
-              连接模型或选择助手
+              {assistantSetup(data).title}
             </Button>
           )}
         </div>
@@ -151,7 +157,7 @@ export function Chat(work: Workspace) {
                 <CollapsibleContent>
                   {branch.snapshot.map((msg: Message) => (
                     <p key={msg.id}>
-                      {msg.role === "user" ? "我" : "梭"} · {msg.text}
+                      {msg.role === "user" ? "我" : name} · {msg.text}
                     </p>
                   ))}
                 </CollapsibleContent>
@@ -170,29 +176,19 @@ export function Chat(work: Workspace) {
                   <MessageContent className="message-body">
                     <Bubble variant="ghost">
                       <BubbleContent>
-                        <div className="markdown">
-                          {running.text ? (
-                            <Markdown
-                              remarkPlugins={[gfm]}
-                              components={{
-                                img: ({ alt }) => <span>{alt}</span>,
-                              }}
-                            >
-                              {running.text}
-                            </Markdown>
-                          ) : (
-                            <span className="animate-pulse">
-                              {actionLabel(
-                                data.operations.find(
-                                  (item) =>
-                                    item.runId === running.id &&
-                                    item.status === "running",
-                                )?.title,
-                              )}
-                              …
-                            </span>
-                          )}
-                        </div>
+                        <Progress
+                          key={running.id}
+                          data={data}
+                          activity={running.activity}
+                          live
+                          streaming={!!running.text}
+                          pending={
+                            work.inlineApprovals.find(
+                              (item) => item.details?.runId === running.id,
+                            )?.title
+                          }
+                        />
+                        {running.text && <Reply text={running.text} />}
                       </BubbleContent>
                     </Bubble>
                   </MessageContent>
@@ -212,21 +208,27 @@ export function Chat(work: Workspace) {
             .filter((row) => row.role === "user")
             .slice(-22)
             .map((row) => (
-              <Button
-                variant="plain"
-                size="plain"
-                key={row.id}
-                title={row.text.slice(0, 80)}
-                aria-label={"跳到 " + (row.text.slice(0, 36) || "附件")}
-                onClick={() => {
-                  follow.current = false;
-                  document
-                    .getElementById("msg-" + row.id)
-                    ?.scrollIntoView({ block: "center", behavior: "smooth" });
-                }}
-              >
-                <span />
-              </Button>
+              <Tooltip key={row.id}>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="plain"
+                    size="plain"
+                    aria-label={"跳到 " + (row.text.slice(0, 36) || "附件")}
+                    onClick={() => {
+                      follow.current = false;
+                      document.getElementById("msg-" + row.id)?.scrollIntoView({
+                        block: "center",
+                        behavior: "smooth",
+                      });
+                    }}
+                  >
+                    <span />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="left" className="max-w-64">
+                  {row.text.slice(0, 80) || "附件"}
+                </TooltipContent>
+              </Tooltip>
             ))}
         </nav>
       )}
@@ -254,9 +256,7 @@ export function Chat(work: Workspace) {
               `${work.inlineApprovals.length} 项待审批`}
           </Button>
         )}
-        {chat.detached ? (
-          <p>工作区已解除绑定 · 只读历史</p>
-        ) : chat.archived ? (
+        {chat.archived ? (
           <Button onClick={() => edit({ archived: false })}>恢复聊天</Button>
         ) : (
           <>
@@ -341,7 +341,7 @@ export function Chat(work: Workspace) {
                   <Textarea
                     ref={textarea}
                     aria-label="消息"
-                    placeholder="给梭发消息，或输入 / 查看快捷操作"
+                    placeholder={`给${name}发消息，或输入 / 查看快捷操作`}
                     readOnly={busy}
                     rows={1}
                     value={text}

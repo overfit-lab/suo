@@ -1,6 +1,6 @@
+import { learningCapabilities } from "../contracts/policies.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
-import { stringify } from "csv-stringify/sync";
 import { ensure, Problem, digest } from "../storage/index.ts";
 import { type Node } from "../behavior/index.ts";
 import type { Item } from "../contracts/index.ts";
@@ -250,18 +250,11 @@ export async function step(
       "技能版本或归属改变",
     );
     await this.checkAction(chat, "skill_run", { skillId: skill.id }, signal);
-    const rows = event.rows;
-    const batch = node.each === "event.rows";
-    if (batch)
-      ensure(
-        rows && rows.length > 0 && rows.length <= 2000,
-        "CSV 行数应在 1 到 2000 之间",
-      );
-    const values = batch ? rows!.map((row) => ({ row })) : node.input || event;
+    const input = node.input ?? event;
     let result: any;
     for (let i = 0; i <= Math.min(node.retries || 0, 3); i++) {
       try {
-        result = await this.skills.execute(skill.id, values, signal, batch);
+        result = await this.skills.execute(skill.id, input, signal);
         break;
       } catch (e) {
         if (signal.aborted || i >= (node.retries || 0)) throw e;
@@ -272,18 +265,13 @@ export async function step(
       s.need(rule.id).enabled &&
         s.need(rule.id).version === rule.version &&
         s.need(skill.id).enabled &&
-        s.prefs()["learning.mode"] !== "off",
+        learningCapabilities(s.prefs()["learning.mode"]).execute,
       "规则或技能已停用",
     );
-    const results = batch ? result : [result];
-    const exceptions = results.filter((r: any) => r.status !== "ok");
-    if (exceptions.length) {
-      const reason = String(exceptions[0].reason || "缺少数据");
-      const msg = `${event.fileName || rule.title} 有 ${exceptions.length} 项待核对。${reason}`;
-      if (
-        exceptions[0].status === "escalate" &&
-        event.kind !== "skill.escalated"
-      )
+    if (result.status !== "ok") {
+      const reason = String(result.reason || "缺少数据");
+      const msg = `「${rule.title}」需要核对。${reason}`;
+      if (result.status === "escalate" && event.kind !== "skill.escalated")
         enqueue(s, chat, {
           kind: "skill.escalated",
           skillId: skill.id,
@@ -295,52 +283,6 @@ export async function step(
           title: msg,
         });
       throw new Problem(msg);
-    }
-    if (batch) {
-      const mapped = results.map((result: any, index: number) => {
-        ensure(
-          result.data &&
-            typeof result.data === "object" &&
-            !Array.isArray(result.data) &&
-            Object.keys(result.data).length,
-          "没有可交付的行数据",
-        );
-        return {
-          ...rows![index],
-          ...result.data,
-          _source: event.fileName,
-          _row: index + 2,
-          _version: event.fileVersion,
-          _skill: skill.id,
-        };
-      });
-      const output = stringify(mapped, {
-        columns: [
-          ...new Set<string>(mapped.flatMap((row: any) => Object.keys(row))),
-        ],
-        header: true,
-        escape_formulas: true,
-        bom: true,
-      });
-      const file = this.chats.file(
-        chat,
-        `处理结果-${event.fileName || "汇总.csv"}`,
-        Buffer.from(output),
-        true,
-      );
-      s.add(chat, "system", `已处理 ${results.length} 行 · ${rule.title}`, {
-        files: [file.id],
-        rule: rule.id,
-        skill: skill.id,
-      });
-      const place = event.workspaceId && s.get(event.workspaceId)?.place;
-      if (place)
-        s.add(place, "system", `已生成 ${file.title}`, {
-          files: [file.id],
-          rule: rule.id,
-        });
-      s.inbox(chat, "表格已生成", file.title, { file: file.id });
-      return;
     }
     return s.add(
       chat,

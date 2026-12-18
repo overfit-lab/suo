@@ -1,3 +1,4 @@
+import { learningCapabilities } from "../contracts/policies.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
 import { branchNames, type Parent } from "../contracts/behavior.ts";
@@ -14,7 +15,7 @@ export type Entry = {
 };
 export function rootOf(store: Store, rules = store.all("rule")) {
   const settings = store.get("bot_tree");
-  const off = store.prefs()["learning.mode"] === "off";
+  const { execute } = learningCapabilities(store.prefs()["learning.mode"]);
   const entries = rules
     .sort(
       (a, b) =>
@@ -27,7 +28,7 @@ export function rootOf(store: Store, rules = store.all("rule")) {
       title: rule.title,
       description: rule.spec.on,
       phase: rule.spec.phase,
-      enabled: rule.enabled && (!off || rule.spec.phase === "before_action"),
+      enabled: rule.enabled && (execute || rule.spec.phase === "before_action"),
       locked: false,
       rule,
     }));

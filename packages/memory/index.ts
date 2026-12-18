@@ -11,7 +11,6 @@ import {
   type Head,
 } from "./files.ts";
 import { SearchIndex } from "./search.ts";
-import { migrate } from "./migrate.ts";
 import { enqueue } from "../events/index.ts";
 import { retract } from "./retract.ts";
 
@@ -36,7 +35,6 @@ export class Memory {
   constructor(store: Store) {
     this.store = store;
     this.files = new Files(store.home);
-    migrate(store, this.files);
   }
   private location(chat: string, scope: Head["scope"]) {
     const place = this.store.need(chat, "chat").projectId;

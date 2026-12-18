@@ -210,3 +210,10 @@
   text-align: left;
   color: var(--accent);
 }
+
+.page-list > section[data-selected="true"] {
+  background: color-mix(in srgb, var(--mint) 60%, var(--paper));
+  border-radius: 12px;
+  padding: 16px;
+  scroll-margin: 20px;
+}

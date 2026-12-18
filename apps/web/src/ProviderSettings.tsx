@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box, ChevronLeft, Plus } from "lucide-react";
+import { Box, Plus } from "lucide-react";
 import openai from "@lobehub/icons-static-svg/icons/openai.svg";
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
 import google from "@lobehub/icons-static-svg/icons/google-color.svg";
@@ -92,21 +92,10 @@ export function ProviderSettings(work: Workspace) {
     const entry = rows.find((row) => row.id === provider);
     return (
       <>
-        <Button
-          className="back-services"
-          variant="ghost"
-          size="sm"
-          onClick={() => open()}
-          aria-label="返回模型服务"
-        >
-          <ChevronLeft />
-          模型服务
-        </Button>
         {entry || provider === "new" ? (
           <ProviderForm
             key={provider}
             entry={entry}
-            canPersist={rows[0]?.keySource !== undefined}
             work={work}
             agent={agent}
           />
@@ -162,16 +151,14 @@ export function ProviderSettings(work: Workspace) {
 }
 function ProviderForm({
   entry,
-  canPersist,
   work,
   agent,
 }: {
   entry?: Provider;
-  canPersist: boolean;
   work: Workspace;
   agent: string;
 }) {
-  const { chat, edit, show, provider } = work;
+  const { chat, edit, provider } = work;
   const definition = entry?.definition;
   const custom = !entry || !!definition;
   const saved = entry?.keySource === "local";
@@ -196,6 +183,15 @@ function ProviderForm({
   const model = models.includes(chosen) ? chosen : models[0] || "";
   const [reasoning, setReasoning] = useState(!!definition?.reasoning);
   const [makeDefault, setDefault] = useState(!agent);
+  const dirty = () => {
+    work.unsaved.current = true;
+  };
+  useEffect(
+    () => () => {
+      work.unsaved.current = false;
+    },
+    [work.unsaved],
+  );
   async function sync() {
     await Promise.all(
       ["providers", "models", "options", "snapshot"].map((key) =>
@@ -250,7 +246,10 @@ function ProviderForm({
           });
       }
       flash(use ? "已切换模型" : "服务设置已保存");
-      if (form.isConnected) show("设置", "models");
+      if (form.isConnected) {
+        work.unsaved.current = false;
+        work.back();
+      }
     } finally {
       setBusy(false);
     }
@@ -271,7 +270,8 @@ function ProviderForm({
     else await api("keys", { provider, key: "" });
     await sync();
     refresh();
-    show("设置", "models");
+    work.unsaved.current = false;
+    work.back();
     flash(service ? "服务已删除" : "已移除本机密钥");
   }
   return (
@@ -291,7 +291,12 @@ function ProviderForm({
       {provider === "deepseek" && (
         <p>直连 DeepSeek 官方 API，使用开放平台的 API Key。</p>
       )}
-      <form className="provider-form" onSubmit={submit} autoComplete="off">
+      <form
+        className="provider-form"
+        onInput={dirty}
+        onSubmit={submit}
+        autoComplete="off"
+      >
         <fieldset disabled={busy}>
           <SettingsGroup title="连接设置">
             {custom && (
@@ -311,7 +316,10 @@ function ProviderForm({
                     label="接口协议"
                     value={protocol}
                     options={protocols}
-                    change={setProtocol}
+                    change={(value) => {
+                      dirty();
+                      setProtocol(value);
+                    }}
                   />
                 </SettingRow>
                 <SettingRow
@@ -334,15 +342,13 @@ function ProviderForm({
             <SettingRow
               title="API Key"
               note={
-                !canPersist
-                  ? "请先重启梭完成更新，再填写密钥。当前服务仅临时保存密钥。"
-                  : changedAddress && saved
-                    ? "保存新地址会移除旧密钥。请填写新地址对应的密钥。"
-                    : saved
-                      ? "密钥已保存在本机。填写新密钥即可替换。"
-                      : entry?.keySource === "environment"
-                        ? "当前使用环境变量。填写后将优先使用本机保存的密钥。"
-                        : "密钥以明文保存在本机，重启后仍可使用。"
+                changedAddress && saved
+                  ? "保存新地址会移除旧密钥。请填写新地址对应的密钥。"
+                  : saved
+                    ? "密钥已保存在本机。填写新密钥即可替换。"
+                    : entry?.keySource === "environment"
+                      ? "当前使用环境变量。填写后将优先使用本机保存的密钥。"
+                      : "密钥以明文保存在本机，重启后仍可使用。"
               }
               stack
             >
@@ -351,7 +357,6 @@ function ProviderForm({
                 name="key"
                 type="password"
                 maxLength={4096}
-                disabled={!canPersist}
                 autoComplete="new-password"
                 placeholder={
                   entry?.connected && !changedAddress
@@ -378,7 +383,10 @@ function ProviderForm({
                 label="使用的模型"
                 value={model}
                 options={models.map((value) => ({ value, label: value }))}
-                change={choose}
+                change={(value) => {
+                  dirty();
+                  choose(value);
+                }}
                 searchable={models.length > 15}
                 placeholder="请先填写模型 ID"
               />
@@ -388,7 +396,10 @@ function ProviderForm({
                 <Switch
                   aria-label="支持调整推理强度"
                   checked={reasoning}
-                  onCheckedChange={setReasoning}
+                  onCheckedChange={(value) => {
+                    dirty();
+                    setReasoning(value);
+                  }}
                 />
               </SettingRow>
             )}
@@ -399,7 +410,10 @@ function ProviderForm({
               <Switch
                 aria-label="同时设为默认助手"
                 checked={makeDefault}
-                onCheckedChange={setDefault}
+                onCheckedChange={(value) => {
+                  dirty();
+                  setDefault(value);
+                }}
               />
             </SettingRow>
           </SettingsGroup>

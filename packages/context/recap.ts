@@ -1,3 +1,4 @@
+import type { historyScope } from "./topics.ts";
 import { textTokens } from "./tokens.ts";
 import { createHash } from "node:crypto";
 import { digest, type Store } from "../storage/index.ts";
@@ -8,25 +9,24 @@ import type { Message } from "../contracts/index.ts";
 export function historyFor<T extends { id: string }>(
   s: Store,
   current: Message,
+  scope: ReturnType<typeof historyScope>,
   after: number,
   render: (row: Message) => T,
   window?: number,
 ) {
-  const {
-    chat,
-    id,
-    meta: { topic },
-  } = current;
-  const key = "recap_" + digest([chat, topic]);
-  const read = (from: number, through?: number) =>
-    s.history(chat, topic, id, from, through);
+  const { chat, id } = current;
+  const key = "recap_" + digest([chat, scope.key]);
+  function* read(from: number, through?: number) {
+    for (const row of s.history(chat, id, from, through))
+      if (scope.includes(row.meta.topic)) yield row;
+  }
   const signature = (through: number) => {
     const hash = createHash("sha256");
     for (const row of read(after, through))
       hash.update(JSON.stringify(render(row)));
     return hash.digest("hex");
   };
-  let cached = window ? s.get(key) : undefined;
+  let cached = s.get(key);
   if (
     cached &&
     (cached.after !== after || cached.signature !== signature(cached.through))
@@ -35,16 +35,16 @@ export function historyFor<T extends { id: string }>(
     cached = undefined;
   }
   const history: T[] = [];
-  let remaining = window;
+  let remaining = window && window > 0 ? window : 24000;
+  let omitted = false;
   for (const row of read(cached?.through ?? after)) {
+    if (remaining <= 0) {
+      omitted = true;
+      break;
+    }
     const info = render(row);
     history.push(info);
-    if (remaining === undefined) {
-      if (history.length >= 25) break;
-    } else {
-      remaining -= textTokens(JSON.stringify(info));
-      if (remaining <= 0) break;
-    }
+    remaining -= textTokens(JSON.stringify(info));
   }
   history.reverse();
   // Only completed summaries of history enter storage. Validate the prefix
@@ -53,6 +53,7 @@ export function historyFor<T extends { id: string }>(
     const end = history.findIndex((row) => row.id === last);
     const source = s.findMessage(last);
     if (
+      omitted ||
       end < 0 ||
       !source ||
       (cached && cached.signature !== signature(cached.through))
@@ -71,5 +72,10 @@ export function historyFor<T extends { id: string }>(
         key,
       );
   };
-  return { history, earlier: cached?.text as string | undefined, save };
+  return {
+    history,
+    omitted,
+    earlier: cached?.text as string | undefined,
+    save,
+  };
 }

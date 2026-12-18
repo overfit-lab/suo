@@ -78,7 +78,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
           )}
           <small>
             {labels.note(workspace.access)}
-            {workspace.canBind && labels.binding}
+            {labels.binding}
           </small>
         </>
       ) : shell ? (
@@ -108,7 +108,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
         <Button size="sm" disabled={disabled} onClick={() => decide(true)}>
           {workspace ? labels.once : "批准一次"}
         </Button>
-        {workspace?.canBind && (
+        {workspace && (
           <Button
             size="sm"
             variant="outline"

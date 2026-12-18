@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import { branchNames } from "../../../packages/contracts/behavior";
 import { ScrollArea } from "./components/ui/scroll-area";
 import {
   ChevronDown,
-  ArrowLeft,
   GitMerge,
   Minus,
   Play,
@@ -15,7 +14,7 @@ import {
 import type { Workspace } from "./main";
 import { IconButton, Dropdown } from "./components/Actions";
 import { Button } from "./components/ui/button";
-import { confirmChoice } from "./components/Decision";
+
 import { DeleteRule } from "./DeleteRule";
 import { useTreeBrowser } from "./TreeBrowser";
 import { TreeOverview } from "./TreeOverview";
@@ -26,28 +25,28 @@ import { TreeInspector } from "./TreeInspector";
 import { useTreeEditor } from "./useTreeEditor";
 export function BehaviorTree(work: Workspace) {
   const view = useTreeBrowser();
-  const [editing, set] = useState<{ draft: Draft; path?: number[] }>();
+  const { editing } = work;
   if (!editing)
     return (
       <TreeOverview
         view={view}
         chat={work.chat}
         data={work.data}
-        open={(draft, path) => set({ draft, path })}
+        open={(draft, path) => work.editTree({ draft, path })}
       />
     );
-  return <Editor work={work} {...editing} close={() => set(undefined)} />;
+  return <Editor work={work} {...editing} select={view.select} />;
 }
 function Editor({
   work,
   draft: initial,
   path: initialPath,
-  close,
+  select,
 }: {
   work: Workspace;
   draft: Draft;
+  select: (id: string) => void;
   path?: number[];
-  close: () => void;
 }) {
   const editor = useTreeEditor(work, initial, initialPath);
   const {
@@ -77,6 +76,22 @@ function Editor({
     save,
     render,
   } = editor;
+  useEffect(() => {
+    if (draft.id && !dirty) {
+      select(draft.id);
+      window.history.replaceState(
+        { ...window.history.state, editor: { draft } },
+        "",
+      );
+    }
+  }, [draft, dirty]);
+  useEffect(() => {
+    if (!dirty && draft.id) return;
+    work.unsaved.current = true;
+    return () => {
+      work.unsaved.current = false;
+    };
+  }, [dirty, draft.id]);
   return (
     <ScrollArea
       className="page-frame"
@@ -89,19 +104,6 @@ function Editor({
     >
       <div className="page-content tree-page tree-editor" data-page="行为树">
         <div className="row tree-heading">
-          <Button
-            variant="ghost"
-            onClick={async () => {
-              if (
-                (!dirty && draft.id) ||
-                (await confirmChoice("放弃尚未保存的修改？"))
-              )
-                close();
-            }}
-          >
-            <ArrowLeft />
-            返回全树
-          </Button>
           <small>所在位置 · {branchNames[spec.parent]}</small>
           <div className="row">
             <small className="truncate">
@@ -160,7 +162,10 @@ function Editor({
                   rule={latest}
                   disabled={busy || !!stale}
                   dirty={dirty}
-                  deleted={close}
+                  deleted={() => {
+                    work.unsaved.current = false;
+                    work.back();
+                  }}
                 />
               )}
               <IconButton

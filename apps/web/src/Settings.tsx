@@ -1,3 +1,4 @@
+import { ProfileSettings } from "./ProfileSettings";
 import { MemoryCount } from "./MemoryList";
 import { ScrollArea } from "./components/ui/scroll-area";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -7,11 +8,11 @@ import {
   Boxes,
   Brain,
   Cable,
-  Layers,
+  Fingerprint,
   RefreshCw,
   Settings2,
+  Timer,
   Sparkles,
-  Workflow,
 } from "lucide-react";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import { action, api, flash, query, refresh } from "./api";
@@ -23,9 +24,9 @@ import {
   SettingsGroup,
   SettingRow,
   SettingLink,
+  PreferenceInput,
 } from "./SettingsParts";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { Separator } from "./components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group";
@@ -35,9 +36,11 @@ import "./settings.css";
 
 const sections = [
   { value: "general", label: "通用", icon: Settings2 },
+  { value: "profile", label: "个性设定", icon: Fingerprint },
   { value: "assistants", label: "助手", icon: Bot },
   { value: "models", label: "模型服务", icon: Boxes },
   { value: "web", label: "联网", icon: Globe },
+  { value: "runs", label: "跟进与额度", icon: Timer },
   { value: "learning", label: "记忆与学习", icon: Brain },
   { value: "skills", label: "技能", icon: Sparkles },
   { value: "connections", label: "应用连接", icon: Cable },
@@ -99,34 +102,12 @@ function General({
         </RadioGroup>
       </div>
       <SettingsGroup title="个人偏好">
-        <SettingRow title="你的称呼" note="梭在聊天中如何称呼你">
-          <Input
-            key={prefs.name}
-            aria-label="你的称呼"
-            maxLength={159}
-            autoComplete="off"
-            defaultValue={prefs.name || ""}
-            placeholder="我"
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                event.currentTarget.value = prefs.name || "";
-                event.currentTarget.blur();
-              }
-            }}
-            onBlur={async (event) => {
-              const field = event.currentTarget;
-              field.value = field.value.trim();
-              if (field.value !== (prefs.name || "")) {
-                try {
-                  await save("name", field.value);
-                } catch {
-                  field.value = prefs.name || "";
-                }
-              }
-            }}
+        <SettingRow title="你的称呼" note="助手在聊天中如何称呼你">
+          <PreferenceInput
+            label="你的称呼"
+            value={prefs.name}
+            hint="我"
+            save={(value) => save("name", value)}
           />
         </SettingRow>
         <SettingRow title="时区" note="用于日程、提醒和消息时间">
@@ -151,7 +132,7 @@ function Assistants({
   work: Workspace;
   save: (key: string, value: string) => Promise<void>;
 }) {
-  const { data, chat, edit, show } = work;
+  const { data, chat, edit } = work;
   const { data: providers = [] } = useProviders();
   const names = new Map(
     providers.map((provider) => [provider.id, provider.name]),
@@ -206,6 +187,11 @@ function Assistants({
   };
   return (
     <>
+      {!available.length && (
+        <p role="status">
+          在「模型服务」中配置模型，或安装本机助手后点「重新查找」。
+        </p>
+      )}
       <SettingsGroup title="使用偏好">
         <SettingRow title="当前聊天" note={chat.title}>
           <Choice
@@ -254,16 +240,6 @@ function Assistants({
             change={(id) => choose(id, true)}
           />
         </SettingRow>
-      </SettingsGroup>
-      <SettingsGroup title="内置助手">
-        <SettingLink
-          title="模型服务"
-          icon={<Layers />}
-          status={
-            data.keys.length ? `已配置 ${data.keys.length} 个` : "添加服务"
-          }
-          onClick={() => show("设置", "models")}
-        />
       </SettingsGroup>
       <SettingsGroup title="本机助手">
         <SettingRow
@@ -351,11 +327,19 @@ export function Settings(work: Workspace) {
             <h2>{current.label}</h2>
           )}
           {current.value === "general" && <General work={work} save={save} />}
+          {current.value === "profile" && (
+            <ProfileSettings
+              unsaved={work.unsaved}
+              prefs={data.preferences}
+              save={save}
+            />
+          )}
           {current.value === "assistants" && (
             <Assistants work={work} save={save} />
           )}
           {current.value === "models" && <ProviderSettings {...work} />}
           {current.value === "web" && <WebSettings data={data} save={save} />}
+          {current.value === "runs" && <RunSettings data={data} save={save} />}
           {current.value === "learning" && (
             <>
               <SettingsGroup title="学习偏好">
@@ -368,25 +352,12 @@ export function Settings(work: Workspace) {
                   />
                 </SettingRow>
               </SettingsGroup>
-              <RunSettings data={data} save={save} />
               <SettingsGroup title="当前聊天">
                 <SettingLink
                   title="管理记忆"
                   icon={<Brain />}
                   status={<MemoryCount chat={chat.id} cursor={data.cursor} />}
-                  onClick={() => show("记忆")}
-                />
-                <SettingLink
-                  title="查看技能"
-                  icon={<Sparkles />}
-                  onClick={() => open("skills")}
-                />
-              </SettingsGroup>
-              <SettingsGroup title="所有聊天">
-                <SettingLink
-                  title="自动化规则"
-                  icon={<Workflow />}
-                  onClick={() => show("自动化")}
+                  onClick={() => work.openChild("记忆")}
                 />
               </SettingsGroup>
             </>

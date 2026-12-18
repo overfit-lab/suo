@@ -1,3 +1,4 @@
+import { managementFlows } from "./managementFlows.ts";
 import { approvalFlows } from "./approvalFlows.ts";
 import { chatFlows, receiptFlow } from "./chatFlows.ts";
 import { workspaceFlows } from "./workspaceFlows.ts";
@@ -34,8 +35,7 @@ const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 const message = page.getByRole("textbox", { name: "消息" });
 async function assistantSettings() {
-  await button("更多").click();
-  await page.getByRole("menuitem", { name: "设置" }).click();
+  await button("打开设置").click();
   await button("助手").click();
 }
 async function switchAssistant(name: RegExp) {
@@ -147,6 +147,7 @@ try {
   await chatFlows(browserFixture);
   await approvalFlows(browserFixture);
   await receiptFlow(browserFixture);
+  await managementFlows(browserFixture);
 } catch (error) {
   await capture("suo-error");
   console.error((await page.locator("body").innerText()).slice(-750));

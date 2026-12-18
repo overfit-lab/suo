@@ -24,6 +24,7 @@ export const labelOf = (b: string) =>
     .replace(/^gpt-/i, "GPT-")
     .replace(/^./, (letter) => letter.toUpperCase());
 export const stateLabels: Record<string, string> = {
+  unreported: "助手未报告结果",
   queued: "排队中",
   pending_dispatch: "待办",
   running: "运行中",

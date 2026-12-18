@@ -18,7 +18,6 @@ export type WorkspaceRequest = {
   task: boolean;
   path?: string;
   target?: Directory;
-  canBind: boolean;
   projectId?: string;
   binding?: string;
   agentRevision?: number;
@@ -49,7 +48,6 @@ export function planWorkspace(
       task,
       path,
       target,
-      canBind: current.type !== "place",
       projectId: current.projectId,
       binding: project?.binding,
       agentRevision: current.agentRevision,
@@ -80,14 +78,12 @@ export function approveWorkspace(
   ensure(
     work.waiting.has(approval.id) &&
       !current.archived &&
-      !current.detached &&
       current.projectId === request.projectId &&
       boundProject(s, chat)?.binding === request.binding &&
       current.agentRevision === request.agentRevision,
     "聊天或项目授权已改变，请重新申请",
     409,
   );
-  ensure(!choice.bind || request.canBind, "请在普通聊天中绑定项目", 403);
   ensure(
     !request.target || choice.directory === undefined,
     "请核对原申请中的目录",

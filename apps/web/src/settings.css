@@ -50,7 +50,6 @@
   align-items: center;
   gap: 11px;
   font-size: 22px;
-  letter-spacing: -0.02em;
   line-height: 36px;
   margin: 0;
 }
@@ -157,12 +156,7 @@
   font-weight: 400;
   flex: none;
 }
-.settings-pane button.back-services {
-  color: var(--muted);
-  gap: 4px;
-  margin: -3px 0 15px -9px;
-  font-size: 13px;
-}
+
 .provider-logo {
   width: 22px;
   height: 22px;
@@ -411,4 +405,28 @@
   font-size: 13px;
   line-height: 1.6;
   color: var(--muted-foreground);
+}
+.profile-preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  justify-content: space-between;
+}
+.profile-preview p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+  line-height: 1.7;
+}
+.profile-dialog textarea {
+  field-sizing: fixed;
+  height: min(42dvh, 360px);
+  line-height: 1.75;
+  resize: vertical;
+}
+.profile-dialog small {
+  color: var(--muted);
 }

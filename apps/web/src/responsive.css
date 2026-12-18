@@ -47,12 +47,7 @@
   .page-mode .switcher {
     max-width: calc(100% - 160px);
   }
-  .page-mode .task-count {
-    display: none;
-  }
-  .page-mode .tools-bar {
-    margin-left: auto;
-  }
+
   .page-mode .back-chat {
     padding-inline: 10px;
   }
@@ -124,11 +119,8 @@
   .switcher {
     max-width: calc(100% - 120px);
   }
-  .task-count {
-    padding-inline: 12px;
-  }
-  .tools-bar :is(button:not(:last-child), .sep),
-  .task-count span,
+
+  .tools-bar button:not(:last-child),
   .timeline {
     display: none;
   }

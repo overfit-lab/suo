@@ -1,3 +1,4 @@
+import { learningCapabilities } from "../contracts/policies.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -75,7 +76,6 @@ export async function runProgram(
   input: unknown,
   engine: string,
   signal?: AbortSignal,
-  batch = false,
   timeout = 8000,
 ): Promise<any> {
   ensure(
@@ -87,7 +87,7 @@ export async function runProgram(
   );
   ensure(skill.program && skill[entry], "没有对应的可执行程序");
   signal?.throwIfAborted();
-  const data = JSON.stringify(batch ? { batch: input } : { value: input });
+  const data = JSON.stringify({ value: input });
   ensure(Buffer.byteLength(data) <= 2097152, "技能输入超过 2 MiB");
   const dir = mkdtempSync(join(tmpdir(), "suo-run-"));
   try {
@@ -205,7 +205,7 @@ export class Skills {
   learn(chat: string, input: unknown, priorId?: string, source?: string) {
     const draft = skillSchema.parse(input);
     const mode = this.store.prefs()["learning.mode"];
-    ensure(!["off", "frozen"].includes(mode), "学习已暂停");
+    ensure(learningCapabilities(mode).author, "学习已暂停");
     ensure(!draft.program === !draft.test, "程序和测试需要同时提交");
     const previous = priorId ? this.store.need(priorId, "skill") : undefined;
     ensure(!previous || previous.chat === chat, "技能归属不匹配");
@@ -237,10 +237,12 @@ export class Skills {
     entry: "program" | "test" | "check",
     value: any,
     signal?: AbortSignal,
-    batch = false,
   ) {
     const skill = this.store.need(id, "skill");
-    ensure(this.store.prefs()["learning.mode"] !== "off", "学习已关闭");
+    ensure(
+      learningCapabilities(this.store.prefs()["learning.mode"]).execute,
+      "学习已关闭",
+    );
     ensure(
       digest(skillSchema.parse(skill)) === skill.hash,
       "程序版本摘要不匹配，停止执行",
@@ -251,12 +253,14 @@ export class Skills {
       value,
       skill.trust === skill.hash ? "local" : this.engine,
       signal,
-      batch,
     );
   }
   async test(id: string, signal?: AbortSignal) {
     const skill = this.store.need(id, "skill");
-    ensure(this.store.prefs()["learning.mode"] !== "off", "学习已关闭");
+    ensure(
+      learningCapabilities(this.store.prefs()["learning.mode"]).execute,
+      "学习已关闭",
+    );
     ensure(skill.program, "说明型技能没有程序可测试");
     let ok = false;
     let reason = "";
@@ -321,30 +325,22 @@ export class Skills {
     id: string,
     input: any,
     signal?: AbortSignal,
-    batch = false,
-    trial = false,
-    receipt = uid("skillRun"),
+    { trial = false, receipt = uid("skillRun") } = {},
   ) {
     const skill = this.store.need(id, "skill");
     ensure(
-      this.store.prefs()["learning.mode"] !== "off" &&
+      learningCapabilities(this.store.prefs()["learning.mode"]).execute &&
         skill.tested?.ok &&
         (trial || (skill.status === "effective" && skill.enabled)),
       "该版本尚未通过核验或已经停用",
     );
-    const result = await this.run(id, "program", input, signal, batch);
-    const items = batch ? result : [result];
+    const result = await this.run(id, "program", input, signal);
     ensure(
-      Array.isArray(items) &&
-        items.length === (batch ? input.length : 1) &&
-        items.every(
-          (row) =>
-            row &&
-            ["ok", "escalate", "needs_input", "failed"].includes(row.status),
-        ),
+      result &&
+        ["ok", "escalate", "needs_input", "failed"].includes(result.status),
       "技能输出不符合契约",
     );
-    const completed = items.every((row) => row.status === "ok");
+    const completed = result.status === "ok";
     let checked: boolean | undefined;
     if (skill.check && completed) {
       const verdict = await this.run(id, "check", { input, result }, signal);

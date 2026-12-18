@@ -1,4 +1,11 @@
-import { isContextOverflow, type Message } from "@earendil-works/pi-ai";
+import type { TurnContext } from "../context/assembly.ts";
+import {
+  isContextOverflow,
+  contentText,
+  type Api,
+  type Model,
+  type Message,
+} from "@earendil-works/pi-ai";
 import {
   estimateContextTokens,
   estimateMessageTokens,
@@ -8,6 +15,8 @@ import type { Request } from "./index.ts";
 import { excerpt, type Summarize } from "./summary.ts";
 import {
   priorWork,
+  activeTurn,
+  replay,
   prompt,
   rebuild,
   recentStart,
@@ -22,7 +31,7 @@ const maxRecoveries = 2;
 const recentShare = 0.2;
 
 type Draft = {
-  base: string;
+  base: TurnContext;
   end: number;
   summary: Promise<{ notes: string; earlier?: string; last?: string }>;
   cancel: AbortController;
@@ -41,22 +50,33 @@ function reportedWindow(error: string) {
 
 export class RunWindow {
   private req: Request;
+  private model: Model<Api>;
   private write: Summarize;
-  private base: string;
+  private base: TurnContext;
   private notes = "";
   private pending?: Draft;
   private recoveries = 0;
   private recovered = false;
   size: number;
 
-  constructor(req: Request, window: number, write: Summarize) {
+  constructor(req: Request, model: Model<Api>, write: Summarize) {
+    this.model = model;
+    const window = model.contextWindow;
     this.req = req;
     this.write = write;
     this.base = req.context;
     this.size = window > 0 ? window : fallbackThreshold / share;
   }
 
-  private draft(messages: Message[], emergency: boolean): Draft | undefined {
+  history() {
+    return replay(this.base, this.model);
+  }
+  current() {
+    return prompt(this.base, this.req.input, this.notes);
+  }
+
+  private draft(transcript: Message[], emergency: boolean): Draft | undefined {
+    const messages = activeTurn(transcript, this.base);
     const keep = emergency ? 0 : Math.min(40_000, this.size * recentShare);
     const boundary = recentStart(messages, keep);
     const end = messages.slice(0, boundary).some((m) => m.role === "assistant")
@@ -99,14 +119,14 @@ export class RunWindow {
       const { notes, earlier, last } = await draft.summary;
       this.req.signal.throwIfAborted();
       this.notes = notes;
-      this.base = earlier
-        ? JSON.stringify({ ...JSON.parse(draft.base), earlier })
-        : draft.base;
+      const prior = this.base;
+      this.base = earlier ? { ...draft.base, earlier } : draft.base;
       if (earlier && last) this.req.saveHistory?.(last, earlier);
       this.pending = undefined;
       messages = rebuild(
         messages,
-        prompt(this.base, this.req.input, this.notes),
+        prior,
+        [...this.history(), this.current()],
         draft.end,
       );
     }
@@ -136,7 +156,12 @@ export class RunWindow {
       used +=
         message.role === "user" && typeof message.content === "string"
           ? textTokens(message.content)
-          : estimateMessageTokens(message);
+          : message.role === "assistant"
+            ? Math.max(
+                textTokens(contentText(message.content)),
+                estimateMessageTokens(message),
+              )
+            : estimateMessageTokens(message);
     }
     const threshold = this.size * share;
     if (used >= threshold) return this.compact(messages, false);

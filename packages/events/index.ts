@@ -33,8 +33,6 @@ const schema = z
     messageId: z.string().optional(),
     ambiguous: z.array(z.string()).optional(),
     workspaceId: z.string().optional(),
-    fileName: z.string().optional(),
-    rows: z.array(z.record(z.string(), z.unknown())).optional(),
     action: z.object({ name: z.string(), status: z.string() }).optional(),
     title: z.string().optional(),
   })
@@ -71,7 +69,7 @@ export async function deliver(work: Life) {
   }
 }
 // Ignore delivery-specific IDs. Escalations have their own stable identity
-// even when the message quotes a different row or file each time.
+// even when a later message uses different wording.
 function repeatedEvent(
   work: Life,
   chat: string,
@@ -103,7 +101,7 @@ export function record(
   const { event } = facts;
   const key = "decision_" + digest([chat, phase, event.kind, event.id]);
   if (work.s.get(key)) return;
-  const { rows, text, ...meta } = event;
+  const { text, ...meta } = event;
   work.s.tx(() => {
     work.s.put(
       "decision",

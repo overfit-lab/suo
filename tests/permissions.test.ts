@@ -56,10 +56,9 @@ test("Previously saved choices retain their scope when reopening the store", asy
   const { core, restart } = fixture(context);
   const ask = core.chats.new({ title: "询问", backend: testModel });
   const external = core.chats.new({ title: "外部助手", backend: "fixture" });
-  core.s.patch("main", { permission: "read-only" });
-  core.s.patch(ask.id, { permission: "standard" });
-  core.s.patch(external.id, { permission: "read-only" });
-  core.s.db.exec("PRAGMA user_version=1");
+  core.chats.change("main", { permission: "plan" });
+  core.chats.change(ask.id, { permission: "ask" });
+  core.chats.change(external.id, { permission: "read-only" });
   const reopened = await restart();
   assert.equal(reopened.s.need("main").permission, "plan");
   assert.equal(reopened.s.need(ask.id).permission, "ask");

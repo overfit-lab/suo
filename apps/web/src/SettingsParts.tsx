@@ -1,3 +1,4 @@
+import { Input } from "./components/ui/input";
 import { useId, useState, type ReactNode } from "react";
 import { Circle, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
@@ -184,5 +185,46 @@ export function Choice({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+export function PreferenceInput({
+  label,
+  value = "",
+  hint,
+  save,
+}: {
+  label: string;
+  value?: string;
+  hint: string;
+  save: (value: string) => Promise<void>;
+}) {
+  return (
+    <Input
+      key={value}
+      aria-label={label}
+      maxLength={159}
+      autoComplete="off"
+      placeholder={hint}
+      defaultValue={value}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          e.currentTarget.value = value;
+        }
+        if (["Enter", "Escape"].includes(e.key)) e.currentTarget.blur();
+      }}
+      onBlur={async (e) => {
+        const el = e.currentTarget;
+        el.value = el.value.trim();
+        if (el.value !== value)
+          try {
+            await save(el.value);
+          } catch {
+            el.value = value;
+          }
+      }}
+    />
   );
 }

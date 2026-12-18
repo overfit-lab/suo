@@ -5,7 +5,7 @@ import { RadioMenu } from "./components/Actions";
 import { Choice } from "./SettingsParts";
 import { Button } from "./components/ui/button";
 import { confirmChoice } from "./components/Decision";
-import { api } from "./api";
+import { api, assistantSetup } from "./api";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import type { Controls } from "../../../packages/runtimes/options.ts";
 import type { Workspace } from "./main";
@@ -168,10 +168,12 @@ export function ComposerOptions({
           ? (builtin ? provider(backend) : labelOf(backend)) +
             " · " +
             modelTitle
-          : "选择助手"
+          : assistantSetup(data).title
       }
       disabled={!!backend && !modelList.length}
-      onClick={!backend ? () => show("设置", "assistants") : undefined}
+      onClick={
+        !backend ? () => show("设置", assistantSetup(data).section) : undefined
+      }
     >
       <Box className="model-symbol" />
       <span className="truncate">{modelTitle}</span>

@@ -1,22 +1,22 @@
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from "./components/ui/collapsible";
-import { X, ArrowUpRight } from "lucide-react";
+import { X, ArrowUpRight, FileText, ListChecks } from "lucide-react";
 import { IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
-import { action, type Item } from "./api";
+import { action, ended, download, type Item } from "./api";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import type { Workspace } from "./main";
 export function Details({
   close,
   chat,
   show,
+  openChild,
   data,
   go,
 }: Workspace & { close: () => void }) {
-  const run = data.runs.find((row) => row.chat === chat.id);
+  const current = (item: Item) => item.chat === chat.id;
+  const tasks = data.tasks.filter((t) => current(t) && !ended(t));
+  const files = data.files.filter(current);
+  const project = data.projects.find((p) => p.id === chat.projectId);
+  const focus = data.topics.find((t) => t.id === chat.focus);
   return (
     <aside className="details">
       <header>
@@ -26,6 +26,18 @@ export function Details({
         </IconButton>
       </header>
       <h3>{chat.title}</h3>
+      <p>{labelOf(chat.backend || data.preferences["agent.default"])}</p>
+      {project && (
+        <Button
+          className="line"
+          variant="plain"
+          size="plain"
+          onClick={() => openChild("项目", project.id)}
+        >
+          项目 · {project.title}
+          <ArrowUpRight />
+        </Button>
+      )}
       {data.commitments
         .filter((row: Item) => row.chat === chat.id && row.status === "active")
         .map((row: Item) => (
@@ -42,24 +54,70 @@ export function Details({
             </Button>
           </section>
         ))}
-      <p>{labelOf(chat.backend || data.preferences["agent.default"])}</p>
       {chat.parentId && (
         <Button variant="outline" onClick={() => go(chat.parentId)}>
           返回父聊天
         </Button>
       )}
-      {["话题", "文件", "任务", "项目", "记忆", "自动化"].map((name) => (
+      <section>
         <Button
-          variant="plain"
-          size="plain"
           className="line"
-          key={name}
-          onClick={() => show(name)}
+          size="plain"
+          variant="plain"
+          onClick={() => show("话题")}
         >
-          {name}
+          话题<small className="truncate">{focus?.title || "自动识别"}</small>
           <ArrowUpRight />
         </Button>
-      ))}
+        <Button
+          className="line"
+          size="plain"
+          variant="plain"
+          onClick={() => show("记忆")}
+        >
+          管理记忆
+          <ArrowUpRight />
+        </Button>
+      </section>
+      {!!tasks.length && (
+        <section>
+          <strong>待处理任务 · {tasks.length}</strong>
+          {tasks.slice(0, 4).map((t) => (
+            <Button
+              key={t.id}
+              variant="plain"
+              size="plain"
+              className="line"
+              onClick={() => openChild("任务", t.id)}
+            >
+              <ListChecks />
+              <span className="truncate">{t.title}</span>
+              <ArrowUpRight />
+            </Button>
+          ))}
+          {tasks.length > 4 && (
+            <Button variant="ghost" size="sm" onClick={() => show("任务")}>
+              查看全部任务
+            </Button>
+          )}
+        </section>
+      )}
+      {!!files.length && (
+        <section>
+          <strong>最近文件</strong>
+          {files.slice(0, 4).map((f) => (
+            <a key={f.id} className="line" href={download(f.id)}>
+              <FileText />
+              <span className="truncate">{f.title}</span>
+            </a>
+          ))}
+          {files.length > 4 && (
+            <Button variant="ghost" size="sm" onClick={() => show("文件")}>
+              查看全部文件
+            </Button>
+          )}
+        </section>
+      )}
       {data.topics
         .filter((row) => row.chat === chat.id && row.checkpoint)
         .map((row) => (
@@ -83,28 +141,6 @@ export function Details({
               ))}
           </section>
         ))}
-      {run && run.context?.sources?.length > 0 && (
-        <Collapsible>
-          <CollapsibleTrigger>上次回复参考的消息</CollapsibleTrigger>
-          <CollapsibleContent>
-            {run.context.sources.map((id: string, index: number) => (
-              <Button
-                variant="plain"
-                size="plain"
-                className="line"
-                key={id}
-                onClick={() => {
-                  close();
-                  go(chat.id, id);
-                }}
-              >
-                原文 {index + 1}
-                <ArrowUpRight />
-              </Button>
-            ))}
-          </CollapsibleContent>
-        </Collapsible>
-      )}
     </aside>
   );
 }

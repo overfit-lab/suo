@@ -2,26 +2,14 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { action, api, flash, type Item } from "./api";
 import type { Workspace } from "./main";
-import { availableSkills } from "./treeDraft";
 export const json = (value: any) => JSON.stringify(value, null, 2);
-const samples = [
+const defaults = [
   {
     parent: "root",
     on: "message.received",
     root: { type: "sequence", children: [] },
   },
-  {
-    description: "计算含税金额",
-    program:
-      'export function main({row:{amount}}) {\n  return {status:"ok",data:{total: Math.round(amount * 106) / 100}}\n}',
-    test: `import {main as run} from './program.mjs'\nexport function main() { return run({row:{amount:100}}).data.total === 106 }`,
-    examples: [
-      {
-        input: { row: { amount: 100 } },
-        expected: { status: "ok", data: { total: 106 } },
-      },
-    ],
-  },
+  { description: "" },
   { transport: "stdio", command: "", args: [] },
 ];
 export { eventNames } from "../../../packages/contracts/policies";
@@ -30,6 +18,7 @@ export function useAutomation({
   chat,
   panel,
   show,
+  openChild,
   fixedTab,
 }: Workspace & { fixedTab?: 1 | 2 }) {
   const advanced = panel === "高级配置";
@@ -51,10 +40,6 @@ export function useAutomation({
     data.connectors,
     history || [],
   ][tab].filter((row: Item) => tab === 0 || tab === 2 || row.chat === chat.id);
-  const sources = data.projects.filter(
-    (row) => row.ownerChat === chat.id && row.watch,
-  );
-  const programs = availableSkills(data.skills, chat.id);
   const kind = ["rule", "skill", "mcp"][tab];
   async function run(op: string, row: Item, args?: any) {
     lock(true);
@@ -78,7 +63,7 @@ export function useAutomation({
       if (op === "confirm") setTrial(undefined);
       flash(
         op === "test" && tab === 1 && !response.tested?.ok
-          ? "示例未通过，请让梭检查这个技能。"
+          ? "技能自测未通过，请让梭检查这个技能。"
           : "已完成",
       );
     } finally {
@@ -86,7 +71,7 @@ export function useAutomation({
     }
   }
   async function open(row?: Item) {
-    let source = row?.spec || samples[tab];
+    let source = row?.spec || defaults[tab];
     if (row && tab === 1) {
       const { description, program, test, check, examples } = await api(
         "skills/" + row.id,
@@ -107,6 +92,7 @@ export function useAutomation({
     chat,
     panel,
     show,
+    openChild,
     fixedTab,
     advanced,
     trigger,
@@ -124,8 +110,6 @@ export function useAutomation({
     busy,
     history,
     rows,
-    sources,
-    programs,
     kind,
     run,
     open,

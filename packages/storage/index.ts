@@ -26,6 +26,7 @@ function parse(row: any): Item | undefined {
 function message(row: any): Message {
   return { ...row, meta: JSON.parse(row.meta) };
 }
+const visibleHistory = `m.status='done' AND coalesce(json_extract(m.meta,'$.suppressed'),0)=0`;
 export class Store {
   db: DatabaseSync;
   events = new EventEmitter();
@@ -46,6 +47,8 @@ export class Store {
  CREATE INDEX IF NOT EXISTS item_status ON items(kind,json_extract(payload,'$.status'),chat);
  CREATE INDEX IF NOT EXISTS due_items ON items(kind,json_extract(payload,'$.status'),json_extract(payload,'$.at'));
  CREATE INDEX IF NOT EXISTS decisions ON items(chat,json_extract(payload,'$.title'),json_extract(payload,'$.phase'),updated DESC) WHERE kind='decision';
+ CREATE INDEX IF NOT EXISTS item_run ON items(chat,kind,json_extract(payload,'$.runId')) WHERE kind IN ('operation','usage','native_step');
+ CREATE INDEX IF NOT EXISTS notice_time ON items(json_extract(payload,'$.created') DESC,id DESC) WHERE kind='inbox';
  CREATE INDEX IF NOT EXISTS usage_time ON items(json_extract(payload,'$.lane'),json_extract(payload,'$.created')) WHERE kind='usage';
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,chat TEXT,seq INTEGER,role TEXT,text TEXT,created INTEGER,source TEXT,status TEXT,meta TEXT,UNIQUE(chat,seq));
  CREATE INDEX IF NOT EXISTS queue ON messages(status,created);
@@ -56,19 +59,6 @@ export class Store {
  CREATE TRIGGER IF NOT EXISTS upd AFTER UPDATE OF text ON messages BEGIN UPDATE history SET text=new.text WHERE rowid=old.rowid; END;
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER,type TEXT,chat TEXT,ref TEXT);
  CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY,hash TEXT,response TEXT,at INTEGER);`);
-    if (Number(this.db.prepare("PRAGMA user_version").get()?.user_version) < 2)
-      this.tx(() => {
-        const fallback = this.get("preferences")?.values["agent.default"];
-        for (const chat of this.all("chat")) {
-          if (!(chat.backend || fallback)?.startsWith("pi/")) continue;
-          if (chat.permission === "read-only" || chat.permission === "standard")
-            this.patch(chat.id, {
-              permission: chat.permission === "read-only" ? "plan" : "ask",
-              agentRevision: (chat.agentRevision ?? 0) + 1,
-            });
-        }
-        this.db.exec("PRAGMA user_version=2");
-      });
     if (!this.get("main"))
       this.put(
         "chat",
@@ -261,18 +251,16 @@ export class Store {
   }
   *history(
     chat: string,
-    topic: string | undefined,
     exclude: string,
     after: number,
     through = Number.MAX_SAFE_INTEGER,
   ) {
     const rows = this.db
       .prepare(
-        `SELECT * FROM messages WHERE chat=? AND status='done' AND seq>? AND seq<=? AND id<>?
-      AND json_extract(meta,'$.topic') IS ? AND coalesce(json_extract(meta,'$.suppressed'),0)=0
+        `SELECT m.* FROM messages m WHERE chat=? AND ${visibleHistory} AND seq>? AND seq<=? AND id<>?
       ORDER BY seq DESC`,
       )
-      .iterate(chat, after, through, exclude, topic ?? null);
+      .iterate(chat, after, through, exclude);
     for (const row of rows) yield message(row);
   }
   meetings(start: number, end: number) {
@@ -297,12 +285,17 @@ export class Store {
       .map(message)
       .reverse();
   }
-  search(q: string, chat?: string, limit = 40) {
+  search(
+    q: string,
+    chat?: string,
+    limit = 40,
+    view: "owner" | "assistant" = "owner",
+  ) {
     if (!q.trim()) return [];
     const long = [...q].length >= 3;
     return this.db
       .prepare(
-        `SELECT m.* FROM messages m ${long ? "JOIN history h ON h.rowid=m.rowid WHERE history MATCH ?" : "WHERE instr(lower(m.text),lower(?))>0"} ${chat ? "AND m.chat=?" : ""} ORDER BY m.created DESC LIMIT ?`,
+        `SELECT m.* FROM messages m ${long ? "JOIN history h ON h.rowid=m.rowid WHERE history MATCH ?" : "WHERE instr(lower(m.text),lower(?))>0"} ${chat ? "AND m.chat=?" : ""} ${view === "assistant" ? `AND ${visibleHistory}` : ""} ORDER BY m.created DESC LIMIT ?`,
       )
       .all(
         long ? '"' + q.replaceAll('"', '""') + '"' : q,

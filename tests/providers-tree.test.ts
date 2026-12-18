@@ -114,7 +114,7 @@ test("Pi routes DeepSeek, Go subscription and custom streams to distinct API hos
       runId: uid(),
       backend,
       input: "hello",
-      context: "{}",
+      context: {},
       signal: AbortSignal.timeout(5000),
       tools: {},
       permission: async () => false,
@@ -267,7 +267,7 @@ test("the bot root drives routing and context assembly in every conversation", a
   );
   const inputs: Record<string, unknown>[] = [];
   core.runtime.run = async (request) => {
-    inputs.push(JSON.parse(request.context));
+    inputs.push(request.context);
     return "done";
   };
   async function send(text: string) {
@@ -326,7 +326,7 @@ test("the bot root drives routing and context assembly in every conversation", a
     "tasks",
     "commitments",
   ])
-    assert.ok(!(key in inputs[0]));
+    assert.equal(inputs[0][key], undefined);
 });
 test("one bot tree serves multiple chats while receipts, cooldowns and deduplication stay local", async (ctx) => {
   const core = fixture(ctx);

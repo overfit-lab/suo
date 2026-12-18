@@ -1,10 +1,5 @@
-import { verifyDirectory } from "../permissions/projects.ts";
 import type { Life } from "../core/life.ts";
-import { err } from "../core/problem.ts";
 import { DateTime } from "luxon";
-import { readFileSync, readdirSync, lstatSync } from "node:fs";
-import { join } from "node:path";
-import { parse } from "csv-parse/sync";
 import { digest } from "../storage/index.ts";
 import { expireApproval } from "../permissions/expire.ts";
 import { deliver } from "../events/index.ts";
@@ -106,80 +101,6 @@ export async function poll(this: Life, now = Date.now()) {
       });
       this.s.del(row.id);
     }
-    if (this.s.prefs()["learning.mode"] !== "off")
-      for (const project of this.s
-        .all("project")
-        .filter((p) => p.watch && p.directory)) {
-        try {
-          verifyDirectory(this.s, {
-            directory: project.directory,
-            identity: project.identity,
-          });
-          const names = readdirSync(project.directory)
-            .filter((n) => /^[^.].*\.csv$/i.test(n))
-            .slice(0, 200);
-          for (const name of names) {
-            const path = join(project.directory, name);
-            const stat = lstatSync(path);
-            if (!stat.isFile() || stat.size > 2e6 || now - stat.mtimeMs < 1500)
-              continue;
-            const fingerprint = digest([
-              project.id,
-              name,
-              stat.size,
-              stat.mtimeMs,
-              stat.ctimeMs,
-            ]);
-            if (this.s.get("seen_" + fingerprint)) continue;
-            const chat = project.ownerChat;
-            const rules = this.tree
-              .visibleRules(chat)
-              .filter(
-                (r) =>
-                  r.enabled &&
-                  r.spec.on === "workspace.csv_imported" &&
-                  r.spec.scope.workspaceId === project.id,
-              );
-            if (!rules.length) continue;
-            const bytes = readFileSync(path);
-            const fileVersion = digest(bytes);
-            const key = "import_" + digest([project.id, name, fileVersion]);
-            if (this.s.get(key)) {
-              this.s.put("seen", { chat }, "seen_" + fingerprint);
-              continue;
-            }
-            const rows = parse(bytes, {
-              columns: true,
-              bom: true,
-              skip_empty_lines: true,
-              cast: true,
-            });
-            if (project.place)
-              this.s.add(
-                project.place,
-                "system",
-                `收到 ${name} · ${rows.length} 行`,
-                { workspaceId: project.id, fileVersion },
-              );
-            await this.fire(chat, {
-              kind: "workspace.csv_imported",
-              workspaceId: project.id,
-              fileName: name,
-              fileId: digest(name),
-              id: key,
-              fileVersion,
-              rows: rows as Record<string, unknown>[],
-            });
-            this.s.tx(() => {
-              this.s.put("import", { chat, title: name, fileVersion }, key);
-              this.s.put("seen", { chat }, "seen_" + fingerprint);
-            });
-          }
-        } catch (e) {
-          this.s.patch(project.id, { watch: false });
-          this.s.inbox(project.ownerChat || "main", "文件监听已暂停", err(e));
-        }
-      }
   } finally {
     this.busy = false;
   }

@@ -13,7 +13,7 @@ import { z } from "zod";
 import { digest, ensure, uid } from "../storage/index.ts";
 
 // Adapted from The Harness, harness_agent/memory/state.py. See LICENSE.
-export const entryChars = 2000;
+const entryChars = 2000;
 export const scopes = z.enum(["private", "project", "chat", "scoped"]);
 export const keySchema = z
   .string()

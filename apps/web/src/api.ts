@@ -60,9 +60,17 @@ export function ruleScope(data: Snapshot, rule: Item) {
       .join(" · ") || "所有聊天"
   );
 }
+export const ended = (row: Item) =>
+  ["completed", "done", "cancelled"].includes(row.status);
+export function assistantSetup(data: Snapshot) {
+  return data.backends.length || data.keys.length
+    ? { section: "assistants", title: "选择助手" }
+    : { section: "models", title: "配置模型服务" };
+}
 export function refresh() {
   void query.invalidateQueries({ queryKey: ["snapshot"] });
   void query.invalidateQueries({ queryKey: ["messages"] });
+  void query.invalidateQueries({ queryKey: ["inbox"] });
 }
 export function action(
   chat: string,

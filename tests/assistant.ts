@@ -9,10 +9,10 @@ export function installAssistant(core: Suo) {
   core.runtime.run = async (request) => {
     if (request.backend !== testModel) return original(request);
     const { tools, input } = request;
-    const { topic, files } = JSON.parse(request.context);
+    const { topic, files = [] } = request.context;
     if (tools.result_submit) {
       const contents = [];
-      for (const id of files)
+      for (const { id } of files)
         contents.push((await tools.artifact_get.call({ id })).content);
       const file = await tools.artifact_create.call({
         title: "汇总.csv",

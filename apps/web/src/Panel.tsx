@@ -8,10 +8,10 @@ import { Empty, EmptyDescription } from "./components/ui/empty";
 import { Calendar } from "./Calendar";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { action } from "./api";
+
 import type { Workspace } from "./main";
 import { Automation } from "./Automation";
-import { ApprovalCard } from "./ApprovalCard";
+import { Inbox } from "./Inbox";
 import { usePanel } from "./usePanel";
 const Settings = lazy(async () => ({
   default: (await import("./Settings")).Settings,
@@ -48,7 +48,6 @@ export function Panel(work: Workspace) {
     split,
     rows,
     title,
-    approvals,
     time,
   } = state;
   if (panel === "设置" || panel === "行为树")
@@ -152,6 +151,7 @@ export function Panel(work: Workspace) {
               ))}
             </>
           )}
+          {panel === "收件箱" && <Inbox {...work} />}
           <PanelForm {...state} />
           {panel === "记忆" && <MemoryList key={chat.id} {...work} />}
           {group[panel] && (
@@ -167,7 +167,7 @@ export function Panel(work: Workspace) {
                     aria-label={calendar ? "日程状态" : "任务状态"}
                   >
                     <TabsTrigger value="active">
-                      {calendar ? "待提醒" : "进行中"}
+                      {calendar ? "待提醒" : "待处理"}
                     </TabsTrigger>
                     <TabsTrigger value="past">已结束</TabsTrigger>
                   </TabsList>
@@ -181,28 +181,21 @@ export function Panel(work: Workspace) {
                   自动识别话题{!chat.fixed ? " ✓" : ""}
                 </Button>
               )}
-              {panel === "收件箱" && (
-                <>
-                  {approvals.map((row) => (
-                    <ApprovalCard key={row.id} row={row} data={data} />
-                  ))}
-                  {rows.some((row) => !row.read) && (
-                    <Button
-                      variant="outline"
-                      onClick={() => action(chat.id, "inbox.all")}
-                    >
-                      全部已读
-                    </Button>
-                  )}
-                </>
+              {!rows.length && (
+                <Empty className="empty">
+                  <EmptyDescription>
+                    {calendar
+                      ? done
+                        ? "这里还没有已结束的日程"
+                        : "这段时间没有待提醒的日程"
+                      : panel === "已归档"
+                        ? "归档的聊天会放在这里"
+                        : panel === "文件"
+                          ? "在聊天中上传或生成的文件会放在这里"
+                          : `暂无${done ? "已结束的" : ""}${panel}`}
+                  </EmptyDescription>
+                </Empty>
               )}
-              {group[panel] &&
-                !rows.length &&
-                !(panel === "收件箱" && approvals.length) && (
-                  <Empty className="empty">
-                    <EmptyDescription>暂无记录</EmptyDescription>
-                  </Empty>
-                )}
               <PanelRows {...state} />
             </div>
           )}

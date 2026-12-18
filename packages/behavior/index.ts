@@ -1,3 +1,4 @@
+import { learningCapabilities } from "../contracts/policies.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { ensure, Problem, Store, uid } from "../storage/index.ts";
 import { recordRevision } from "./versions.ts";
@@ -62,7 +63,7 @@ export class Tree {
     this.store.need(origin, "chat");
     const mode = this.store.prefs()["learning.mode"];
     if (!byOwner) {
-      ensure(!["frozen", "off"].includes(mode), "学习已暂停");
+      ensure(learningCapabilities(mode).author, "学习已暂停");
       if (rule) {
         const { conversationId, workspaceId } = rule.spec.scope;
         ensure(

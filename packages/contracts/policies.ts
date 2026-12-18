@@ -34,7 +34,6 @@ export const eventNames: Record<string, string> = {
   "message.received": "收到消息",
   "calendar.meeting_soon": "会议开始前 10 分钟",
   "schedule.due": "提醒到期",
-  "workspace.csv_imported": "收到新表格",
   "agent.requested": "收到自动化请求",
   "task.dispatched": "开始后台任务",
   "task.completed": "后台任务完成",
@@ -53,3 +52,10 @@ export const eventNames: Record<string, string> = {
   "skill.failed": "技能执行失败",
   "skill.escalated": "技能请求协助",
 };
+
+export function learningCapabilities(mode: string) {
+  return {
+    execute: mode !== "off",
+    author: mode !== "off" && mode !== "frozen",
+  };
+}

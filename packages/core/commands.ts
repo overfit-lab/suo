@@ -1,3 +1,4 @@
+import { updateInbox } from "./inbox.ts";
 export { slash } from "./slash.ts";
 import {
   intend,
@@ -63,14 +64,12 @@ export async function action(
     case "schedule.cancel":
       return s.patch(need("schedule").id, { status: "cancelled" });
     case "inbox.read":
-      return s.patch(need("inbox").id, { read: true });
-    case "inbox.all":
-      return s.tx(() =>
-        s
-          .all("inbox")
-          .filter((row) => !row.read)
-          .map((row) => s.patch(row.id, { read: true })),
-      );
+    case "inbox.unread":
+    case "inbox.archive":
+    case "inbox.restore":
+    case "inbox.readAll":
+    case "inbox.archiveRead":
+      return updateInbox(s, op.slice(6), args);
     case "memory.add":
       return core.memory.add(chat, args);
     case "memory.confirm":
@@ -99,33 +98,13 @@ export async function action(
       });
     }
     case "project.unbind": {
-      const project = need("project");
-      return s.tx(() => {
-        if (project.place && s.get(project.place))
-          s.patch(project.place, {
-            archived: true,
-            detached: true,
-            projectId: null,
-          });
-        return s.patch(id, {
-          watch: false,
-          directory: null,
-          identity: null,
-          binding: null,
-          place: null,
-        });
-      });
+      need("project");
+      return s.patch(id, { directory: null, identity: null, binding: null });
     }
     case "project.bind": {
       const project = need("project");
       ensure(args.confirmed, "需要确认本地目录授权");
-      return bindProject(
-        s,
-        chat,
-        project,
-        directoryTarget(s, args.directory),
-        !!args.watch,
-      );
+      return bindProject(s, chat, project, directoryTarget(s, args.directory));
     }
     case "commitment.close":
       return s.patch(need("commitment").id, {
@@ -175,14 +154,10 @@ export async function action(
     case "skill.verify": {
       const r = need("skill");
       const receipt = uid("skillRun");
-      const result = await core.skills.execute(
-        id,
-        args.input,
-        undefined,
-        false,
-        true,
+      const result = await core.skills.execute(id, args.input, undefined, {
+        trial: true,
         receipt,
-      );
+      });
       ensure(result.status === "ok", "未通过验证");
       return { result, hash: r.hash, run: receipt };
     }

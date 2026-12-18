@@ -1,3 +1,4 @@
+import { assistantName } from "../../../packages/contracts/profile";
 import { useState, useRef, useLayoutEffect, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, ListChecks, NotebookPen, CalendarDays } from "lucide-react";
@@ -15,13 +16,18 @@ const slashPages = new Map([
   ["/settings", "设置"],
 ]);
 
-type Feed = { messages: Message[]; live: Item | null; historyRevision: number };
+type Feed = {
+  messages: Message[];
+  live: { id: string; text: string; activity?: Message["activity"] } | null;
+  historyRevision: number;
+};
 type Revision = "edit" | "retry" | "rewind";
 export function useChat({
   data,
   inlineApprovals,
   panel,
   chat,
+  openChild,
   show,
   go,
   edit,
@@ -79,8 +85,7 @@ export function useChat({
             cmd.startsWith(text) || title.includes(text.slice(1)),
         )
       : [];
-  const running =
-    feed?.live || data.live?.find((row: Item) => row.chat === chat.id);
+  const running = feed?.live;
   const tail = messages.at(-1);
   const zone = data.preferences.timezone;
   const day = useMemo(
@@ -97,7 +102,7 @@ export function useChat({
       }),
     [zone],
   );
-  const writable = !chat.archived && !chat.detached;
+  const writable = !chat.archived;
   const revisable =
     writable &&
     !busy &&
@@ -178,6 +183,9 @@ export function useChat({
     last,
     older,
     running?.text,
+    running?.activity?.plan?.length,
+    running?.activity?.steps.length,
+    running?.activity?.steps.at(-1)?.status,
     inlineApprovals.map((row) => row.id).join(","),
     target,
     branch,
@@ -270,11 +278,7 @@ export function useChat({
     }
   }
   async function revise(row: Message, mode: Revision) {
-    if (!tail || !revisable) return;
-    if (feed?.historyRevision === undefined)
-      return flash(
-        "请重启梭服务完成更新。旧版中临时填写的密钥需要重新保存一次。",
-      );
+    if (!feed || !tail || !revisable) return;
     const restore = mode === "rewind" && row.role === "user";
     const removed = tail.seq - row.seq;
     if (mode !== "edit") {
@@ -373,9 +377,11 @@ export function useChat({
     ["记下想法", NotebookPen, "记住 "],
   ] as const;
   return {
+    name: data.preferences.persona || assistantName,
     data,
     panel,
     chat,
+    openChild,
     show,
     go,
     edit,

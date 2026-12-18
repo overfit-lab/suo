@@ -1,11 +1,6 @@
 import { Label } from "./components/ui/label";
 import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
-const fieldNames: Record<string, string> = {
-  row: "表格行",
-  amount: "金额",
-  total: "合计",
-};
 export function SampleFields({
   value,
   label = "样本",
@@ -22,11 +17,7 @@ export function SampleFields({
         {Object.entries(value).map(([key, child]) => (
           <SampleFields
             key={key}
-            label={
-              Array.isArray(value)
-                ? `第 ${Number(key) + 1} 项`
-                : fieldNames[key] || key
-            }
+            label={Array.isArray(value) ? `第 ${Number(key) + 1} 项` : key}
             value={child}
             edit={
               edit

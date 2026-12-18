@@ -1,4 +1,4 @@
-import { meetingRule as spec } from "../packages/contracts/examples.ts";
+import { meetingRule as spec } from "./meetingRule.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { action, slash } from "../packages/core/commands.ts";

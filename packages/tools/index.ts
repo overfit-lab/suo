@@ -1,3 +1,8 @@
+import { subjectOf } from "../runtimes/progress.ts";
+import { toolNames } from "../contracts/toolNames.ts";
+import { textPage } from "./pages.ts";
+import { clock } from "../context/assembly.ts";
+import { actionReceipt } from "../context/actions.ts";
 import { applicationEffect, type Effect } from "../permissions/effects.ts";
 import { invokeMcp } from "../permissions/actions.ts";
 import { finishAction } from "../events/outcomes.ts";
@@ -21,6 +26,7 @@ import { ensure } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 export type Tool = {
   listed: boolean;
+  external?: boolean;
   description: string;
   readonly parameters: ReturnType<typeof z.toJSONSchema<z.ZodObject>>;
   call: (input: unknown, cell?: AbortSignal) => Promise<any>;
@@ -73,6 +79,12 @@ const primary = new Set([
   "workspace_request",
   "history_search",
   "memory_search",
+  "memory_propose",
+  "topic_update",
+  "schedule_list",
+  "task_get",
+  "tree_get",
+  "rule_simulate",
   "schedule_create",
   "tree_evolve",
   "result_submit",
@@ -98,6 +110,7 @@ export function registry(
     conversation.backend ||
     s.prefs()["agent.default"];
   const pi = !backend || backend.startsWith("pi/");
+  const names = toolNames(pi);
   const permission = runPermission(s, conversation, backend, worker);
   const planning = readOnly && permission() === "plan";
   const tools: Tools = Object.create(null);
@@ -118,7 +131,8 @@ export function registry(
     const schema = z.object(shape).strict();
     let parameters: Tool["parameters"] | undefined;
     tools[name] = {
-      listed: !pi || primary.has(name),
+      listed: !pi || (!policy.external && primary.has(name)),
+      external: policy.external,
       description,
       get parameters() {
         return (parameters ??= z.toJSONSchema(schema, {
@@ -182,7 +196,10 @@ export function registry(
             if (!grant.external) return work.requestMcp(op, request, cell);
             return JSON.parse(await invokeMcp(work, op, request));
           }
-          finishAction(s, op, "completed");
+          finishAction(s, op, "completed", {
+            ...actionReceipt(name, output),
+            subject: subjectOf(s, name, args, output),
+          });
           if (!readOnly && !limited) await work.afterAction(chat, op.id, name);
           return output === undefined ? { ok: true } : output;
         } catch (e) {
@@ -204,26 +221,33 @@ export function registry(
   };
   expose(
     "tool_search",
-    "按名称或用途检索获授权的工具及参数。命中的工具可以在下一步直接调用。",
+    "按名称或用途检索已授权的工具及参数。多个准确名称可用逗号分隔，命中后直接调用。",
     {
       query: z.string().trim().max(128).default(""),
       offset: z.number().int().nonnegative().default(0),
     },
     (a) => {
-      const q = (pi ? a.query : a.query.replace(/^suo_/, "")).toLowerCase();
-      const matches = Object.keys(tools)
-        .filter((name) =>
-          (name + " " + tools[name].description).toLowerCase().includes(q),
-        )
-        .sort(
-          (a, b) => Number(b === q) - Number(a === q) || a.localeCompare(b),
+      const terms = (a.query as string)
+        .toLowerCase()
+        .split(/[,，]/)
+        .map((term) => names.local(term.trim()))
+        .filter(Boolean);
+      function score(name: string) {
+        if (!terms.length || terms.includes(name.toLowerCase())) return 3;
+        if (terms.some((q) => name.toLowerCase().includes(q))) return 2;
+        return Number(
+          terms.some((q) => tools[name].description.toLowerCase().includes(q)),
         );
+      }
+      const matches = Object.keys(tools)
+        .filter((name) => score(name) > 0)
+        .sort((a, b) => score(b) - score(a) || a.localeCompare(b));
       const page = matches.slice(a.offset, a.offset + 6);
       for (const name of page) tools[name].listed = true;
       return {
         total: matches.length,
         items: page.map((name) => ({
-          name: pi ? name : "suo_" + name,
+          name: names.exposed(name),
           description: tools[name].description,
           parameters: tools[name].parameters,
         })),
@@ -249,6 +273,7 @@ export function registry(
       signal,
       tools,
       expose,
+      names.exposed,
       readOnly,
       worker,
       planning,
@@ -257,7 +282,7 @@ export function registry(
     if (web().search === "suo")
       expose(
         "web_search",
-        "搜索公开网页，返回标题、网址、摘要和来源。需要核实时用 web_fetch 阅读原文。",
+        "搜索公开网页，返回标题、网址、摘要和来源。",
         {
           query: z.string().trim().min(1).max(400),
           count: z.number().int().min(1).max(10).default(5),
@@ -295,23 +320,16 @@ export function registry(
         () => web().browser === "suo",
       );
   }
-  expose(
-    "time_get",
-    "当前时间和时区",
-    {},
-    () => ({
-      now: new Date().toISOString(),
-      timezone: s.prefs().timezone,
-    }),
-    { read: true },
-  );
+  expose("time_get", "当前时间和时区", {}, () => clock(s), { read: true });
   expose(
     "status_get",
-    "当前聊天与执行状态",
+    "查看本轮可用工具、当前聊天和任务状态",
     {},
     () => ({
       chat,
       task: worker?.id,
+      status: s.get(runId)?.status,
+      tools: Object.keys(tools).map(names.exposed),
       runId,
     }),
     { read: true },
@@ -336,11 +354,8 @@ export function registry(
         "不在任务范围",
       );
       const data = chats.readFile(a.id, chat);
-      const end = a.offset + 16000;
-      return {
-        content: data.slice(a.offset, end),
-        nextOffset: data.length > end ? end : null,
-      };
+      const { text: content, nextOffset } = textPage(data, a.offset, 16000);
+      return { content, nextOffset };
     },
     { read: true },
   );
@@ -349,20 +364,35 @@ export function registry(
       "progress_report",
       "报告任务进度，可记录恢复时需要的下一步",
       { progress: text, next: text.optional() },
-      (a) => work.controlTask(worker.id, "progress", a),
+      (a) => {
+        const task = work.controlTask(worker.id, "progress", a);
+        return { checkpoint: task.checkpoint };
+      },
     );
     expose(
       "result_submit",
-      "提交结果和证据",
-      { summary: text, files: z.array(id).optional() },
+      "提交已完成的任务结果及依据。文字结果可直接提交，文件交付需提供本次生成的文件编号。",
+      { summary: text.trim().min(1), files: z.array(id).optional() },
       (a) => {
-        for (const file of a.files || [])
-          ensure(s.get(file)?.runId === runId, "产物未生成");
-        return s.patch(worker.id, { submission: a });
+        for (const file of a.files || []) {
+          const target = s.need(file, "file");
+          ensure(
+            target.chat === chat && target.runId === runId && target.generated,
+            "请选择本次任务生成的文件",
+          );
+        }
+        s.patch(worker.id, { submission: a, question: null });
+        return { submitted: true, files: a.files };
       },
     );
-    expose("input_request", "请求缺失信息", { question: text }, (a) =>
-      s.patch(worker.id, { question: a.question }),
+    expose(
+      "input_request",
+      "请求缺失信息",
+      { question: text.trim().min(1) },
+      (a) => {
+        s.patch(worker.id, { question: a.question, submission: null });
+        return { requested: true };
+      },
     );
     return tools;
   }

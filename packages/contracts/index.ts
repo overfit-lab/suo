@@ -1,3 +1,4 @@
+import type { Activity } from "./activity.ts";
 import { z } from "zod";
 export interface Item {
   id: string;
@@ -10,6 +11,7 @@ export interface Item {
   [key: string]: any;
 }
 export interface Message {
+  activity?: Activity;
   reference?: { chat: string; id: string; text: string } | null;
   id: string;
   chat: string;
@@ -28,16 +30,13 @@ export interface Snapshot {
   files: Item[];
   memoryErrors: number;
   intentions: Item[];
-  usage: Item[];
-  inbox: Item[];
+  inbox: { total: number; unread: number };
   schedules: Item[];
   projects: Item[];
   rules: Item[];
   skills: Item[];
   connectors: Item[];
   approvals: Item[];
-  runs: Item[];
-  operations: Partial<Item>[];
   attempts: Item[];
   preferences: Record<string, string>;
   backends: string[];

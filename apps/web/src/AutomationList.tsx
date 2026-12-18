@@ -71,7 +71,7 @@ export function AutomationList({
                   variant="outline"
                   onClick={() => run("test", row)}
                 >
-                  检查示例
+                  检查技能
                 </Button>
               ) : trial?.id !== row.id ? (
                 <Button
@@ -243,7 +243,7 @@ export function AutomationList({
                       onClick={async () => {
                         const input = await askValue(
                           "输入真实样本 JSON",
-                          '{"row":{"amount":200}}',
+                          "{}",
                           { json: true, accept: "试运行" },
                         );
                         if (input)

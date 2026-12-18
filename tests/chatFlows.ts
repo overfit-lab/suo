@@ -49,7 +49,7 @@ export async function chatFlows({
   await page.waitForFunction(
     () => document.querySelector(".log")!.scrollTop < 2,
   );
-  await button("自动化").click();
+  await button("打开自动化").click();
   await button("返回聊天").click();
   assert.ok(await page.locator(".log").evaluate((el) => el.scrollTop < 2));
   await jumps.last().click();
@@ -344,12 +344,14 @@ export async function receiptFlow({
   core.runtime.setKey("opencode-go", "fixture");
   const thread = core.chats.new({ title: "核对资料", backend });
   let round = 0;
+  const gate = Promise.withResolvers<void>();
   globalThis.fetch = async (url, init) => {
     const req = new Request(url, init);
     if (new URL(req.url).hostname !== "opencode.ai") return original(url, init);
     const body = (await req.json()) as Payload;
     if (!body.tools?.length) return reply("已查阅资料");
     round++;
+    if (round === 2) await gate.promise;
     if (round <= 3)
       return reply([{ name: "history_search", args: { query: "客户会" } }]);
     if (round === 4) return failure();
@@ -360,18 +362,29 @@ export async function receiptFlow({
     await page.goto(url + "/?chat=" + thread.id);
     await message.fill("找一下之前提过的客户会");
     await message.press("Enter");
+    const progress = page.getByRole("list", { name: "操作进度" });
+    await progress.getByText("搜索聊天记录").waitFor();
+    await progress.getByText(/找到 \d+ 条/).waitFor();
+    await capture("suo-progress");
+    gate.resolve();
     const response = page
       .locator(".log .assistant")
       .filter({ hasText: "查完了" });
-    await response.getByText("调用了 3 次工具").click();
+    await response.getByRole("button", { name: /查看 3 步操作/ }).click();
     await response.getByText(/自动恢复 1 次/).waitFor();
-    await response.getByText(/包含 1 次摘要请求/).waitFor();
-    await response.getByText(/连续调用 3 次/).waitFor();
+    await response.getByText(/连续尝试 3 次/).waitFor();
+    assert.equal(
+      await page.getByText(/参考了之前的聊天|查看原文 \d/).count(),
+      0,
+    );
+    await response.getByRole("button", { name: "查看用量" }).click();
+    await page.getByText(/包含 1 次摘要请求/).waitFor();
     assert.equal(round, 5);
     assert.deepEqual(errors, []);
     await capture("suo-recovery");
     console.log("Long task recovery and repeated action details passed");
   } finally {
+    gate.resolve();
     globalThis.fetch = original;
     core.runtime.setKey("opencode-go", "");
   }

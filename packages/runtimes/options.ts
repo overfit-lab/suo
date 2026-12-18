@@ -15,15 +15,15 @@ type Config = {
   currentValue: string;
   options: (Choice | { options: Choice[] })[];
 };
-type LegacyChoice = ({ id: string } | { modelId: string }) & {
+type SessionMode = {
+  id: string;
   name: string;
   description?: string;
 };
 export type Session = {
   sessionId: string;
   configOptions?: Config[];
-  modes?: { currentModeId: string; availableModes: LegacyChoice[] };
-  models?: { currentModelId: string; availableModels: LegacyChoice[] };
+  modes?: { currentModeId: string; availableModes: SessionMode[] };
 };
 const categories = {
   model: ["model"],
@@ -48,25 +48,16 @@ function resolve(session: Session, key: keyof Selection) {
         ),
       },
     };
-  const legacy =
-    key === "model"
-      ? session.models
-      : key === "permission"
-        ? session.modes
-        : undefined;
-  if (!legacy) return;
-  const currentValue =
-    "currentModeId" in legacy ? legacy.currentModeId : legacy.currentModelId;
-  const choices =
-    "availableModes" in legacy ? legacy.availableModes : legacy.availableModels;
+  if (key !== "permission" || !session.modes) return;
+  const { currentModeId, availableModes } = session.modes;
   return {
     id: null,
     group: {
-      currentValue,
-      options: choices.map((item) => ({
-        name: item.name,
-        description: item.description,
-        value: "modelId" in item ? item.modelId : item.id,
+      currentValue: currentModeId,
+      options: availableModes.map(({ id, name, description }) => ({
+        value: id,
+        name,
+        description,
       })),
     },
   };
@@ -100,9 +91,6 @@ export async function configure(
     } else if (key === "permission" && session.modes) {
       await request("session/set_mode", { sessionId, modeId: value });
       session.modes.currentModeId = value;
-    } else if (key === "model" && session.models) {
-      await request("session/set_model", { sessionId, modelId: value });
-      session.models.currentModelId = value;
     }
   }
   const controls: Controls = {};

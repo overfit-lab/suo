@@ -35,11 +35,7 @@ export function runPermission(
   return (): PermissionMode | undefined => {
     if (!selected) return;
     const current = store.need(chat.id, "chat");
-    if (
-      (current.agentRevision ?? 0) === revision &&
-      !current.archived &&
-      !current.detached
-    )
+    if ((current.agentRevision ?? 0) === revision && !current.archived)
       return chat.permission || defaultPermission;
   };
 }

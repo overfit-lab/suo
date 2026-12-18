@@ -59,7 +59,10 @@ export async function treeFlows({
   await page.getByRole("combobox", { name: "设置分类" }).click();
   await page.getByRole("option", { name: "记忆与学习" }).click();
   await page.getByRole("combobox", { name: "学习新做法" }).waitFor();
+  await page.getByRole("combobox", { name: "设置分类" }).click();
+  await page.getByRole("option", { name: "跟进与额度" }).click();
   const quotas = page.getByRole("group", { name: "运行额度" });
+  await quotas.waitFor();
   assert.equal(await quotas.getByPlaceholder("不限").count(), 4);
   const tokenLimit = quotas.getByRole("textbox", { name: "每轮词元上限" });
   async function changeLimit(value: string) {
@@ -78,6 +81,8 @@ export async function treeFlows({
   await changeLimit("");
   await tokenLimit.scrollIntoViewIfNeeded();
   await capture("suo-usage-settings");
+  await page.getByRole("combobox", { name: "设置分类" }).click();
+  await page.getByRole("option", { name: "记忆与学习" }).click();
   await checkDropdowns();
   await page.getByRole("combobox", { name: "学习新做法" }).click();
   await page.getByRole("option", { name: "先审核" }).click();
@@ -113,7 +118,7 @@ export async function treeFlows({
     .filter({ hasText: /找到/ })
     .waitFor();
   await button("返回聊天").click();
-  await button("任务").click();
+  await button("打开任务").click();
   await page.getByRole("heading", { name: "任务", exact: true }).waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await capture("suo-tasks");
@@ -122,7 +127,7 @@ export async function treeFlows({
   await page.getByText("用户确认完成").waitFor();
   await button("返回聊天").click();
   await message.fill("未发送草稿");
-  await button("新建聊天").click();
+  await button("另开聊天").click();
   await page.getByText("在这里开始一段新的对话").waitFor();
   assert.equal(await message.inputValue(), "");
   await message.fill("记住 我喜欢乌龙茶");
@@ -148,7 +153,7 @@ export async function treeFlows({
   assert.equal(await message.inputValue(), "未发送草稿");
   await button("从这里创建分支").first().click();
   await page.getByText(/分支起点/).waitFor();
-  await button("自动化").click();
+  await button("打开自动化").click();
   assert.doesNotMatch(
     await page.locator(".page-content").innerText(),
     /JSON|行为树|沙盒|MCP|ACP|workspace\./,
@@ -159,6 +164,10 @@ export async function treeFlows({
   await page.getByPlaceholder("名称").fill("开会前提醒我准备资料");
   await button("保存并启用").click();
   await button("编辑规则").waitFor();
+  if (process.env.SUO_SCREENSHOTS)
+    await page
+      .getByText("已保存", { exact: true })
+      .waitFor({ state: "hidden" });
   await capture("suo-automation");
   await button("查看流程图").click();
   await page.getByRole("heading", { name: "行为树", exact: true }).waitFor();
@@ -253,15 +262,29 @@ export async function treeFlows({
     .first()
     .waitFor({ state: "hidden" });
   await capture("suo-root");
+  const zoom = page.getByRole("status").filter({ hasText: /%/ }).first();
+  const initialZoom = await zoom.innerText();
+  await button("放大").click();
+  assert.notEqual(await zoom.innerText(), initialZoom);
+  await button("适应画布").click();
+  assert.equal(await zoom.innerText(), initialZoom);
+  await button("收起全部").click();
+  await button("展开全部").click();
   // Reproduce a single-action rule inside a collapsed branch in this disposable home.
   const probe = core.tree.save("main", "已弃用探测规则", {
     on: "probe.test",
     scope: { conversationId: "main" },
     root: { type: "nothing" },
   });
-  const probeName = page.getByText(probe.title, { exact: true });
+  const probeName = page
+    .getByRole("group", { name: "行为树画布" })
+    .getByRole("button", { name: probe.title });
   await probeName.waitFor();
-  await page.getByRole("button", { name: /^消息分发 / }).click();
+  const map = page.getByRole("group", { name: "行为树画布" });
+  const branch = map.getByRole("button", { name: "消息分发", exact: true });
+  await branch.click();
+  await forwarding.waitFor();
+  await branch.click();
   await probeName.waitFor({ state: "hidden" });
   const search = page.getByRole("searchbox", { name: "搜索分支和规则" });
   await search.fill("探测");
@@ -276,7 +299,7 @@ export async function treeFlows({
   await search.fill("");
   await capture("suo-rule-list");
   await search.fill("探测");
-  await probeName.click();
+  await page.getByText(probe.title, { exact: true }).click();
   await button("删除规则").waitFor();
   await button("返回全树").click();
   assert.equal(await search.inputValue(), "探测");
@@ -289,6 +312,7 @@ export async function treeFlows({
   await forwarding.waitFor();
   assert.equal(await probeName.count(), 0);
   assert.equal(core.s.get(probe.id), undefined);
+  await button("出差清单").click();
   await custom.getByRole("button", { name: "编辑分支" }).click();
   await button("暂停规则").click();
   await button("启用规则").waitFor();
@@ -303,6 +327,8 @@ export async function treeFlows({
   await button("保存修改").click();
   await button("启用规则").waitFor();
   await page.reload();
+  await button("启用规则").waitFor();
+  await button("返回全树").click();
   await custom.getByText(/范围 · 主对话/).waitFor();
   await custom.getByRole("button", { name: "编辑分支" }).click();
   const silent = page.locator(".tree-node").filter({ hasText: "不执行操作" });
@@ -323,6 +349,8 @@ export async function treeFlows({
   await button("保存修改").click();
   await button("启用规则").waitFor();
   await page.reload();
+  await button("启用规则").waitFor();
+  await button("返回全树").click();
   await custom.getByRole("button", { name: "编辑分支" }).click();
   await button("启用规则").waitFor();
   assert.equal(await silent.count(), 0);
@@ -351,11 +379,12 @@ export async function treeFlows({
     .waitFor({ state: "hidden" });
   await capture("suo-rule-list-mobile");
   await page.setViewportSize({ width: 1366, height: 900 });
+  await button("返回自动化").click();
   await button("返回聊天").click();
   await message.fill("报销发票");
   await message.press("Enter");
   await page.getByText("记得保留发票原件", { exact: true }).waitFor();
-  await button("自动化").click();
+  await button("打开自动化").click();
   await button("删除分支").click();
   await page.getByRole("dialog", { name: "删除分支「报销提示」？" }).waitFor();
   await button("确认删除").click();

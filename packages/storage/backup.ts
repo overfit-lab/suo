@@ -1,3 +1,4 @@
+import { profileFiles } from "../contracts/profile.ts";
 import {
   createCipheriv,
   createDecipheriv,
@@ -11,6 +12,7 @@ import {
   openSync,
   closeSync,
   statSync,
+  lstatSync,
   readSync,
   writeFileSync,
   mkdirSync,
@@ -46,6 +48,9 @@ function* paths(folder: string): Generator<string> {
 async function* records(home: string, snapshot: string) {
   for (const file of [
     snapshot,
+    ...Object.values(profileFiles)
+      .map((name) => join(home, name))
+      .filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile()),
     ...paths(join(home, "artifacts")),
     ...paths(join(home, "tree")),
     ...[...paths(join(home, "memory"))].filter((p) => p.endsWith(".md")),
@@ -118,9 +123,10 @@ async function extract(path: string, home: string) {
       const [name, size] = JSON.parse(read(length).toString());
       ensure(
         typeof name === "string" &&
-          /^(suo\.sqlite|(artifacts|tree)\/[\w./-]+|memory\/(archive\/)?[\p{L}\p{N}_-]+\.md)$/u.test(
-            name,
-          ) &&
+          (Object.values<string>(profileFiles).includes(name) ||
+            /^(suo\.sqlite|(artifacts|tree)\/[\w./-]+|memory\/(archive\/)?[\p{L}\p{N}_-]+\.md)$/u.test(
+              name,
+            )) &&
           !name.split("/").includes("..") &&
           Number.isSafeInteger(size) &&
           size >= 0 &&
@@ -200,7 +206,6 @@ export async function restoreHome(src: string, dest: string, pass: string) {
           for (const row of store.all(type, undefined, -1)) {
             if (type === "project")
               store.patch(row.id, {
-                watch: false,
                 directory: null,
                 binding: null,
                 identity: null,

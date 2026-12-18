@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -12,6 +13,7 @@ import { Values } from "./Values";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 export function PanelRows({
+  work,
   chat,
   data,
   go,
@@ -25,9 +27,12 @@ export function PanelRows({
   agent,
   workers,
 }: PanelState) {
+  const target = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    target.current?.scrollIntoView({ block: "center" });
+  }, [work.item]);
   return (
     <>
-      {" "}
       {rows.map((row) => {
         const args = { id: row.id, expectedRevision: row.revision };
         const control = (operation: string, note?: string) =>
@@ -37,12 +42,14 @@ export function PanelRows({
             note,
           });
         return (
-          <section key={row.id}>
+          <section
+            key={row.id}
+            aria-label={row.title}
+            ref={work.item === row.id ? target : undefined}
+            data-selected={work.item === row.id}
+          >
             <div className="row">
-              <strong>
-                {panel === "收件箱" && !row.read ? "● " : ""}
-                {row.title}
-              </strong>
+              <strong>{row.title}</strong>
               <small>{stateLabels[row.status] || ""}</small>
             </div>
             <small>
@@ -74,7 +81,7 @@ export function PanelRows({
                 <Values key={index} value={text} />
               ))}
             {panel === "任务" && (
-              <Collapsible>
+              <Collapsible defaultOpen={work.item === row.id}>
                 <CollapsibleTrigger>
                   任务详情
                   {row.attempt > 1 && ` · 第 ${row.attempt} 次执行`}
@@ -132,18 +139,6 @@ export function PanelRows({
               </Collapsible>
             )}
             <div className="actions">
-              {panel === "收件箱" && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={async () => {
-                    await action(chat.id, "inbox.read", args);
-                    go(row.targetChat || row.chat);
-                  }}
-                >
-                  查看来源
-                </Button>
-              )}
               {panel === "话题" && (
                 <Button
                   size="sm"
@@ -269,7 +264,6 @@ export function PanelRows({
                           await action(chat.id, "project.bind", {
                             ...args,
                             directory,
-                            watch: false,
                             confirmed: true,
                           });
                       }}
@@ -277,67 +271,12 @@ export function PanelRows({
                       绑定目录
                     </Button>
                   )}
-                  {!row.watch && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        const directory = await askValue(
-                          "本地目录的绝对路径",
-                          row.directory || "",
-                          {
-                            message:
-                              "请选择运行梭的设备上的目录。确认授权后，将处理目录中已有和新增的 CSV。",
-                            accept: "下一步",
-                          },
-                        );
-                        if (directory)
-                          confirmAction(
-                            `允许梭在「${chat.title}」中读取项目目录文件并监听 CSV？\n${directory}`,
-                            () =>
-                              action(chat.id, "project.bind", {
-                                ...args,
-                                directory,
-                                watch: true,
-                                confirmed: true,
-                              }),
-                          );
-                      }}
-                    >
-                      监听 CSV 目录
-                    </Button>
-                  )}
-                  {row.watch && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        action(chat.id, "project.bind", {
-                          ...args,
-                          directory: row.directory,
-                          watch: false,
-                          confirmed: true,
-                        })
-                      }
-                    >
-                      停止监听
-                    </Button>
-                  )}
-                  {row.place && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => go(row.place)}
-                    >
-                      工作区事件
-                    </Button>
-                  )}
                   {row.directory && (
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() =>
-                        confirmAction("停止监听并撤销目录授权？", () =>
+                        confirmAction("解除绑定并撤销项目目录授权？", () =>
                           action(chat.id, "project.unbind", args),
                         )
                       }
@@ -361,11 +300,11 @@ export function PanelRows({
                 <Button
                   size="sm"
                   onClick={async () => {
-                    if (!row.detached) await edit({ archived: false }, row);
+                    await edit({ archived: false }, row);
                     go(row.id);
                   }}
                 >
-                  {row.detached ? "查看历史" : "恢复并打开"}
+                  恢复并打开
                 </Button>
               )}
               {panel === "文件" && (

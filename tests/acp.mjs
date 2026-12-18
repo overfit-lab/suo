@@ -4,9 +4,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 }
-let connection, disabledTools;
+let connection, disabledTools, systemPrompt;
 const config = { engine: "light", depth: "low", access: "default" };
-const legacy = process.argv.includes("--legacy");
+const sessionModes = process.argv.includes("--session-modes");
 function configOptions() {
   const group = (id, category, values) => ({
     id,
@@ -29,7 +29,9 @@ function configOptions() {
       "thought_level",
       config.engine === "light" ? ["low"] : ["low", "high"],
     ),
-    group("access", "mode", ["default", "read-only"]),
+    ...(sessionModes
+      ? []
+      : [group("access", "mode", ["default", "read-only"])]),
   ];
 }
 for await (const line of createInterface({ input: process.stdin })) {
@@ -39,10 +41,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       id,
       result: {
         protocolVersion: params.protocolVersion,
-        agentCapabilities: {},
+        agentCapabilities: process.argv.includes("--system")
+          ? { sessionCapabilities: { systemPrompt: {} } }
+          : {},
       },
     });
   if (method === "session/new") {
+    systemPrompt = params.systemPrompt;
     disabledTools = params._meta?.claudeCode?.options?.disallowedTools;
     const [server] = params.mcpServers;
     if (server) {
@@ -58,32 +63,22 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     send({
       id,
-      result: legacy
-        ? {
-            sessionId: "demo",
-            models: {
-              currentModelId: "light",
-              availableModels: ["light", "pro"].map((modelId) => ({
-                name: modelId,
-                modelId,
-              })),
-            },
-            modes: {
+      result: {
+        sessionId: "demo",
+        configOptions: configOptions(),
+        modes: sessionModes
+          ? {
               currentModeId: "default",
               availableModes: ["default", "read-only"].map((id) => ({
                 id,
                 name: id,
               })),
-            },
-          }
-        : { sessionId: "demo", configOptions: configOptions() },
+            }
+          : undefined,
+      },
     });
   }
-  if (legacy && method === "session/set_model") {
-    config.engine = params.modelId;
-    send({ id, result: {} });
-  }
-  if (legacy && method === "session/set_mode") {
+  if (sessionModes && method === "session/set_mode") {
     config.access = params.modeId;
     send({ id, result: {} });
   }
@@ -99,6 +94,49 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { configOptions: configOptions() } });
   }
   if (method === "session/prompt") {
+    if (process.argv.includes("--progress")) {
+      const update = (update) =>
+        send({
+          method: "session/update",
+          params: { sessionId: "demo", update },
+        });
+      const plan = (status) =>
+        update({
+          sessionUpdate: "plan",
+          entries: [{ content: "核对项目文档", priority: "high", status }],
+        });
+      plan("in_progress");
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: "read-doc",
+        title: "Read private command",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: "/private/folder/report.md" }],
+        rawInput: { secret: "private-input" },
+      });
+      update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "read-doc",
+        status: "completed",
+        rawOutput: "private-output",
+      });
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: "bridge",
+        title: "suo_status_get",
+        kind: "other",
+        status: "completed",
+      });
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: "thought",
+        title: "private-thought",
+        kind: "think",
+        status: "completed",
+      });
+      plan("completed");
+    }
     const { tools } = await connection.listTools();
     const { content } = await connection.callTool({
       name: "suo_status_get",
@@ -121,15 +159,17 @@ for await (const line of createInterface({ input: process.stdin })) {
         prior = JSON.parse(saved.content[0].text);
       }
     }
-    const text = process.argv.includes("--tools")
-      ? JSON.stringify({
-          names: tools.map((t) => t.name),
-          config: JSON.parse(process.env.CODEX_CONFIG || "{}"),
-          disabledTools,
-        })
-      : config.engine === "pro"
-        ? `${config.engine} ${config.depth} ${config.access} ${canEdit ? "writable" : "restricted"}`
-        : `${active.chat} ${tools.some((tool) => tool.name === "suo_skill_learn") ? "author" : "worker"}`;
+    const text = process.argv.includes("--prompt")
+      ? JSON.stringify({ systemPrompt, prompt: params.prompt })
+      : process.argv.includes("--tools")
+        ? JSON.stringify({
+            names: tools.map((t) => t.name),
+            config: JSON.parse(process.env.CODEX_CONFIG || "{}"),
+            disabledTools,
+          })
+        : config.engine === "pro"
+          ? `${config.engine} ${config.depth} ${config.access} ${canEdit ? "writable" : "restricted"}`
+          : `${active.chat} ${tools.some((tool) => tool.name === "suo_skill_learn") ? "author" : "worker"}`;
     send({
       method: "session/update",
       params: {

@@ -1,3 +1,4 @@
+import { textPage, resultLimit } from "./pages.ts";
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
@@ -283,14 +284,10 @@ export async function webFetch(
         .replace(/\s*\n\s*/g, "\n")
         .trim();
     }
-    const end = offset + 9000;
-    return {
-      url: url.href,
-      title: title.slice(0, 240),
-      text: text.slice(offset, end),
-      links,
-      nextOffset: end < text.length ? end : null,
-    };
+    const metadata = { url: url.href, title: title.slice(0, 240), links };
+    while (links.length && JSON.stringify(metadata).length > resultLimit / 2)
+      links.pop();
+    return { ...metadata, ...textPage(text, offset, 9000, metadata) };
   }
   throw new Problem("网页重定向过多");
 }

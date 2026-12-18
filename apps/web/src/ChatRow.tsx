@@ -1,5 +1,4 @@
-import { newInputTokens } from "../../../packages/contracts/policies";
-import { operationNames } from "../../../packages/contracts/behavior";
+import { Progress, Usage } from "./Activity";
 import {
   Message as ChatMessage,
   MessageContent,
@@ -7,11 +6,6 @@ import {
   MessageAvatar,
 } from "./components/ui/message";
 import { Bubble, BubbleContent } from "./components/ui/bubble";
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from "./components/ui/collapsible";
 import { Textarea } from "./components/ui/textarea";
 import {
   Forward,
@@ -21,14 +15,12 @@ import {
   CircleAlert,
   CircleCheckBig,
   ChevronDown,
-  ChevronRight,
   Copy,
   FileText,
   GitBranch,
-  Reply,
+  Reply as ReplyIcon,
 } from "lucide-react";
-import Markdown from "react-markdown";
-import gfm from "remark-gfm";
+import { Reply } from "./Reply";
 import { action, flash, download, timestamp, type Message } from "./api";
 import { Dropdown, IconButton, RadioMenu } from "./components/Actions";
 import { Button } from "./components/ui/button";
@@ -41,7 +33,7 @@ export function Avatar({ error = false }: { error?: boolean }) {
       {error ? (
         <CircleAlert aria-label="回复失败" />
       ) : (
-        <img src="/mark.svg" alt="梭" width={20} />
+        <img src="/mark.svg" alt="" width={20} />
       )}
     </MessageAvatar>
   );
@@ -51,7 +43,7 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
   const {
     data,
     chat,
-    show,
+    openChild,
     go,
     create,
     target,
@@ -80,14 +72,6 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
     (!source ||
       (["web", "cli"].includes(source.source) && !source.meta.suppressed));
   const editHere = editing?.id === row.id;
-  const run =
-    row.meta.runId && data.runs.find((run) => run.id === row.meta.runId);
-  const usage =
-    run && !user && data.usage.find((item) => item.runId === run.id);
-  const operations = run
-    ? data.operations.filter((item) => item.runId === run.id)
-    : [];
-  const toolCount = usage?.tools ?? operations.length;
   const linkedTopic = data.topics.find((topic) => topic.id === row.meta.topic);
   const task = data.tasks.find(
     (task) =>
@@ -99,7 +83,11 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
     <article
       id={"msg-" + row.id}
       aria-label={
-        user ? "我的消息" : row.role === "assistant" ? "梭的回复" : "通知"
+        user
+          ? "我的消息"
+          : row.role === "assistant"
+            ? state.name + "的回复"
+            : "通知"
       }
       className={row.role + (target === row.id ? " found" : "")}
       key={row.id}
@@ -125,67 +113,7 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
             className={editHere ? "edit-turn" : undefined}
           >
             <BubbleContent>
-              {run &&
-                (usage?.reported ||
-                  toolCount > 0 ||
-                  run.context?.sources?.length > 0) && (
-                  <Collapsible className="receipt">
-                    <CollapsibleTrigger>
-                      <span className="trail" />
-                      {toolCount
-                        ? `调用了 ${toolCount} 次工具`
-                        : run.context?.sources?.length
-                          ? "参考了之前的聊天"
-                          : "查看用量"}
-                      <ChevronRight />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      {usage?.reported && (
-                        <p>
-                          新增输入 {newInputTokens(usage)} · 输出 {usage.output}{" "}
-                          · 缓存读取 {usage.cacheRead} 词元
-                          {usage.cost > 0 &&
-                            (usage.cost < 0.0001
-                              ? " · 费用低于 $0.0001"
-                              : ` · 约 $${usage.cost.toFixed(4)}`)}
-                        </p>
-                      )}
-                      {usage?.summaryRequests > 0 && (
-                        <p>以上用量包含 {usage.summaryRequests} 次摘要请求</p>
-                      )}
-                      {usage?.compactions > 0 && (
-                        <p>
-                          已整理上下文 {usage.compactions} 次
-                          {usage.recoveries > 0 &&
-                            ` · 自动恢复 ${usage.recoveries} 次`}
-                        </p>
-                      )}
-                      {toolCount > operations.length &&
-                        operations.length > 0 && (
-                          <p>以下显示最近 {operations.length} 次调用</p>
-                        )}
-                      {operations.map((item) => (
-                        <p key={item.id}>
-                          {actionLabel(item.title)} ·{" "}
-                          {stateLabels[item.status] || "已记录"}
-                          {item.repeated && ` · 连续调用 ${item.repeated} 次`}
-                        </p>
-                      ))}
-                      {run.context?.sources?.map(
-                        (id: string, index: number) => (
-                          <Button
-                            size="sm"
-                            key={id}
-                            variant="ghost"
-                            onClick={() => go(chat.id, id)}
-                          >
-                            查看原文 {index + 1}
-                          </Button>
-                        ),
-                      )}
-                    </CollapsibleContent>
-                  </Collapsible>
-                )}
+              {row.activity && <Progress activity={row.activity} data={data} />}
               {row.reference === null && <small>引用来源已不可用</small>}
               {row.reference && (
                 <Button
@@ -273,26 +201,14 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
               ) : user ? (
                 <div className="user-text">{row.text}</div>
               ) : (
-                <div className={"markdown " + (row.meta.error ? "red" : "")}>
-                  <Markdown
-                    remarkPlugins={[gfm]}
-                    components={{
-                      a: (props) => (
-                        <a {...props} target="_blank" rel="noreferrer" />
-                      ),
-                      img: ({ alt }) => <span>{alt}</span>,
-                    }}
-                  >
-                    {row.text}
-                  </Markdown>
-                </div>
+                <Reply text={row.text} error={row.meta.error} />
               )}
               {task && (
                 <Button
                   variant="plain"
                   size="plain"
                   className="task-card"
-                  onClick={() => show("任务")}
+                  onClick={() => openChild("任务", task.id)}
                 >
                   <CircleCheckBig />
                   <span className="truncate">{task.title}</span>
@@ -359,6 +275,7 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
               >
                 {clock.format(row.created)}
               </time>
+              <Usage usage={row.activity?.usage} />
               {own && writable && (
                 <IconButton
                   label="修改"
@@ -400,7 +317,7 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
                   textarea.current?.focus();
                 }}
               >
-                <Reply />
+                <ReplyIcon />
               </IconButton>
               {row.status === "done" &&
                 data.chats.some(
@@ -466,25 +383,4 @@ export function renderMessage(state: ChatState, row: Message, index: number) {
       </ChatMessage>
     </article>
   );
-}
-export function actionLabel(name?: string) {
-  const labels: Record<string, string> = {
-    ...operationNames,
-    history: "查找聊天记录",
-    topic: "整理话题",
-    time: "查看时间",
-    status: "查看进度",
-    memory: "整理记忆",
-    calendar: "查看日程",
-    schedule: "安排日程",
-    artifact: "整理文件",
-    skill: "使用技能",
-    tree: "更新自动化",
-    task: "处理任务",
-    agent: "安排助手",
-    chat: "整理聊天",
-    notify: "发送提醒",
-    project: "查看项目",
-  };
-  return labels[name || ""] || labels[name?.split("_")[0] || ""] || "处理请求";
 }

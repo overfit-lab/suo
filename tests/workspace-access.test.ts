@@ -130,7 +130,6 @@ test("binding through a pending task persists the directory, reuses the project 
   await consent(core, true, { bind: true });
   assert.equal((await task).access.workspace, "read");
   assert.equal(core.s.need(project.id).directory, directory);
-  assert.equal(core.s.need(project.id).watch, false);
   const next = await restart();
   const signal = AbortSignal.timeout(5000);
   const chat = next.chats.new({ title: "独立聊天" });
@@ -346,6 +345,11 @@ test(
     const grant = await request;
     assert.ok(!grant.isError, JSON.stringify(grant));
     const after = await names();
+    const content = grant.content[0];
+    assert.ok(content.type === "text");
+    const mounted = JSON.parse(content.text).tools as string[];
+    assert.ok(mounted.includes("suo_read"));
+    assert.ok(mounted.every((name) => after.includes(name)));
     assert.ok(after.includes("suo_read"));
     assert.ok(!after.includes("suo_bash"));
     const response = await client.callTool({

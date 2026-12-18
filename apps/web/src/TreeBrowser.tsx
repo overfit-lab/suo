@@ -38,26 +38,50 @@ export function filterBranches(branches: Branch[], search: string): Branch[] {
 export function useTreeBrowser() {
   const [list, setList] = useState(false);
   const [search, query] = useState("");
-  const [expanded, expand] = useState<Record<string, boolean>>({
-    dispatch: true,
-  });
+  const [selected, select] = useState("dispatch");
+  const [expanded, expand] = useState<Record<string, boolean>>({});
+  const [collapsed, collapse] = useState<boolean>();
+  const [camera, move] = useState<import("./treeLayout").Camera>();
   const [matches, reveal] = useState<Record<string, boolean>>({});
   function setSearch(value: string) {
     query(value);
+    move(undefined);
     reveal({});
   }
-  function visible(id: string) {
-    return search.trim() ? (matches[id] ?? true) : !!expanded[id];
+  function visible(id: string, compact = false) {
+    return search.trim()
+      ? (matches[id] ?? true)
+      : (expanded[id] ?? !(collapsed ?? compact));
   }
-  function toggle(id: string) {
+  function toggle(id: string, compact = false) {
     const update = search.trim() ? reveal : expand;
-    update((old) => ({ ...old, [id]: !visible(id) }));
+    const next = !visible(id, compact);
+    update((old) => ({ ...(compact && next ? {} : old), [id]: next }));
   }
   function showNew(parent: string) {
     setSearch("");
     if (parent !== "root") expand((old) => ({ ...old, [parent]: true }));
   }
-  return { list, setList, search, setSearch, visible, toggle, showNew };
+  function foldAll(value: boolean) {
+    expand({});
+    reveal({});
+    collapse(value);
+    move(undefined);
+  }
+  return {
+    list,
+    setList,
+    search,
+    setSearch,
+    visible,
+    toggle,
+    showNew,
+    selected,
+    select,
+    camera,
+    move,
+    foldAll,
+  };
 }
 export type TreeView = ReturnType<typeof useTreeBrowser>;
 export function TreeBrowser({ list, setList, search, setSearch }: TreeView) {

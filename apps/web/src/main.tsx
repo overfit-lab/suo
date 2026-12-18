@@ -1,6 +1,6 @@
+import { useNavigation } from "./useNavigation";
 import { useEvents } from "./useEvents";
 import { Sheet, SheetContent, SheetTitle } from "./components/ui/sheet";
-import { Separator } from "./components/ui/separator";
 import { Toaster } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { lazy, Suspense, useState, useEffect } from "react";
@@ -8,16 +8,13 @@ import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  CalendarDays,
   ChevronRight,
   ChevronDown,
   Ellipsis,
   Inbox,
   PanelRight,
   Plus,
-  Search,
   SquarePen,
-  Workflow,
 } from "lucide-react";
 import { Dropdown, IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
@@ -32,47 +29,30 @@ const Details = lazy(async () => ({
   default: (await import("./Details")).Details,
 }));
 
-export interface Workspace {
+export interface Workspace extends Omit<
+  ReturnType<typeof useNavigation>,
+  "route"
+> {
   data: Snapshot;
   inlineApprovals: Item[];
   chat: Item;
-  panel: string;
   section: string;
   provider: string;
-  show: (page: string, section?: string, provider?: string) => void;
-  go: (id: string, message?: string) => void;
   edit: (changes: any, row?: Item) => Promise<void>;
   create: (opts?: any) => Promise<void>;
   target: string;
 }
-const address = () => new URLSearchParams(location.search);
 function focusSheet(event: Event) {
   event.preventDefault();
   if (event.target instanceof HTMLElement) event.target.focus();
 }
-const views = new Map([
-  ["任务", "tasks"],
-  ["日程", "calendar"],
-  ["收件箱", "inbox"],
-  ["自动化", "automation"],
-  ["行为树", "tree"],
-  ["项目", "projects"],
-  ["记忆", "memory"],
-  ["设置", "settings"],
-  ["搜索", "search"],
-  ["文件", "files"],
-  ["话题", "topics"],
-  ["已归档", "archive"],
-  ["高级配置", "advanced"],
-]);
 function App() {
   const { data, error, refetch } = useQuery({
     queryKey: ["snapshot"],
     queryFn: () => api<Snapshot>("bootstrap"),
     refetchInterval: 35000,
   });
-  const [route, setRoute] = useState(address),
-    [compact, setCompact] = useState(
+  const [compact, setCompact] = useState(
       () => matchMedia("(max-width: 1180px)").matches,
     ),
     [info, details] = useState(false),
@@ -80,53 +60,14 @@ function App() {
     [side, setSide] = useState<string | undefined>(localStorage.side),
     [online, connect] = useState(false);
   const collapsed = side ? side === "closed" : compact;
-  const panel =
-    [...views].find(([, view]) => view === route.get("view"))?.[0] || "";
+  const { route, ...nav } = useNavigation(() => {
+    drawer(false);
+    details(false);
+  });
+  const { panel, go, show, back, backLabel } = nav;
   const chat = route.has("chat")
     ? data?.chats.find((row) => row.id === route.get("chat"))
     : data?.chats[0];
-  function navigate(params: URLSearchParams) {
-    if (params.toString() !== route.toString())
-      history.pushState(
-        params.has("provider") &&
-          !route.has("provider") &&
-          route.get("section") === "models"
-          ? { fromModels: true }
-          : null,
-        "",
-        location.pathname + (params.size ? "?" + params : ""),
-      );
-    setRoute(params);
-    drawer(false);
-    details(false);
-  }
-  function show(name: string, section?: string, provider?: string) {
-    if (
-      name === "设置" &&
-      section === "models" &&
-      !provider &&
-      route.has("provider") &&
-      history.state?.fromModels
-    ) {
-      history.back();
-      return;
-    }
-    const params = new URLSearchParams(route);
-    if (name === "设置" && section) params.set("section", section);
-    else params.delete("section");
-    if (name === "设置" && section === "models" && provider)
-      params.set("provider", provider);
-    else params.delete("provider");
-    const view = views.get(name);
-    if (view) params.set("view", view);
-    else params.delete("view");
-    navigate(params);
-  }
-  function go(id: string, message = "") {
-    const params = new URLSearchParams({ chat: id });
-    if (message) params.set("message", message);
-    navigate(params);
-  }
   async function create(opts: any = {}) {
     const row = await api("conversations", opts);
     await refetch();
@@ -149,11 +90,6 @@ function App() {
   }
   useEvents(data, connect, refetch);
   useEffect(() => {
-    const pop = () => {
-      setRoute(address());
-      drawer(false);
-      details(false);
-    };
     const keys = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -163,12 +99,9 @@ function App() {
       )
         return;
       if (event.key === "Escape") {
-        drawer(false);
-        if (!panel) details(false);
-        if (panel === "设置" && !mobile) {
-          if (route.has("provider")) show("设置", "models");
-          else show("");
-        }
+        if (mobile) drawer(false);
+        else if (panel) back();
+        else details(false);
       }
       if (event.ctrlKey || event.metaKey) {
         if (event.key === "k") {
@@ -182,10 +115,8 @@ function App() {
       }
     };
     addEventListener("keydown", keys);
-    addEventListener("popstate", pop);
     return () => {
       removeEventListener("keydown", keys);
-      removeEventListener("popstate", pop);
     };
   }, [route, mobile]);
   useEffect(() => {
@@ -240,13 +171,9 @@ function App() {
     );
   const workspace: Workspace = {
     data,
-    inlineApprovals: data.approvals.filter(
-      (row) => row.chat === chat.id && row.status === "pending",
-    ),
+    inlineApprovals: data.approvals.filter((row) => row.chat === chat.id),
     chat,
-    panel,
-    show,
-    go,
+    ...nav,
     edit,
     create,
     section: route.get("section") || "general",
@@ -260,7 +187,7 @@ function App() {
       setSide(localStorage.side);
     }
   }
-  const { sidebar, pageMenu, menu, recent, activeTasks, unread, approvals } =
+  const { sidebar, pageMenu, menu, activeTasks, unread, approvals } =
     navigation(workspace, toggle, drawer);
   const otherApprovals = approvals - workspace.inlineApprovals.length;
   return (
@@ -313,116 +240,81 @@ function App() {
                 </Button>
               </Dropdown>
             )}
-            {!panel &&
-              recent.map((item) => (
-                <Button
-                  variant="plain"
-                  size="plain"
-                  className="recent truncate"
-                  key={item.id}
-                  onClick={() => go(item.id)}
-                >
-                  {item.title}
-                </Button>
-              ))}
           </div>
-          {panel && (
-            <Button
-              variant="plain"
-              size="plain"
-              className="island back-chat"
-              onClick={() => show("")}
-              title={chat.title}
-            >
+          {panel ? (
+            <Button variant="ghost" className="island back-chat" onClick={back}>
               <ArrowLeft />
-              返回聊天
+              {backLabel}
             </Button>
+          ) : (
+            <>
+              <div className="island tools-bar">
+                {collapsed && activeTasks.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="task-count"
+                    onClick={() => show("任务")}
+                  >
+                    任务 {activeTasks.length}
+                  </Button>
+                )}
+                {collapsed && (
+                  <IconButton label="新建聊天" onClick={() => create()}>
+                    <Plus />
+                  </IconButton>
+                )}
+                {collapsed && !!(unread || approvals) && (
+                  <IconButton
+                    label="收件箱"
+                    className="relative"
+                    onClick={() => show("收件箱")}
+                  >
+                    <Inbox />
+                    <i />
+                  </IconButton>
+                )}
+                <IconButton
+                  label="聊天详情"
+                  aria-pressed={info}
+                  onClick={() => details(!info)}
+                >
+                  <PanelRight />
+                </IconButton>
+                <Dropdown
+                  items={
+                    collapsed || compact
+                      ? [
+                          {
+                            label: "新建聊天",
+                            icon: <SquarePen />,
+                            onClick: () => create(),
+                          },
+                          ...pageMenu,
+
+                          {
+                            label: "聊天详情",
+                            icon: <PanelRight />,
+                            onClick: () => details(!info),
+                          },
+                        ]
+                      : pageMenu.filter((item) =>
+                          ["文件", "话题", "已归档"].includes(item.label),
+                        )
+                  }
+                >
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="更多"
+                    title="更多"
+                  >
+                    <Ellipsis />
+                  </Button>
+                </Dropdown>
+              </div>
+            </>
           )}
-          <Button
-            variant="plain"
-            size="plain"
-            className="island task-count"
-            aria-label="任务"
-            title={`${activeTasks.length} 项任务进行中`}
-            onClick={() => show("任务")}
-          >
-            <i className={activeTasks.length ? "active" : ""} />
-            <span>任务</span>
-            {activeTasks.length}
-          </Button>
-          <div className="island tools-bar">
-            <IconButton
-              label="日程"
-              aria-pressed={panel === "日程"}
-              onClick={() => show("日程")}
-            >
-              <CalendarDays />
-            </IconButton>
-            <IconButton label="新建聊天" onClick={() => create()}>
-              <Plus />
-            </IconButton>
-            <IconButton
-              label="收件箱"
-              aria-pressed={panel === "收件箱"}
-              className="relative"
-              onClick={() => show("收件箱")}
-            >
-              <Inbox />
-              {!!(unread || approvals) && <i />}
-            </IconButton>
-            <Separator className="sep" orientation="vertical" />
-            <IconButton
-              label="自动化"
-              aria-pressed={panel === "自动化"}
-              onClick={() => show("自动化")}
-            >
-              <Workflow />
-            </IconButton>
-            <IconButton
-              label="搜索"
-              aria-pressed={panel === "搜索"}
-              onClick={() => show("搜索")}
-            >
-              <Search />
-            </IconButton>
-            {!panel && (
-              <IconButton
-                label="聊天详情"
-                aria-pressed={info}
-                onClick={() => details(!info)}
-              >
-                <PanelRight />
-              </IconButton>
-            )}
-            <Dropdown
-              items={[
-                {
-                  label: "新建聊天",
-                  icon: <SquarePen />,
-                  onClick: () => create(),
-                },
-                ...pageMenu,
-                ...(panel
-                  ? []
-                  : [
-                      {
-                        label: "聊天详情",
-                        icon: <PanelRight />,
-                        onClick: () => details(!info),
-                      },
-                    ]),
-              ]}
-            >
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="更多"
-                title="更多"
-              >
-                <Ellipsis />
-              </Button>
-            </Dropdown>
-          </div>
         </header>
         {!online && (
           <div role="status" className="pending">

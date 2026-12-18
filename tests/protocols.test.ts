@@ -205,7 +205,7 @@ test(
         runId,
         signal,
         backend: "fixture",
-        context: "{}",
+        context: {},
         tools: registry(core, "main", runId, signal, {
           worker,
           backend: "fixture",
@@ -229,26 +229,26 @@ test(
     assert.equal(core.s.messages("main").at(-1)?.text, "初稿");
   },
 );
-test("legacy ACP advertises and applies model and mode independently", async (ctx) => {
+test("ACP applies session modes independently of model configuration", async (ctx) => {
   const { core } = await setup(ctx);
-  core.runtime.adapters.legacy = [
+  core.runtime.adapters.fixture = [
     process.execPath,
     resolve("tests/acp.mjs"),
-    "--legacy",
+    "--session-modes",
   ];
-  const controls = await core.runtime.options("legacy");
+  const controls = await core.runtime.options("fixture");
   assert.equal(controls.model?.options[1].value, "pro");
-  assert.equal(controls.effort, undefined);
+  assert.equal(controls.permission?.options[1].value, "read-only");
   const signal = AbortSignal.timeout(10000);
   const request = {
     runId: uid(),
     signal,
-    backend: "legacy",
-    context: "",
+    backend: "fixture",
+    context: {},
     input: "test",
     tools: registry(core, "main", uid(), signal, {
       readOnly: true,
-      backend: "legacy",
+      backend: "fixture",
     }),
     permission: async () => false,
     delta: () => {},
@@ -271,7 +271,7 @@ test("ACP rejects stale choices before the first prompt", async (ctx) => {
       runId: uid(),
       signal,
       backend: "fixture",
-      context: "",
+      context: {},
       input: "test",
       tools: registry(core, "main", uid(), signal),
       permission: async () => false,
@@ -284,3 +284,93 @@ test("ACP rejects stale choices before the first prompt", async (ctx) => {
   assert.equal(core.s.all("rule").length, 0);
   assert.equal(core.runtime.bridges.size, 0);
 });
+
+test("ACP negotiates append mode and keeps turn data out of the system prompt", async (ctx) => {
+  const { core } = await setup(ctx);
+  for (const supported of [false, true]) {
+    const signal = AbortSignal.timeout(15000);
+    const runId = uid();
+    const backend = "fixture";
+    core.runtime.adapters[backend] = [
+      process.execPath,
+      resolve("tests/acp.mjs"),
+      "--prompt",
+      ...(supported ? ["--system"] : []),
+    ];
+    const res = JSON.parse(
+      await core.runtime.run({
+        backend,
+        runId,
+        signal,
+        tools: registry(core, "main", runId, signal, {
+          backend,
+          readOnly: true,
+        }),
+        context: {
+          identity: {
+            name: "北斗助手",
+            style: "清楚",
+            owner: "小朱",
+            language: "中文",
+          },
+          memory: ["临时资料784"],
+        },
+        input: "请求486",
+        delta: () => {},
+        permission: async () => false,
+      }),
+    );
+    const prompt = res.prompt[0].text;
+    assert.match(prompt, /临时资料784/);
+    assert.ok(prompt.endsWith("请求486"));
+    if (supported) {
+      assert.equal(res.systemPrompt?.mode, "append");
+      const system = res.systemPrompt.content[0].text;
+      assert.match(system, /北斗助手/);
+      assert.doesNotMatch(system, /临时资料784|请求486/);
+      assert.doesNotMatch(prompt, /北斗助手/);
+    } else {
+      assert.equal(res.systemPrompt, undefined);
+      assert.match(prompt, /北斗助手/);
+    }
+  }
+});
+
+test(
+  "the chat feed shows public ACP plan and file progress, excluding native payloads and duplicate bridge events",
+  { timeout: 25000 },
+  async (ctx) => {
+    const { core, url } = await setup(ctx);
+    core.runtime.adapters.fixture = [
+      process.execPath,
+      resolve("tests/acp.mjs"),
+      "--progress",
+    ];
+    core.s.patch("main", { backend: "fixture" });
+    const { messageId } = core.chats.send("main", {
+      text: "继续",
+      clientMessageId: uid(),
+    });
+    await core.turn(core.s.msg(messageId));
+    const feed = await (
+      await fetch(url + "/conversations/main/messages")
+    ).json();
+    const turn = feed.messages.at(-1).activity;
+    assert.deepEqual(turn.plan, [
+      { text: "核对项目文档", status: "completed" },
+    ]);
+    const native = turn.steps.filter(
+      (item: { native: boolean }) => item.native,
+    );
+    assert.equal(native.length, 1);
+    assert.equal(native[0].subject, "report.md");
+    assert.equal(native[0].status, "completed");
+    assert.equal(
+      turn.steps.filter(
+        (item: { title: string }) => item.title === "status_get",
+      ).length,
+      1,
+    );
+    assert.doesNotMatch(JSON.stringify(feed), /private/);
+  },
+);

@@ -1,3 +1,4 @@
+import { readProfile, writeProfile } from "../packages/storage/profile.ts";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -36,6 +37,11 @@ test("authenticated backup round trip preserves history while disabling automati
     key: "偏好",
     title: "用中文回复",
   });
+  for (const key of ["soul", "user"])
+    writeProfile(core.s, key, {
+      ...readProfile(core.s, key),
+      text: "设定 " + key,
+    });
   await core.close();
   await exportHome(home, archive, pass);
   await assert.rejects(restoreHome(archive, dest, uid()));
@@ -46,6 +52,8 @@ test("authenticated backup round trip preserves history while disabling automati
   assert.ok(!readFileSync(join(dest, "suo.sqlite")).includes(token));
   const next = new Suo(dest);
   try {
+    for (const key of ["soul", "user"])
+      assert.equal(readProfile(next.s, key).text, "设定 " + key);
     assert.equal(next.s.messages("main")[0].text, "test");
     assert.equal(next.s.queue().length, 0);
     assert.equal(next.memory.get("main", memory.id).title, "用中文回复");

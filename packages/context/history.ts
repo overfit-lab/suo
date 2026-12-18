@@ -6,7 +6,7 @@ export function rewind(this: Chats, id: string, input: unknown) {
   const s = this.s;
   return s.once("rewind:" + id + ":" + body.clientMessageId, body, () => {
     const chat = s.need(id, "chat");
-    ensure(!chat.archived && !chat.detached, "无法修改只读聊天", 409);
+    ensure(!chat.archived, "无法修改只读聊天", 409);
     ensure(
       s.messages(id, undefined, 1)[0]?.id === body.lastMessageId,
       "聊天中有新消息，请核对后再试",

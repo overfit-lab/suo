@@ -58,7 +58,14 @@
 }
 .column {
   margin: 0 auto;
-  width: min(50rem, calc(100% - 112px));
+  width: min(42rem, calc(100% - 112px));
+}
+/* 侧栏占 248px，正文若只在剩余区域居中会相对窗口偏右 124px */
+@container (min-width: 1000px) {
+  .shell:not(.closed):not(:has(> .details)) .conversation :is(.column, .greeting) {
+    position: relative;
+    left: -124px;
+  }
 }
 .compose-area {
   padding-bottom: max(23px, env(safe-area-inset-bottom));
@@ -220,39 +227,6 @@ input::placeholder {
 .shortcuts button:nth-child(4) svg {
   color: #9375ac;
 }
-.receipt {
-  border: none;
-  font-size: 12px;
-  color: var(--muted);
-  margin: 0 0 10px;
-  padding: 0;
-}
-.receipt [data-slot="collapsible-trigger"] {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: max-content;
-  color: var(--muted);
-  list-style: none;
-}
-.receipt svg {
-  width: 12px;
-  height: 12px;
-}
-.receipt[data-state="open"] svg {
-  transform: rotate(90deg);
-}
-.receipt p {
-  margin-left: 25px;
-}
-.trail {
-  width: 20px;
-  height: 10px;
-  background:
-    radial-gradient(circle at 3px 7px, #8d8d90 1.7px, transparent 2px),
-    radial-gradient(circle at 10px 3px, #ed9436 2px, transparent 2.4px),
-    radial-gradient(circle at 17px 7px, #8d8d90 1.7px, transparent 2px);
-}
 :root[data-theme="dark"] img[src="/mark.svg"] {
   filter: brightness(1.9);
 }
@@ -310,15 +284,9 @@ input::placeholder {
 .log .attachment:hover {
   border-color: var(--accent);
 }
-.log .receipt {
-  margin-bottom: 6px;
-}
-.log .receipt [data-slot="collapsible-trigger"] {
-  height: 26px;
-}
 .log .thread {
   padding-block: 26px 20px;
-  gap: 18px;
+  gap: 23px;
 }
 .log article {
   min-width: 0;
@@ -351,7 +319,12 @@ input::placeholder {
   line-height: inherit;
   overflow-wrap: anywhere;
 }
+.log .assistant [data-slot="bubble"] {
+  width: 100%;
+  max-width: 100%;
+}
 .log .assistant [data-slot="bubble-content"] {
+  width: 100%;
   padding: 2px 0;
 }
 .log .user [data-slot="bubble"] {
@@ -364,6 +337,9 @@ input::placeholder {
 }
 .user-text {
   white-space: pre-wrap;
+  text-wrap: pretty;
+  text-autospace: normal;
+  text-spacing-trim: space-first;
 }
 .user-text:empty {
   display: none;

@@ -39,7 +39,7 @@ export function CreateBranch({
   parent: Parent;
   chat: string;
   data: Snapshot;
-  close: (saved?: boolean) => void;
+  close: (saved?: string) => void;
   edit: (draft: Draft) => void;
 }) {
   const direct = parent === "root";
@@ -93,7 +93,7 @@ export function CreateBranch({
     lock(true);
     try {
       const result = await saveBranch(chat, draft);
-      close(true);
+      close(result.id);
       flash(`已启用「${result.title}」`);
     } catch {
       lock(false);

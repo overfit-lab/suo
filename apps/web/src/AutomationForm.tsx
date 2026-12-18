@@ -1,4 +1,3 @@
-import { meetingRule } from "../../../packages/contracts/examples";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -8,12 +7,11 @@ import { Textarea } from "./components/ui/textarea";
 import { Input } from "./components/ui/input";
 import { Button } from "./components/ui/button";
 import { action, flash } from "./api";
-import { type AutomationState, eventNames, json } from "./useAutomation";
+import { type AutomationState, eventNames } from "./useAutomation";
 export function AutomationForm({
   data,
   chat,
-  show,
-  fixedTab,
+  openChild,
   advanced,
   trigger,
   setTrigger,
@@ -189,17 +187,9 @@ export function AutomationForm({
             </Button>
           )}
           {tab === 0 && (
-            <Button variant="ghost" onClick={() => show("行为树")}>
+            <Button variant="ghost" onClick={() => openChild("行为树")}>
               查看流程图
             </Button>
-          )}
-          {!fixedTab && tab === 1 && (
-            <Button variant="outline" onClick={() => show("")}>
-              回聊天教梭新技能
-            </Button>
-          )}
-          {!fixedTab && tab === 2 && (
-            <Button onClick={() => edit({})}>添加应用</Button>
           )}
         </>
       ) : draft ? (
@@ -234,14 +224,6 @@ export function AutomationForm({
             required
             defaultValue={draft.title}
           />
-          {tab === 0 && !draft.id && (
-            <Button
-              variant="outline"
-              onClick={() => edit({ ...draft, source: json(meetingRule) })}
-            >
-              载入会前提醒示例
-            </Button>
-          )}
           <Textarea
             className="code"
             name="source"

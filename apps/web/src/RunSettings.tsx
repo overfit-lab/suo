@@ -1,7 +1,11 @@
 import { quotaFields, eventNames } from "../../../packages/contracts/policies";
 import { action, type Snapshot, type Item, timestamp } from "./api";
-import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
-import { Input } from "./components/ui/input";
+import {
+  PreferenceInput,
+  Choice,
+  SettingsGroup,
+  SettingRow,
+} from "./SettingsParts";
 import { Button } from "./components/ui/button";
 
 export function RunSettings({
@@ -21,37 +25,17 @@ export function RunSettings({
     const initial = prefs[key] ?? "";
     return (
       <SettingRow key={key} title={title} note={note}>
-        <Input
-          aria-label={title}
-          key={initial}
-          defaultValue={initial}
-          placeholder={placeholder}
-          maxLength={159}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing)
-              event.currentTarget.blur();
-          }}
-          onBlur={async (e) => {
-            const target = e.currentTarget;
-            const value = target.value.trim();
-            if (value !== initial)
-              try {
-                await save(key, value);
-              } catch {
-                target.value = initial;
-              }
-          }}
+        <PreferenceInput
+          label={title}
+          value={initial}
+          hint={placeholder}
+          save={(value) => save(key, value)}
         />
       </SettingRow>
     );
   }
   return (
     <>
-      <SettingsGroup title="交流偏好">
-        {field("persona", "助手名称", "梭")}
-        {field("style", "表达风格", "例如，先说结论，保持简洁")}
-        {field("language", "回复语言", "跟随对话")}
-      </SettingsGroup>
       <SettingsGroup title="主动跟进">
         <SettingRow
           title="按约定跟进"
