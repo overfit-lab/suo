@@ -60,13 +60,6 @@
   margin: 0 auto;
   width: min(42rem, calc(100% - 112px));
 }
-/* 侧栏占 248px，正文若只在剩余区域居中会相对窗口偏右 124px */
-@container (min-width: 1000px) {
-  .shell:not(.closed):not(:has(> .details)) .conversation :is(.column, .greeting) {
-    position: relative;
-    left: -124px;
-  }
-}
 .compose-area {
   padding-bottom: max(23px, env(safe-area-inset-bottom));
   background: linear-gradient(transparent, var(--surface) 24%);
@@ -295,6 +288,7 @@ input::placeholder {
   line-height: 1.78;
 }
 .thread [data-slot="message"] {
+  position: relative;
   gap: 13px;
   font: inherit;
 }
@@ -302,13 +296,14 @@ input::placeholder {
   gap: 4px;
 }
 .thread .suo-avatar {
-  align-self: flex-start;
+  position: absolute;
+  left: -45px;
+  top: 1px;
   width: 32px;
   height: 32px;
   translate: none;
   border-radius: 11px;
   background: var(--mint);
-  margin-top: 1px;
 }
 .suo-avatar.warning {
   color: #c65849;
