@@ -8,6 +8,33 @@
 .page-content[data-page="搜索"] {
   max-width: 700px;
 }
+.page-content[data-page="任务"] .markdown {
+  margin: 10px 0;
+  line-height: 1.7;
+  color: var(--ink);
+}
+.page-content[data-page="任务"] .markdown p {
+  margin: 0 0 12px;
+  white-space: normal;
+  color: inherit;
+}
+.page-content[data-page="任务"] .markdown :is(p, ul, ol) + p {
+  margin-top: 1em;
+}
+.page-content[data-page="任务"] .markdown > :first-child {
+  margin-top: 0;
+}
+.page-content[data-page="任务"] .markdown > :last-child {
+  margin-bottom: 0;
+}
+.page-content[data-page="任务"] .markdown h2 {
+  font-size: 1.22em;
+  font-weight: 630;
+}
+.page-content[data-page="任务"] .markdown strong {
+  font-size: inherit;
+  font-weight: 600;
+}
 .page-content > h1 {
   font-size: 27px;
   margin-bottom: 24px;

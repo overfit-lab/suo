@@ -9,7 +9,9 @@ import { Download } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { action, download, type Item, type Snapshot } from "./api";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
+import { Reply } from "./Reply";
 import { Values } from "./Values";
+import { panelFields } from "./panelFields";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 
@@ -86,21 +88,13 @@ export function PanelRows({
                   } as Record<string, string>
                 )[row.repeat]}
             </small>
-            {[
-              row.body,
-              typeof row.checkpoint === "string"
-                ? row.checkpoint
-                : row.checkpoint?.next && `下一步 · ${row.checkpoint.next}`,
-              row.directory,
-              row.progress,
-              row.question,
-              row.error,
-              row.result,
-            ]
-              .filter(Boolean)
-              .map((text, index) => (
-                <Values key={index} value={text} />
-              ))}
+            {panelFields(panel, row).map(({ key, value, markdown }) =>
+              markdown ? (
+                <Reply key={key} text={String(value)} />
+              ) : (
+                <Values key={key} value={value} />
+              ),
+            )}
             {panel === "任务" && (
               <Collapsible defaultOpen={work.item === row.id}>
                 <CollapsibleTrigger>
@@ -108,7 +102,7 @@ export function PanelRows({
                   {row.attempt > 1 && ` · 第 ${row.attempt} 次执行`}
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  <p>{row.goal}</p>
+                  <Reply text={row.goal} />
                   <p>联网查阅 · {row.access.web ? "允许" : "未授权"}</p>
                   <p>{taskDirectory(data, row)}</p>
                   {[...row.files, ...(row.artifacts || [])].map(
