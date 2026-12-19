@@ -73,10 +73,9 @@ export function useConfiguration({
     if (kind === "history") return;
     let source = row?.spec || defaults[kind];
     if (row && kind === "skill") {
-      const { description, program, test, check, examples } = await api(
-        "skills/" + row.id,
-      );
-      source = { description, program, test, check, examples };
+      const { description, program, test, check, examples, permissions } =
+        await api("skills/" + row.id);
+      source = { description, program, test, check, examples, permissions };
     }
     edit({
       id: row?.id,

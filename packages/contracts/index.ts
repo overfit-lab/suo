@@ -66,7 +66,6 @@ export interface Snapshot {
   workspaceBinding: string;
   backends: string[];
   workerBackends: string[];
-  sandbox: string;
   searchServices: { id: string; local: boolean; environment: boolean }[];
   keys: string[];
   cursor: number;

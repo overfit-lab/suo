@@ -1,3 +1,4 @@
+import { SkillLibrary } from "./SkillLibrary";
 import { useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
 import {
@@ -83,11 +84,11 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
         <p>
           {!advanced
             ? kind === "skill"
-              ? "梭学会的做法可以重复使用。你可以在聊天里告诉梭想让它学什么。"
+              ? chat.title
               : "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。"
             : kind === "mcp"
               ? "全局连接 · 仅测试可信的本机命令或 HTTPS 服务"
-              : chat.title + " · 沙盒 " + data.sandbox}
+              : chat.title}
         </p>
       )}
       <ConfigurationForm {...state} />
@@ -146,7 +147,11 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
             </EmptyDescription>
           </Empty>
         ))}
-      <ConfigurationList {...state} />
+      {kind === "skill" ? (
+        <SkillLibrary {...state} key={chat.id} />
+      ) : (
+        <ConfigurationList {...state} />
+      )}
     </>
   );
 }

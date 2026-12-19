@@ -380,7 +380,7 @@ export function conversationTools(
     );
     expose(
       "skill_learn",
-      '提交说明或 ESM 程序技能。程序技能同时提供 program 与 test：program 导出 main(input) 返回 {status:"ok",data}；test 导出 main() 返回 true；可选 check 导出 main({input,result}) 返回 true；test 与 check 可导入同目录的 ./program.mjs。examples 为 {input,expected} 样例。',
+      '提交说明或 JavaScript 程序技能。隔离运行，无 Node.js、fetch 或其他模块。需要命令时声明 permissions:["shell"]，用户审阅授权后可用 await tools.bash({command}) 和 tools.process。程序技能同时提供 program 与 test：program 导出 main(input) 返回 {status:"ok",data}；test 导出 main() 返回 true；可选 check 导出 main({input,result}) 返回 true；test 与 check 可导入同目录的 ./program.mjs。examples 为 {input,expected} 样例。',
       { ...skillSchema.shape, priorId: id.optional() },
       (a) => work.skills.learn(chat, a, a.priorId, runId),
     );
@@ -400,7 +400,7 @@ export function conversationTools(
   );
   expose(
     "skill_check",
-    "使用只读检查器独立核验",
+    "使用此版本的检查器独立核验",
     { id, input: obj, result: obj },
     (a, active) =>
       work.skills.run(

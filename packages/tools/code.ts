@@ -6,13 +6,19 @@ export class CodeMode {
   private state: unknown = {};
   private busy = false;
 
-  async run(code: string, tools: Tools, signal: AbortSignal) {
+  async run(
+    code: string,
+    tools: Tools,
+    signal: AbortSignal,
+    input?: unknown,
+    timeout = 3000,
+  ) {
     ensure(!this.busy, "请依次运行程序");
     const names = () =>
       Object.keys(tools).filter((name) => name !== "code_mode");
     const controller = new AbortController();
     let pending = 0;
-    let remaining = 3000;
+    let remaining = timeout;
     let start = performance.now();
     const interrupt = () => controller.abort(new Problem("程序超时"));
     let timer = setTimeout(interrupt, remaining);
@@ -74,7 +80,7 @@ export class CodeMode {
       `,
         {
           signal: AbortSignal.any([signal, controller.signal]),
-          store: { state: this.state },
+          store: { state: this.state, input: input ?? null },
         },
       );
       signal.throwIfAborted();

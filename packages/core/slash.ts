@@ -58,7 +58,6 @@ export async function slash(
     return result({
       backend: assistant,
       permission: c.permission || defaultPermission,
-      sandbox: core.skills.engine,
       tools: Object.keys(
         registry(core, chat, "preview", new AbortController().signal, {
           backend: assistant,

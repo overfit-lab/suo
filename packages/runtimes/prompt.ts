@@ -91,7 +91,7 @@ export function systemPrompt(
     );
   if (has("skill_run") && has("skill_get"))
     lines.push(
-      `有匹配的已启用技能时，先用 ${name("skill_get")} 查看要求，符合本轮目标再通过 ${name("skill_run")} 使用，核实结果。`,
+      `有匹配的已启用技能时，先用 ${name("skill_get")} 查看要求，说明型技能按说明执行，程序技能符合本轮目标再通过 ${name("skill_run")} 使用，核实结果。`,
     );
   if (has("tree_evolve") && has("tree_get"))
     lines.push(

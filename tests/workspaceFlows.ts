@@ -325,7 +325,7 @@ export async function workspaceFlows({
   console.log(
     "File transfer, scheduling, approvals, dark theme and recovery passed",
   );
-  if (core.skills.engine !== "unavailable") {
+  {
     const directory = join(root, "project");
     mkdirSync(directory);
     await button("打开项目").click();
@@ -391,6 +391,19 @@ export async function workspaceFlows({
     );
     await button("核验正确").click();
     await button("停用").waitFor();
+    const prior = core.s.all("skill").find((row) => row.title === title)!;
+    const revision = core.skills.learn(
+      prior.chat,
+      { ...personalSkill, permissions: ["shell"] },
+      prior.id,
+    );
+    await page.getByLabel("技能版本").selectOption(revision.id);
+    await button("测试").click();
+    assert.equal(await page.locator(".skill-code").textContent(), personalSkill.test);
+    await button("审阅并授权 Shell").click();
+    await button("仅授权此版本").click();
+    await button("撤销 Shell 授权").click();
+    await button("审阅并授权 Shell").waitFor();
     assert.deepEqual(errors, []);
     console.log("Project permissions and personal skill verification passed");
   }

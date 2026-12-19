@@ -85,7 +85,6 @@ export class Suo extends Life {
       searchServices: this.search.services(),
       backends: this.runtime.installed(),
       workerBackends: this.runtime.workerBackends(),
-      sandbox: this.skills.engine,
       providerNames: Object.fromEntries(
         this.runtime.catalog
           .getProviders()

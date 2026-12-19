@@ -46,7 +46,7 @@ export class Life {
     this.memory = new Memory(this.s);
     this.chats = new Chats(this.s, this.memory);
     ensureProjectConversations(this.chats);
-    this.skills = new Skills(this.s);
+    this.skills = new Skills(this);
     this.runtime = new Runtimes(home, this.s);
     this.tree = new Tree(this.s, this.memory, (name, background) =>
       this.runtime.requireAgent(name, background),

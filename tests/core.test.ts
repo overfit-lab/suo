@@ -162,7 +162,6 @@ test("slash approval is tied to the exact preview revision", async (ctx) => {
 });
 test("agent skill authoring preserves known-good version when revision fails and invalidates a spent proof", async (ctx) => {
   const { core } = fixture(ctx);
-  if (core.skills.engine === "unavailable") return ctx.skip("No sandbox");
   const tools = registry(core, "main", uid(), new AbortController().signal);
   const draft = {
     title: "计算",

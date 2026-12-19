@@ -1,3 +1,9 @@
+import { processTools } from "./process.ts";
+import {
+  currentWorkspace,
+  verifyWorkspace,
+  assertWritable,
+} from "../permissions/projects.ts";
 import { verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { subjectOf } from "../runtimes/progress.ts";
@@ -52,6 +58,7 @@ export type Expose = (
   },
 ) => void;
 export type ToolScope = {
+  skillShell?: { id: string; guard: () => void };
   budget?: Budget;
   worker?: Pick<Item, "id">;
   assignedFiles?: string[];
@@ -175,7 +182,14 @@ export function registry(
           runId,
           taskId: worker?.id,
           directory: policy.directory,
-          source: cell ? "code_mode" : pi ? "pi" : "acp",
+          skillId: scope.skillShell?.id,
+          source: scope.skillShell
+            ? "skill"
+            : cell
+              ? "code_mode"
+              : pi
+                ? "pi"
+                : "acp",
         };
         const op = s.put("operation", {
           chat,
@@ -213,7 +227,7 @@ export function registry(
               : !limited && !readOnly
                 ? permission()
                 : undefined,
-            approval,
+            approval: scope.skillShell ? undefined : approval,
           });
           active.throwIfAborted();
           if (worker?.relation === "project") verifyTask(s, worker);
@@ -246,6 +260,18 @@ export function registry(
       },
     };
   };
+  if (scope.skillShell) {
+    const { guard } = scope.skillShell;
+    const project = currentWorkspace(s, chat);
+    const root = () => {
+      guard();
+      assertWritable(s, chat, project);
+      return verifyWorkspace(s, chat, project);
+    };
+    root();
+    processTools(expose, s, chat, signal, project, root, false);
+    return tools;
+  }
   expose(
     "tool_search",
     "按名称或用途检索已授权的工具及参数。多个准确名称可用逗号分隔，命中后直接调用。",

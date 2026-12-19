@@ -6,7 +6,7 @@ import { action, slash } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 import { tick } from "../packages/behavior/index.ts";
 import { registry } from "../packages/tools/index.ts";
-import { runProgram } from "../packages/skills/index.ts";
+import { runProgram } from "../packages/skills/program.ts";
 import { fixture, idle, input } from "./fixture.ts";
 test("explicit cross-chat references are live until source deletion", async (ctx) => {
   const { core } = fixture(ctx);
@@ -211,30 +211,17 @@ test("reminders and re-delivered events execute once without a model", async (ct
   assert.equal(core.s.messages("main").at(-1)?.text, "跟进 评审");
   assert.equal(core.s.all("run").length, 0);
 });
-test("missing isolation blocks skill execution", async () => {
-  await assert.rejects(
-    runProgram(
-      { program: "export function main(){}" },
-      "program",
-      {},
-      "unavailable",
-    ),
-    /隔离环境/,
-  );
-});
 test("sandbox timeouts terminate execution, and a failed independent check pauses the affected version", async (ctx) => {
   const { core } = fixture(ctx);
-  if (core.skills.engine === "unavailable") return ctx.skip("No sandbox");
   await assert.rejects(
     runProgram(
       {
-        program:
-          "export async function main(){await new Promise(resolve=>setTimeout(resolve,5000))}",
+        program: "export async function main(){while(true){}}",
       },
       "program",
       {},
-      core.skills.engine,
-      undefined,
+      {},
+      new AbortController().signal,
       150,
     ),
     /超时/,
@@ -273,7 +260,6 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
 });
 test("verified personal skills handle events once across restarts and flag missing input", async (ctx) => {
   const { core, restart } = fixture(ctx);
-  if (core.skills.engine === "unavailable") return ctx.skip("No sandbox");
   const skill = core.skills.learn("main", personalSkill);
   const tested = await core.skills.test(skill.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);

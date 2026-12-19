@@ -1,3 +1,4 @@
+import { requireSkillGrant } from "../../skills/index.ts";
 import { ensure, uid } from "../../storage/index.ts";
 import type { ActionContext, ActionHandler } from "./types.ts";
 
@@ -31,8 +32,12 @@ function confirm({ core, args, id, need }: ActionContext) {
 
 function enable({ core, need }: ActionContext) {
   const skill = need("skill");
-  ensure(!skill.program || skill.status === "effective", "请先通过自测和实际核验");
-  return core.s.patch(skill.id, { enabled: true });
+  requireSkillGrant(skill);
+  ensure(
+    !skill.program || skill.status === "effective",
+    "请先通过自测和实际核验",
+  );
+  return core.s.patch(skill.id, { enabled: true, status: "effective" });
 }
 
 function rollback({ core, args, need }: ActionContext) {
@@ -43,6 +48,7 @@ function rollback({ core, args, need }: ActionContext) {
       (item) => item.skillId === skill.skillId && item.version === args.version,
     );
   ensure(old?.status === "effective", "缺少已核验的旧版本");
+  requireSkillGrant(old);
   core.s.patch(skill.id, { enabled: false });
   return core.s.patch(old.id, { enabled: true });
 }
@@ -53,10 +59,20 @@ export const skillActions: Record<string, ActionHandler> = {
   "skill.test": ({ core, need }) => core.skills.test(need("skill").id),
   "skill.verify": verify,
   "skill.confirm": confirm,
-  "skill.trust": ({ core, args, id, need }) => {
+  "skill.shell": ({ core, args, id, need }) => {
     const skill = need("skill");
-    ensure(args.hash === skill.hash && args.confirmed, "请核对源码和摘要");
-    return core.s.patch(id, { trust: args.revoke ? null : skill.hash });
+    ensure(
+      skill.permissions?.includes("shell") &&
+        args.hash === skill.hash &&
+        args.confirmed === true,
+      "请核对此版本的源码和权限",
+    );
+    return core.s.patch(
+      id,
+      args.revoke
+        ? { shellGrant: null, enabled: false }
+        : { shellGrant: skill.hash },
+    );
   },
   "skill.enable": enable,
   "skill.disable": ({ core, need }) =>

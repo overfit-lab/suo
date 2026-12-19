@@ -1,67 +1,16 @@
+import { runProgram, type Entry } from "./program.ts";
+import type { Life } from "../core/life.ts";
+import { registry } from "../tools/index.ts";
+import { isReadOnly } from "../contracts/permissions.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import { spawn, spawnSync } from "node:child_process";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import {
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { ensure, Store, uid, digest, Problem } from "../storage/index.ts";
+import { ensure, Store, uid, digest } from "../storage/index.ts";
 
-const image = process.env.SUO_SANDBOX_IMAGE || "";
-const binds = [
-  "/usr/bin/node",
-  "/usr/lib",
-  "/usr/lib64",
-  "/lib",
-  "/lib64",
-  "/bin/node",
-]
-  .filter(existsSync)
-  .flatMap((p) => ["--ro-bind", p, p]);
-const base = [
-  "--unshare-all",
-  "--die-with-parent",
-  "--new-session",
-  "--cap-drop",
-  "ALL",
-  ...binds,
-  "--proc",
-  "/proc",
-  "--dev",
-  "/dev",
-  "--tmpfs",
-  "/tmp",
-];
-export function sandbox() {
-  if (process.env.SUO_SANDBOX === "none") return "unavailable";
-  if (
-    process.platform === "linux" &&
-    spawnSync("bwrap", [...base, "--", "/usr/bin/node", "-v"], {
-      timeout: 2500,
-      stdio: "ignore",
-    }).status === 0 &&
-    existsSync("/usr/bin/prlimit")
-  )
-    return "bubblewrap";
-  if (
-    /@sha256:[a-f\d]{64}$/.test(image) &&
-    spawnSync("docker", ["image", "inspect", image], {
-      timeout: 3000,
-      stdio: "ignore",
-    }).status === 0
-  )
-    return "docker";
-  return "unavailable";
-}
 export const skillSchema = z.object({
   title: z.string().min(1).max(100),
   description: z.string().min(1).max(16384),
+  permissions: z.array(z.literal("shell")).max(1).optional(),
   program: z.string().max(120000).optional(),
   test: z.string().max(64000).optional(),
   check: z.string().max(32000).optional(),
@@ -70,143 +19,31 @@ export const skillSchema = z.object({
     .max(30)
     .default([]),
 });
-export async function runProgram(
-  skill: Record<string, any>,
-  entry: "program" | "test" | "check",
-  input: unknown,
-  engine: string,
-  signal?: AbortSignal,
-  timeout = 8000,
-): Promise<any> {
-  ensure(
-    engine === "bubblewrap" ||
-      engine === "docker" ||
-      (engine === "local" && skill.trust === skill.hash && skill.hash),
-    "隔离环境不可用，程序未启动。请配置沙盒或逐版授权本机执行。",
-    503,
-  );
-  ensure(skill.program && skill[entry], "没有对应的可执行程序");
-  signal?.throwIfAborted();
-  const data = JSON.stringify({ value: input });
-  ensure(Buffer.byteLength(data) <= 2097152, "技能输入超过 2 MiB");
-  const dir = mkdtempSync(join(tmpdir(), "suo-run-"));
-  try {
-    copyFileSync(
-      new URL("../../apps/skill-runner/run.mjs", import.meta.url),
-      join(dir, "run.mjs"),
+export function requireSkillGrant(skill: import("../contracts/index.ts").Item) {
+  if (skill.permissions?.includes("shell"))
+    ensure(
+      skill.hash && skill.shellGrant === skill.hash,
+      "请先在技能详情中授权此版本使用 Shell",
+      403,
     );
-    for (const name of ["program", "test", "check"])
-      if (skill[name])
-        writeFileSync(join(dir, name + ".mjs"), skill[name], { mode: 0o444 });
-    const args = ["--max-old-space-size=96", "run.mjs", entry];
-    const command =
-      engine === "bubblewrap"
-        ? [
-            "/usr/bin/prlimit",
-            "--cpu=6",
-            "--fsize=2097152",
-            "--nofile=128",
-            "--nproc=80",
-            "--",
-            "/usr/bin/bwrap",
-            ...base,
-            "--ro-bind",
-            dir,
-            "/skill",
-            "--chdir",
-            "/skill",
-            "--",
-            "/usr/bin/node",
-            ...args,
-          ]
-        : engine === "docker"
-          ? [
-              "docker",
-              "run",
-              "--pull=never",
-              "-i",
-              "--rm",
-              "--network=none",
-              "--read-only",
-              "--cap-drop=ALL",
-              "--user=65534:65534",
-              "--pids-limit=40",
-              "--memory=192m",
-              "--cpus=1",
-              "--security-opt=no-new-privileges",
-              "--mount",
-              `type=bind,source=${dir},target=/skill,readonly`,
-              "-w",
-              "/skill",
-              image,
-              "node",
-              ...args,
-            ]
-          : [process.execPath, ...args];
-    if (engine === "docker") {
-      const { chmodSync } = await import("node:fs");
-      chmodSync(dir, 0o755);
-    }
-    return await new Promise((resolve, reject) => {
-      const proc = spawn(command[0], command.slice(1), {
-        cwd: dir,
-        env: {
-          PATH: "/usr/bin:/bin",
-          LANG: "C.UTF-8",
-          ...(engine === "docker" ? { HOME: process.env.HOME } : {}),
-        },
-        windowsHide: true,
-      });
-      let stdout = "",
-        stderr = "",
-        reason = "";
-      const stop = (why: string) => {
-        reason = why;
-        proc.kill("SIGKILL");
-      };
-      const cancel = () => stop("技能已取消");
-      const timer = setTimeout(() => stop("技能运行超时"), timeout);
-      signal?.addEventListener("abort", cancel, { once: true });
-      proc.stdout.setEncoding("utf8").on("data", (chunk) => {
-        stdout += chunk;
-        if (stdout.length > 2097152) stop("输出过大");
-      });
-      proc.stderr.setEncoding("utf8").on("data", (chunk) => {
-        stderr = (stderr + chunk).slice(-2000);
-      });
-      proc.on("error", reject);
-      proc.stdin.on("error", () => {});
-      proc.stdin.end(data);
-      proc.on("close", (code) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", cancel);
-        if (code !== 0 || reason)
-          return reject(
-            new Problem(reason || stderr.slice(0, 900) || "程序异常退出"),
-          );
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          reject(new Problem("技能未返回有效 JSON"));
-        }
-      });
-    });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 }
+
 export class Skills {
+  private work: Life;
   store: Store;
-  engine: string;
-  constructor(store: Store) {
-    this.store = store;
-    this.engine = sandbox();
+  constructor(work: Life) {
+    this.work = work;
+    this.store = work.s;
   }
   learn(chat: string, input: unknown, priorId?: string, source?: string) {
     const draft = skillSchema.parse(input);
     const mode = this.store.prefs()["learning.mode"];
     ensure(learningCapabilities(mode).author, "学习已暂停");
     ensure(!draft.program === !draft.test, "程序和测试需要同时提交");
+    ensure(
+      !draft.permissions?.length || draft.program,
+      "仅程序技能可以申请 Shell 权限",
+    );
     const previous = priorId ? this.store.need(priorId, "skill") : undefined;
     ensure(!previous || previous.chat === chat, "技能归属不匹配");
     const skillId = previous?.skillId || uid("package");
@@ -232,12 +69,7 @@ export class Skills {
       kindName: draft.program ? "program" : "instructions",
     });
   }
-  async run(
-    id: string,
-    entry: "program" | "test" | "check",
-    value: any,
-    signal?: AbortSignal,
-  ) {
+  async run(id: string, entry: Entry, value: any, signal?: AbortSignal) {
     const skill = this.store.need(id, "skill");
     ensure(
       learningCapabilities(this.store.prefs()["learning.mode"]).execute,
@@ -247,13 +79,47 @@ export class Skills {
       digest(skillSchema.parse(skill)) === skill.hash,
       "程序版本摘要不匹配，停止执行",
     );
-    return runProgram(
-      skill,
-      entry,
-      value,
-      skill.trust === skill.hash ? "local" : this.engine,
-      signal,
-    );
+    const shell = skill.permissions?.includes("shell");
+    const controller = new AbortController();
+    const active = signal
+      ? AbortSignal.any([signal, controller.signal])
+      : controller.signal;
+    const guard = () => {
+      const current = this.store.need(id, "skill");
+      const chat = this.store.need(skill.chat, "chat");
+      requireSkillGrant(current);
+      ensure(
+        current.hash === skill.hash &&
+          !chat.archived &&
+          !isReadOnly(chat.permission) &&
+          learningCapabilities(this.store.prefs()["learning.mode"]).execute,
+        "请确认当前聊天允许执行命令",
+        403,
+      );
+    };
+    const changed = ({ ref }: { ref: string }) => {
+      if (![id, skill.chat, "preferences"].includes(ref)) return;
+      try {
+        guard();
+      } catch (error) {
+        controller.abort(error);
+      }
+    };
+    try {
+      if (shell) {
+        guard();
+        this.store.events.on("event", changed);
+      }
+      const tools = shell
+        ? registry(this.work, skill.chat, uid("skill"), active, {
+            skillShell: { id, guard },
+          })
+        : {};
+      return await runProgram(skill, entry, value, tools, active);
+    } finally {
+      this.store.events.off("event", changed);
+      controller.abort();
+    }
   }
   async test(id: string, signal?: AbortSignal) {
     const skill = this.store.need(id, "skill");
@@ -262,6 +128,7 @@ export class Skills {
       "学习已关闭",
     );
     ensure(skill.program, "说明型技能没有程序可测试");
+    requireSkillGrant(skill);
     let ok = false;
     let reason = "";
     try {
@@ -297,6 +164,7 @@ export class Skills {
   }
   verify(id: string, passed: boolean, proof: string) {
     const skill = this.store.need(id, "skill");
+    requireSkillGrant(skill);
     ensure(skill.tested?.ok, "请先完成自测");
     const history = [...skill.history, { passed, proof, at: Date.now() }].slice(
       -10,
