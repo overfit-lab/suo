@@ -187,7 +187,8 @@ export async function agentReply(
       delta: (delta) => {
         if (signal.aborted) return;
         stream.text += delta;
-        this.s.events.emit("delta", { chat: chat.id, id: run.id, delta });
+        if (!assignment)
+          this.s.events.emit("delta", { chat: chat.id, id: run.id, delta });
       },
     });
     signal.throwIfAborted();
@@ -234,8 +235,43 @@ export async function branchReply(
   branch?: string,
   assignment?: Item,
 ) {
+  return withChatRun(
+    work,
+    message,
+    backend,
+    signal,
+    parentRun,
+    branch,
+    async (run) =>
+      agentReply.call(
+        work,
+        message,
+        run,
+        signal,
+        { text: "" },
+        replyScope(work, message),
+        backend,
+        instructions,
+        true,
+        assignment,
+      ),
+  );
+}
+
+export async function withChatRun<Result>(
+  work: Life,
+  message: Message,
+  backend: string,
+  signal: AbortSignal,
+  parentRun: string | undefined,
+  branch: string | undefined,
+  execute: (run: Item) => Promise<Result>,
+  activityChat = message.chat,
+) {
   signal.throwIfAborted();
   const run = work.s.put("run", {
+    activityChat,
+    taskId: message.meta.task,
     chat: message.chat,
     messageId: message.id,
     title: message.text.slice(0, 70),
@@ -247,18 +283,9 @@ export async function branchReply(
   const stop = () => work.s.patch(run.id, { status: "cancelled" });
   signal.addEventListener("abort", stop, { once: true });
   try {
-    const response = await agentReply.call(
-      work,
-      message,
-      run,
-      signal,
-      { text: "" },
-      replyScope(work, message),
-      backend,
-      instructions,
-      true,
-      assignment,
-    );
+    if (message.source === "delegate")
+      work.s.updateMessage(message.id, "running", { runId: run.id });
+    const response = await execute(run);
     signal.throwIfAborted();
     work.s.patch(run.id, { status: "completed" });
     return response;

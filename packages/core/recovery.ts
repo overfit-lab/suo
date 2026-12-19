@@ -24,16 +24,22 @@ function resumable(s: Store, task: Item) {
     attempt.status !== "running"
   )
     return false;
+  const runs = new Set([
+    task.runId,
+    ...s
+      .all("run", task.targetChat)
+      .filter((run) => run.parentRun === task.runId)
+      .map((run) => run.id),
+  ]);
   if (
     s.need(task.chat, "chat").archived ||
     s
       .byStatus("approval", "pending", task.chat)
-      .some((a) => a.details?.runId === task.runId)
+      .some((a) => runs.has(a.details?.runId))
   )
     return false;
-  const ops = s
-    .all("operation", task.chat)
-    .filter((op) => op.runId === task.runId);
+
+  const ops = s.all("operation", task.chat).filter((op) => runs.has(op.runId));
   return (
     ops.some((op) => op.title === "progress_report") &&
     ops.every(

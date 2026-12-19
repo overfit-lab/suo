@@ -1,4 +1,8 @@
-import { activityFor } from "../../packages/core/activity.ts";
+import {
+  activityFor,
+  activityId,
+  taskActivity,
+} from "../../packages/core/activity.ts";
 import {
   defaultWorkspace,
   verifyDefaultWorkspace,
@@ -196,10 +200,7 @@ export function registerRoutes({
       messages: messages.map((row) => ({
         ...row,
         reference: core.chats.reference(row),
-        activity:
-          row.role !== "user" && !row.meta.suppressed
-            ? turns.get(row.meta.runId)
-            : undefined,
+        activity: turns.get(activityId(row) ?? ""),
       })),
       live: live ? { ...live, activity: turns.get(live.id) } : null,
       cursor: s.cursor(),
@@ -338,6 +339,7 @@ export function registerRoutes({
   );
   for (const kind of ["topic", "task", "run", "skill", "connector", "approval"])
     route("GET", `/${kind}s/:id`, (id) => s.need(id, kind));
+  route("GET", "/tasks/:id/activity", (id) => taskActivity(s, id));
   route("GET", "/context/:id", (id) => s.need(id, "run").context || {});
   route("POST", "/runs/:id/cancel", (id) => {
     const r = s.need(id, "run");

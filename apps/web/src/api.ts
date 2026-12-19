@@ -88,6 +88,7 @@ export function assistantSetup(data: Snapshot) {
     : { section: "models", title: "配置模型服务" };
 }
 export function refresh() {
+  void query.invalidateQueries({ queryKey: ["taskActivity"] });
   void query.invalidateQueries({ queryKey: ["snapshot"] });
   void query.invalidateQueries({ queryKey: ["messages"] });
   void query.invalidateQueries({ queryKey: ["inbox"] });

@@ -73,7 +73,7 @@ export function taskForAgent(task: Item, timezone?: string, now = Date.now()) {
     due: task.due,
     topic: task.topic,
     projectId: task.projectId,
-    targetChat: task.targetChat,
+    targetChat: task.relation === "worker" ? undefined : task.targetChat,
     relation: task.relation,
     notify: task.notify,
     ...taskTimes(task, timezone, now),

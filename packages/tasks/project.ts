@@ -1,3 +1,4 @@
+import { workerReply } from "./worker.ts";
 import type { Item } from "../contracts/index.ts";
 import { branchReply } from "../core/agent.ts";
 import type { Life } from "../core/life.ts";
@@ -16,7 +17,7 @@ export function projectBusy(work: Life, chat: string, except?: string) {
   );
 }
 
-export async function runProjectTask(
+export async function runTaskChat(
   work: Life,
   task: Item,
   backend: string,
@@ -27,9 +28,12 @@ export async function runProjectTask(
   verifyTask(work.s, task);
   const { s, chats } = work;
   const target = task.targetChat;
-  const files = task.files.map((file: string) =>
-    chats.copyFile(file, task.chat, target),
-  );
+  const files =
+    task.relation === "worker"
+      ? []
+      : task.files.map((file: string) =>
+          chats.copyFile(file, task.chat, target),
+        );
   const message = s.add(
     target,
     "user",
@@ -44,6 +48,19 @@ export async function runProjectTask(
     "running",
   );
   try {
+    if (task.relation !== "project") {
+      const result = await workerReply(
+        work,
+        task,
+        message,
+        backend,
+        instructions,
+        signal,
+        branch,
+      );
+      s.updateMessage(message.id, "done");
+      return result;
+    }
     const reply = await branchReply(
       work,
       message,

@@ -1,3 +1,4 @@
+import { TaskProgress } from "./TaskProgress";
 import { useLayoutEffect, useRef } from "react";
 import {
   Collapsible,
@@ -102,6 +103,7 @@ export function PanelRows({
                   {row.attempt > 1 && ` · 第 ${row.attempt} 次执行`}
                 </CollapsibleTrigger>
                 <CollapsibleContent>
+                  <TaskProgress task={row} data={data} />
                   <Reply text={row.goal} />
                   <p>联网查阅 · {row.access.web ? "允许" : "未授权"}</p>
                   <p>{taskDirectory(data, row)}</p>
@@ -245,7 +247,7 @@ export function PanelRows({
                       取消任务
                     </Button>
                   )}
-                  {row.targetChat && (
+                  {data.chats.some((chat) => chat.id === row.targetChat) && (
                     <Button
                       variant="ghost"
                       size="sm"

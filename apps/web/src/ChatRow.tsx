@@ -1,3 +1,4 @@
+import { TaskProgress } from "./TaskProgress";
 import { Progress, Usage } from "./Activity";
 import {
   Message as ChatMessage,
@@ -84,7 +85,8 @@ export function renderMessage(
     row.meta.replyTo &&
     (row.role === "assistant" || row.meta.runId || row.meta.error) &&
     (!source ||
-      (["web", "cli", "qq"].includes(source.source) && !source.meta.suppressed));
+      (["web", "cli", "qq"].includes(source.source) &&
+        !source.meta.suppressed));
   const editHere = editing?.id === row.id;
   const linkedTopic = data.topics.find((topic) => topic.id === row.meta.topic);
   const tasks = data.tasks.filter(
@@ -127,7 +129,13 @@ export function renderMessage(
             className={editHere ? "edit-turn" : undefined}
           >
             <BubbleContent>
-              {row.activity && <Progress activity={row.activity} data={data} />}
+              {row.activity && (
+                <Progress
+                  live={row.activity.status === "running"}
+                  activity={row.activity}
+                  data={data}
+                />
+              )}
               {row.reference === null && <small>引用来源已不可用</small>}
               {row.reference && (
                 <Button
@@ -225,55 +233,63 @@ export function renderMessage(
                 <Reply text={row.text} error={row.meta.error} />
               )}
               {tasks.map((task) => (
-                <Button
-                  key={task.id}
-                  variant="plain"
-                  size="plain"
-                  className="task-card"
-                  onClick={() => openChild("任务", task.id)}
-                >
-                  <CircleCheckBig />
-                  <span className="truncate">{task.title}</span>
-                  <small>{stateLabels[task.status]}</small>
-                </Button>
-              ))}
-              {row.role === "user" &&
-                (linkedTopic || row.source === "cli" || row.source === "qq") && (
-                <div className="flex justify-end items-center gap-2 mt-1">
-                  {row.source === "cli" && <small>来自终端</small>}
-                  {row.source === "qq" && <small>来自 QQ</small>}
-                  {linkedTopic && (
-                    <RadioMenu
-                      label="所属话题"
-                      value={linkedTopic.id}
-                      align="end"
-                      options={data.topics
-                        .filter((topic) => topic.chat === chat.id)
-                        .map((topic) => ({
-                          label: topic.title,
-                          value: topic.id,
-                        }))}
-                      change={async (id) => {
-                        await action(chat.id, "topic.move", {
-                          messageId: row.id,
-                          id,
-                        });
-                        flash("已更正话题");
-                      }}
-                    >
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 min-w-0 max-w-full shrink"
-                        title={linkedTopic.title}
-                      >
-                        <span className="truncate"># {linkedTopic.title}</span>
-                        <ChevronDown />
-                      </Button>
-                    </RadioMenu>
+                <div key={task.id}>
+                  <Button
+                    variant="plain"
+                    size="plain"
+                    className="task-card"
+                    onClick={() => openChild("任务", task.id)}
+                  >
+                    <CircleCheckBig />
+                    <span className="truncate">{task.title}</span>
+                    <small>{stateLabels[task.status]}</small>
+                  </Button>
+                  {task.status === "running" && task.chat === row.chat && (
+                    <TaskProgress task={task} data={data} current />
                   )}
                 </div>
-              )}
+              ))}
+              {row.role === "user" &&
+                (linkedTopic ||
+                  row.source === "cli" ||
+                  row.source === "qq") && (
+                  <div className="flex justify-end items-center gap-2 mt-1">
+                    {row.source === "cli" && <small>来自终端</small>}
+                    {row.source === "qq" && <small>来自 QQ</small>}
+                    {linkedTopic && (
+                      <RadioMenu
+                        label="所属话题"
+                        value={linkedTopic.id}
+                        align="end"
+                        options={data.topics
+                          .filter((topic) => topic.chat === chat.id)
+                          .map((topic) => ({
+                            label: topic.title,
+                            value: topic.id,
+                          }))}
+                        change={async (id) => {
+                          await action(chat.id, "topic.move", {
+                            messageId: row.id,
+                            id,
+                          });
+                          flash("已更正话题");
+                        }}
+                      >
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 min-w-0 max-w-full shrink"
+                          title={linkedTopic.title}
+                        >
+                          <span className="truncate">
+                            # {linkedTopic.title}
+                          </span>
+                          <ChevronDown />
+                        </Button>
+                      </RadioMenu>
+                    )}
+                  </div>
+                )}
               {optimistic && pending?.state === "sending" && (
                 <small className="pending-note">发送中…</small>
               )}

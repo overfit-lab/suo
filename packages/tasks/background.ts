@@ -1,16 +1,11 @@
-import { runProjectTask, projectBusy } from "./project.ts";
+import { runTaskChat, projectBusy } from "./project.ts";
 import { taskDestination, verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
-import { clock } from "../context/assembly.ts";
-import { checkpointForAgent } from "../context/agentView.ts";
-import { Budget } from "../core/budget.ts";
 import { finishTask } from "../events/outcomes.ts";
 import type { Suo } from "../core/index.ts";
 import { err } from "../core/life.ts";
-import { registry } from "../tools/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { ensure, uid } from "../storage/index.ts";
-import { taskWorkspace, workspaceContext } from "../permissions/projects.ts";
 
 async function prepareTask(work: Suo, task: Item, signal: AbortSignal) {
   const request = task.workspaceRequest;
@@ -121,106 +116,37 @@ export async function background(this: Suo, task: Item) {
           );
           signal.throwIfAborted();
           task = s.need(task.id, "task");
-          if (project) {
-            task = s.patch(task.id, {
-              receivedLength: task.goal.length,
-              progress: "项目对话正在处理",
-            });
-            const result = await runProjectTask(
-              this,
-              task,
-              backend,
-              instructions,
-              signal,
-              branch,
-            );
-            outputs.push(result);
-            return result.text;
-          }
-          const callId = branch ? uid("run") : runId;
-          const budget = new Budget(s, callId, task.chat, "background");
-          if (task.relation !== "worker" && target === task.chat) {
-            const old = task.targetChat && s.get(task.targetChat);
-            const window =
-              old ||
-              this.chats.new(
-                {
-                  title: task.title,
-                  relation: task.relation,
-                  parentId: task.relation === "sub" ? task.chat : undefined,
-                  backend,
-                },
-                "agent",
-              );
-            target = window.id;
-            s.patch(task.id, { targetChat: target });
+          if (!project && target === task.chat) {
+            target =
+              task.targetChat && s.get(task.targetChat)
+                ? task.targetChat
+                : this.chats.new(
+                    {
+                      title: task.title,
+                      relation:
+                        task.relation === "worker" ? "new" : task.relation,
+                      parentId: task.relation === "sub" ? task.chat : undefined,
+                      backend,
+                    },
+                    "agent",
+                  ).id;
             s.patch(target, { origin: task.chat });
-            s.add(target, "system", task.goal, { task: task.id });
           }
-          task = s.need(task.id, "task");
-          s.patch(task.id, {
+          task = s.patch(task.id, {
+            targetChat: target,
             receivedLength: task.goal.length,
-            progress: "执行中",
+            progress: project ? "项目对话正在处理" : "执行中",
           });
-          let outcome: {
-            submission?: { summary: string; files?: string[] };
-            question?: string;
-          } = {};
-          const tools = registry(this, task.chat, callId, signal, {
-            outcome: (result) => {
-              outcome = result;
-            },
+          const result = await runTaskChat(
+            this,
+            task,
             backend,
-            worker: task,
-            budget,
-          });
-          const workspace = taskWorkspace(s, task);
-          const out = await this.runtime.run({
-            runId: callId,
-            budget,
-            backend,
-            allowWeb: task.access.web,
-            input: task.goal.slice(task.continuationAt).trim(),
-            onSteer: branch
-              ? undefined
-              : (handler) => this.steering.set(runId, handler),
+            instructions,
             signal,
-            permission: async () => false,
-            context: {
-              source: "worker",
-              workspace: workspace && workspaceContext(s, workspace),
-              ...clock(s),
-              title: task.title,
-              files: task.files.map((id: string) => ({
-                id,
-                title: s.need(id, "file").title,
-                text: undefined,
-              })),
-              checkpoint: checkpointForAgent(task.checkpoint),
-              instructions,
-              previousResult: task.previousResult,
-              previousGoal: task.continuationAt
-                ? task.goal.slice(0, task.continuationAt)
-                : undefined,
-            },
-            delta: () => {},
-            tools,
-          });
-          signal.throwIfAborted();
-          const text = outcome.submission?.summary || out;
-          const generated =
-            outcome.submission?.files ??
-            s
-              .all("file", task.chat)
-              .filter((file) => file.runId === callId)
-              .map((f) => f.id);
-          outputs.push({
-            text,
-            files: generated,
-            submitted: !!outcome.submission,
-            question: outcome.question,
-          });
-          return text;
+            branch,
+          );
+          outputs.push(result);
+          return result.text;
         },
       },
     );
@@ -271,6 +197,16 @@ export async function background(this: Suo, task: Item) {
           result: delivery,
           artifacts: files,
         });
+        if (
+          task.relation === "worker" &&
+          status === "completed" &&
+          !s.db
+            .prepare(
+              "SELECT 1 FROM messages WHERE chat=? AND role='user' AND source!='delegate' LIMIT 1",
+            )
+            .get(target)
+        )
+          this.chats.change(target, { archived: true });
         const body = question || delivery;
         const batchResult =
           task.notify === "on_all_done" && status === "completed"
@@ -288,8 +224,6 @@ export async function background(this: Suo, task: Item) {
               files,
             },
           );
-        if (!project && target !== task.chat)
-          s.add(target, "assistant", body, { task: task.id });
         if (task.notify !== "none" && task.notify !== "note")
           s.inbox(task.chat, task.title, body.slice(0, 500), {
             task: task.id,
