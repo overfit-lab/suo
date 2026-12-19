@@ -116,7 +116,7 @@
   min-width: 0;
   flex-shrink: 0;
 }
-.bt-form [data-slot="label"] {
+.bt-form [data-suo-slot="label"] {
   display: flex;
   align-items: stretch;
   flex-direction: column;
@@ -124,7 +124,7 @@
   line-height: 1.4;
   font-size: 13px;
 }
-.bt-form :is([data-slot="native-select-wrapper"], input, textarea) {
+.bt-form :is([data-suo-slot="native-select-wrapper"], input, textarea) {
   width: 100%;
   font-size: 14px;
 }

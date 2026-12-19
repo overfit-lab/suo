@@ -1,3 +1,4 @@
+import { validateSkills } from "../behavior/skillNodes.ts";
 import { visibleProjects } from "../permissions/projects.ts";
 import { conversationLists } from "../contracts/behavior.ts";
 import { z } from "zod";
@@ -58,12 +59,12 @@ export function conversationTools(
     const [plural, singular] = listTitles[kind] ?? [kind + "s", kind];
     expose(
       kind + "_list",
-      `List ${plural} in this chat.`,
+      kind === "skill" ? "List shared skills across chats." : `List ${plural} in this chat.`,
       {},
       () =>
         (kind === "rule"
           ? work.tree.visibleRules(chat).slice(0, 40)
-          : s.all(kind, chat, 40)
+          : s.all(kind, kind === "skill" ? undefined : chat, 40)
         ).map((row) => (view ? view(row) : sanitize(row))),
       { read: true },
     );
@@ -354,7 +355,11 @@ export function conversationTools(
     "rule_simulate",
     "Simulate the behavior tree with a sample root and event; no side effects.",
     { root: obj, event: obj },
-    (a) => tick(a.root, { event: a.event }),
+    (a) => {
+      validateTree(a.root, "simulation");
+      validateSkills(s, a.root);
+      return tick(a.root, { event: a.event });
+    },
     { read: true },
   );
   const learning = learningCapabilities(s.prefs()["learning.mode"]);
@@ -393,6 +398,7 @@ export function conversationTools(
       {
         approval: (args) => {
           const agents = validateTree(args.definition.root, "simulation");
+          validateSkills(s, args.definition.root);
           if (agents.size)
             return `允许规则「${args.title}」将相关内容交给 ${[...agents].join("、")}？`;
         },
@@ -416,37 +422,37 @@ export function conversationTools(
     );
     expose(
       "skill_remove",
-      "Delete all versions of one skill in this chat. Use the latest version's id and revision from skill_list.",
+      "Delete all versions of one shared skill across all chats. Use the latest version's id and revision from skill_list.",
       { id, revision: z.number().int().positive() },
       (a) => {
         ensure(learningCapabilities(s.prefs()["learning.mode"]).author, "学习已暂停");
-        return work.skills.remove(chat, a.id, a.revision);
+        return work.skills.remove(a.id, a.revision);
       },
       {
         effect: "delete",
         approval: (a) => {
-          const { skill, ids } = work.skills.deletionTarget(chat, a.id, a.revision);
+          const { skill, ids } = work.skills.deletionTarget(a.id, a.revision);
           return `删除技能「${skill.title}」的全部 ${ids.size} 个版本`;
         },
       },
     );
     expose(
       "skill_learn",
-      'Submit an instruction or JavaScript program skill. Program skills need program and test: program exports main(input) returning {status: "ok"|"escalate"|"needs_input"|"failed"}; test exports main() returning true or {ok:true}; optional check exports main({input, result}) returning true; program may also export named helper functions. Test and check may use named imports only from ./program.mjs, e.g. import { main as run, classify } from "./program.mjs". Each file must export main. No default exports, dynamic imports, top-level await, Node.js, fetch or external modules. Invalid modules return file, line and column before a version is saved. Each program version requires user review before execution, including tests. Approved versions can call shared tools using await tools.<name>(args), including workspace, web, browser, memory, artifact and skill tools. Use await tools.tool_search({query:"read,web_fetch"}) to discover available names and parameters. examples: {input, expected}.',
+      'Submit an instruction or JavaScript program skill. Program skills need program and test: program exports main(input) returning {status: "ok"|"escalate"|"needs_input"|"failed"}; test exports main() returning true or {ok:true}; optional check exports main({input, result}) returning true; program may also export named helper functions. Test and check may use named imports only from ./program.mjs, e.g. import { main as run, classify } from "./program.mjs". Each file must export main. No default exports, dynamic imports, top-level await, Node.js, fetch or external modules. Invalid modules return file, line and column before a version is saved. Each program version requires user review before execution, including tests. Skills are shared across chats. Use the Code Mode tool interface await tools.<name>(args) in the calling chat. examples: {input, expected}.',
       { ...skillSchema.shape, priorId: id.optional() },
       (a) => work.skills.learn(chat, a, a.priorId, runId),
     );
   }
   if (!learning.execute) return;
   expose("skill_test", "Run a skill's test.", { id }, (a, active) =>
-    work.skills.test(own(a.id, "skill").id, active),
+    work.skills.test(chat, a.id, active),
   );
   expose(
     "skill_run",
     "Run a program skill or trial a version pending verification.",
     { id, input: obj },
     (a, active) =>
-      work.skills.execute(own(a.id, "skill").id, a.input, active, {
+      work.skills.execute(chat, a.id, a.input, active, {
         trial: true,
       }),
   );
@@ -456,7 +462,7 @@ export function conversationTools(
     { id, input: obj, result: obj },
     (a, active) =>
       work.skills.run(
-        own(a.id, "skill").id,
+        chat, a.id,
         "check",
         { input: a.input, result: a.result },
         active,

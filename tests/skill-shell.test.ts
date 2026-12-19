@@ -19,44 +19,40 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   const { core, restart } = fixture(ctx);
   const skill = core.skills.learn("main", definition);
   const grant = { id: skill.id, hash: skill.hash, confirmed: true };
-  await assert.rejects(core.skills.test(skill.id), /授权/);
+  await assert.rejects(core.skills.test("main", skill.id), /授权/);
   assert.equal(core.s.all("operation").length, 0);
   await assert.rejects(
     action(core, "main", "skill.authorize", { ...grant, hash: "wrong" }),
   );
-  await assert.rejects(
-    action(core, core.chats.new({}).id, "skill.authorize", grant),
-  );
-  await action(core, "main", "skill.authorize", grant);
-  const tested = await core.skills.test(skill.id);
+  const peer = core.chats.new({});
+  await action(core, peer.id, "skill.authorize", grant);
+  const tested = await core.skills.test("main", skill.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);
-  const proof = await action(core, "main", "skill.verify", {
-    id: skill.id,
-    input: {},
-  });
-  await action(core, "main", "skill.confirm", {
-    id: skill.id,
-    run: proof.run,
-    passed: true,
-  });
+  await action(core, "main", "skill.enable", { id: skill.id });
   const revision = core.skills.learn("main", definition, skill.id);
-  await assert.rejects(core.skills.run(revision.id, "program", {}), /授权/);
+  await assert.rejects(
+    core.skills.run("main", revision.id, "program", {}),
+    /授权/,
+  );
   core.tree.save("main", "自动处理", {
     on: "schedule.due",
     root: { type: "skill", skillId: skill.id, version: skill.version },
   });
   const next = await restart();
   next.runtime.run = async () => assert.fail("unexpected model call");
-  await next.fire("main", { kind: "schedule.due", id: uid(), title: "执行" });
+  await next.fire(peer.id, { kind: "schedule.due", id: uid(), title: "执行" });
   assert.ok(
     next.s
-      .messages("main")
+      .messages(peer.id)
       .some((message) => message.text.includes("command-result")),
   );
   assert.equal(next.s.all("approval").length, 0);
   await action(next, "main", "skill.authorize", { ...grant, revoke: true });
   assert.equal(next.s.need(skill.id).enabled, false);
-  await assert.rejects(next.skills.run(skill.id, "program", {}), /授权/);
+  await assert.rejects(
+    next.skills.run("main", skill.id, "program", {}),
+    /授权/,
+  );
 });
 test("calculation skills have isolated state and access to reviewed command tools", async (ctx) => {
   const { core } = fixture(ctx);
@@ -66,12 +62,10 @@ test("calculation skills have isolated state and access to reviewed command tool
   });
   await authorizeSkill(core, skill.id);
   for (const input of [1, 2])
-    assert.deepEqual(await core.skills.run(skill.id, "program", input), [
-      1,
-      "undefined",
-      "undefined",
-      "function",
-    ]);
+    assert.deepEqual(
+      await core.skills.run("main", skill.id, "program", input),
+      [1, "undefined", "undefined", "function"],
+    );
 });
 test("revoking Shell cancels an active command", async (ctx) => {
   const { core } = fixture(ctx);
@@ -85,7 +79,7 @@ test("revoking Shell cancels an active command", async (ctx) => {
   core.s.events.on("event", (row) => {
     if (core.s.get(row.ref)?.title === "bash") started.resolve();
   });
-  const running = core.skills.run(skill.id, "program", {});
+  const running = core.skills.run("main", skill.id, "program", {});
   await started.promise;
   await new Promise((resolve) => setTimeout(resolve, 60));
   await action(core, "main", "skill.authorize", { ...grant, revoke: true });
@@ -102,10 +96,13 @@ test("editing skill source saves a new version that later runs the edited progra
   };
   const skill = core.skills.learn("main", original);
   const approved = await authorizeSkill(core, skill.id);
-  assert.deepEqual(await core.skills.run(skill.id, "program", { value: 3 }), {
-    status: "ok",
-    data: 6,
-  });
+  assert.deepEqual(
+    await core.skills.run("main", skill.id, "program", { value: 3 }),
+    {
+      status: "ok",
+      data: 6,
+    },
+  );
   const edited = await action(core, "main", "skill.add", {
     id: skill.id,
     expectedRevision: approved.revision,
@@ -122,14 +119,20 @@ test("editing skill source saves a new version that later runs the edited progra
   assert.equal(edited.enabled, false);
   assert.equal(edited.tested, undefined);
   await authorizeSkill(core, edited.id);
-  assert.deepEqual(await core.skills.run(edited.id, "program", { value: 3 }), {
-    status: "ok",
-    data: 30,
-  });
-  assert.deepEqual(await core.skills.run(skill.id, "program", { value: 3 }), {
-    status: "ok",
-    data: 6,
-  });
+  assert.deepEqual(
+    await core.skills.run("main", edited.id, "program", { value: 3 }),
+    {
+      status: "ok",
+      data: 30,
+    },
+  );
+  assert.deepEqual(
+    await core.skills.run("main", skill.id, "program", { value: 3 }),
+    {
+      status: "ok",
+      data: 6,
+    },
+  );
 });
 
 test("edited Shell skills require fresh authorization and run their new command", async (ctx) => {
@@ -140,7 +143,7 @@ test("edited Shell skills require fresh authorization and run their new command"
     hash: skill.hash,
     confirmed: true,
   });
-  assert.equal((await core.skills.test(skill.id)).tested.ok, true);
+  assert.equal((await core.skills.test("main", skill.id)).tested.ok, true);
   const current = core.s.need(skill.id);
   const edited = await action(core, "main", "skill.add", {
     id: skill.id,
@@ -156,17 +159,20 @@ test("edited Shell skills require fresh authorization and run their new command"
   assert.equal(edited.sharedToolsGrant, undefined);
   assert.equal(edited.tested, undefined);
   assert.equal(edited.status, "proposed");
-  await assert.rejects(core.skills.test(edited.id), /授权/);
-  await assert.rejects(core.skills.run(edited.id, "program", {}), /授权/);
+  await assert.rejects(core.skills.test("main", edited.id), /授权/);
+  await assert.rejects(
+    core.skills.run("main", edited.id, "program", {}),
+    /授权/,
+  );
   await action(core, "main", "skill.authorize", {
     id: edited.id,
     hash: edited.hash,
     confirmed: true,
   });
-  const tested = await core.skills.test(edited.id);
+  const tested = await core.skills.test("main", edited.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);
   assert.equal(
-    (await core.skills.run(edited.id, "program", {})).data,
+    (await core.skills.run("main", edited.id, "program", {})).data,
     "edited-result",
   );
 });

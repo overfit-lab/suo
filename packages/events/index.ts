@@ -1,3 +1,4 @@
+import { validateSkills } from "../behavior/skillNodes.ts";
 import { z } from "zod";
 import { reportSchema } from "../tasks/reports.ts";
 import { repetition } from "../core/repetition.ts";
@@ -140,6 +141,7 @@ export function dedupeKey(
 export function replay(s: Store, chat: string, definition: unknown) {
   const spec = ruleSchema.parse(definition);
   validateTree(spec.root as Node, spec.phase);
+  validateSkills(s,spec.root as Node);
   const rows = s.decisions(chat, spec.on, spec.phase);
   const seen = new Set<string>();
   const cooldowns: Record<string, number> = {};

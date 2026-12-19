@@ -396,7 +396,7 @@ export function NodeFields({
               ))}
             </NativeSelect>
           </Label>
-          <p>技能仅在所属聊天生效。</p>
+          <p>技能在触发规则的聊天中运行。</p>
           {!skills.length && <p>在左侧「技能」启用技能后即可选择。</p>}
         </>
       );

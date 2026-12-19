@@ -1,3 +1,4 @@
+import { countSkill } from "./skillNodes.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Problem } from "../storage/index.ts";
 import type { Tree } from "./index.ts";
@@ -84,7 +85,16 @@ export function program(
     { paths, cooldowns },
   );
   if (track)
-    run.options.observeLeaf = tree.activity.observe.bind(tree.activity);
+    run.options.observeLeaf = (path, node, status, started) => {
+      tree.activity.observe(path, node, status, started);
+      if (
+        node.type !== "skill" ||
+        (status !== "success" && status !== "failure")
+      )
+        return;
+      const rule = entries.get(path.split(".")[0])?.rule;
+      if (rule) countSkill(tree.store, rule, node, status === "success");
+    };
   run.options.guard = (path) =>
     path !== "dispatch" ||
     !direct.some((id) => {

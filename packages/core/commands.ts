@@ -38,8 +38,6 @@ export async function action(
   const expectedRevision = args.expectedRevision;
   const need = (kind: string) => {
     const row = core.s.need(id, kind);
-    if (kind === "skill")
-      ensure(row.chat === chat, "请选择当前聊天的技能", 403);
     ensure(
       !expectedRevision || expectedRevision === row.revision,
       "数据已变更",

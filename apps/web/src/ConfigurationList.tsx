@@ -1,5 +1,4 @@
 import { DeleteRule } from "./DeleteRule";
-import { SampleFields } from "./SampleFields";
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -18,22 +17,15 @@ export function ConfigurationList({
   chat,
   draft,
   advanced,
-  trial,
-  setTrial,
   kind,
   edit,
-  result,
   set,
-  proof,
-  verify,
   busy,
   rows,
   run,
   open,
   children,
 }: ConfigurationState & { children?: React.ReactNode }) {
-  const canRun = (row: Item) =>
-    row.kindName !== "program" || row.executionGranted;
   return (
     <>
       {rows.map((row) => (
@@ -43,7 +35,7 @@ export function ConfigurationList({
               {row.title} {advanced && row.version && "v" + row.version}
             </strong>
             <small>
-              {stateLabels[row.status]}{" "}
+              {kind !== "skill" && stateLabels[row.status]}{" "}
               {kind !== "history" && (row.enabled ? "已启用" : "未启用")}
             </small>
           </div>
@@ -59,103 +51,6 @@ export function ConfigurationList({
                 : row.description}
           </p>
           {children}
-          {!advanced &&
-            kind === "skill" &&
-            row.kindName === "program" &&
-            canRun(row) && (
-              <>
-                {!row.tested?.ok ? (
-                  <Button
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() => run("test", row)}
-                  >
-                    检查技能
-                  </Button>
-                ) : trial?.id !== row.id ? (
-                  <Button
-                    disabled={busy}
-                    variant="outline"
-                    onClick={async () => {
-                      const info = await api("skills/" + row.id);
-                      let input = info.examples?.[0]?.input;
-                      if (input === undefined) {
-                        const value = await askValue("试运行输入", "{}", {
-                          json: true,
-                          accept: "继续",
-                        });
-                        if (!value) return;
-                        try {
-                          input = JSON.parse(value);
-                        } catch {
-                          return flash("输入格式无效");
-                        }
-                      }
-                      verify(null);
-                      set(null);
-                      setTrial({ id: row.id, input });
-                    }}
-                  >
-                    用自己的数据试一试
-                  </Button>
-                ) : (
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (!proof && !busy)
-                        void run("verify", row, { input: trial.input });
-                    }}
-                  >
-                    <SampleFields
-                      value={trial.input}
-                      edit={
-                        proof || busy
-                          ? undefined
-                          : (input) => setTrial({ id: row.id, input })
-                      }
-                    />
-                    {proof?.id === row.id ? (
-                      <>
-                        <SampleFields
-                          label="处理结果"
-                          value={result.data ?? result}
-                        />
-                        <p>确认结果正确后，这个技能可以用于自动处理。</p>
-                        <div className="row">
-                          {[true, false].map((passed) => (
-                            <Button
-                              key={String(passed)}
-                              disabled={busy}
-                              variant={passed ? "default" : "outline"}
-                              onClick={() =>
-                                run("confirm", row, { run: proof.run, passed })
-                              }
-                            >
-                              {passed ? "核验正确" : "结果有误"}
-                            </Button>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <Button disabled={busy} type="submit">
-                        试运行
-                      </Button>
-                    )}
-                    <Button
-                      disabled={busy}
-                      variant="ghost"
-                      onClick={() => {
-                        setTrial(undefined);
-                        verify(null);
-                        set(null);
-                      }}
-                    >
-                      取消
-                    </Button>
-                  </form>
-                )}
-              </>
-            )}
           {kind === "history" ? (
             <pre>{json(row.trace)}</pre>
           ) : (
@@ -186,43 +81,6 @@ export function ConfigurationList({
                   模拟回放
                 </Button>
               )}
-              {advanced &&
-                kind === "skill" &&
-                row.kindName === "program" &&
-                canRun(row) && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => run("test", row)}
-                    >
-                      自测
-                    </Button>
-                    {row.tested?.ok && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={async () => {
-                          const input = await askValue(
-                            "输入真实样本 JSON",
-                            "{}",
-                            { json: true, accept: "试运行" },
-                          );
-                          if (input)
-                            try {
-                              void run("verify", row, {
-                                input: JSON.parse(input),
-                              });
-                            } catch {
-                              flash("输入格式无效");
-                            }
-                        }}
-                      >
-                        试运行并核验
-                      </Button>
-                    )}
-                  </>
-                )}
               {kind === "mcp" && (
                 <>
                   <Button
@@ -276,13 +134,8 @@ export function ConfigurationList({
                   )}
                 </>
               )}
-              {(kind !== "skill" || canRun(row) || row.enabled) &&
-                (kind !== "mcp" || row.enabled) &&
-                (advanced ||
-                  kind !== "skill" ||
-                  row.kindName !== "program" ||
-                  row.status === "effective" ||
-                  row.enabled) && (
+              {(kind !== "skill" || row.kindName !== "program") &&
+                (kind !== "mcp" || row.enabled) && (
                   <Button
                     size="sm"
                     variant="ghost"

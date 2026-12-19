@@ -20,10 +20,8 @@ export function useConfiguration({
   kind,
 }: Workspace & { kind: ConfigurationKind }) {
   const advanced = panel === "高级配置";
-  const [trial, setTrial] = useState<{ id: string; input: unknown }>();
   const [draft, edit] = useState<any>(),
     [result, set] = useState<any>(),
-    [proof, verify] = useState<any>(),
     [busy, lock] = useState(false);
   const { data: history } = useQuery({
     queryKey: ["tree-history", data.cursor],
@@ -37,7 +35,7 @@ export function useConfiguration({
     history: history ?? [],
   }[kind];
   const rows =
-    kind === "skill" || kind === "history"
+    kind === "history"
       ? entries.filter((row) => row.chat === chat.id)
       : entries;
   async function run(op: string, row: Item, args?: any) {
@@ -48,19 +46,12 @@ export function useConfiguration({
         expectedRevision: row.revision,
         ...args,
       });
-      if (op === "verify") verify({ id: row.id, run: response.run });
-      else verify(null);
-      set(
-        op === "test" && kind === "rule"
-          ? response
-          : op === "verify"
-            ? response.result
-            : op === "test" && kind === "skill"
-              ? response.tested
-              : null,
-      );
-      if (op === "confirm") setTrial(undefined);
-      if (kind === "skill" && op === "test" && response.tested?.ok) return;
+      set(op === "test" && kind === "rule" ? response : null);
+      if (
+        op === "trial" ||
+        (kind === "skill" && op === "test" && response.tested?.ok)
+      )
+        return response;
       flash(
         op === "test" && kind === "skill" && !response.tested?.ok
           ? "技能自测未通过，请让梭检查这个技能。"
@@ -86,20 +77,15 @@ export function useConfiguration({
       source: json(source),
     });
     set(null);
-    verify(null);
   }
   return {
     data,
     chat,
     advanced,
-    trial,
-    setTrial,
     draft,
     edit,
     result,
     set,
-    proof,
-    verify,
     busy,
     rows,
     kind,

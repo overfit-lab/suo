@@ -71,6 +71,7 @@ function NodeForm({ editor }: { editor: TreeEditor }) {
         if (ready) editor.save();
       }}
     >
+      {top && draft.disabledReason && <p role="status">{draft.disabledReason}</p>}
       <Label>
         名称
         <Input
@@ -211,7 +212,7 @@ function NodeForm({ editor }: { editor: TreeEditor }) {
         node={value}
         phase={phase}
         trigger={on}
-        skills={availableSkills(data.skills, scope)}
+        skills={availableSkills(data.skills)}
         patch={patch}
       />
       {top && (

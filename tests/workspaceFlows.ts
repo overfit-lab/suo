@@ -379,17 +379,14 @@ export async function workspaceFlows({
     await button("审阅并授权运行").click();
     await button("仅授权此版本").click();
     await button("自测").click();
-    await button("试运行并核验").click();
-    const sample = page.getByRole("textbox", { name: "输入真实样本 JSON" });
-    await sample.fill("{");
-    await button("试运行").click();
-    await page.getByRole("alert").waitFor();
-    await sample.fill(JSON.stringify({ title: " 整理笔记 " }));
-    await button("试运行").click();
-    await page.getByText(/"事项": "整理笔记"/).waitFor();
+    await button("启用").click();
+    await button("停用").waitFor();
     await button("返回聊天").click();
     await button("打开技能").click();
-    await button("用自己的数据试一试").click();
+    await button("停用").click();
+    await button("启用").click();
+    await button("停用").waitFor();
+    await page.getByText("试运行（可选）").click();
     await page.getByLabel("title", { exact: true }).fill(" 周末读书 ");
     await button("试运行").click();
     await page.getByText("周末读书", { exact: true }).waitFor();
@@ -397,15 +394,22 @@ export async function workspaceFlows({
       await page.locator(".page-content").innerText(),
       /JSON|program\.mjs|sandbox|sha256/,
     );
-    await button("核验正确").click();
+
     await button("停用").waitFor();
     const prior = core.s.all("skill").find((row) => row.title === title)!;
-    const revision = core.skills.learn(prior.chat, personalSkill, prior.id);
+    const revision = core.skills.learn(
+      core.chats.new({}).id,
+      personalSkill,
+      prior.id,
+    );
     const version = page.getByRole("combobox", { name: "技能版本" });
     await version.click();
     await page
       .getByRole("option", { name: new RegExp("版本 " + revision.version) })
       .click();
+    await button("审阅并授权运行").waitFor();
+    assert.equal(await page.locator(".skill-code").count(), 0);
+    await button("审阅并授权运行").click();
     await button("测试").click();
     assert.equal(
       await page.locator(".skill-code .cm-content").innerText(),
@@ -414,7 +418,7 @@ export async function workspaceFlows({
     const testEditor = page.getByRole("textbox", { name: "测试代码" });
     await testEditor.press("Control+a");
     await page.keyboard.insertText("export function helper(){}");
-    await button("保存修改").click();
+    await button("保存并授权新版本").click();
     await page
       .getByRole("alert")
       .filter({ hasText: /test.mjs:1:1/ })
@@ -425,7 +429,6 @@ export async function workspaceFlows({
       2,
     );
     await button("还原").click();
-    await button("审阅并授权运行").click();
     await button("仅授权此版本").click();
     await button("撤销授权").click();
     await button("审阅并授权运行").waitFor();
@@ -433,7 +436,7 @@ export async function workspaceFlows({
     await button("取消").click();
     await button("删除技能").click();
     await button("确认删除").click();
-    await page.getByText("这个聊天还没有技能").waitFor();
+    await page.getByText("还没有技能").waitFor();
     assert.equal(core.s.get(prior.id), undefined);
     assert.equal(core.s.get(revision.id), undefined);
     assert.deepEqual(errors, []);

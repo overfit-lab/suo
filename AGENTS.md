@@ -8,3 +8,5 @@
 - 除非明确要求，保持干净的最新实现，不保留旧版兼容代码，不留历史包袱。
 - 名词一致性原则，对于同一实体概念，在文本或代码中始终使用同一名词，不随意换用同义词或别名，避免歧义。
 - README 文件不是给你扔垃圾的地方，这里是面向用户或开发者的入口文档。
+- 使用 ui-sdk 前，先阅读 `node_modules/@ui-sdk/react/docs/llms.txt`，若已安装 `ui-sdk` 技能，还需遵循其指引。构建新组件时，还需按标题检索 `node_modules/@ui-sdk/react/docs/core.md`，并阅读同目录下的 `rendering.md`。
+- 项目自有组件使用 `data-suo-slot` 标记部件，`data-slot` 留给 ui-sdk，以隔离两套组件的样式。

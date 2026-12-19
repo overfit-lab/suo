@@ -40,7 +40,7 @@ export const input = (text: string) => ({ text, clientMessageId: uid() });
 
 export function authorizeSkill(core: Suo, id: string) {
   const skill = core.s.need(id, "skill");
-  return userAction(core, skill.chat, "skill.authorize", {
+  return userAction(core, "main", "skill.authorize", {
     id,
     hash: skill.hash,
     confirmed: true,

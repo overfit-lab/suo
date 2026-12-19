@@ -100,7 +100,7 @@ const groups: Group[] = [
       ["/skill enable", "<技能>", "启用技能"],
       ["/skill test", "<技能>", "运行技能自测"],
       ["/skill disable", "<技能>", "停用技能"],
-      ["/skill rollback", "<技能> <版本号>", "恢复已核验的技能版本"],
+      ["/skill rollback", "<技能> <版本号>", "恢复已通过自测的技能版本"],
     ],
   },
   {

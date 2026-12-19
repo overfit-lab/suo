@@ -24,7 +24,7 @@ test("reviewed skills discover shared tools, edit files and deliver web content 
     test: "export function main(){return true}",
   });
   await authorizeSkill(core, skill.id);
-  const { data } = await core.skills.run(skill.id, "program", {
+  const { data } = await core.skills.run("main", skill.id, "program", {
     url: url + "/B",
   });
   assert.equal(data.content, "19");
@@ -57,7 +57,8 @@ test("nested skill checks require their own review and reject circular calls", a
   const outer = core.skills.learn("main", draft);
   const inner = core.skills.learn("main", draft);
   await authorizeSkill(core, outer.id);
-  const check = (id: string) => core.skills.run(outer.id, "program", { id });
+  const check = (id: string) =>
+    core.skills.run("main", outer.id, "program", { id });
   await assert.rejects(check(inner.id), /授权/);
   await authorizeSkill(core, inner.id);
   assert.equal(await check(inner.id), true);

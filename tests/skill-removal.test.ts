@@ -7,7 +7,7 @@ import { fixture } from "./fixture.ts";
 
 const draft = { title: "笔记", description: "整理笔记" };
 
-test("skill deletion respects chat ownership, current version and rule references", async (t) => {
+test("skill deletion across chats respects revisions, current version and rule references", async (t) => {
   const { core } = fixture(t);
   const first = core.skills.learn("main", {
     ...draft,
@@ -18,7 +18,6 @@ test("skill deletion respects chat ownership, current version and rule reference
   const other = core.skills.learn("main", draft);
   const ref = { id: second.id, expectedRevision: second.revision };
   const peer = core.chats.new({ title: "另一个聊天" });
-  await assert.rejects(action(core, peer.id, "skill.delete", ref), /当前聊天/);
   await assert.rejects(
     action(core, "main", "skill.delete", {
       id: first.id,
@@ -39,7 +38,7 @@ test("skill deletion respects chat ownership, current version and rule reference
   });
   await assert.rejects(action(core, "main", "skill.delete", ref), /整理规则/);
   core.tree.remove("main", rule.id, rule.revision, true);
-  await action(core, "main", "skill.delete", ref);
+  await action(core, peer.id, "skill.delete", ref);
   assert.deepEqual(
     core.s.all("skill").map((row) => row.id),
     [other.id],

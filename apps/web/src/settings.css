@@ -112,7 +112,7 @@
   min-width: 0;
   flex: none;
 }
-.setting-control:has([data-slot="switch"], button:not([role="combobox"])) {
+.setting-control:has([data-suo-slot="switch"], button:not([role="combobox"])) {
   width: auto;
   display: flex;
   align-items: center;
@@ -213,7 +213,7 @@
   gap: 7px;
   justify-content: center;
 }
-.theme-caption [data-slot="radio-group-item"] {
+.theme-caption [data-suo-slot="radio-group-item"] {
   height: 14px;
   width: 14px;
 }
@@ -361,12 +361,12 @@
     font-size: 12px;
     gap: 6px;
   }
-  .setting-status:has([data-slot="badge"]) > span:last-child {
+  .setting-status:has([data-suo-slot="badge"]) > span:last-child {
     display: none;
   }
 }
 @container (max-width:480px) {
-  .setting-row:has([role="combobox"], [data-slot="input"]) {
+  .setting-row:has([role="combobox"], [data-suo-slot="input"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 9px;

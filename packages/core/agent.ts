@@ -104,7 +104,7 @@ export async function agentReply(
   const skills =
     tools.skill_run && !tools.skill_run.external
       ? s
-          .byStatus("skill", "effective", chat.id)
+          .byStatus("skill", "effective")
           .filter((skill) => skill.enabled)
           .slice(-10)
           .map(({ id, title, description }) => ({

@@ -25,7 +25,7 @@ export function SkillToolbar({
   const latest = versions[0];
   async function remove() {
     const confirmed = await confirmChoice(
-      `将删除全部 ${versions.length} 个版本，保留历史执行记录。删除后无法恢复。`,
+      `将从所有聊天中删除该技能的全部 ${versions.length} 个版本，保留历史执行记录。删除后无法恢复。`,
       {
         title: `删除技能「${latest.title}」？`,
         accept: "确认删除",

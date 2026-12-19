@@ -14,6 +14,7 @@ export type Draft = {
   revision?: number;
   version?: number;
   enabled?: boolean;
+  disabledReason?: string;
   title: string;
   spec: {
     on: string;
@@ -33,10 +34,9 @@ export function saveBranch(chat: string, draft: Draft): Promise<Draft> {
     spec: draft.spec,
   });
 }
-export function availableSkills(skills: Item[], chat: string) {
+export function availableSkills(skills: Item[]) {
   return skills.filter(
     (row) =>
-      row.chat === chat &&
       row.kindName === "program" &&
       row.enabled &&
       row.status === "effective",

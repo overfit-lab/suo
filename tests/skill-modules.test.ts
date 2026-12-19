@@ -44,7 +44,7 @@ test("program helpers share one instance across imports, with isolated entry cal
   const tested = await tools.skill_test.call({ id });
   assert.equal(tested.tested.ok, true, tested.tested.reason);
   const input = { papers: [{ topic: "AI" }] };
-  const result = await core.skills.execute(id, input, undefined, {
+  const result = await core.skills.execute("main", id, input, undefined, {
     trial: true,
   });
   assert.deepEqual(result, { status: "ok", data: 1 });

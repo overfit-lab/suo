@@ -3,10 +3,10 @@
     padding-block: 18px 14px;
     gap: 14px;
   }
-  .log .user [data-slot="bubble"] {
+  .log .user [data-suo-slot="bubble"] {
     max-width: 90%;
   }
-  .log .user [data-slot="bubble-content"] {
+  .log .user [data-suo-slot="bubble-content"] {
     padding: 8px 13px;
   }
   .thread .suo-avatar {
@@ -20,7 +20,7 @@
   .thread .suo-avatar img {
     width: 17px;
   }
-  .thread [data-slot="message"] {
+  .thread [data-suo-slot="message"] {
     gap: 9px;
   }
   .message-actions button {
@@ -180,7 +180,7 @@ h3 {
   max-height: var(--radix-dropdown-menu-content-available-height);
 }
 .menu [role="menuitem"],
-.commands [data-slot="command-item"],
+.commands [data-suo-slot="command-item"],
 .line,
 .record {
   cursor: pointer;
@@ -237,7 +237,7 @@ h3 {
   width: min(270px, calc(100vw - 20px));
   overflow: hidden;
 }
-.commands [data-slot="command-list"] {
+.commands [data-suo-slot="command-list"] {
   max-height: min(
     340px,
     40dvh,
@@ -256,8 +256,8 @@ h3 {
 header {
   justify-content: space-between;
 }
-[data-slot="dialog-overlay"],
-[data-slot="sheet-overlay"] {
+[data-suo-slot="dialog-overlay"],
+[data-suo-slot="sheet-overlay"] {
   background: #0e211e47;
   backdrop-filter: blur(3px);
 }
@@ -341,12 +341,12 @@ header {
 .modal section,
 .page-content section,
 .details section,
-[data-slot="collapsible"] {
+[data-suo-slot="collapsible"] {
   border-top: 1px solid var(--line);
   margin-top: 14px;
   padding: 14px 0 0;
 }
-[data-slot="collapsible-trigger"] {
+[data-suo-slot="collapsible-trigger"] {
   color: var(--accent);
 }
 .row,

@@ -280,7 +280,7 @@ input::placeholder {
   font-size: 16px;
   line-height: 1.78;
 }
-.thread [data-slot="message"] {
+.thread [data-suo-slot="message"] {
   position: relative;
   gap: 13px;
   font: inherit;
@@ -302,23 +302,23 @@ input::placeholder {
   color: #c65849;
   background: color-mix(in srgb, #cf5440 10%, var(--paper));
 }
-.log [data-slot="bubble-content"] {
+.log [data-suo-slot="bubble-content"] {
   font-size: inherit;
   line-height: inherit;
   overflow-wrap: anywhere;
 }
-.log .assistant [data-slot="bubble"] {
+.log .assistant [data-suo-slot="bubble"] {
   width: 100%;
   max-width: 100%;
 }
-.log .assistant [data-slot="bubble-content"] {
+.log .assistant [data-suo-slot="bubble-content"] {
   width: 100%;
   padding: 2px 0;
 }
-.log .user [data-slot="bubble"] {
+.log .user [data-suo-slot="bubble"] {
   max-width: min(82%, 37rem);
 }
-.log .user [data-slot="bubble-content"] {
+.log .user [data-suo-slot="bubble-content"] {
   border-radius: 18px 18px 5px 18px;
   color: var(--ink);
   padding: 9px 16px;
@@ -355,7 +355,7 @@ input::placeholder {
   padding-inline: 8px;
   font-size: 12px;
 }
-.log .system [data-slot="bubble-content"] {
+.log .system [data-suo-slot="bubble-content"] {
   font-size: 14px;
   padding: 10px 14px;
 }
@@ -416,12 +416,12 @@ blockquote {
     opacity: 1;
   }
 }
-.log .user [data-slot="bubble"].edit-turn,
-.log .edit-turn [data-slot="bubble-content"] {
+.log .user [data-suo-slot="bubble"].edit-turn,
+.log .edit-turn [data-suo-slot="bubble-content"] {
   width: 100%;
   max-width: 100%;
 }
-.log .user .edit-turn [data-slot="bubble-content"] {
+.log .user .edit-turn [data-suo-slot="bubble-content"] {
   border: 1px solid var(--control-line);
   border-radius: 16px;
   background: var(--side);

@@ -50,7 +50,7 @@
   margin: 0;
   gap: 18px;
 }
-.qq-editor [data-slot="dialog-footer"] {
+.qq-editor [data-suo-slot="dialog-footer"] {
   margin-top: 4px;
 }
 .qq-credentials {

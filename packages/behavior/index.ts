@@ -1,3 +1,4 @@
+import { auditSkills, validateSkills } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { decide } from "./program.ts";
 import { assignLeafIds, TreeActivity } from "./activity.ts";
@@ -28,6 +29,7 @@ export class Tree {
     this.store = store;
     this.requireAgent = requireAgent;
     this.activity = new TreeActivity(store);
+    auditSkills(store);
   }
   overview() {
     const root = this.root();
@@ -202,18 +204,9 @@ export class Tree {
           return row.id;
         });
       }
-      if (node.type === "skill") {
-        const skill = this.store.need(node.skillId, "skill");
-        spec.scope.conversationId ??= skill.chat;
-        ensure(
-          skill.chat === spec.scope.conversationId &&
-            skill.program &&
-            skill.version === node.version,
-          "需要同一聊天中有效的程序技能版本",
-        );
-      }
       for (const child of node.children || []) bind(child);
     };
+    validateSkills(this.store, spec.root as Node);
     bind(spec.root as Node);
     assignLeafIds(spec.root as Node, old?.spec.root);
     const chat = spec.scope.conversationId;
@@ -252,6 +245,9 @@ export class Tree {
           old && byOwner
             ? old.enabled
             : byOwner || (mode === "on" && (old?.enabled ?? true)),
+        origin: byOwner ? "owner" : (old?.origin ?? "agent"),
+        skillOutcomes: {},
+        disabledReason: null,
         hits: 0,
         lastHit: null,
       },

@@ -50,7 +50,7 @@ async function switchAssistant(name: RegExp) {
 async function checkDropdowns() {
   const results = await page
     .locator(
-      '[data-slot="native-select-icon"]:visible,[data-slot="select-trigger"]>svg:visible,.search-choice>svg:visible',
+      '[data-suo-slot="native-select-icon"]:visible,[data-suo-slot="select-trigger"]>svg:visible,.search-choice>svg:visible',
     )
     .evaluateAll((arrows) =>
       arrows.map((arrow) => {

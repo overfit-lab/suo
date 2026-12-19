@@ -1,3 +1,4 @@
+import { validateSkills } from "../../packages/behavior/skillNodes.ts";
 import {
   activityFor,
   activityId,
@@ -296,6 +297,7 @@ export function registerRoutes({
       .parse(args);
     return branches.map(({ title, spec }) => {
       validateTree(spec.root as Node, spec.phase);
+      validateSkills(s,spec.root as Node);
       const { scope, ...portable } = spec;
       return { title, spec: portable };
     });
@@ -329,8 +331,8 @@ export function registerRoutes({
   });
   route("GET", "/tree/history", () => s.all("execution", undefined, 100));
   route("GET", "/skills/:id/evidence", (id) => {
-    const skill = s.need(id, "skill");
-    return [...s.all("skillRun", skill.chat), ...s.all("skillTest", skill.chat)]
+    s.need(id, "skill");
+    return [...s.all("skillRun"), ...s.all("skillTest")]
       .filter((r) => r.skill === id)
       .sort((left, right) => right.created - left.created)
       .slice(0, 30);

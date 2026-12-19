@@ -236,27 +236,19 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
       "export function main({input,result}){return input.total===result.data.total}",
   });
   await authorizeSkill(core, skill.id);
-  await core.skills.test(skill.id);
-  const proof = await action(core, "main", "skill.verify", {
-    id: skill.id,
-    input: { total: 100 },
-  });
-  assert.equal(core.s.need(skill.id).status, "provisional");
-  await action(core, "main", "skill.confirm", {
-    id: skill.id,
-    run: proof.run,
-    passed: true,
-  });
+  await core.skills.test("main", skill.id);
+  await action(core, "main", "skill.enable", { id: skill.id });
+  await core.skills.execute("main", skill.id, { total: 100 });
   assert.equal(core.s.need(skill.id).history.length, 1);
   for (const total of [200, 300, 400, 500])
     await assert.rejects(
-      core.skills.execute(skill.id, { total }),
+      core.skills.execute("main", skill.id, { total }),
       /结果检查未通过/,
     );
   assert.equal(core.s.need(skill.id).enabled, false);
   assert.equal(core.s.need(skill.id).history.length, 5);
   await assert.rejects(
-    core.skills.execute(skill.id, { total: 100 }),
+    core.skills.execute("main", skill.id, { total: 100 }),
     /已经停用/,
   );
 });
@@ -264,18 +256,9 @@ test("verified personal skills handle events once across restarts and flag missi
   const { core, restart } = fixture(ctx);
   const skill = core.skills.learn("main", personalSkill);
   await authorizeSkill(core, skill.id);
-  const tested = await core.skills.test(skill.id);
+  const tested = await core.skills.test("main", skill.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);
-  const proof = await action(core, "main", "skill.verify", {
-    id: skill.id,
-    input: { title: " 复习 " },
-  });
-  assert.equal(proof.result.data.事项, "复习");
-  await action(core, "main", "skill.confirm", {
-    id: skill.id,
-    run: proof.run,
-    passed: true,
-  });
+  await action(core, "main", "skill.enable", { id: skill.id });
   core.tree.save("main", "整理到期事项", {
     on: "schedule.due",
     root: { type: "skill", skillId: skill.id, version: skill.version },

@@ -161,7 +161,7 @@ test("slash approval is tied to the exact preview revision", async (ctx) => {
   );
   assert.equal(core.s.need(item.id).status, "pending");
 });
-test("agent skill authoring preserves known-good version when revision fails and invalidates a spent proof", async (ctx) => {
+test("agent skill authoring preserves known-good version when revision fails", async (ctx) => {
   const { core } = fixture(ctx);
   const tools = registry(core, "main", uid(), new AbortController().signal);
   const draft = {
@@ -174,15 +174,9 @@ test("agent skill authoring preserves known-good version when revision fails and
   const { id } = await tools.skill_learn.call(draft);
   await authorizeSkill(core, id);
   const tested = await tools.skill_test.call({ id });
-  assert.equal(tested.status, "provisional");
-  const proof = await action(core, "main", "skill.verify", {
-    id,
-    input: { number: 9 },
-  });
-  assert.equal(proof.result.data.square, 81);
-  const args = { id, run: proof.run, passed: true };
-  await action(core, "main", "skill.confirm", args);
-  await assert.rejects(action(core, "main", "skill.confirm", args));
+  assert.equal(tested.status, "effective");
+  assert.equal(tested.enabled, false);
+  await action(core, "main", "skill.enable", { id });
   const revised = await tools.skill_learn.call({
     ...draft,
     priorId: id,
@@ -199,11 +193,14 @@ test("agent skill authoring preserves known-good version when revision fails and
     values: { "learning.mode": "frozen" },
   });
   await assert.rejects(tools.skill_learn.call(draft));
-  assert.deepEqual((await core.skills.execute(id, { number: 3 })).data, {
-    square: 9,
-  });
+  assert.deepEqual(
+    (await core.skills.execute("main", id, { number: 3 })).data,
+    {
+      square: 9,
+    },
+  );
   await action(core, "main", "skill.disable", { id });
-  await assert.rejects(core.skills.execute(id, { number: 2 }));
+  await assert.rejects(core.skills.execute("main", id, { number: 2 }));
 });
 test("an agent-authored message rule consumes just its matching input with the backend disabled", async (ctx) => {
   const { core } = fixture(ctx);

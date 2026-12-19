@@ -1,9 +1,10 @@
+import { SkillTrial } from "./SkillTrial";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, FileCode2 } from "lucide-react";
 import { ApiError, api, action, flash, type Item, timestamp } from "./api";
 import { ConfigurationList } from "./ConfigurationList";
-import { type ConfigurationState, json } from "./useConfiguration";
+import { type ConfigurationState } from "./useConfiguration";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import {
@@ -42,7 +43,7 @@ function skillPayload(source: Item, edits: Edits) {
   };
 }
 
-function useSkillDraft(skill: Item, source?: Item) {
+function useSkillDraft(chat: string, skill: Item, source?: Item) {
   const [edits, setEdits] = useState<Edits>({});
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,7 +58,7 @@ function useSkillDraft(skill: Item, source?: Item) {
     setBusy(true);
     try {
       const target = changed
-        ? await action(skill.chat, "skill.add", {
+        ? await action(chat, "skill.add", {
             id: skill.id,
             expectedRevision: skill.revision,
             title: source.title,
@@ -75,7 +76,7 @@ function useSkillDraft(skill: Item, source?: Item) {
   return { busy, issue, submit, value, changed, setEdits };
 }
 
-function Evidence({ skill }: { skill: Item }) {
+function Evidence({ skill, chats }: { skill: Item; chats: Item[] }) {
   const records = useQuery({
     queryKey: ["skillEvidence", skill.id, skill.revision],
     queryFn: () => api<Item[]>("skills/" + skill.id + "/evidence"),
@@ -93,12 +94,16 @@ function Evidence({ skill }: { skill: Item }) {
             : "失败"
           : stateLabels[row.status] || "待核对"}
       </span>
-      <small>{timestamp(row.created)}</small>
+      <small>
+        {chats.find((chat) => chat.id === row.chat)?.title ?? "历史聊天"} ·{" "}
+        {timestamp(row.created)}
+      </small>
     </div>
   ));
 }
 
 function AuthorizeDialog({
+  chat,
   skill,
   source,
   files,
@@ -106,6 +111,7 @@ function AuthorizeDialog({
   onDone,
 }: {
   skill: Item;
+  chat: string;
   source: Item;
   files: Part[];
   onClose: () => void;
@@ -113,13 +119,15 @@ function AuthorizeDialog({
 }) {
   const [tab, select] = useState(files[0]?.[1] ?? "程序");
   const { busy, issue, submit, value, changed, setEdits } = useSkillDraft(
+    chat,
     skill,
     source,
   );
   const file = files.find(([, label]) => label === tab) ?? files[0];
   function confirm() {
+    if (skill.executionGranted) return submit(onDone);
     return submit(async (target) => {
-      await action(skill.chat, "skill.authorize", {
+      await action(chat, "skill.authorize", {
         id: target.id,
         expectedRevision: target.revision,
         hash: target.hash,
@@ -139,7 +147,10 @@ function AuthorizeDialog({
       <DialogContent className="modal decision wide" showCloseButton={false}>
         <header>
           <DialogTitle>
-            {"授权运行 · " + skill.title + " · 版本 " + skill.version}
+            {(skill.executionGranted ? "查看源码 · " : "授权运行 · ") +
+              skill.title +
+              " · 版本 " +
+              skill.version}
           </DialogTitle>
         </header>
         <form
@@ -151,7 +162,7 @@ function AuthorizeDialog({
         >
           <DialogDescription>
             {commandWarning +
-              " 程序、测试和检查器均可调用工具，读写文件、联网、访问记忆和调用其他技能。自动运行时同样生效，请核对全部源码。"}
+              " 程序、测试和检查器均可调用工具，读写文件、联网、访问记忆和调用其他技能。授权对所有聊天及自动运行生效，请核对全部源码。"}
           </DialogDescription>
           {issue && <p role="alert">{issue}</p>}
           <div className="skill-tabs">
@@ -182,7 +193,7 @@ function AuthorizeDialog({
           )}
           {changed && (
             <small className="skill-dirty">
-              确认后会保存并授权新版本，请重新自测和核验。
+              修改将保存为新版本，原版本保持不变。
             </small>
           )}
           <div className="flex items-center justify-end gap-2 mt-2">
@@ -194,9 +205,29 @@ function AuthorizeDialog({
             >
               取消
             </Button>
-            <Button type="submit" variant="destructive" disabled={busy}>
-              仅授权此版本
-            </Button>
+            {changed && (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setEdits({})}
+              >
+                还原
+              </Button>
+            )}
+            {(!skill.executionGranted || changed) && (
+              <Button
+                type="submit"
+                variant={skill.executionGranted ? "default" : "destructive"}
+                disabled={busy}
+              >
+                {skill.executionGranted
+                  ? "保存修改"
+                  : changed
+                    ? "保存并授权新版本"
+                    : "仅授权此版本"}
+              </Button>
+            )}
           </div>
         </form>
       </DialogContent>
@@ -213,7 +244,6 @@ function Inspect({
   state: ConfigurationState;
   choose: (id?: string) => void;
 }) {
-  const [tab, select] = useState("程序");
   const [review, setReview] = useState(false);
   const rules = state.data.rules.filter(
     (rule) =>
@@ -224,136 +254,101 @@ function Inspect({
     queryFn: () => api<Item>("skills/" + skill.id),
     enabled: skill.kindName === "program",
   });
-  const {
-    busy: saving,
-    issue,
-    submit,
-    value,
-    changed,
-    setEdits,
-  } = useSkillDraft(skill, detail.data);
   useEffect(() => setReview(false), [skill.id, skill.hash]);
   if (skill.kindName !== "program")
     return <small>说明型技能 · 供助手参考</small>;
   if (!detail.data) return <p>{detail.isError ? "读取技能失败" : "加载中…"}</p>;
   const source = detail.data;
   const files = parts.filter(([key]) => source[key]);
-  const tabs = [...files.map(([, label]) => label), "样本", "运行记录"];
-  const file = files.find(([, label]) => tab === label);
-  function save() {
-    return submit((saved) => {
-      setEdits({});
-      flash("已保存为版本 v" + saved.version + "，请重新授权、自测和核验");
-      choose(saved.id);
-    });
-  }
-  async function authorize() {
-    if (!skill.executionGranted) {
-      setReview(true);
-      return;
-    }
-    await state.run("authorize", skill, {
-      confirmed: true,
-      hash: source.hash,
-      revoke: true,
-    });
-  }
+  const ready = skill.tested?.ok;
+  const granted = skill.executionGranted;
   return (
     <>
-      <div className="skill-meta">
-        <span>
-          程序技能 ·{" "}
-          {skill.tested?.ok ? "自测通过" : skill.tested ? "自测失败" : "待自测"}
-        </span>
-        <span>{skill.executionGranted ? "已授权运行" : "待审阅"}</span>
-      </div>
-      {issue && <p role="alert">{issue}</p>}
-      {skill.tested?.reason && <p role="alert">{skill.tested.reason}</p>}
-      <div className="skill-tabs">
-        {tabs.map((label) => (
-          <button
-            key={label}
-            aria-pressed={tab === label}
-            onClick={() => select(label)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {file && (
-        <>
-          <CodeEditor
-            key={file[0]}
-            className="skill-code"
-            value={value(file[0])}
-            onChange={(next) =>
-              setEdits((current) => ({ ...current, [file[0]]: next }))
-            }
-            label={file[1] + "代码"}
-            language="javascript"
-            dir="ltr"
-          />
-          {changed && (
-            <div className="skill-code-actions">
-              <small>保存为新版本后需重新授权、自测和核验。</small>
-              <div className="row">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={saving}
-                  onClick={() => setEdits({})}
-                >
-                  还原
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={saving || state.busy}
-                  onClick={save}
-                >
-                  保存修改
-                </Button>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-      {tab === "样本" &&
-        (source.examples.length ? (
-          source.examples.map(
-            (example: { input: unknown; expected: unknown }, index: number) => (
-              <div key={index}>
-                <small>输入 {index + 1}</small>
-                <pre className="skill-code">{json(example.input)}</pre>
-                <small>预期结果</small>
-                <pre className="skill-code">{json(example.expected)}</pre>
-              </div>
-            ),
-          )
-        ) : (
-          <p>暂无样本</p>
-        ))}
-      {tab === "运行记录" && <Evidence skill={skill} />}
-      <p>
-        行为树 ·{" "}
-        {rules.length
-          ? rules
-              .map((rule) => rule.title + (rule.enabled ? "" : "（已停用）"))
-              .join("、")
-          : "尚未关联规则"}
-      </p>
       <div className="skill-access">
-        <p>{commandWarning} 授权后可使用当前聊天的工具。</p>
+        <div className="skill-primary">
+          {!granted ? (
+            <Button disabled={state.busy} onClick={() => setReview(true)}>
+              审阅并授权运行
+            </Button>
+          ) : (
+            <>
+              <Button
+                disabled={state.busy || (!ready && !skill.enabled)}
+                variant={skill.enabled ? "outline" : "default"}
+                onClick={() =>
+                  state.run(skill.enabled ? "disable" : "enable", skill)
+                }
+              >
+                {skill.enabled ? "停用" : "启用"}
+              </Button>
+              <Button
+                disabled={state.busy}
+                variant={ready ? "outline" : "default"}
+                onClick={() => state.run("test", skill)}
+              >
+                {ready ? "重新自测" : "自测"}
+              </Button>
+              <Button
+                disabled={state.busy}
+                variant="ghost"
+                onClick={() => setReview(true)}
+              >
+                查看源码
+              </Button>
+            </>
+          )}
+        </div>
+        <small>
+          {!granted
+            ? "请先审阅程序、测试和检查器。"
+            : ready
+              ? "自测通过 · " + timestamp(skill.tested.time)
+              : skill.tested
+                ? "自测失败，请检查源码后重试。"
+                : "已授权，通过自测后即可启用。"}
+        </small>
+        {skill.tested?.reason && <p role="alert">{skill.tested.reason}</p>}
+      </div>
+      {granted && ready && (
+        <SkillTrial state={state} skill={skill} examples={source.examples} />
+      )}
+      <details className="skill-fold">
+        <summary>运行记录</summary>
+        <Evidence skill={skill} chats={state.data.chats} />
+      </details>
+      <details className="skill-fold">
+        <summary>关联规则（{rules.length}）</summary>
+        {rules.length ? (
+          rules.map((rule) => (
+            <p key={rule.id}>
+              {rule.title}
+              {rule.enabled ? "" : "（已停用）"}
+            </p>
+          ))
+        ) : (
+          <p>尚未关联规则</p>
+        )}
+      </details>
+      {granted && (
         <Button
           size="sm"
-          variant="outline"
+          variant="ghost"
+          className="red"
           disabled={state.busy}
-          onClick={authorize}
+          onClick={() =>
+            state.run("authorize", skill, {
+              confirmed: true,
+              hash: skill.hash,
+              revoke: true,
+            })
+          }
         >
-          {skill.executionGranted ? "撤销授权" : "审阅并授权运行"}
+          撤销授权
         </Button>
-      </div>
+      )}
       {review && (
         <AuthorizeDialog
+          chat={state.chat.id}
           skill={skill}
           source={source}
           files={files}
@@ -387,9 +382,7 @@ export function SkillLibrary(state: ConfigurationState) {
     versions?.find((skill) => skill.id === selection) ?? versions?.[0];
   function choose(id?: string) {
     select(id);
-    state.setTrial(undefined);
     state.set(null);
-    state.verify(null);
   }
   if (!state.rows.length) return null;
   return (

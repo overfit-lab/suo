@@ -1,3 +1,4 @@
+import { validateSkills } from "../../behavior/skillNodes.ts";
 import { blackboard } from "../../autonomy/index.ts";
 import type { Node } from "../../behavior/index.ts";
 import { ruleSchema, tick, validateTree } from "../../behavior/index.ts";
@@ -9,6 +10,7 @@ function preview({ core, chat, args }: ActionContext) {
   const spec = ruleSchema.parse(args.spec);
   const root = spec.root as Node;
   validateTree(root, spec.phase);
+  validateSkills(core.s, root);
   return tick(root, {
     ...blackboard(core.s, chat, Date.now(), core.live.has(chat)),
     event: { ...args.event, kind: spec.on },
@@ -16,8 +18,9 @@ function preview({ core, chat, args }: ActionContext) {
   });
 }
 
-function test({ args, need }: ActionContext) {
+function test({ core, args, need }: ActionContext) {
   const rule = need("rule");
+  validateSkills(core.s, rule.spec.root);
   return tick(rule.spec.root, {
     event: args.event || { kind: rule.spec.on, title: rule.title },
     action: args.event?.action,
@@ -42,8 +45,15 @@ export const ruleActions: Record<string, ActionHandler> = {
     core.tree.save(chat, args.title, args.spec, id, expectedRevision, true),
   "rule.delete": ({ core, chat, id, expectedRevision }) =>
     core.tree.remove(chat, id, expectedRevision, true),
-  "rule.enable": ({ core, need }) =>
-    core.s.patch(need("rule").id, { enabled: true }),
+  "rule.enable": ({ core, need }) => {
+    const rule = need("rule");
+    validateSkills(core.s, rule.spec.root);
+    return core.s.patch(rule.id, {
+      enabled: true,
+      disabledReason: null,
+      skillOutcomes: {},
+    });
+  },
   "rule.disable": ({ core, need }) =>
     core.s.patch(need("rule").id, { enabled: false }),
   "tree.toggle": ({ core, args, id, expectedRevision }) =>

@@ -1,3 +1,4 @@
+import { resolveSkill } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { automatedReply, canQueueAgent } from "../core/agent.ts";
 import { queueReport } from "../tasks/reports.ts";
@@ -289,14 +290,10 @@ export async function step(
     return { id: message.id, value: text };
   }
   if (node.type === "skill") {
-    const skill = s.need(node.skillId, "skill");
-    ensure(
-      skill.chat === chat && skill.version === node.version,
-      "技能版本或归属改变",
-    );
+    const skill = resolveSkill(s, rule, node);
     await this.checkAction(chat, "skill_run", { skillId: skill.id }, signal);
     const input = node.input ?? event;
-    const result = await this.skills.execute(skill.id, input, signal);
+    const result = await this.skills.execute(chat, skill.id, input, signal);
     signal.throwIfAborted();
     ensure(
       s.need(rule.id).enabled &&

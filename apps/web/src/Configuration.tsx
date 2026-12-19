@@ -49,18 +49,7 @@ export function AdvancedConfiguration(work: Workspace) {
 
 export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
   const state = useConfiguration(work);
-  const {
-    chat,
-    advanced,
-    kind,
-    draft,
-    edit,
-    result,
-    proof,
-    busy,
-    rows,
-    run,
-  } = state;
+  const { chat, advanced, kind, draft, edit, result, rows } = state;
   return (
     <>
       {!advanced && (
@@ -81,12 +70,12 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
       )}
       {(advanced || rows.length > 0 || draft) && (
         <p>
-          {!advanced
-            ? kind === "skill"
-              ? chat.title
-              : "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。"
+          {kind === "skill"
+            ? "所有聊天共享技能。当前运行位置 · " + chat.title
             : kind === "mcp"
-              ? "全局连接 · 仅测试可信的本机命令或 HTTPS 服务"
+              ? advanced
+                ? "全局连接 · 仅测试可信的本机命令或 HTTPS 服务"
+                : "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。"
               : chat.title}
         </p>
       )}
@@ -95,26 +84,6 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
         <section>
           <strong>运行结果</strong>
           <pre>{json(result)}</pre>
-          {proof && (
-            <div className="row">
-              {[true, false].map((passed) => (
-                <Button
-                  key={String(passed)}
-                  disabled={busy}
-                  variant={passed ? "default" : "outline"}
-                  onClick={() =>
-                    run(
-                      "confirm",
-                      rows.find((row) => row.id === proof.id)!,
-                      { run: proof.run, passed },
-                    )
-                  }
-                >
-                  {passed ? "核验正确" : "结果有误"}
-                </Button>
-              ))}
-            </div>
-          )}
         </section>
       )}
       {!rows.length &&
@@ -126,11 +95,11 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
                 {kind === "skill" ? <Sparkles /> : <Cable />}
               </EmptyMedia>
               <EmptyTitle>
-                {kind === "skill" ? "这个聊天还没有技能" : "还没有连接应用"}
+                {kind === "skill" ? "还没有技能" : "还没有连接应用"}
               </EmptyTitle>
               <EmptyDescription>
                 {kind === "skill"
-                  ? "在聊天里告诉梭你希望它记住的做法。学会后，你可以在这里试用、核验或停用技能。"
+                  ? "在聊天里告诉梭你希望它记住的做法。学会后，你可以在这里启用、试用或停用技能。"
                   : "添加应用后，可以在这里查看它提供的工具，选择允许梭使用的功能。"}
               </EmptyDescription>
             </EmptyHeader>

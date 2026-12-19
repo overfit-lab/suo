@@ -54,7 +54,7 @@ export type Expose = (
   },
 ) => void;
 export type ToolScope = {
-  skillExecution?: { id: string; guard: () => void };
+  skillExecution?: string;
   budget?: Budget;
   worker?: Pick<Item, "id">;
   assignedFiles?: string[];
@@ -133,7 +133,7 @@ export function registry(
   const own = (id: string, kind: string) => {
     const row = s.need(id, kind);
     ensure(
-      kind === "rule" ? work.tree.visible(row, chat) : row.chat === chat,
+      kind === "rule" ? work.tree.visible(row, chat) : kind === "skill" || row.chat === chat,
       "不在当前聊天范围",
       403,
     );
@@ -160,7 +160,6 @@ export function registry(
       call: async (input, cell) => {
         const active = cell ? AbortSignal.any([signal, cell]) : signal;
         active.throwIfAborted();
-        scope.skillExecution?.guard();
         const args: any = policy.jsonSchema ? input : schema.parse(input);
         scope.budget?.tool();
         const details = {
@@ -169,7 +168,7 @@ export function registry(
           taskId: worker?.id,
           directory: policy.directory,
           ...(policy.namespace ? { namespace: policy.namespace } : {}),
-          skillId: scope.skillExecution?.id,
+          skillId: scope.skillExecution,
           source: scope.skillExecution
             ? "skill"
             : cell
@@ -220,7 +219,6 @@ export function registry(
           });
           active.throwIfAborted();
           if (worker?.relation === "project") verifyTask(s, worker);
-          scope.skillExecution?.guard();
           const output = await fn(args, active, grant);
           if (policy.external) {
             const request = { ...details, ...output, name, effect };
