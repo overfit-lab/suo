@@ -78,7 +78,7 @@ flowchart TD
 
 助手通过工具声明了解可用操作。聊天权限模式、审批策略和授权版本由执行层处理。Ask、Auto 和 Full Access 之间切换时，工具和可见资料保持一致，聊天继续使用原生会话。Plan 仅提供查询和规划所需的工具。聊天、任务和消息查询向助手提供内容、进度和后续操作所需的编号。
 
-[Pi](../packages/runtimes/pi.ts) 使用 `@earendil-works/pi-durable` 运行 Agent Loop、处理追加指令和维护原生会话。聊天使用本机 `sessions` 目录下的 SQLite，单次后台运行使用独立内存存储。原生记录可能包含工具参数、结果和附件预览，按私密数据管理。后续模型请求省略已完成轮次的工具调用和结果，近期回复附带梭生成的[操作回执](../packages/context/actions.ts)。[Code Mode](../packages/tools/code.ts) 与[程序技能](../packages/skills/program.ts)共用 QuickJS 沙箱。每次技能执行使用独立状态。程序导出 `main(input)`，测试和检查器可从 `./program.mjs` 导入 `main`。声明 `permissions: ["shell"]` 的版本经用户审阅后可调用 `tools.bash` 和 `tools.process`，命令由主机执行。权限覆盖程序、测试和检查器，绑定技能版本及内容摘要。行为树可以直接运行已核验并启用的程序技能。
+[Pi](../packages/runtimes/pi.ts) 使用 `@earendil-works/pi-durable` 运行 Agent Loop、处理追加指令和维护原生会话。聊天使用本机 `sessions` 目录下的 SQLite，单次后台运行使用独立内存存储。原生记录可能包含工具参数、结果和附件预览，按私密数据管理。后续模型请求省略已完成轮次的工具调用和结果，近期回复附带梭生成的[操作回执](../packages/context/actions.ts)。[Code Mode](../packages/tools/code.ts) 与[程序技能](../packages/skills/program.ts)共用 QuickJS 沙箱。每次技能执行使用独立状态。程序、测试和可选的检查器分别以 `main(input)`、`main()` 和 `main({input, result})` 为唯一执行入口。程序可具名导出辅助函数，测试和检查器可以通过 `import { main as run, classify } from "./program.mjs"` 导入它们。支持普通函数、异步函数和以 `const` 定义的函数。模块仅支持本地具名函数导出和上述静态导入，异步操作放在函数内。保存前校验所有文件的语法和导入导出关系，校验失败时返回文件名、行列和原因，修正后再创建版本。每个程序技能版本经用户审阅授权后复用工具注册表，通过 `await tools.tool_search({query:"read,web_fetch"})` 查询可用工具和参数，以 `await tools.read({path})` 等形式调用。工具使用本地名称，联网能力取决于服务配置。命令由主机执行。嵌套调用逐版本校验授权并拒绝循环。权限覆盖程序、测试和检查器，绑定技能版本及内容摘要。行为树可以直接运行已核验并启用的程序技能。
 
 Pi 在同一轮切换到只读目录后保留已有工具声明，执行时按最新授权校验。按需发现新工具时会追加声明。时间、任务进展和空间配额随本轮消息发送，单独调整配额可延续原生会话。切换默认工作区位置时，使用该目录的聊天会在下一轮重新核对授权并重建上下文。
 

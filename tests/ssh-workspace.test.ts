@@ -135,7 +135,7 @@ test("SSH projects require host key confirmation and share pooled remote tools",
   assert.throws(
     () =>
       registry(core, projectChat, uid(), ctrl.signal, {
-        skillShell: { id: "s1", guard: () => {} },
+        skillExecution: { id: "s1", guard: () => {} },
       }),
     /SSH 工作区不能运行本地技能程序/,
   );

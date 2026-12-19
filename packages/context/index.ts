@@ -23,14 +23,14 @@ export function sanitize(row: Item): Item {
     test,
     check,
     examples,
-    shellGrant,
+    sharedToolsGrant,
     config,
     ...publicFields
   } = row;
   return {
     ...publicFields,
     ...(row.kind === "skill"
-      ? { shellGranted: !!shellGrant && shellGrant === row.hash }
+      ? { executionGranted: !!sharedToolsGrant && sharedToolsGrant === row.hash }
       : {}),
   };
 }

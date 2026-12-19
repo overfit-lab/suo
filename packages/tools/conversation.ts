@@ -432,7 +432,7 @@ export function conversationTools(
     );
     expose(
       "skill_learn",
-      'Submit an instruction or JavaScript program skill. Program skills need program and test: program exports main(input) returning {status: "ok"|"escalate"|"needs_input"|"failed"}; test exports main() returning true or {ok:true}; optional check exports main({input, result}) returning true; test and check may import main from ./program.mjs. Basic JavaScript only (no Node.js, fetch or modules). permissions:["shell"] allows tools.bash and tools.process after user approval. examples: {input, expected}.',
+      'Submit an instruction or JavaScript program skill. Program skills need program and test: program exports main(input) returning {status: "ok"|"escalate"|"needs_input"|"failed"}; test exports main() returning true or {ok:true}; optional check exports main({input, result}) returning true; program may also export named helper functions. Test and check may use named imports only from ./program.mjs, e.g. import { main as run, classify } from "./program.mjs". Each file must export main. No default exports, dynamic imports, top-level await, Node.js, fetch or external modules. Invalid modules return file, line and column before a version is saved. Each program version requires user review before execution, including tests. Approved versions can call shared tools using await tools.<name>(args), including workspace, web, browser, memory, artifact and skill tools. Use await tools.tool_search({query:"read,web_fetch"}) to discover available names and parameters. examples: {input, expected}.',
       { ...skillSchema.shape, priorId: id.optional() },
       (a) => work.skills.learn(chat, a, a.priorId, runId),
     );

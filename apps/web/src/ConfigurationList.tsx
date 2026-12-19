@@ -33,7 +33,7 @@ export function ConfigurationList({
   children,
 }: ConfigurationState & { children?: React.ReactNode }) {
   const canRun = (row: Item) =>
-    !row.permissions?.includes("shell") || row.shellGranted;
+    row.kindName !== "program" || row.executionGranted;
   return (
     <>
       {rows.map((row) => (

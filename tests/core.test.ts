@@ -1,3 +1,4 @@
+import { authorizeSkill } from "./fixture.ts";
 import { meetingRule as spec } from "./meetingRule.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -171,6 +172,7 @@ test("agent skill authoring preserves known-good version when revision fails and
     test: `import {main as run} from './program.mjs';export function main(){return run({number:4}).data.square===16}`,
   };
   const { id } = await tools.skill_learn.call(draft);
+  await authorizeSkill(core, id);
   const tested = await tools.skill_test.call({ id });
   assert.equal(tested.status, "provisional");
   const proof = await action(core, "main", "skill.verify", {
@@ -187,6 +189,7 @@ test("agent skill authoring preserves known-good version when revision fails and
     test: "export function main(){return false}",
   });
   assert.equal(revised.version, 2);
+  await authorizeSkill(core, revised.id);
   assert.equal(
     (await tools.skill_test.call({ id: revised.id })).tested.ok,
     false,

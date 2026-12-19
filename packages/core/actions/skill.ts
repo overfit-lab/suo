@@ -61,19 +61,19 @@ export const skillActions: Record<string, ActionHandler> = {
   "skill.test": ({ core, need }) => core.skills.test(need("skill").id),
   "skill.verify": verify,
   "skill.confirm": confirm,
-  "skill.shell": ({ core, args, id, need }) => {
+  "skill.authorize": ({ core, args, id, need }) => {
     const skill = need("skill");
     ensure(
-      skill.permissions?.includes("shell") &&
+      skill.kindName === "program" &&
         args.hash === skill.hash &&
         args.confirmed === true,
-      "请核对此版本的源码和权限",
+      "请核对此版本的源码",
     );
     return core.s.patch(
       id,
       args.revoke
-        ? { shellGrant: null, enabled: false }
-        : { shellGrant: skill.hash },
+        ? { sharedToolsGrant: null, enabled: false }
+        : { sharedToolsGrant: skill.hash },
     );
   },
   "skill.enable": enable,

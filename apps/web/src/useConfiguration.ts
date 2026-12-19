@@ -60,6 +60,7 @@ export function useConfiguration({
               : null,
       );
       if (op === "confirm") setTrial(undefined);
+      if (kind === "skill" && op === "test" && response.tested?.ok) return;
       flash(
         op === "test" && kind === "skill" && !response.tested?.ok
           ? "技能自测未通过，请让梭检查这个技能。"
@@ -73,9 +74,10 @@ export function useConfiguration({
     if (kind === "history") return;
     let source = row?.spec || defaults[kind];
     if (row && kind === "skill") {
-      const { description, program, test, check, examples, permissions } =
-        await api("skills/" + row.id);
-      source = { description, program, test, check, examples, permissions };
+      const { description, program, test, check, examples } = await api(
+        "skills/" + row.id,
+      );
+      source = { description, program, test, check, examples };
     }
     edit({
       id: row?.id,

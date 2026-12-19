@@ -2,7 +2,7 @@ import { Label } from "./components/ui/label";
 import { Textarea } from "./components/ui/textarea";
 import { Input } from "./components/ui/input";
 import { Button } from "./components/ui/button";
-import { action, flash } from "./api";
+import { action, ApiError, flash } from "./api";
 import type { ConfigurationState } from "./useConfiguration";
 
 export function ConfigurationForm({
@@ -48,12 +48,17 @@ export function ConfigurationForm({
             spec: source,
           });
         } else if (kind === "skill") {
-          await action(chat.id, "skill.add", {
-            id: draft.id,
-            expectedRevision: draft.revision,
-            title,
-            skill: { ...source, title },
-          });
+          try {
+            await action(chat.id, "skill.add", {
+              id: draft.id,
+              expectedRevision: draft.revision,
+              title,
+              skill: { ...source, title },
+            });
+          } catch (error) {
+            if (error instanceof ApiError) return;
+            throw error;
+          }
         } else {
           await action(chat.id, "mcp.add", { title, config: source });
         }

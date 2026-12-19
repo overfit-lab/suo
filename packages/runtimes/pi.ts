@@ -1,3 +1,4 @@
+import { SkillModuleError } from "../skills/modules.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -132,7 +133,9 @@ function toolsFor(req: Request) {
               output: [
                 {
                   type: "text",
-                  text: error instanceof Error ? error.message : "操作失败",
+                  text: error instanceof SkillModuleError
+                    ? JSON.stringify(error.diagnostic)
+                    : error instanceof Error ? error.message : "操作失败",
                 },
               ],
             };

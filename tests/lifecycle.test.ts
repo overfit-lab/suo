@@ -1,3 +1,4 @@
+import { authorizeSkill } from "./fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { personalSkill } from "./personalSkill.ts";
@@ -234,6 +235,7 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
     check:
       "export function main({input,result}){return input.total===result.data.total}",
   });
+  await authorizeSkill(core, skill.id);
   await core.skills.test(skill.id);
   const proof = await action(core, "main", "skill.verify", {
     id: skill.id,
@@ -261,6 +263,7 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
 test("verified personal skills handle events once across restarts and flag missing input", async (ctx) => {
   const { core, restart } = fixture(ctx);
   const skill = core.skills.learn("main", personalSkill);
+  await authorizeSkill(core, skill.id);
   const tested = await core.skills.test(skill.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);
   const proof = await action(core, "main", "skill.verify", {

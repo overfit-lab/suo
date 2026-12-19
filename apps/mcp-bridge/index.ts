@@ -12,7 +12,8 @@ const rpc = async (body: object) => {
     body: JSON.stringify(body),
   });
   const data = (await response.json()) as any;
-  if (!response.ok) throw new Error(data.message || "授权已失效");
+  if (!response.ok)
+    throw new Error(data.diagnostic ? JSON.stringify(data.diagnostic) : data.message || "授权已失效");
   return data;
 };
 const server = new McpServer({ name: "suo", version: "0.2.1" });

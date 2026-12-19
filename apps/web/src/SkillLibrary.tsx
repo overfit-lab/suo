@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, FileCode2 } from "lucide-react";
-import { api, action, flash, type Item, timestamp } from "./api";
+import { ApiError, api, action, flash, type Item, timestamp } from "./api";
 import { ConfigurationList } from "./ConfigurationList";
 import { type ConfigurationState, json } from "./useConfiguration";
 import { Button } from "./components/ui/button";
@@ -35,7 +35,6 @@ function skillPayload(source: Item, edits: Edits) {
   return {
     title: source.title,
     description: source.description,
-    ...(source.permissions ? { permissions: source.permissions } : {}),
     program: value("program"),
     test: value("test"),
     ...(value("check") !== undefined ? { check: value("check") } : {}),
@@ -43,13 +42,37 @@ function skillPayload(source: Item, edits: Edits) {
   };
 }
 
-function saveRevision(skill: Item, source: Item, edits: Edits): Promise<Item> {
-  return action(skill.chat, "skill.add", {
-    id: skill.id,
-    expectedRevision: skill.revision,
-    title: source.title,
-    skill: skillPayload(source, edits),
-  });
+function useSkillDraft(skill: Item, source?: Item) {
+  const [edits, setEdits] = useState<Edits>({});
+  const [issue, setIssue] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setEdits({}), [skill.id, skill.hash]);
+  useEffect(() => setIssue(""), [edits]);
+  const value = (key: PartKey) => edits[key] ?? String(source?.[key] ?? "");
+  const changed = parts.some(
+    ([key]) => value(key) !== String(source?.[key] ?? ""),
+  );
+  async function submit(done: (target: Item) => void | Promise<void>) {
+    if (!source || busy) return;
+    setBusy(true);
+    try {
+      const target = changed
+        ? await action(skill.chat, "skill.add", {
+            id: skill.id,
+            expectedRevision: skill.revision,
+            title: source.title,
+            skill: skillPayload(source, edits),
+          })
+        : skill;
+      await done(target);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      setIssue(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, issue, submit, value, changed, setEdits };
 }
 
 function Evidence({ skill }: { skill: Item }) {
@@ -89,36 +112,22 @@ function AuthorizeDialog({
   onDone: (skill: Item) => void;
 }) {
   const [tab, select] = useState(files[0]?.[1] ?? "程序");
-  const [edits, setEdits] = useState<Edits>({});
-  const [busy, setBusy] = useState(false);
+  const { busy, issue, submit, value, changed, setEdits } = useSkillDraft(
+    skill,
+    source,
+  );
   const file = files.find(([, label]) => label === tab) ?? files[0];
-  const value = (key: PartKey) =>
-    edits[key] !== undefined ? edits[key] : String(source[key] ?? "");
-  const changed = files.some(([key]) => {
-    const edit = edits[key];
-    return edit !== undefined && edit !== String(source[key] ?? "");
-  });
-  async function confirm() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      let target = skill;
-      if (changed) target = await saveRevision(skill, source, edits);
-      await action(skill.chat, "skill.shell", {
+  function confirm() {
+    return submit(async (target) => {
+      await action(skill.chat, "skill.authorize", {
         id: target.id,
         expectedRevision: target.revision,
         hash: target.hash,
         confirmed: true,
       });
-      flash(
-        changed
-          ? "已保存为版本 v" + target.version + " 并授权 Shell"
-          : "已完成",
-      );
+      if (changed) flash("已保存为版本 v" + target.version + " 并授权运行");
       onDone(target);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <Dialog
@@ -130,7 +139,7 @@ function AuthorizeDialog({
       <DialogContent className="modal decision wide" showCloseButton={false}>
         <header>
           <DialogTitle>
-            {"授权 Shell · " + skill.title + " · 版本 " + skill.version}
+            {"授权运行 · " + skill.title + " · 版本 " + skill.version}
           </DialogTitle>
         </header>
         <form
@@ -142,8 +151,9 @@ function AuthorizeDialog({
         >
           <DialogDescription>
             {commandWarning +
-              " 程序、测试和检查器均可执行命令，包括行为树自动运行时。请核对全部源码。"}
+              " 程序、测试和检查器均可调用工具，读写文件、联网、访问记忆和调用其他技能。自动运行时同样生效，请核对全部源码。"}
           </DialogDescription>
+          {issue && <p role="alert">{issue}</p>}
           <div className="skill-tabs">
             {files.map(([key, label]) => (
               <button
@@ -172,7 +182,7 @@ function AuthorizeDialog({
           )}
           {changed && (
             <small className="skill-dirty">
-              确认后会保存为新版本，需要重新自测、核验并授权。
+              确认后会保存并授权新版本，请重新自测和核验。
             </small>
           )}
           <div className="flex items-center justify-end gap-2 mt-2">
@@ -204,10 +214,7 @@ function Inspect({
   choose: (id?: string) => void;
 }) {
   const [tab, select] = useState("程序");
-  const [edits, setEdits] = useState<Edits>({});
-  const [saving, setSaving] = useState(false);
   const [review, setReview] = useState(false);
-  const shell = skill.permissions?.includes("shell");
   const rules = state.data.rules.filter(
     (rule) =>
       rule.spec?.root && referencesSkill(rule.spec.root, new Set([skill.id])),
@@ -217,10 +224,15 @@ function Inspect({
     queryFn: () => api<Item>("skills/" + skill.id),
     enabled: skill.kindName === "program",
   });
-  useEffect(() => {
-    setEdits({});
-    setReview(false);
-  }, [skill.id, skill.hash]);
+  const {
+    busy: saving,
+    issue,
+    submit,
+    value,
+    changed,
+    setEdits,
+  } = useSkillDraft(skill, detail.data);
+  useEffect(() => setReview(false), [skill.id, skill.hash]);
   if (skill.kindName !== "program")
     return <small>说明型技能 · 供助手参考</small>;
   if (!detail.data) return <p>{detail.isError ? "读取技能失败" : "加载中…"}</p>;
@@ -228,30 +240,19 @@ function Inspect({
   const files = parts.filter(([key]) => source[key]);
   const tabs = [...files.map(([, label]) => label), "样本", "运行记录"];
   const file = files.find(([, label]) => tab === label);
-  const value = (key: PartKey) =>
-    edits[key] !== undefined ? edits[key] : String(source[key] ?? "");
-  const changed = files.some(([key]) => {
-    const edit = edits[key];
-    return edit !== undefined && edit !== String(source[key] ?? "");
-  });
-  async function save() {
-    if (!changed || saving) return;
-    setSaving(true);
-    try {
-      const saved = await saveRevision(skill, source, edits);
+  function save() {
+    return submit((saved) => {
       setEdits({});
-      flash("已保存为版本 v" + saved.version + "，请重新自测并核验");
+      flash("已保存为版本 v" + saved.version + "，请重新授权、自测和核验");
       choose(saved.id);
-    } finally {
-      setSaving(false);
-    }
+    });
   }
   async function authorize() {
-    if (!skill.shellGranted) {
+    if (!skill.executionGranted) {
       setReview(true);
       return;
     }
-    await state.run("shell", skill, {
+    await state.run("authorize", skill, {
       confirmed: true,
       hash: source.hash,
       revoke: true,
@@ -264,14 +265,9 @@ function Inspect({
           程序技能 ·{" "}
           {skill.tested?.ok ? "自测通过" : skill.tested ? "自测失败" : "待自测"}
         </span>
-        <span>
-          {shell
-            ? skill.shellGranted
-              ? "Shell 已授权"
-              : "Shell 待授权"
-            : "仅计算"}
-        </span>
+        <span>{skill.executionGranted ? "已授权运行" : "待审阅"}</span>
       </div>
+      {issue && <p role="alert">{issue}</p>}
       {skill.tested?.reason && <p role="alert">{skill.tested.reason}</p>}
       <div className="skill-tabs">
         {tabs.map((label) => (
@@ -299,9 +295,7 @@ function Inspect({
           />
           {changed && (
             <div className="skill-code-actions">
-              <small>
-                保存为新版本后需重新自测、核验{shell ? "并授权 Shell" : ""}。
-              </small>
+              <small>保存为新版本后需重新授权、自测和核验。</small>
               <div className="row">
                 <Button
                   size="sm"
@@ -347,19 +341,17 @@ function Inspect({
               .join("、")
           : "尚未关联规则"}
       </p>
-      {shell && (
-        <div className="skill-access">
-          <p>{commandWarning} 授权覆盖本版本的程序、测试和检查器。</p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={state.busy}
-            onClick={authorize}
-          >
-            {skill.shellGranted ? "撤销 Shell 授权" : "审阅并授权 Shell"}
-          </Button>
-        </div>
-      )}
+      <div className="skill-access">
+        <p>{commandWarning} 授权后可使用当前聊天的工具。</p>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={state.busy}
+          onClick={authorize}
+        >
+          {skill.executionGranted ? "撤销授权" : "审阅并授权运行"}
+        </Button>
+      </div>
       {review && (
         <AuthorizeDialog
           skill={skill}

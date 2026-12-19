@@ -1,9 +1,3 @@
-import { processTools } from "./process.ts";
-import {
-  currentWorkspace,
-  verifyWorkspace,
-  assertWritable,
-} from "../permissions/projects.ts";
 import { verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { subjectOf } from "../runtimes/progress.ts";
@@ -27,7 +21,6 @@ import {
 } from "../permissions/mode.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { checkpointForAgent } from "../context/agentView.ts";
-import { openWorkspaceHost } from "../host/open.ts";
 import { webFetch, webPolicy } from "./web.ts";
 import { browserTool } from "./browser.ts";
 import { z } from "zod";
@@ -61,7 +54,7 @@ export type Expose = (
   },
 ) => void;
 export type ToolScope = {
-  skillShell?: { id: string; guard: () => void };
+  skillExecution?: { id: string; guard: () => void };
   budget?: Budget;
   worker?: Pick<Item, "id">;
   assignedFiles?: string[];
@@ -127,11 +120,9 @@ export function registry(
   const conversation = s.need(chat, "chat");
   const readOnly =
     scope.readOnly ?? (!worker && isReadOnly(conversation.permission));
-  const backend =
-    scope.backend ||
-    worker?.backend ||
-    conversation.backend ||
-    s.prefs()["agent.default"];
+  const backend = scope.skillExecution
+    ? ""
+    : scope.backend || worker?.backend || conversation.backend || s.prefs()["agent.default"];
   const pi = capabilities(backend).localTools;
   const names = toolNames(pi);
   const permission = runPermission(s, conversation, backend, worker);
@@ -169,6 +160,7 @@ export function registry(
       call: async (input, cell) => {
         const active = cell ? AbortSignal.any([signal, cell]) : signal;
         active.throwIfAborted();
+        scope.skillExecution?.guard();
         const args: any = policy.jsonSchema ? input : schema.parse(input);
         scope.budget?.tool();
         const details = {
@@ -177,8 +169,8 @@ export function registry(
           taskId: worker?.id,
           directory: policy.directory,
           ...(policy.namespace ? { namespace: policy.namespace } : {}),
-          skillId: scope.skillShell?.id,
-          source: scope.skillShell
+          skillId: scope.skillExecution?.id,
+          source: scope.skillExecution
             ? "skill"
             : cell
               ? "code_mode"
@@ -217,15 +209,18 @@ export function registry(
             external: policy.external,
             effect,
             shell: policy.shell,
-            mode: planning
-              ? "plan"
-              : !limited && !readOnly
-                ? permission()
-                : undefined,
-            approval: scope.skillShell ? undefined : approval,
+            mode: scope.skillExecution && !policy.external
+              ? "full"
+              : planning
+                ? "plan"
+                : !limited && !readOnly
+                  ? permission()
+                  : undefined,
+            approval,
           });
           active.throwIfAborted();
           if (worker?.relation === "project") verifyTask(s, worker);
+          scope.skillExecution?.guard();
           const output = await fn(args, active, grant);
           if (policy.external) {
             const request = { ...details, ...output, name, effect };
@@ -255,20 +250,6 @@ export function registry(
       },
     };
   };
-  if (scope.skillShell) {
-    const { guard } = scope.skillShell;
-    const project = currentWorkspace(s, chat);
-    ensure(!project.ssh, "SSH 工作区不能运行本地技能程序", 403);
-    guard();
-    assertWritable(s, chat, project);
-    const open = async () => {
-      guard();
-      assertWritable(s, chat, project);
-      return openWorkspaceHost(s, project, chat);
-    };
-    processTools(expose, s, chat, signal, project, open, false);
-    return tools;
-  }
   expose(
     "tool_search",
     "Find authorized tools and parameters by name or purpose; separate multiple exact names with commas.",
@@ -308,7 +289,7 @@ export function registry(
   if (!limited && !worker && !readOnly)
     taskTool(work, chat, runId, expose, capabilities(backend).background);
   if (!limited) {
-    if (pi) {
+    if (pi && !scope.skillExecution) {
       const code = new CodeMode();
       expose(
         "code_mode",
@@ -328,6 +309,7 @@ export function registry(
       readOnly,
       worker,
       planning,
+      !!scope.skillExecution,
     );
     const web = () => webPolicy(s.prefs(), backend, worker?.access.web);
     if (web().search === "suo")

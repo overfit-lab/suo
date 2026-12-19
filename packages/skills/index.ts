@@ -1,5 +1,6 @@
 import { referencesSkill } from "../behavior/skillReferences.ts";
-import { runProgram, type Entry } from "./program.ts";
+import { compileSkill, type Entry } from "./modules.ts";
+import { runProgram } from "./program.ts";
 import type { Life } from "../core/life.ts";
 import { registry } from "../tools/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
@@ -7,12 +8,11 @@ import { learningCapabilities } from "../contracts/policies.ts";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensure, Store, uid, digest } from "../storage/index.ts";
-import { currentWorkspace } from "../permissions/projects.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 export const skillSchema = z.object({
   title: z.string().min(1).max(100),
   description: z.string().min(1).max(16384),
-  permissions: z.array(z.literal("shell")).max(1).optional(),
   program: z.string().max(120000).optional(),
   test: z.string().max(64000).optional(),
   check: z.string().max(32000).optional(),
@@ -22,15 +22,16 @@ export const skillSchema = z.object({
     .default([]),
 });
 export function requireSkillGrant(skill: import("../contracts/index.ts").Item) {
-  if (skill.permissions?.includes("shell"))
+  if (skill.kindName === "program")
     ensure(
-      skill.hash && skill.shellGrant === skill.hash,
-      "请先在技能详情中授权此版本使用 Shell",
+      skill.hash && skill.sharedToolsGrant === skill.hash,
+      "请先在技能详情中授权运行此版本",
       403,
     );
 }
 
 export class Skills {
+  private calls = new AsyncLocalStorage<string[]>();
   private work: Life;
   store: Store;
   constructor(work: Life) {
@@ -71,11 +72,7 @@ export class Skills {
     const draft = skillSchema.parse(input);
     const mode = this.store.prefs()["learning.mode"];
     ensure(learningCapabilities(mode).author, "学习已暂停");
-    ensure(!draft.program === !draft.test, "程序和测试需要同时提交");
-    ensure(
-      !draft.permissions?.length || draft.program,
-      "仅程序技能可以申请 Shell 权限",
-    );
+    compileSkill(draft);
     const previous = priorId ? this.store.need(priorId, "skill") : undefined;
     ensure(!previous || previous.chat === chat, "技能归属不匹配");
     const skillId = previous?.skillId || uid("package");
@@ -111,12 +108,9 @@ export class Skills {
       digest(skillSchema.parse(skill)) === skill.hash,
       "程序版本摘要不匹配，停止执行",
     );
-    ensure(
-      !currentWorkspace(this.store, skill.chat).ssh,
-      "SSH 工作区不能运行本地技能程序",
-      403,
-    );
-    const shell = skill.permissions?.includes("shell");
+    const chain = this.calls.getStore() ?? [];
+    ensure(!chain.includes(id), "技能调用出现循环");
+    ensure(skill.kindName === "program", "请选择程序技能");
     const controller = new AbortController();
     const active = signal
       ? AbortSignal.any([signal, controller.signal])
@@ -143,16 +137,14 @@ export class Skills {
       }
     };
     try {
-      if (shell) {
-        guard();
-        this.store.events.on("event", changed);
-      }
-      const tools = shell
-        ? registry(this.work, skill.chat, uid("skill"), active, {
-            skillShell: { id, guard },
-          })
-        : {};
-      return await runProgram(skill, entry, value, tools, active);
+      guard();
+      this.store.events.on("event", changed);
+      const tools = registry(this.work, skill.chat, uid("skill"), active, {
+        skillExecution: { id, guard },
+      });
+      return await this.calls.run([...chain, id], () =>
+        runProgram(skill, entry, value, tools, active),
+      );
     } finally {
       this.store.events.off("event", changed);
       controller.abort();

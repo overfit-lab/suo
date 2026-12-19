@@ -47,6 +47,7 @@ export function workspaceAccessTools(
   readOnly: boolean,
   worker?: Item,
   planning = false,
+  localSkill = false,
 ) {
   const s = work.s;
   if (worker) {
@@ -63,6 +64,10 @@ export function workspaceAccessTools(
   const mounted = new Set<string>();
   let controller: AbortController | undefined;
   function mount(grant: Workspace, access: WorkspaceAccess) {
+    if (localSkill) {
+      ensure(!grant.ssh, "SSH 工作区不能运行本地技能程序", 403);
+      assertWritable(s, chat, grant);
+    }
     const project = foreignProject(s, chat, grant);
     const foreign = !!project;
     if (foreign || readOnly) access = "read";
