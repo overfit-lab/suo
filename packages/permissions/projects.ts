@@ -3,7 +3,11 @@ import type { Chats } from "../context/index.ts";
 import { basename } from "node:path";
 import { ensure, type Store, uid } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
-import { workspaceSettings } from "../contracts/workspace.ts";
+import {
+  sshNamespace,
+  sshLabel,
+  workspaceSettings,
+} from "../contracts/workspace.ts";
 import {
   checkDirectory,
   containsPath,
@@ -38,6 +42,23 @@ export function verifyDirectory(s: Store, target: Directory) {
 
 export function projectWorkspace(project?: Item): Workspace | undefined {
   if (!project?.directory || !project.binding || !project.identity) return;
+  if (project.workspaceKind === "ssh") {
+    const ssh = {
+      target: project.target,
+      port: project.port ?? 22,
+      ...(project.user ? { user: project.user } : {}),
+      folder: project.folder || project.directory,
+    };
+    if (!ssh.target || !ssh.folder) return;
+    return {
+      directory: project.directory,
+      identity: project.identity,
+      namespace: project.namespace || sshNamespace(ssh),
+      projectId: project.id,
+      binding: project.binding,
+      ssh,
+    };
+  }
   return {
     directory: project.directory,
     identity: project.identity,
@@ -58,10 +79,15 @@ export function visibleProjects(s: Store, chat: string) {
 }
 
 // The most specific bound folder owns each path, including nested projects.
-export function projectLookup(s: Store) {
+export function projectLookup(s: Store, namespace?: string) {
   const projects = s
     .all("project")
-    .filter((p) => p.binding && p.directory)
+    .filter(
+      (p) =>
+        p.binding &&
+        p.directory &&
+        (p.namespace || undefined) === (namespace || undefined),
+    )
     .sort((a, b) => b.directory.length - a.directory.length);
   return (path: string) =>
     projects.find((p) => containsPath(p.directory, path));
@@ -86,6 +112,13 @@ export function workspaceContext(store: Store, workspace: Workspace) {
       directory: workspace.directory,
       quotaMB: Number(store.prefs()[workspaceSettings.quota]),
     };
+  if (workspace.ssh)
+    return {
+      title: sshLabel(workspace.ssh),
+      directory: workspace.directory,
+      projectId: workspace.projectId,
+      ssh: true,
+    };
   return {
     title: workspace.projectId
       ? store.need(workspace.projectId).title
@@ -106,6 +139,21 @@ export function taskWorkspace(store: Store, task: Item): Workspace | undefined {
 
 export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
   if (grant.isDefault) return verifyDefaultWorkspace(s, grant);
+  if (grant.ssh) {
+    ensure(grant.binding && grant.projectId, "工作区授权已改变", 403);
+    const project = projectWorkspace(
+      visibleProjects(s, chat).find((p) => p.id === grant.projectId),
+    );
+    ensure(
+      project?.binding === grant.binding &&
+        project.projectId === grant.projectId &&
+        sameDirectory(project, grant) &&
+        project.namespace === grant.namespace,
+      "工作区授权已改变",
+      403,
+    );
+    return grant.directory;
+  }
   if (grant.binding) {
     const project = projectWorkspace(
       visibleProjects(s, chat).find((p) => p.id === grant.projectId),
@@ -123,7 +171,7 @@ export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
 
 export function foreignProject(s: Store, chat: string, grant: Workspace) {
   if (grant.isDefault) return;
-  const project = projectLookup(s)(grant.directory);
+  const project = projectLookup(s, grant.namespace)(grant.directory);
   if (
     project &&
     (project.projectChat !== chat || project.binding !== grant.binding)
@@ -137,7 +185,11 @@ export function assertWritable(s: Store, chat: string, grant: Workspace) {
 
 export function createProject(s: Store, chat: string, title: string) {
   ensure(title?.trim(), "请输入项目名称");
-  const project = s.put("project", { title, ownerChat: chat });
+  const project = s.put("project", {
+    title,
+    ownerChat: chat,
+    workspaceKind: "local",
+  });
   if (!projectConversation(s, chat)) s.patch(chat, { projectId: project.id });
   return project;
 }
@@ -195,7 +247,8 @@ export function bindProject(
           (p) =>
             p.id !== project.id &&
             p.binding &&
-            p.directory === target.directory,
+            p.directory === target.directory &&
+            (p.namespace || undefined) === (target.namespace || undefined),
         ),
       "该目录已绑定项目，请打开对应的项目对话",
       409,
@@ -205,6 +258,7 @@ export function bindProject(
     const projectChat = ensureConversation(chats, project, chat);
     return s.patch(project.id, {
       ...target,
+      namespace: target.namespace ?? null,
       binding: same ? project.binding : uid("binding"),
       projectChat,
     });

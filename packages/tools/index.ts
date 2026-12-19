@@ -27,6 +27,7 @@ import {
 } from "../permissions/mode.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { checkpointForAgent } from "../context/agentView.ts";
+import { openWorkspaceHost } from "../host/open.ts";
 import { webFetch, webPolicy } from "./web.ts";
 import { browserTool } from "./browser.ts";
 import { z } from "zod";
@@ -55,6 +56,7 @@ export type Expose = (
     workspace?: (args: any) => WorkspacePlan | undefined;
     approval?: string | ((args: any) => string | undefined);
     directory?: string;
+    namespace?: string;
   },
 ) => void;
 export type ToolScope = {
@@ -182,6 +184,7 @@ export function registry(
           runId,
           taskId: worker?.id,
           directory: policy.directory,
+          ...(policy.namespace ? { namespace: policy.namespace } : {}),
           skillId: scope.skillShell?.id,
           source: scope.skillShell
             ? "skill"
@@ -263,13 +266,15 @@ export function registry(
   if (scope.skillShell) {
     const { guard } = scope.skillShell;
     const project = currentWorkspace(s, chat);
-    const root = () => {
+    ensure(!project.ssh, "SSH 工作区不能运行本地技能程序", 403);
+    guard();
+    assertWritable(s, chat, project);
+    const open = async () => {
       guard();
       assertWritable(s, chat, project);
-      return verifyWorkspace(s, chat, project);
+      return openWorkspaceHost(s, project, chat);
     };
-    root();
-    processTools(expose, s, chat, signal, project, root, false);
+    processTools(expose, s, chat, signal, project, open, false);
     return tools;
   }
   expose(

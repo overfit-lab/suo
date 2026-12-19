@@ -123,7 +123,10 @@ test("QQ REST client caches tokens, sends passive C2C replies and retries failur
     } else {
       assert.equal(body.msg_id, undefined);
     }
-    return new Response(JSON.stringify({ id: "ok" }), { status: 200 });
+    return new Response(
+      JSON.stringify({ id: "ok", ext_info: { ref_idx: "quote-id" } }),
+      { status: 200 },
+    );
   };
   const client = new QqRestClient({
     appId: "app",
@@ -133,13 +136,14 @@ test("QQ REST client caches tokens, sends passive C2C replies and retries failur
     sleep: async () => {},
     now: () => 1000,
   });
-  await client.send({
+  const receipt = await client.send({
     openid: "user-a",
     text: "hello",
     msgId: "m1",
     msgSeq: 2,
     passive: true,
   });
+  assert.equal(receipt, "quote-id");
   assert.equal(calls.length, 3);
   assert.equal(calls[0].url, QQ_TOKEN_URL);
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
@@ -261,6 +265,7 @@ test("QQ SDK message normalization ignores groups and reads author.user_openid",
       kind: "c2c",
       author: { id: "openid-abc" },
       content: "  你好  ",
+      refMsgIdx: "quote-id",
       messageId: "m1",
       timestamp: "2026-01-01T00:00:00Z",
       replyTarget: { scope: "c2c", targetId: "openid-abc", msgId: "m1" },
@@ -269,6 +274,7 @@ test("QQ SDK message normalization ignores groups and reads author.user_openid",
   );
   assert.deepEqual(c2c, {
     openid: "openid-abc",
+    refMsgIdx: "quote-id",
     msgId: "m1",
     text: "你好",
     receivedAt: Date.parse("2026-01-01T00:00:00Z"),

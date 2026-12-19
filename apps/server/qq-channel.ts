@@ -258,7 +258,7 @@ export class QqChannel {
       .sort((left, right) => right.receivedAt - left.receivedAt);
   }
 
-  private receive(message: QqIncoming) {
+  private async receive(message: QqIncoming) {
     if (this.stopping || !this.running) return;
     const openid = message.openid.trim();
     if (!openid) return;
@@ -271,10 +271,11 @@ export class QqChannel {
     const text = message.text.trim();
     if (!message.msgId || !text) return;
     try {
-      const query = acceptQqMessage(this.core, config, {
+      const query = await acceptQqMessage(this.core, config, {
         openid,
         text,
         msgId: message.msgId,
+        refMsgIdx: message.refMsgIdx,
         receivedAt: message.receivedAt || this.now(),
       });
       if (query) this.enqueue(query);
@@ -317,10 +318,17 @@ export class QqChannel {
       markdown: delivery.type === "message.done",
       limit: QQ_TEXT_LIMIT,
     });
+    const approval =
+      delivery.type === "approval.created"
+        ? this.s.get(delivery.ref)
+        : undefined;
+    let refMsgIdx: string | undefined;
     let sent = 0;
     for (const chunk of plan.chunks) {
-      if (await this.sendChunk(reply, delivery, chunk, plan.format)) sent++;
-      else break;
+      const receipt = await this.sendChunk(reply, delivery, chunk, plan.format);
+      if (!receipt) break;
+      refMsgIdx = receipt.refMsgIdx;
+      sent++;
     }
     if (!sent) return;
     this.s.put(
@@ -330,6 +338,11 @@ export class QqChannel {
         delivery,
         replyTo: reply.messageId,
         chunks: sent,
+        ...(approval && {
+          refMsgIdx,
+          approvalHash: approval.hash,
+          approvalRevision: approval.revision,
+        }),
         partial: sent < plan.chunks.length,
       },
       key,
@@ -341,7 +354,7 @@ export class QqChannel {
     delivery: QqDelivery,
     text: string,
     format: QqFormat,
-  ): Promise<boolean> {
+  ) {
     for (let guard = 0; guard < 120; guard++) {
       const transport = this.transport;
       if (this.stopping || !transport) return false;
@@ -350,6 +363,7 @@ export class QqChannel {
         reply.openid,
         {
           msgId: reply.msgId,
+          allowActive: reply.taskReport,
           receivedAt: Number(reply.receivedAt) || 0,
         },
         now,
@@ -385,8 +399,8 @@ export class QqChannel {
         )
           return false;
         try {
-          await transport.send(outgoing);
-          return true;
+          const index = await transport.send(outgoing);
+          return { refMsgIdx: index || undefined };
         } catch (error) {
           lastError = error;
           this.log.error(

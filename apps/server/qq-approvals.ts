@@ -69,5 +69,12 @@ export function approvalReminder(s: Store, approval: Item) {
     messageId = run.messageId;
   }
   if (!messageId) return;
-  return { messageId, text: `待审批 · ${summary(s, approval)}\n${nextStep}` };
+  const prompt =
+    approval.details.workspace && !approval.details.directory
+      ? "请在收件箱选择项目目录，或引用本消息回复 n 拒绝。"
+      : "是否批准本次操作？请引用本消息回复 y 批准或 n 拒绝。";
+  return {
+    messageId,
+    text: `待审批 · ${summary(s, approval)}\n请在收件箱核对详情。\n${prompt}`,
+  };
 }

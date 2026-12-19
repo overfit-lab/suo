@@ -13,20 +13,22 @@ export const QQ_CHAT = "main";
 export type QqDelivery = {
   type: "message.done" | "approval.created" | "query";
   ref: string;
+  response?: string;
 };
 
-export function acceptQqMessage(
+export async function acceptQqMessage(
   core: Suo,
   config: QqStoredConfig,
   incoming: QqIncoming,
-): QqDelivery | undefined {
+): Promise<QqDelivery | undefined> {
   const { appId, sandbox } = config;
   const { openid, msgId, text, receivedAt } = incoming;
   const clientMessageId = "qq_reply_" + digest([appId, sandbox, openid, msgId]);
   const { s } = core;
-  return s.tx(() => {
+  const decision = incoming.refMsgIdx && /^[yn]$/i.test(text);
+  const query = text === QQ_APPROVAL_QUERY || !!decision;
+  const accepted = s.tx(() => {
     if (s.get(clientMessageId)) return;
-    const query = text === QQ_APPROVAL_QUERY;
     const messageId = query
       ? undefined
       : core.submit(QQ_CHAT, { text, clientMessageId, mode: "queue" }, "qq")
@@ -45,18 +47,51 @@ export function acceptQqMessage(
       },
       clientMessageId,
     );
-    if (query) return { type: "query", ref: clientMessageId };
+    return query;
   });
+  if (!accepted) return;
+  const delivery: QqDelivery = { type: "query", ref: clientMessageId };
+  if (!decision) return delivery;
+  const allow = text.toLowerCase() === "y";
+  const matches = s.byStatus("approval", "pending").filter((a) => {
+    const sent = s.get("qq_sent_" + a.id);
+    return (
+      sent?.kind === "qqSent" &&
+      sent.refMsgIdx === incoming.refMsgIdx &&
+      sent.approvalHash === a.hash &&
+      sent.approvalRevision === a.revision &&
+      prepareQqReply(
+        s,
+        { type: "approval.created", ref: a.id },
+        config,
+        Date.now(),
+      )?.openid === openid
+    );
+  });
+  if (matches.length !== 1)
+    return { ...delivery, response: "引用无效或申请已失效，请查看收件箱。" };
+  const [approval] = matches;
+  try {
+    await core.decide(approval.id, allow, approval.hash, approval.revision);
+    delivery.response = allow ? "已批准本次操作。" : "已拒绝本次操作。";
+  } catch {
+    delivery.response = "请在收件箱核对审批状态和执行结果。";
+  }
+  return delivery;
 }
 
-function replyContent(s: Store, { type, ref }: QqDelivery, now: number) {
+function replyContent(
+  s: Store,
+  { type, ref, response }: QqDelivery,
+  now: number,
+) {
   if (type === "approval.created") {
     const approval = s.get(ref);
     if (pendingApproval(approval, now)) return approvalReminder(s, approval);
     return;
   }
   if (type === "query")
-    return { messageId: undefined, text: approvalList(s, now) };
+    return { messageId: undefined, text: response ?? approvalList(s, now) };
   const message = s.findMessage(ref);
   if (
     message?.chat !== QQ_CHAT ||
@@ -76,7 +111,39 @@ export function prepareQqReply(
 ) {
   const content = replyContent(s, delivery, now);
   if (!content?.text.trim()) return;
-  const { messageId, text } = content;
+  const { text } = content;
+  let { messageId } = content;
+  let taskReport = false;
+  const visited = new Set<string>();
+  while (messageId) {
+    const parent = s.findMessage(messageId);
+    const report = parent?.meta.taskReport;
+    if (!report) break;
+    if (
+      parent?.chat !== QQ_CHAT ||
+      parent.role !== "system" ||
+      parent.source !== "automation" ||
+      visited.has(messageId) ||
+      !Array.isArray(report) ||
+      !report.length
+    )
+      return;
+    visited.add(messageId);
+    const tasks = report.map((ref) => s.get(ref.id));
+    const source = tasks[0]?.source;
+    if (
+      !source ||
+      tasks.some(
+        (task) =>
+          task?.kind !== "task" ||
+          task.chat !== QQ_CHAT ||
+          task.source !== source,
+      )
+    )
+      return;
+    messageId = source;
+    taskReport = true;
+  }
   let id = delivery.ref;
   if (messageId) {
     const request = s.findMessage(messageId);
@@ -100,7 +167,7 @@ export function prepareQqReply(
   )
     return;
   const { openid, msgId, receivedAt } = reply;
-  return { id, openid, msgId, receivedAt, messageId, text };
+  return { id, openid, msgId, receivedAt, messageId, text, taskReport };
 }
 
 export type QqReply = NonNullable<ReturnType<typeof prepareQqReply>>;

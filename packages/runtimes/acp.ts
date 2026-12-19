@@ -34,7 +34,10 @@ export async function runAcp(
     "这台设备找不到所选助手，请重新选择。",
   );
   const binding = probe ? undefined : req.session;
-  const cwd = binding?.directory ?? join(runtime.home, "runtime", req.runId);
+  const remote = "context" in req && !!req.context.workspace?.ssh;
+  const temporary = join(runtime.home, "runtime", req.runId);
+  const cwd = remote ? temporary : (binding?.directory ?? temporary);
+  if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   const env = Object.fromEntries(
     [
@@ -59,6 +62,19 @@ export async function runAcp(
   const disabled = [
     ...(web.search === "native" ? [] : ["WebSearch"]),
     ...(web.browser === "native" ? [] : ["WebFetch"]),
+    ...(remote
+      ? [
+          "Bash",
+          "Edit",
+          "Write",
+          "MultiEdit",
+          "NotebookEdit",
+          "Read",
+          "Glob",
+          "Grep",
+          "LS",
+        ]
+      : []),
   ];
   const proc = spawn(adapter[0], adapter.slice(1), {
     cwd,
@@ -97,6 +113,7 @@ export async function runAcp(
       const option = params.options.find((opt) => opt.kind === "allow_once");
       const ok =
         !probe &&
+        !remote &&
         sessionId &&
         params.sessionId === sessionId &&
         option &&
@@ -249,7 +266,7 @@ export async function runAcp(
     runtime.bridges.delete(token);
     conn.close();
     proc.kill();
-    if (!binding) rmSync(cwd, { force: true, recursive: true });
+    if (!binding || remote) rmSync(cwd, { force: true, recursive: true });
     setTimeout(() => {
       if (proc.exitCode === null) proc.kill("SIGKILL");
     }, 1500).unref();

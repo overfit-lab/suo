@@ -57,12 +57,13 @@ export function checkProjectTargets(
   store: Store,
   directory: string,
   paths: string[],
+  namespace?: string,
 ) {
   if (!paths.length) return;
-  const project = projectLookup(store);
+  const project = projectLookup(store, namespace);
   const home = defaultWorkspace(store).directory;
   const root = (path: string) =>
-    containsPath(home, path) ? home : project(path)?.directory;
+    !namespace && containsPath(home, path) ? home : project(path)?.directory;
   const current = root(directory);
   for (const path of new Set(paths)) {
     const owner = root(canonical(path));
@@ -74,12 +75,14 @@ export function commandEffect(
   store: Store,
   directory: string,
   command: string,
+  namespace?: string,
 ) {
   const targets = shellTargets(command, directory);
   checkProjectTargets(
     store,
     directory,
     targets.filter(({ effect }) => effect !== "read").map(({ path }) => path),
+    namespace,
   );
   return strongest(targets.map((target) => target.effect));
 }

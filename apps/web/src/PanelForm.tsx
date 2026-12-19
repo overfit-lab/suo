@@ -36,6 +36,7 @@ export function PanelForm({
   workers,
 }: PanelState) {
   const [access, setAccess] = useState("none");
+  const [projectKind, setProjectKind] = useState("local");
   const project = data.projects.find(
     (row) => row.id === chat.projectId && row.directory,
   );
@@ -73,6 +74,7 @@ export function PanelForm({
             set("");
             form.reset();
             setAccess("none");
+            setProjectKind("local");
             archive(false);
             if (calendar)
               selectDate(DateTime.fromISO(String(args.at), { zone }));
@@ -96,6 +98,52 @@ export function PanelForm({
             <Button type="submit">添加</Button>
           </div>
           {panel === "记忆" && <MemoryFields chat={chat} />}
+          {panel === "项目" && (
+            <>
+              <NativeSelect
+                aria-label="项目类型"
+                name="kind"
+                value={projectKind}
+                onChange={(event) => setProjectKind(event.target.value)}
+              >
+                <NativeSelectOption value="local">本地目录</NativeSelectOption>
+                <NativeSelectOption value="ssh">SSH 主机</NativeSelectOption>
+              </NativeSelect>
+              {projectKind === "ssh" && (
+                <>
+                  <div className="row">
+                    <Input
+                      required
+                      name="target"
+                      placeholder="主机地址"
+                      autoComplete="off"
+                    />
+                    <Input
+                      name="port"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      defaultValue={22}
+                      aria-label="SSH 端口"
+                    />
+                  </div>
+                  <div className="row">
+                    <Input
+                      name="user"
+                      placeholder="用户名（可选）"
+                      autoComplete="off"
+                    />
+                    <Input
+                      required
+                      name="folder"
+                      placeholder="远端目录绝对路径"
+                      autoComplete="off"
+                    />
+                  </div>
+                </>
+              )}
+            </>
+          )}
           {panel === "日程" && (
             <>
               <div className="row">

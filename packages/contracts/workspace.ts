@@ -1,4 +1,12 @@
+import { z } from "zod";
 import { commandWarning } from "./permissions.ts";
+
+export const workspaceDirectory = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4096)
+  .describe("项目目录的绝对路径或 ~/ 开头的路径");
 
 export const workspaceSettings = {
   directory: "workspace.directory",
@@ -57,3 +65,25 @@ export function directorySummary(
     directoryPermission.note(details.workspace.access),
   ].join("\n");
 }
+
+export const sshTargetSchema = z
+  .object({
+    target: z.string().trim().min(1).max(253),
+    port: z.number().int().min(1).max(65535).default(22),
+    user: z.string().trim().min(1).max(64).optional(),
+    folder: workspaceDirectory,
+  })
+  .strict();
+export type SshTarget = z.infer<typeof sshTargetSchema>;
+
+export function sshNamespace(ssh: Pick<SshTarget, "target" | "port" | "user">) {
+  return `ssh:${ssh.user || ""}@${ssh.target}:${ssh.port}`;
+}
+
+export function sshLabel(ssh: Pick<SshTarget, "target" | "port" | "user" | "folder">) {
+  return `${ssh.user ? ssh.user + "@" : ""}${ssh.target}:${ssh.folder}`;
+}
+
+export const sensitivePath =
+  /^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$/i;
+export const invalidPathCharacters = /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;

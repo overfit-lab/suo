@@ -1,24 +1,14 @@
 import { textPage } from "./pages.ts";
-import { assertWritable, verifyWorkspace } from "../permissions/projects.ts";
-import { sensitive, type Workspace } from "../permissions/directories.ts";
+import { assertWritable } from "../permissions/projects.ts";
+import type { Workspace } from "../permissions/directories.ts";
 import { checkWorkspaceGrowth } from "../permissions/defaultWorkspace.ts";
 import type { WorkspaceAccess } from "../contracts/index.ts";
+import { sensitivePath } from "../contracts/workspace.ts";
 import { checkProjectTargets } from "../permissions/mode.ts";
 import { processTools } from "./process.ts";
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  linkSync,
-  lstatSync,
-  openSync,
-  opendirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { openWorkspaceHost } from "../host/open.ts";
+import { joined, relativeParts } from "../host/paths.ts";
+import type { Host, HostFile } from "../host/types.ts";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
@@ -27,67 +17,43 @@ import type { Expose } from "./index.ts";
 const file = z.string().min(1).max(1000);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const folder = file.default(".");
-function locate(root: string, path: string, create = false) {
-  ensure(
-    path === "." || (!isAbsolute(path) && !/[:\x00-\x1f]/.test(path)),
-    "只接受工作区相对路径",
-  );
-  if (path === ".") return root;
-  const parts = path.split(/[\\/]/);
-  let target = root;
+
+async function locate(
+  host: Host,
+  root: string,
+  path: string,
+  create = false,
+) {
+  const parts = relativeParts(path);
+  let current = "";
   for (const [i, part] of parts.entries()) {
     ensure(
-      part && !sensitive.test(part) && !/[. ]$/.test(part),
+      part && !sensitivePath.test(part) && !/[. ]$/.test(part),
       "禁止访问隐藏路径或凭据",
       403,
     );
-    target = join(target, part);
-    const stat = lstatSync(target, { throwIfNoEntry: false });
-    if (!stat && create && i === parts.length - 1) break;
+    current = current ? current + "/" + part : part;
+    const stat = await host.lstat(root, current);
+    if (!stat.exists && create && i === parts.length - 1) break;
     ensure(
-      stat &&
-        !stat.isSymbolicLink() &&
-        (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)),
+      stat.exists &&
+        !stat.symlink &&
+        (stat.directory || (stat.file && stat.nlink === 1)),
       "路径不存在或类型不允许",
       403,
     );
   }
-  return target;
+  return joined(root, current || ".");
 }
-function readText(path: string) {
-  const fd = openSync(
-    path,
-    constants.O_RDONLY |
-      (constants.O_NOFOLLOW ?? 0) |
-      (constants.O_NONBLOCK ?? 0),
-  );
-  try {
-    const stat = fstatSync(fd);
-    ensure(
-      stat.isFile() && stat.nlink === 1 && stat.size <= 2_000_000,
-      "只支持 2 MB 以内的普通文本文件",
-    );
-    const bytes = readFileSync(fd);
-    ensure(!bytes.includes(0), "不支持二进制文件");
-    return {
-      content: new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: true,
-      }).decode(bytes),
-      hash: digest(bytes),
-      bytes: bytes.length,
-      mode: stat.mode & 0o777,
-    };
-  } finally {
-    closeSync(fd);
-  }
-}
-function save(
+
+async function save(
   store: Store,
   workspace: Workspace,
+  host: Host,
+  root: string,
   path: string,
   content: string,
-  prior?: ReturnType<typeof readText>,
+  prior?: HostFile,
 ) {
   const bytes = Buffer.byteLength(content);
   ensure(
@@ -95,48 +61,31 @@ function save(
     "文件过大或包含二进制数据",
   );
   checkWorkspaceGrowth(store, workspace, bytes - (prior?.bytes ?? 0));
-  const tmp = join(dirname(path), "." + uid("suo"));
-  writeFileSync(tmp, content, {
-    flag: "wx",
-    mode: prior?.mode ?? 0o600,
-    flush: true,
-  });
-  try {
-    if (prior) {
-      ensure(readText(path).hash === prior.hash, "文件已变更，请重新读取", 409);
-      renameSync(tmp, path);
-    } else linkSync(tmp, path);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-  return { hash: digest(content), bytes };
+  return host.writeText(root, path, content, prior);
 }
-function* entries(
+
+async function* entries(
+  host: Host,
   root: string,
   path: string,
   deep: boolean,
-): Generator<{ path: string; folder: boolean }> {
+): AsyncGenerator<{ path: string; folder: boolean }> {
   const queue = [path];
   let budget = 5000;
   while (queue.length) {
     const dir = queue.shift()!;
-    const handle = opendirSync(locate(root, dir));
-    try {
-      for (let item; (item = handle.readSync());) {
-        ensure(--budget >= 0, "目录过大，请缩小查找范围");
-        if (
-          sensitive.test(item.name) ||
-          /[\\:\x00-\x1f]|[. ]$/.test(item.name) ||
-          !(item.isDirectory() || item.isFile())
-        )
-          continue;
-        const child = dir === "." ? item.name : dir + "/" + item.name;
-        if (deep && item.isDirectory() && item.name !== "node_modules")
-          queue.push(child);
-        yield { path: child, folder: item.isDirectory() };
-      }
-    } finally {
-      handle.closeSync();
+    await locate(host, root, dir);
+    for (const item of await host.readdir(root, dir)) {
+      ensure(--budget >= 0, "目录过大，请缩小查找范围");
+      if (
+        sensitivePath.test(item.name) ||
+        /[\\:\x00-\x1f]|[. ]$/.test(item.name)
+      )
+        continue;
+      const child = dir === "." ? item.name : dir + "/" + item.name;
+      if (deep && item.folder && item.name !== "node_modules")
+        queue.push(child);
+      yield { path: child, folder: item.folder };
     }
   }
 }
@@ -150,9 +99,9 @@ export function workspaceTools(
   project: Workspace,
   inspectCommands = false,
 ) {
-  function root() {
+  async function open() {
     signal.throwIfAborted();
-    return verifyWorkspace(store, chat, project);
+    return openWorkspaceHost(store, project, chat);
   }
   const page = {
     path: folder,
@@ -168,22 +117,22 @@ export function workspaceTools(
       }[name]!,
       name === "ls" ? page : { ...page, query: z.string().min(1).max(300) },
       async (a, active) => {
-        const base = root();
+        let { host, root } = await open();
         const items = [];
         let skipped = 0,
           bytes = 0,
           offset = a.offset,
           scanned = 0;
-        for (const entry of entries(base, a.path, name !== "ls")) {
+        for await (const entry of entries(host, root, a.path, name !== "ls")) {
           if (++scanned % 32 === 0) {
             await setImmediate(undefined, { signal: active });
-            root();
+            ({ host, root } = await open());
           }
           if (name === "grep") {
             if (entry.folder) continue;
             let txt: string;
             try {
-              txt = readText(locate(base, entry.path)).content;
+              txt = (await host.readText(root, entry.path)).content;
             } catch {
               skipped++;
               continue;
@@ -206,7 +155,7 @@ export function workspaceTools(
               });
               if (items.length === 32) break;
             }
-          } else if (name === "ls" || basename(entry.path).includes(a.query)) {
+          } else if (name === "ls" || entry.path.split("/").at(-1)!.includes(a.query)) {
             if (offset > 0) {
               offset--;
               continue;
@@ -228,43 +177,54 @@ export function workspaceTools(
     "read",
     "读取工作区 UTF-8 文件，返回全文哈希和下一段偏移",
     { path: file, offset: z.number().int().nonnegative().default(0) },
-    (a) => {
-      const { content, hash } = readText(locate(root(), a.path));
+    async (a) => {
+      const { host, root } = await open();
+      await locate(host, root, a.path);
+      const { content, hash } = await host.readText(root, a.path);
       return { hash, ...textPage(content, a.offset, 12000, { hash }) };
     },
     { read: true },
   );
   if (access === "shell" || inspectCommands)
-    processTools(expose, store, chat, signal, project, root, inspectCommands);
+    processTools(
+      expose,
+      store,
+      chat,
+      signal,
+      project,
+      open,
+      inspectCommands,
+    );
   if (access === "read") return;
-  function writablePath(path: string, create = false) {
-    const directory = root();
+  async function writablePath(path: string, create = false) {
+    const { host, root } = await open();
     assertWritable(store, chat, project);
-    const target = locate(directory, path, create);
-    checkProjectTargets(store, directory, [target]);
-    return target;
+    const target = await locate(host, root, path, create);
+    checkProjectTargets(store, root, [target], project.namespace);
+    return { host, root };
   }
   const writeApproval = {
     effect: "change" as const,
     approval: "修改工作区中的文件",
     directory: project.directory,
+    namespace: project.namespace,
   };
   expose(
     "write",
     "创建工作区文件，覆盖已有文件必须提交 read 返回的 hash",
     { path: file, content: z.string().max(200000), hash: hash.optional() },
-    (a) => {
-      const path = writablePath(a.path, true);
+    async (a) => {
+      const { host, root } = await writablePath(a.path, true);
       if (!a.hash) {
         ensure(
-          !lstatSync(path, { throwIfNoEntry: false }),
+          !(await host.lstat(root, a.path)).exists,
           "文件已存在，先读取并提供 hash",
         );
-        return save(store, project, path, a.content);
+        return save(store, project, host, root, a.path, a.content);
       }
-      const prior = readText(path);
+      const prior = await host.readText(root, a.path);
       ensure(a.hash === prior.hash, "文件已变更，请重新读取", 409);
-      return save(store, project, path, a.content, prior);
+      return save(store, project, host, root, a.path, a.content, prior);
     },
     writeApproval,
   );
@@ -277,9 +237,9 @@ export function workspaceTools(
       oldText: z.string().min(1).max(64000),
       newText: z.string().max(64000),
     },
-    (a) => {
-      const path = writablePath(a.path);
-      const prior = readText(path);
+    async (a) => {
+      const { host, root } = await writablePath(a.path);
+      const prior = await host.readText(root, a.path);
       ensure(prior.hash === a.hash, "文件已变更，请重新读取", 409);
       const pos = prior.content.indexOf(a.oldText);
       ensure(
@@ -289,7 +249,9 @@ export function workspaceTools(
       return save(
         store,
         project,
-        path,
+        host,
+        root,
+        a.path,
         prior.content.slice(0, pos) +
           a.newText +
           prior.content.slice(pos + a.oldText.length),

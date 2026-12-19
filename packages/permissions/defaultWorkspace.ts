@@ -19,7 +19,9 @@ import {
   type Workspace,
 } from "./directories.ts";
 
-export function defaultWorkspace(store: Store) {
+export function defaultWorkspace(
+  store: Store,
+): Workspace & { isDefault: true; binding: string } {
   const prefs = store.need("preferences");
   return {
     isDefault: true as const,

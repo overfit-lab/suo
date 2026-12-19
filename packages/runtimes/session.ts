@@ -65,6 +65,7 @@ export function conversationSession(
     project?.id,
     project?.binding ?? (context.workspace && defaultWorkspace(store).binding),
     context.workspace?.directory,
+    context.workspace?.ssh,
     fields,
     context.identity,
     context.memory,

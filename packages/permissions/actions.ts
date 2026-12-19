@@ -15,6 +15,7 @@ import { expireApproval } from "./expire.ts";
 import { finishAction } from "../events/outcomes.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
+import { trustHostKey } from "../host/ssh.ts";
 import { ensure, Problem, digest } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 function checkApproval(work: Life, chat: string, type: string, details: any) {
@@ -69,6 +70,7 @@ export async function checkAction(
           this.s,
           String(details.directory),
           (details.args as { command: string }).command,
+          details.namespace as string | undefined,
         )
       : policy.effect;
   const effect = evaluateEffect();
@@ -266,6 +268,7 @@ export async function decide(
       allow && a.type === "native" && d.workspace
         ? approveWorkspace(this, a, choice)
         : undefined;
+    if (allow && d.hostKey) trustHostKey(this.s, d.hostKey);
     this.s.patch(
       id,
       {

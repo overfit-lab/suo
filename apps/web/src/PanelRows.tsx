@@ -13,7 +13,10 @@ import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
 import { Reply } from "./Reply";
 import { Values } from "./Values";
 import { panelFields } from "./panelFields";
-import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
+import {
+  sshLabel,
+  workspaceLevels,
+} from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 
 function taskDirectory(data: Snapshot, task: Item) {
@@ -260,6 +263,11 @@ export function PanelRows({
               )}
               {panel === "项目" && (
                 <>
+                  {row.workspaceKind === "ssh" && (
+                    <p>
+                      SSH 主机 · <bdi>{sshLabel({ target: row.target, port: row.port, ...(row.user ? { user: row.user } : {}), folder: row.folder })}</bdi>
+                    </p>
+                  )}
                   {row.binding && row.projectChat && (
                     <Button size="sm" onClick={() => go(row.projectChat)}>
                       打开项目对话
@@ -277,7 +285,21 @@ export function PanelRows({
                       {chat.projectId === row.id ? "解除关联" : "关联当前聊天"}
                     </Button>
                   )}
-                  {!row.directory && (
+                  {!row.directory && row.workspaceKind === "ssh" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        action(chat.id, "project.bind", {
+                          ...args,
+                          confirmed: true,
+                        })
+                      }
+                    >
+                      绑定 SSH 工作区
+                    </Button>
+                  )}
+                  {!row.directory && row.workspaceKind !== "ssh" && (
                     <Button
                       size="sm"
                       variant="outline"

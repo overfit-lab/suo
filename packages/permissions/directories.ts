@@ -12,15 +12,22 @@ import {
 } from "node:path";
 import { ensure, Problem, type Store } from "../storage/index.ts";
 import { workspaceDirectory, type Item } from "../contracts/index.ts";
+import {
+  invalidPathCharacters,
+  sensitivePath,
+  type SshTarget,
+} from "../contracts/workspace.ts";
 
-const invalidPathCharacters = /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
-export const sensitive =
-  /^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$/i;
-export type Directory = { directory: string; identity: string };
+export type Directory = {
+  directory: string;
+  identity: string;
+  namespace?: string;
+};
 export type Workspace = Directory & {
   binding?: string;
   projectId?: string;
   isDefault?: true;
+  ssh?: SshTarget;
 };
 
 export function sameDirectory(current: Directory | Item, target: Directory) {
@@ -70,7 +77,7 @@ export function checkDirectory(store: Store, directory: string) {
     directory !== parse(directory).root &&
       !overlaps(directory, realpathSync(store.home)) &&
       !containsPath(directory, realpathSync(homedir())) &&
-      !directory.split(sep).some((part) => sensitive.test(part)) &&
+      !directory.split(sep).some((part) => sensitivePath.test(part)) &&
       !invalidPathCharacters.test(directory),
     "该目录受保护，请选择独立的工作目录",
     403,

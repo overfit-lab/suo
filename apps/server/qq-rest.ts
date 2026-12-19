@@ -114,14 +114,14 @@ export class QqRestClient {
     return token;
   }
 
-  async send(message: QqOutgoing): Promise<void> {
+  async send(message: QqOutgoing) {
     const markdown = message.format === "markdown" && !this.markdownDisabled;
     try {
-      await this.sendBody(message, markdown);
+      return await this.sendBody(message, markdown);
     } catch (error) {
       if (!markdown || !isMarkdownRejected(error)) throw error;
       if (isMarkdownDisabled(error)) this.markdownDisabled = true;
-      await this.sendBody(message, false);
+      return await this.sendBody(message, false);
     }
   }
 
@@ -140,11 +140,10 @@ export class QqRestClient {
     const body = this.body(message, markdown);
     const path = `/v2/users/${encodeURIComponent(message.openid)}/messages`;
     try {
-      await this.sendOnce(path, body, false);
+      return await this.sendOnce(path, body, false);
     } catch (error) {
       if (error instanceof QqHttpError && error.status === 401) {
-        await this.sendOnce(path, body, true);
-        return;
+        return this.sendOnce(path, body, true);
       }
       throw error;
     }
@@ -156,7 +155,7 @@ export class QqRestClient {
     refreshToken: boolean,
   ) {
     const token = await this.token(refreshToken);
-    await this.retry(async () => {
+    return this.retry(async () => {
       const response = await this.fetchImpl(
         qqApiBase(this.config.sandbox) + path,
         {
@@ -174,7 +173,8 @@ export class QqRestClient {
       const text = await response.text();
       if (text) {
         try {
-          JSON.parse(text);
+          const index = JSON.parse(text)?.ext_info?.ref_idx;
+          if (typeof index === "string" && index) return index;
         } catch {}
       }
     });

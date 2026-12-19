@@ -6,6 +6,7 @@ import { learningCapabilities } from "../contracts/policies.ts";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensure, Store, uid, digest } from "../storage/index.ts";
+import { currentWorkspace } from "../permissions/projects.ts";
 
 export const skillSchema = z.object({
   title: z.string().min(1).max(100),
@@ -78,6 +79,11 @@ export class Skills {
     ensure(
       digest(skillSchema.parse(skill)) === skill.hash,
       "程序版本摘要不匹配，停止执行",
+    );
+    ensure(
+      !currentWorkspace(this.store, skill.chat).ssh,
+      "SSH 工作区不能运行本地技能程序",
+      403,
     );
     const shell = skill.permissions?.includes("shell");
     const controller = new AbortController();

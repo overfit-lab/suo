@@ -14,6 +14,7 @@ export interface QqIncoming {
   msgId: string;
   text: string;
   receivedAt: number;
+  refMsgIdx?: string;
 }
 
 /** Outgoing message format. Markdown falls back to plain text when rejected. */
@@ -40,7 +41,7 @@ export interface QqTransportHandlers {
 export interface QqTransport {
   start(handlers: QqTransportHandlers): Promise<void>;
   stop(): Promise<void>;
-  send(message: QqOutgoing): Promise<void>;
+  send(message: QqOutgoing): Promise<string | void>;
 }
 
 export type QqTransportFactory = (config: QqStoredConfig) => QqTransport;

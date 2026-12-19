@@ -14,7 +14,7 @@ import { Input } from "./components/ui/input";
 export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
   const [busy, setBusy] = useState(false);
   const [path, setPath] = useState("");
-  const { workspace, directory, args, shell, taskId } = row.details;
+  const { workspace, directory, args, shell, taskId, hostKey } = row.details;
   const task = taskId && data.tasks.find((t) => t.id === taskId);
   const needsPath = workspace && !directory;
   const chat = data.chats.find((c) => c.id === row.chat);
@@ -48,6 +48,17 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
         {timestamp(row.expires, data.preferences.timezone)} 失效
       </small>
       {task && <p>任务 · {task.title}</p>}
+      {hostKey && (
+        <>
+          <p>
+            SSH 主机 · <bdi>{hostKey.user ? hostKey.user + "@" : ""}{hostKey.target}:{hostKey.port}</bdi>
+          </p>
+          <div>
+            主机密钥指纹 · <bdi className="font-mono text-sm">{hostKey.fingerprint}</bdi>
+          </div>
+          <small>确认后信任此主机密钥指纹，之后指纹变化会拒绝连接。</small>
+        </>
+      )}
       {row.type === "mcp" && (
         <p>
           应用 ·{" "}
@@ -60,7 +71,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
           目录 · <bdi className="font-mono text-sm">{directory}</bdi>
         </div>
       )}
-      {workspace ? (
+      {hostKey ? null : workspace ? (
         <>
           {directoryFields(row.details).map(([label, value]) => (
             <div key={label}>
@@ -106,7 +117,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
           {labels.deny}
         </Button>
         <Button size="sm" disabled={disabled} onClick={() => decide(true)}>
-          {workspace ? labels.once : "批准一次"}
+          {hostKey ? "信任此指纹" : workspace ? labels.once : "批准一次"}
         </Button>
         {workspace && (
           <Button

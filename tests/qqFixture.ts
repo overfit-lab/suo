@@ -29,6 +29,7 @@ export class FakeTransport implements QqTransport {
   }
   async send(message: QqOutgoing) {
     this.sent.push(message);
+    return "quote-" + this.sent.length;
   }
   emit(message: QqIncoming) {
     this.handlers?.message(message);

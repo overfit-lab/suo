@@ -4,7 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 }
-let connection, disabledTools, systemPrompt;
+let connection, disabledTools, systemPrompt, sessionCwd;
 const config = { engine: "light", depth: "low", access: "default" };
 const sessionModes = process.argv.includes("--session-modes");
 function configOptions() {
@@ -49,6 +49,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === "session/new") {
     systemPrompt = params.systemPrompt;
     disabledTools = params._meta?.claudeCode?.options?.disallowedTools;
+    sessionCwd = params.cwd;
     const [server] = params.mcpServers;
     if (server) {
       connection = new Client({ name: "fixture", version: "1" });
@@ -166,6 +167,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             names: tools.map((t) => t.name),
             config: JSON.parse(process.env.CODEX_CONFIG || "{}"),
             disabledTools,
+            cwd: sessionCwd,
           })
         : config.engine === "pro"
           ? `${config.engine} ${config.depth} ${config.access} ${canEdit ? "writable" : "restricted"}`

@@ -10,9 +10,7 @@ import { qqApiBase, QqRestClient } from "./qq-rest.ts";
 /** 群与单聊事件共用权限位；群消息在进入处理前会被无条件丢弃。 */
 const QQ_INTENTS = 1 << 25;
 
-interface SdkSender {
-  send(message: QqOutgoing): Promise<void>;
-}
+type SdkSender = Pick<QqTransport, "send">;
 
 interface SdkTransportDeps {
   load?: () => Promise<any>;
@@ -74,6 +72,7 @@ export function normalizeSdkMessage(
     openid,
     msgId,
     text,
+    ...(message.refMsgIdx && { refMsgIdx: message.refMsgIdx }),
     receivedAt: parseTime(message.timestamp ?? message.raw?.timestamp, now),
   };
 }
@@ -191,7 +190,7 @@ export function createSdkTransport(
       await current.stop();
     },
     async send(message) {
-      await rest.send(message);
+      return rest.send(message);
     },
   };
 }

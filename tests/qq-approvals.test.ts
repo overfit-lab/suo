@@ -13,8 +13,13 @@ async function setup(ctx: TestContext) {
   const qq = enableQq(core, transport, { allowedUsers: ["A", "B"] });
   core.channels.qq = qq;
   await qq.start();
-  const emit = (openid: string, msgId: string, text: string) =>
-    transport.emit({ openid, msgId, text, receivedAt: Date.now() });
+  const emit = (
+    openid: string,
+    msgId: string,
+    text: string,
+    refMsgIdx?: string,
+  ) =>
+    transport.emit({ openid, msgId, text, refMsgIdx, receivedAt: Date.now() });
   const pending = () => core.s.byStatus("approval", "pending");
   return { core, emit, pending, sent: transport.sent, qq };
 }
@@ -110,11 +115,94 @@ test("a project approval is forwarded once to the QQ account that delegated the 
   await until(() => pending().length === 1 && sent.length >= 2);
   const [approval] = pending();
   assert.equal(approval.originChat, "main");
-  await core.decide(approval.id, false, approval.hash, approval.revision);
+  const reminder = sent.find((m) => m.text.includes("待审批"))!;
+  emit("B", "decision", "n", "quote-" + (sent.indexOf(reminder) + 1));
+  assert.equal(core.s.need(approval.id).status, "denied");
   await idle(core);
   const reminders = sent.filter((m) => m.text.includes("待审批"));
   assert.equal(reminders.length, 1);
   assert.equal(reminders[0].openid, "B");
   assert.equal(reminders[0].msgId, "delegate");
   assert.doesNotMatch(reminders[0].text, /note.txt|private/);
+});
+
+test("QQ requires a quote of the specific approval reminder", async (ctx) => {
+  const { core, emit, pending, sent } = await setup(ctx);
+  core.runtime.run = async (r) =>
+    r.input === "执行" ? String(await r.permission("操作", {})) : "普通聊天";
+  emit("A", "ask", "执行");
+  await until(() => sent.length === 1);
+  emit("A", "unrelated", "y", "another-message");
+  await until(() => sent.length === 2);
+  assert.match(sent[1].text, /引用无效/);
+  emit("A", "plain", "y");
+  assert.equal(pending().length, 1);
+  const [approval] = pending();
+  await core.decide(approval.id, false, approval.hash, approval.revision);
+  await idle(core);
+  assert.equal(core.s.messages("main").at(-1)?.text, "普通聊天");
+});
+
+for (const allow of [true, false]) {
+  test(`QQ ${allow ? "approval" : "denial"} belongs to the original account and applies once`, async (ctx) => {
+    const { core, emit, pending, sent } = await setup(ctx);
+    core.runtime.run = async (r) =>
+      (await r.permission("操作", {})) ? "继续" : "停止";
+    emit("A", "ask", "执行");
+    await until(() => sent.length === 1);
+    assert.match(sent[0].text, /是否批准.*引用.*y.*n/);
+    const command = allow ? "Y" : "n";
+    emit("B", "wrong", command, "quote-1");
+    await until(() => sent.length === 2);
+    assert.equal(pending().length, 1);
+    assert.match(sent[1].text, /无效/);
+    emit("A", "answer", command, "quote-1");
+    emit("A", "answer", command, "quote-1");
+    await idle(core);
+    await until(() => sent.length === 4);
+    assert.ok(sent.some((m) => m.text === (allow ? "继续" : "停止")));
+    emit("A", "replay", command, "quote-1");
+    await until(() => sent.length === 5);
+    assert.match(sent[4].text, /失效/);
+    assert.equal(
+      core.s.messages("main").filter((m) => m.role === "user").length,
+      1,
+    );
+  });
+}
+
+test("QQ sends the assistant's batch report to the delegating account after the reply window", async (ctx) => {
+  const { core } = fixture(ctx);
+  const transport = new FakeTransport();
+  let now = Date.now();
+  const qq = enableQq(core, transport, {
+    allowedUsers: ["A", "B"],
+    now: () => now,
+  });
+  core.channels.qq = qq;
+  await qq.start();
+  core.runtime.run = async ({ context, tools }) => {
+    if (context.reports) return "汇总完毕";
+    if (!tools.task_create) return "完成";
+    for (const title of ["甲", "乙"])
+      await tools.task_create.call({ title, goal: title, relation: "sub" });
+    return "已交办";
+  };
+  transport.emit({
+    openid: "B",
+    msgId: "delegate",
+    text: "分头处理",
+    receivedAt: now,
+  });
+  await idle(core);
+  await until(() => transport.sent.length === 1);
+  now += 6 * 60 * 1000;
+  await core.poll();
+  await idle(core);
+  await until(() => transport.sent.length === 2);
+  const report = transport.sent[1];
+  assert.equal(report.text, "汇总完毕");
+  assert.equal(report.openid, "B");
+  assert.equal(report.passive, false);
+  assert.equal(report.msgId, undefined);
 });

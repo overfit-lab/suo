@@ -12,6 +12,7 @@ import { Life, err } from "./life.ts";
 import { sanitize } from "../context/index.ts";
 import type { ChannelRuntime, Message, Snapshot } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
+import { closeSshHosts } from "../host/ssh.ts";
 const concurrency = { foreground: 6, background: 2 };
 
 export class Suo extends Life {
@@ -42,6 +43,7 @@ export class Suo extends Life {
       await Promise.resolve(channel.stop()).catch((e) => console.error(err(e)));
     for (const ctrl of this.active.values()) ctrl.abort();
     for (const id of this.mcp.pool.keys()) await this.mcp.close(id);
+    closeSshHosts(this.s);
     while (this.active.size || this.busy)
       await new Promise((r) => setTimeout(r, 20));
     this.memory.index.db?.close();

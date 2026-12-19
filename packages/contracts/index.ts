@@ -71,12 +71,7 @@ export interface Snapshot {
   cursor: number;
   [k: string]: any;
 }
-export const workspaceDirectory = z
-  .string()
-  .trim()
-  .min(1)
-  .max(4096)
-  .describe("项目目录的绝对路径或 ~/ 开头的路径");
+export { workspaceDirectory } from "./workspace.ts";
 
 export const workspaceAccess = z.enum(["read", "write", "shell"]);
 export type WorkspaceAccess = z.infer<typeof workspaceAccess>;

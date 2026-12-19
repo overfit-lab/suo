@@ -21,6 +21,7 @@ interface QqSendPlan {
 
 interface QqPlanInput {
   msgId?: string;
+  allowActive?: boolean;
   receivedAt?: number;
 }
 
@@ -30,7 +31,9 @@ export class QqRateLimiter {
   private passive = new Map<string, number[]>();
   private sends: number[] = [];
 
-  constructor(options: { now?: () => number; limits?: Partial<QqLimits> } = {}) {
+  constructor(
+    options: { now?: () => number; limits?: Partial<QqLimits> } = {},
+  ) {
     this.now = options.now ?? (() => Date.now());
     this.limits = { ...defaultQqLimits, ...options.limits };
   }
@@ -45,7 +48,7 @@ export class QqRateLimiter {
       !!input.msgId &&
       input.receivedAt !== undefined &&
       now - input.receivedAt <= this.limits.passiveTtlMs;
-    if (!fresh) {
+    if (!fresh && !input.allowActive) {
       return {
         allowed: false,
         passive: false,
@@ -65,11 +68,11 @@ export class QqRateLimiter {
         reason: "已达到被动回复上限",
       };
     }
-    return { allowed: true, passive: true, waitMs };
+    return { allowed: true, passive: fresh, waitMs };
   }
 
   commit(plan: QqSendPlan, openid: string, now = this.now()) {
-    if (!plan.allowed || !plan.passive) return;
+    if (!plan.allowed) return;
     this.sends.push(now);
     const recent = (this.passive.get(openid) || []).filter(
       (at) => now - at < this.limits.passiveWindowMs,

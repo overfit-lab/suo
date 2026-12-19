@@ -181,6 +181,7 @@ export type TurnContext = Partial<
     directory: string;
     quotaMB?: number;
     projectId?: string;
+    ssh?: boolean;
   };
   skills?: { id: string; title: string; description: string }[];
 };
