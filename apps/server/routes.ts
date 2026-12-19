@@ -35,7 +35,7 @@ import { ledger } from "../../packages/memory/ledger.ts";
 import type { FastifyInstance } from "fastify";
 import type { QqChannel } from "./qq-channel.ts";
 
-export interface RouteContext {
+interface RouteContext {
   app: FastifyInstance;
   core: Suo;
   s: Suo["s"];

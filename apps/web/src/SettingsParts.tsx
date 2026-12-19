@@ -84,7 +84,7 @@ export function SettingLink({
     </Button>
   );
 }
-export type Option = { value: string; label: string; disabled?: boolean };
+type Option = { value: string; label: string; disabled?: boolean };
 interface ChoiceProps {
   label: string;
   value: string;

@@ -1,7 +1,3 @@
-import { activityFor } from "../../packages/core/activity.ts";
-import { readProfile, writeProfile } from "../../packages/storage/profile.ts";
-import { inboxPage } from "../../packages/core/inbox.ts";
-import { searchService } from "../../packages/tools/web.ts";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
 import staticFiles from "@fastify/static";
@@ -11,16 +7,8 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Suo } from "../../packages/core/index.ts";
 import { registerRoutes } from "./routes.ts";
-import { action, slash, backend } from "../../packages/core/commands.ts";
 import { err } from "../../packages/core/life.ts";
-import { ensure, digest } from "../../packages/storage/index.ts";
-import {
-  commands,
-  workspaceDirectory,
-} from "../../packages/contracts/index.ts";
-import { sanitize } from "../../packages/context/index.ts";
-import { apiKey } from "../../packages/storage/credentials.ts";
-import { ledger } from "../../packages/memory/ledger.ts";
+import { ensure } from "../../packages/storage/index.ts";
 import { QqChannel } from "./qq-channel.ts";
 export const secret = () => randomBytes(32).toString("base64url");
 export async function createServer(home: string, dev = false) {

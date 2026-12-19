@@ -53,7 +53,7 @@ const highlight = HighlightStyle.define([
   { tag: tags.meta, color: "var(--muted)" },
 ]);
 
-export type CodeLanguage = "shell" | "javascript" | "text";
+type CodeLanguage = "shell" | "javascript" | "text";
 
 export function CodeEditor({
   value,

@@ -26,12 +26,12 @@ import type {
   QqTransportStatus,
 } from "./qq-types.ts";
 
-export interface QqLogger {
+interface QqLogger {
   info(message: string): void;
   error(message: string): void;
 }
 
-export interface QqChannelOptions {
+interface QqChannelOptions {
   transportFactory?: QqTransportFactory;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;

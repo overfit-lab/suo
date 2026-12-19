@@ -6,7 +6,7 @@ import {
 } from "../contracts/policies.ts";
 import { Store, Problem } from "../storage/index.ts";
 
-export type Lane = "interactive" | "background" | "autonomous";
+type Lane = "interactive" | "background" | "autonomous";
 
 export function validateQuota(key: QuotaKey, value: unknown) {
   if (value === "") return;

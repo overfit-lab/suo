@@ -9,7 +9,7 @@ import { askValue, confirmAction } from "./components/Decision";
 import { Label } from "./components/ui/label";
 import { Input } from "./components/ui/input";
 
-export function MemoryScope({ chat, row }: { chat: Item; row?: Item }) {
+function MemoryScope({ chat, row }: { chat: Item; row?: Item }) {
   return (
     <Label>
       使用范围

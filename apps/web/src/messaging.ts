@@ -2,7 +2,7 @@ import type { Item, Message } from "./api";
 
 export type DeliveryMode = "now" | "queue" | "steer";
 
-export interface LiveReply {
+interface LiveReply {
   id: string;
   text: string;
   activity?: Message["activity"];
@@ -15,7 +15,7 @@ export interface Feed {
   revision?: number;
 }
 
-export interface MessageRequest {
+interface MessageRequest {
   mode: DeliveryMode;
   text: string;
   attachmentIds: string[];
@@ -58,7 +58,7 @@ export interface MessageDraft {
   mode: DeliveryMode;
 }
 
-export interface Revisions {
+interface Revisions {
   focusRevision?: number;
   historyRevision?: number;
 }

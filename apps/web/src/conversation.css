@@ -187,12 +187,6 @@ input::placeholder {
   height: 19px;
   stroke-width: 2;
 }
-.sep {
-  width: 1px;
-  height: 15px;
-  background: var(--line);
-  margin: 0 2px;
-}
 .shortcuts {
   margin-top: 23px;
   gap: 10px;

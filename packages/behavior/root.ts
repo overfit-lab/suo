@@ -97,7 +97,7 @@ export function rootOf(store: Store, rules = store.all("rule")) {
     branch("context_assembly", "parallel", [
       builtin(
         "base_context",
-        "当前对话",
+        "当前聊天",
         "时间、引用与本次附件",
         "context",
         true,

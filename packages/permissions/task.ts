@@ -48,7 +48,7 @@ export function verifyTask(s: Store, task: Item) {
       !source.archived &&
         !isReadOnly(source.permission) &&
         !isReadOnly(target.permission),
-      "当前对话仅支持查阅，请先确认权限模式",
+      "当前聊天仅支持查阅，请先确认权限模式",
       403,
     );
     ensure(

@@ -33,7 +33,7 @@ import { z } from "zod";
 import type { Life } from "../core/life.ts";
 import { ensure } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
-export type Tool = {
+type Tool = {
   listed: boolean;
   external?: boolean;
   description: string;

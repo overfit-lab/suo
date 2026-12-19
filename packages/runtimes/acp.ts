@@ -14,7 +14,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Request, Runtimes } from "./index.ts";
 
-export type Probe = Pick<
+type Probe = Pick<
   Request,
   "runId" | "backend" | "signal" | "selection"
 > & {

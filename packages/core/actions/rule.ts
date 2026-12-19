@@ -16,7 +16,7 @@ function preview({ core, chat, args }: ActionContext) {
   });
 }
 
-function test({ core, args, need }: ActionContext) {
+function test({ args, need }: ActionContext) {
   const rule = need("rule");
   return tick(rule.spec.root, {
     event: args.event || { kind: rule.spec.on, title: rule.title },

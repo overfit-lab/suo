@@ -2,14 +2,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { QqOutgoing, QqStoredConfig } from "./qq-types.ts";
 
 export const QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
-export const QQ_API_BASE = "https://api.sgroup.qq.com";
+const QQ_API_BASE = "https://api.sgroup.qq.com";
 export const QQ_SANDBOX_API_BASE = "https://sandbox.api.sgroup.qq.com";
 
 export function qqApiBase(sandbox: boolean) {
   return sandbox ? QQ_SANDBOX_API_BASE : QQ_API_BASE;
 }
 
-export interface QqRestOptions {
+interface QqRestOptions {
   appId: string;
   appSecret: string;
   sandbox: boolean;
@@ -44,7 +44,7 @@ function errorCode(error: QqHttpError): number {
 }
 
 /** QQ 明确拒绝 Markdown 内容时允许把同一条消息改为纯文本重发。 */
-export function isMarkdownRejected(error: unknown): boolean {
+function isMarkdownRejected(error: unknown): boolean {
   if (!(error instanceof QqHttpError)) return false;
   if (error.status !== 400 && error.status !== 403) return false;
   return (

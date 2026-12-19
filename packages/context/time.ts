@@ -30,7 +30,7 @@ export function formatCurrentTime(
   return `${local.toFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZZ")} ${local.toFormat("cccc")} ${local.zoneName ?? zone}`;
 }
 
-export function formatDuration(ms: number) {
+function formatDuration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return `${seconds} 秒`;
   const minutes = Math.floor(seconds / 60);

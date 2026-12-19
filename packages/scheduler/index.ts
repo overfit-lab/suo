@@ -5,7 +5,7 @@ import { expireApproval } from "../permissions/expire.ts";
 import { deliver } from "../events/index.ts";
 import { canQueueWake } from "../core/budget.ts";
 import { quiet } from "../autonomy/index.ts";
-export function nextTime(
+function nextTime(
   millis: number,
   repeat: string,
   zone: string,

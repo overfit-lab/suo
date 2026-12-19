@@ -12,7 +12,7 @@ import type { QqStoredConfig } from "./qq-types.ts";
 export const QQ_APP_ID_ENV = "QQBOT_APP_ID";
 export const QQ_APP_SECRET_ENV = "QQBOT_APP_SECRET";
 export const QQ_ALLOWED_USERS_ENV = "QQBOT_ALLOWED_USER_IDS";
-export const QQ_CREDENTIAL_KEY = "channel.qq.appSecret";
+const QQ_CREDENTIAL_KEY = "channel.qq.appSecret";
 
 const settingKeys = {
   enabled: "qq.enabled",
@@ -21,7 +21,7 @@ const settingKeys = {
   allowedUsers: "qq.allowedUsers",
 } as const;
 
-export interface CredentialsLike {
+interface CredentialsLike {
   get(key: string): string | undefined;
   set(key: string, value: string): void;
 }
@@ -71,7 +71,7 @@ const allowedUsersInput = z
   })
   .optional();
 
-export const qqConfigInput = z
+const qqConfigInput = z
   .object({
     enabled: z.boolean().optional(),
     appId: z

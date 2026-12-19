@@ -1,4 +1,4 @@
-export type PanelField = {
+type PanelField = {
   key: string;
   value: unknown;
   markdown: boolean;

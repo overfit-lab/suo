@@ -10,7 +10,7 @@ import { memoryActions } from "./actions/memory.ts";
 import { projectActions } from "./actions/project.ts";
 import { mcpActions } from "./actions/mcp.ts";
 import { configAction } from "./actions/settings.ts";
-import type { ActionContext, ActionHandler } from "./actions/types.ts";
+import type { ActionHandler } from "./actions/types.ts";
 
 export { slash } from "./slash.ts";
 export { backend } from "./actions/backend.ts";

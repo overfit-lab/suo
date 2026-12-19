@@ -1,7 +1,7 @@
-export type Limb = { id: string; type?: string; children?: Limb[] };
+type Limb = { id: string; type?: string; children?: Limb[] };
 export type Point = { x: number; y: number };
 export type Camera = Point & { scale: number };
-export type Placement = Point & {
+type Placement = Point & {
   id: string;
   parent?: string;
   width: number;

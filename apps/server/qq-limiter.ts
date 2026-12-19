@@ -5,21 +5,21 @@ export interface QqLimits {
   sendPerSecond: number;
 }
 
-export const defaultQqLimits: QqLimits = {
+const defaultQqLimits: QqLimits = {
   passiveWindowMs: 60 * 60 * 1000,
   passiveTtlMs: 5 * 60 * 1000,
   c2cPassive: 4,
   sendPerSecond: 100,
 };
 
-export interface QqSendPlan {
+interface QqSendPlan {
   allowed: boolean;
   passive: boolean;
   waitMs: number;
   reason?: string;
 }
 
-export interface QqPlanInput {
+interface QqPlanInput {
   msgId?: string;
   receivedAt?: number;
 }

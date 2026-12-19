@@ -86,7 +86,7 @@ export const taskAccess = z
     workspace: workspaceAccess.or(z.literal("none")).optional(),
   })
   .strict();
-export const idSchema = z.string().regex(/^[\w-]{1,100}$/);
+const idSchema = z.string().regex(/^[\w-]{1,100}$/);
 export const postMessage = z
   .object({
     text: z.string().trim().max(65536).default(""),

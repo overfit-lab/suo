@@ -34,7 +34,7 @@ export function sanitize(row: Item): Item {
       : {}),
   };
 }
-export const chatChanges = z
+const chatChanges = z
   .object({
     title: z.string().trim().min(1).max(120),
     pinned: z.boolean(),

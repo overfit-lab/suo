@@ -46,7 +46,6 @@ function Page(work: Workspace) {
   const state = usePanel(work);
   const {
     chat,
-    data,
     go,
     panel,
     edit,

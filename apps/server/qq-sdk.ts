@@ -8,13 +8,13 @@ import type {
 import { qqApiBase, QqRestClient } from "./qq-rest.ts";
 
 /** 群与单聊事件共用权限位；群消息在进入处理前会被无条件丢弃。 */
-export const QQ_INTENTS = 1 << 25;
+const QQ_INTENTS = 1 << 25;
 
-export interface SdkSender {
+interface SdkSender {
   send(message: QqOutgoing): Promise<void>;
 }
 
-export interface SdkTransportDeps {
+interface SdkTransportDeps {
   load?: () => Promise<any>;
   rest?: SdkSender;
 }

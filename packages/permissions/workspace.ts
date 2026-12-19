@@ -19,7 +19,7 @@ import {
 } from "./directories.ts";
 import { defaultWorkspace } from "./defaultWorkspace.ts";
 
-export type WorkspaceRequest = {
+type WorkspaceRequest = {
   reason: string;
   access: WorkspaceAccess;
   task: boolean;

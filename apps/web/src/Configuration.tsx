@@ -50,7 +50,6 @@ export function AdvancedConfiguration(work: Workspace) {
 export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
   const state = useConfiguration(work);
   const {
-    data,
     chat,
     advanced,
     kind,

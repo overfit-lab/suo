@@ -1,9 +1,9 @@
-export interface MessagePosition {
+interface MessagePosition {
   top: number;
   bottom: number;
 }
 
-export interface TimelineViewport {
+interface TimelineViewport {
   top: number;
   bottom: number;
   atTop: boolean;

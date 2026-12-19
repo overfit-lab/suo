@@ -1,7 +1,7 @@
-import { chunkText, QQ_TEXT_LIMIT } from "./qq-chunk.ts";
+import { chunkText, QQ_TEXT_LIMIT, splitChunks } from "./qq-chunk.ts";
 import type { QqFormat } from "./qq-types.ts";
 
-export type QqMessagePlan = {
+type QqMessagePlan = {
   format: QqFormat;
   chunks: string[];
 };
@@ -56,7 +56,8 @@ function balanced(window: string): boolean {
   return !code && brackets === 0 && links === 0;
 }
 
-function pickCut(chars: string[], start: number, limit: number): number {
+function pickCut(chars: string[], start: number, end: number): number {
+  const limit = end - start;
   const floor = Math.max(1, Math.floor(limit * 0.6));
   const tiers: ((index: number) => boolean)[] = [
     (index) =>
@@ -70,11 +71,11 @@ function pickCut(chars: string[], start: number, limit: number): number {
       for (let index = limit; index > min; index--) {
         if (!match(index)) continue;
         const candidate = chars.slice(start, start + index).join("");
-        if (balanced(candidate)) return index;
+        if (balanced(candidate)) return start + index;
       }
     }
   }
-  return limit;
+  return end;
 }
 
 /**
@@ -83,21 +84,5 @@ function pickCut(chars: string[], start: number, limit: number): number {
  * or links. Concatenating the chunks reproduces the original text.
  */
 export function chunkMarkdown(text: string, limit = QQ_TEXT_LIMIT): string[] {
-  if (!text) return [];
-  if (!Number.isInteger(limit) || limit < 1)
-    throw new Error("limit must be a positive integer");
-  const chars = Array.from(text);
-  if (chars.length <= limit) return [text];
-  const chunks: string[] = [];
-  let start = 0;
-  while (start < chars.length) {
-    const end =
-      chars.length - start <= limit
-        ? chars.length
-        : start + pickCut(chars, start, limit);
-    const chunk = chars.slice(start, end).join("");
-    if (chunk) chunks.push(chunk);
-    start = end;
-  }
-  return chunks;
+  return splitChunks(text, limit, pickCut);
 }

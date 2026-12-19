@@ -81,7 +81,7 @@ function filename(h: Head) {
   const suffix = digest(JSON.stringify(seed)).slice(0, 8);
   return `${Array.from(slug).slice(0, 48).join("") || "entry"}-${suffix}.md`;
 }
-export function atomic(path: string, content: string) {
+function atomic(path: string, content: string) {
   const temp = path + "." + uid() + ".tmp";
   try {
     writeFileSync(temp, content, { flag: "wx", mode: 0o600, flush: true });

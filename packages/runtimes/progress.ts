@@ -11,7 +11,7 @@ export type ProgressUpdate = Extract<
 
 // Keep presentation details separate from model receipts. In particular,
 // commands, URLs with query strings and arbitrary tool output stay private.
-export function fileLabel(path: unknown) {
+function fileLabel(path: unknown) {
   if (typeof path !== "string") return;
   const name = basename(path.replaceAll("\\", "/")).replace(/[\x00-\x1f]/g, "");
   return name && name !== "." ? name.slice(-100) : undefined;

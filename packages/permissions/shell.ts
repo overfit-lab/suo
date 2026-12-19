@@ -50,7 +50,7 @@ function gitEffect([sub, ...args]: string[]): Effect {
   return "change";
 }
 
-function commandEffect(program: string, args: string[]): Effect {
+function programEffect(program: string, args: string[]): Effect {
   const [first, second] = args;
   if (deleters.has(program) || (program === "find" && args.includes("-delete")))
     return "delete";
@@ -121,7 +121,7 @@ function commandEffect(program: string, args: string[]): Effect {
   return "change";
 }
 
-export type ShellTarget = { effect: Effect; path: string };
+type ShellTarget = { effect: Effect; path: string };
 export function shellTargets(command: string, root: string): ShellTarget[] {
   const targets: ShellTarget[] = [];
   const add = (effect: Effect, path: string) => targets.push({ effect, path });
@@ -201,14 +201,14 @@ export function shellTargets(command: string, root: string): ShellTarget[] {
         );
         if (index >= 0)
           add(
-            commandEffect(
+            programEffect(
               basename(args[index + 1] || ""),
               args.slice(index + 2),
             ),
             directory,
           );
       }
-      const effects = [commandEffect(program, args)];
+      const effects = [programEffect(program, args)];
       if (
         customConfig ||
         node.prefix.some((part) => part.type === "Assignment")
