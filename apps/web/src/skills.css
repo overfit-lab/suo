@@ -83,6 +83,27 @@
   border-radius: 10px;
   tab-size: 2;
 }
+.page-content[data-page="技能"] {
+  width: min(92%, 1080px);
+}
+.page-content[data-page="技能"] .settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 10px;
+}
+.page-content[data-page="技能"] .settings-heading h2 {
+  display: none;
+}
+.page-content[data-page="技能"] .skill-library {
+  margin-top: 12px;
+  gap: 28px;
+  grid-template-columns: minmax(190px, 26%) minmax(0, 1fr);
+}
+.page-content[data-page="技能"] .skill-catalog > div {
+  max-height: 64dvh;
+}
 .skill-access {
   border: 1px solid var(--line);
   padding: 12px;
@@ -90,8 +111,12 @@
   margin: 12px 0;
 }
 @media (max-width: 850px) {
-  .skill-library {
+  .skill-library,
+  .page-content[data-page="技能"] .skill-library {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .page-content[data-page="技能"] .skill-catalog > div {
+    max-height: 26dvh;
   }
   .skill-catalog > div {
     max-height: 22dvh;

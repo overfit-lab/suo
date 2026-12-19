@@ -6,6 +6,7 @@ const views = new Map([
   ["日程", "calendar"],
   ["收件箱", "inbox"],
   ["行为树", "tree"],
+  ["技能", "skills"],
   ["项目", "projects"],
   ["记忆", "memory"],
   ["设置", "settings"],

@@ -397,7 +397,7 @@ export function NodeFields({
             </NativeSelect>
           </Label>
           <p>技能仅在所属聊天生效。</p>
-          {!skills.length && <p>在「设置 → 技能」启用技能后即可选择。</p>}
+          {!skills.length && <p>在左侧「技能」启用技能后即可选择。</p>}
         </>
       );
     case "inject":

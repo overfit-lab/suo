@@ -20,6 +20,7 @@ import {
   Plus,
   Search,
   Settings2,
+  Sparkles,
   SquarePen,
   Trash2,
 } from "lucide-react";
@@ -44,6 +45,7 @@ export function navigation(
     ["项目", FolderOpen],
     ["记忆", NotebookPen],
     ["行为树", Network],
+    ["技能", Sparkles],
   ] as const;
   const pageMenu = [
     ...sections,

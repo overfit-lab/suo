@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Settings2,
   Timer,
-  Sparkles,
   MessageCircle,
 } from "lucide-react";
 import { labelOf } from "../../../packages/contracts/labels.ts";
@@ -45,7 +44,6 @@ const sections = [
   { value: "web", label: "联网", icon: Globe },
   { value: "runs", label: "跟进与额度", icon: Timer },
   { value: "learning", label: "记忆与学习", icon: Brain },
-  { value: "skills", label: "技能", icon: Sparkles },
   { value: "connections", label: "应用连接", icon: Cable },
 ];
 const themes = [
@@ -326,7 +324,7 @@ export function Settings(work: Workspace) {
           </div>
         </aside>
         <div className="settings-pane" key={current.value}>
-          {!["models", "qq", "skills", "connections"].includes(
+          {!["models", "qq", "connections"].includes(
             current.value,
           ) && <h2>{current.label}</h2>}
           {current.value === "general" && <General work={work} save={save} />}
@@ -368,12 +366,8 @@ export function Settings(work: Workspace) {
               </SettingsGroup>
             </>
           )}
-          {(current.value === "skills" || current.value === "connections") && (
-            <Configuration
-              key={current.value}
-              {...work}
-              kind={current.value === "skills" ? "skill" : "mcp"}
-            />
+          {current.value === "connections" && (
+            <Configuration key={current.value} {...work} kind="mcp" />
           )}
         </div>
       </div>

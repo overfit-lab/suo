@@ -10,7 +10,7 @@ import { ArrowUpRight } from "lucide-react";
 import { Button } from "./components/ui/button";
 
 import type { Workspace } from "./main";
-import { AdvancedConfiguration } from "./Configuration";
+import { AdvancedConfiguration, Configuration } from "./Configuration";
 import { Inbox } from "./Inbox";
 import { usePanel } from "./usePanel";
 const Settings = lazy(async () => ({
@@ -160,6 +160,7 @@ function Page(work: Workspace) {
             </>
           )}
           {panel === "收件箱" && <Inbox {...work} />}
+          {panel === "技能" && <Configuration {...work} kind="skill" />}
           <PanelForm {...state} />
           {panel === "记忆" && <MemoryList key={chat.id} {...work} />}
           {group[panel] && (
