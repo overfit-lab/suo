@@ -6,7 +6,7 @@ export const workspaceDirectory = z
   .trim()
   .min(1)
   .max(4096)
-  .describe("项目目录的绝对路径或 ~/ 开头的路径");
+  .describe("Absolute or ~/ path");
 
 export const workspaceSettings = {
   directory: "workspace.directory",

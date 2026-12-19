@@ -18,7 +18,9 @@ import { labelOf } from "../../../packages/contracts/labels.ts";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 import { MemoryFields } from "./MemoryControls";
+import { Textarea } from "./components/ui/textarea";
 export function PanelForm({
+  onSaved,
   chat,
   data,
   panel,
@@ -34,7 +36,7 @@ export function PanelForm({
   preferences,
   agent,
   workers,
-}: PanelState) {
+}: PanelState & { onSaved?: () => void }) {
   const [access, setAccess] = useState("none");
   const [projectKind, setProjectKind] = useState("local");
   const project = data.projects.find(
@@ -79,24 +81,39 @@ export function PanelForm({
             if (calendar)
               selectDate(DateTime.fromISO(String(args.at), { zone }));
             flash("已保存");
+            onSaved?.();
           }}
         >
-          {split && <h2>添加{panel}</h2>}
+          {split && !onSaved && <h2>添加{panel}</h2>}
           <small>
             当前聊天 · {chat.title}
             {panel === "日程" ? " · " + preferences.timezone : ""}
           </small>
-          <div className="row">
-            <Input
+          {panel === "记忆" ? (
+            <Textarea
+              autoFocus
               required
               name="title"
-              placeholder={"添加" + panel}
+              aria-label="记忆内容"
+              placeholder="添加记忆"
               value={value}
-              onChange={(event) => set(event.target.value)}
+              onChange={(e) => set(e.target.value)}
               maxLength={4000}
             />
-            <Button type="submit">添加</Button>
-          </div>
+          ) : (
+            <div className="row">
+              <Input
+                autoFocus={!!onSaved}
+                required
+                name="title"
+                placeholder={"添加" + panel}
+                value={value}
+                onChange={(event) => set(event.target.value)}
+                maxLength={4000}
+              />
+              {!onSaved && <Button type="submit">添加</Button>}
+            </div>
+          )}
           {panel === "记忆" && <MemoryFields chat={chat} />}
           {panel === "项目" && (
             <>
@@ -280,6 +297,15 @@ export function PanelForm({
                   ))}
               </CollapsibleContent>
             </Collapsible>
+          )}
+          {onSaved && (
+            <Button
+              className="justify-self-end"
+              disabled={!value.trim()}
+              type="submit"
+            >
+              添加
+            </Button>
           )}
         </form>
       )}

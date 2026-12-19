@@ -93,6 +93,7 @@ export const operationNames: Record<string, string> = {
   rule_simulate: "试运行规则",
   skill_check: "检查技能",
   skill_test: "测试技能",
+  skill_remove: "删除技能",
   skill_learn: "学习技能",
   agent_spawn: "启动助手",
   agent_send: "联系助手",

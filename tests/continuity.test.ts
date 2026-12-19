@@ -74,7 +74,7 @@ test("model-facing chat, task and history queries expose useful data without exe
     reply([
       {
         name: "tool_search",
-        args: { query: "chat_get,task_list,message_get" },
+        args: { query: "chat_get,task_list,message_get,agent_status" },
       },
     ]),
     reply([
@@ -106,7 +106,7 @@ test("model-facing chat, task and history queries expose useful data without exe
   );
 });
 
-test("quota updates preserve the full model request prefix and append the new limit", async (ctx) => {
+test("quota updates stay out of model context without changing the prefix", async (ctx) => {
   const { core, send } = conversation(ctx);
   const first = await send("整理工作区");
   await action(core, "main", "config", {
@@ -118,7 +118,7 @@ test("quota updates preserve the full model request prefix and append the new li
     next.messages.slice(0, first.messages.length),
     first.messages,
   );
-  assert.match(next.messages.at(-1)!.content, /quotaMB\D+23/);
+  assert.doesNotMatch(next.messages.at(-1)!.content, /quotaMB/);
 });
 
 test("ordinary project wording and short follow-ups retain the earlier decision as real conversation turns", async (ctx) => {
@@ -197,7 +197,7 @@ test("history, automation and chat notices never become elevated instructions", 
   assert.doesNotMatch(messages[0].content, /外部通知X|自动任务Y/);
   const records = JSON.stringify(messages.slice(1));
   assert.match(records, /外部通知X/);
-  assert.match(records, /自动化.*自动任务Y/);
+  assert.match(records, /Automation event.*自动任务Y/);
 });
 
 test("compacting live work keeps one current request, earlier summary and matched tool results", async (ctx) => {
@@ -249,7 +249,7 @@ test("read-only and limited turns only advertise operations available on this re
   const names = (p: Payload) => p.tools!.map((t) => t.function.name);
   for (const name of [
     "memory_propose",
-    "schedule_list",
+    "project_list",
     "task_get",
     "tree_get",
     "topic_update",
@@ -273,7 +273,8 @@ test("read-only and limited turns only advertise operations available on this re
   );
   await core.turn(core.s.msg(messageId));
   const automated = requests.at(-1)!;
-  assert.match(automated.messages[0].content, /自动化事件/);
+  assert.match(automated.messages[0].content, /automation event/);
+  assert.match(automated.messages[0].content, /Web search is disabled/);
   assert.doesNotMatch(
     automated.messages[0].content,
     /workspace_request|web_search|memory_propose|task_create|当前权限 Auto/,

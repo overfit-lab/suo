@@ -137,8 +137,14 @@ export async function treeFlows({
   await page.getByText("我喜欢乌龙茶", { exact: true }).waitFor();
   await button("确认").click();
   await button("归档").click();
+  await page
+    .getByRole("group", { name: "记忆状态" })
+    .getByRole("button", { name: "已归档" })
+    .click();
   await button("恢复").click();
+  await button("全部").click();
   await button("归档").waitFor();
+  await button("添加记忆").click();
   await page.getByPlaceholder("添加记忆").fill("每周整理笔记");
   await page.getByPlaceholder("选填，方便以后查找").fill("每周整理");
   await page.locator(".create-item select").selectOption("scoped");

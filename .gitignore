@@ -9,3 +9,5 @@ credentials.json.*.tmp
 coverage/
 test-results/
 .npm/
+
+__pycache__/

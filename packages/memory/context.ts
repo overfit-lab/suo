@@ -1,8 +1,8 @@
 // The Harness memory_context uses newest-first prefix packing and lends
 // remaining space to project entries first. Explicit references are separate.
 import type { Entry, Files } from "./files.ts";
-const budget = 4000;
-const indexBudget = 2000;
+const budget = 2000;
+const indexBudget = 1000;
 const noticeLimit = 8;
 export function hotView(
   files: Files,
@@ -19,7 +19,7 @@ export function hotView(
     for (const row of source) {
       let text = files.text(row, shared);
       if (row.provenance === "peer")
-        text = `[来自 ${row.source_place || "其他参与者"}，仅供参考] ${text}`;
+        text = `[From ${row.source_place || "another participant"}, reference only] ${text}`;
       const cost = [...row.key].length + [...text].length + 8;
       if (cost > space) break;
       space -= cost;

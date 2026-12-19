@@ -6,7 +6,7 @@ import {
   CollapsibleContent,
 } from "./components/ui/collapsible";
 import { askValue, confirmAction, confirmChoice } from "./components/Decision";
-import { Download } from "lucide-react";
+import { Download, Folder, Server } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { action, download, type Item, type Snapshot } from "./api";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
@@ -75,6 +75,16 @@ export function PanelRows({
             ref={work.item === row.id ? target : undefined}
             data-selected={work.item === row.id}
           >
+            {panel === "项目" && (
+              <header>
+                {row.workspaceKind === "ssh" ? <Server /> : <Folder />}
+                <small>
+                  {row.workspaceKind === "ssh" ? "SSH 主机" : "本地目录"} ·{" "}
+                  {row.directory ? "已绑定" : "待绑定"}
+                </small>
+                {chat.projectId === row.id && <span>当前聊天</span>}
+              </header>
+            )}
             <div className="row">
               <strong>{row.title}</strong>
               <small>{stateLabels[row.status] || ""}</small>
@@ -265,7 +275,15 @@ export function PanelRows({
                 <>
                   {row.workspaceKind === "ssh" && (
                     <p>
-                      SSH 主机 · <bdi>{sshLabel({ target: row.target, port: row.port, ...(row.user ? { user: row.user } : {}), folder: row.folder })}</bdi>
+                      SSH 主机 ·{" "}
+                      <bdi>
+                        {sshLabel({
+                          target: row.target,
+                          port: row.port,
+                          ...(row.user ? { user: row.user } : {}),
+                          folder: row.folder,
+                        })}
+                      </bdi>
                     </p>
                   )}
                   {row.binding && row.projectChat && (
@@ -276,6 +294,7 @@ export function PanelRows({
                   {!inProject && (
                     <Button
                       size="sm"
+                      variant="outline"
                       onClick={() =>
                         edit({
                           projectId: chat.projectId === row.id ? null : row.id,

@@ -57,6 +57,7 @@ export type Expose = (
     approval?: string | ((args: any) => string | undefined);
     directory?: string;
     namespace?: string;
+    jsonSchema?: unknown;
   },
 ) => void;
 export type ToolScope = {
@@ -93,23 +94,14 @@ const primary = new Set([
   "artifact_get",
   "artifact_create",
   "task_create",
-  "agent_status",
-  "agent_send",
-  "task_cancel",
   "workspace_request",
   "project_list",
   "history_search",
   "memory_search",
   "memory_propose",
   "topic_update",
-  "schedule_list",
   "task_get",
   "tree_get",
-  "agent_list",
-  "tree_set_agent",
-  "rule_simulate",
-  "schedule_create",
-  "tree_evolve",
   "result_submit",
   "input_request",
   "progress_report",
@@ -162,25 +154,25 @@ export function registry(
     const schema = z.object(shape).strict();
     let parameters: Tool["parameters"] | undefined;
     tools[name] = {
-      listed: !pi || (!policy.external && primary.has(name)),
+      listed: !policy.external && primary.has(name),
       external: policy.external,
       description:
-        policy.shell === "read"
-          ? `仅用于读取和查询。${description}`
-          : description,
+        policy.shell === "read" ? `Read and query only. ${description}` : description,
       get parameters() {
-        return (parameters ??= z.toJSONSchema(schema, {
-          target: "draft-7",
-          io: "input",
-        }));
+        if (parameters) return parameters;
+        if (policy.jsonSchema)
+          return (parameters = policy.jsonSchema as Tool["parameters"]);
+        const generated = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
+        delete (generated as Record<string, unknown>).$schema;
+        return (parameters = generated as Tool["parameters"]);
       },
       call: async (input, cell) => {
         const active = cell ? AbortSignal.any([signal, cell]) : signal;
         active.throwIfAborted();
-        const args = schema.parse(input);
+        const args: any = policy.jsonSchema ? input : schema.parse(input);
         scope.budget?.tool();
         const details = {
-          args: policy.external ? args.arguments : args,
+          args,
           runId,
           taskId: worker?.id,
           directory: policy.directory,
@@ -279,7 +271,7 @@ export function registry(
   }
   expose(
     "tool_search",
-    "按名称或用途检索已授权的工具及参数。多个准确名称可用逗号分隔，命中后直接调用。",
+    "Find authorized tools and parameters by name or purpose; separate multiple exact names with commas.",
     {
       query: z.string().trim().max(128).default(""),
       offset: z.number().int().nonnegative().default(0),
@@ -320,7 +312,7 @@ export function registry(
       const code = new CodeMode();
       expose(
         "code_mode",
-        "在隔离的 JavaScript 环境执行异步函数体，可访问 tools 与 state。用 return 返回 JSON，state 保留本轮各次调用间的 JSON 数据。用 await tools.name({...}) 调用已授权工具（可用 tool_search 查找），最多同时执行 6 个调用。",
+        "Run an async JS function body with tools and state. Call await tools.<name>(args) with local names (no suo_ prefix); return JSON. state keeps JSON across calls this turn.",
         { code: z.string().min(1).max(64000) },
         (a, active) => code.run(a.code, tools, active),
         { read: true },
@@ -341,7 +333,7 @@ export function registry(
     if (web().search === "suo")
       expose(
         "web_search",
-        "搜索公开网页，返回标题、网址、摘要和来源。",
+        "Search public web pages; returns titles, URLs, snippets and sources.",
         {
           query: z.string().trim().min(1).max(400),
           count: z.number().int().min(1).max(10).default(5),
@@ -360,10 +352,15 @@ export function registry(
     if (web().fetch)
       expose(
         "web_fetch",
-        "提取公开 HTTP(S) 网页的正文和链接，offset 读取后续内容。",
+        "Fetch the text and links of a public HTTP(S) page.",
         {
           url: z.string().max(4096),
-          offset: z.number().int().nonnegative().default(0),
+          offset: z
+            .number()
+            .int()
+            .nonnegative()
+            .default(0)
+            .describe("Read offset"),
         },
         (a, active) => {
           ensure(web().fetch, "网页读取已停用", 403);
@@ -379,10 +376,12 @@ export function registry(
         () => web().browser === "suo",
       );
   }
-  expose("time_get", "当前时间和时区", {}, () => clock(s), { read: true });
+  expose("time_get", "Current time and timezone", {}, () => clock(s), {
+    read: true,
+  });
   expose(
     "status_get",
-    "查看本轮可用工具、当前聊天和任务状态",
+    "Check available tools, current chat and task status for this turn.",
     {},
     () => ({
       chat,
@@ -394,7 +393,7 @@ export function registry(
   );
   expose(
     "artifact_create",
-    "交付 UTF-8 文本、Markdown 或 CSV 文件",
+    "Deliver a UTF-8 text, Markdown or CSV file.",
     { title: text, content: z.string().max(200000) },
     (a) => {
       const file = chats.file(chat, a.title, Buffer.from(a.content), true);
@@ -404,8 +403,16 @@ export function registry(
   );
   expose(
     "artifact_get",
-    "按偏移读取分配的文本附件",
-    { id, offset: z.number().int().nonnegative().default(0) },
+    "Read a text attachment by offset.",
+    {
+      id,
+      offset: z
+        .number()
+        .int()
+        .nonnegative()
+        .default(0)
+        .describe("Read offset"),
+    },
     (a) => {
       ensure(
         !worker ||
@@ -422,8 +429,8 @@ export function registry(
   if (worker) {
     expose(
       "progress_report",
-      "报告任务进度，可记录恢复时需要的下一步",
-      { progress: text, next: text.optional() },
+      "Report task progress.",
+      { progress: text.describe("Progress"), next: text.optional().describe("Next step to resume") },
       (a) => {
         const task = work.controlTask(worker.id, "progress", a);
         return { checkpoint: checkpointForAgent(task.checkpoint) };
@@ -431,8 +438,11 @@ export function registry(
     );
     expose(
       "result_submit",
-      "提交已完成的任务结果及依据。文字结果可直接提交，文件交付需提供本次生成的文件编号。",
-      { summary: text.trim().min(1), files: z.array(id).optional() },
+      "Submit the completed task result and evidence.",
+      {
+        summary: text.trim().min(1).describe("Result and evidence"),
+        files: z.array(id).optional().describe("Generated files to deliver"),
+      },
       (a) => {
         for (const file of a.files || []) {
           const target = s.need(file, "file");
@@ -446,16 +456,13 @@ export function registry(
         return { submitted: true, files: a.files };
       },
     );
-    expose(
-      "input_request",
-      "请求缺失信息",
-      { question: text.trim().min(1) },
-      (a) => {
-        if (scope.outcome) scope.outcome({ question: a.question });
-        else s.patch(worker.id, { question: a.question, submission: null });
-        return { requested: true };
-      },
-    );
+    expose("input_request", "Request missing information.", {
+      question: text.trim().min(1).describe("Question for the user"),
+    }, (a) => {
+      if (scope.outcome) scope.outcome({ question: a.question });
+      else s.patch(worker.id, { question: a.question, submission: null });
+      return { requested: true };
+    });
     return tools;
   }
   conversationTools(work, chat, runId, expose, own, limited);
@@ -466,10 +473,8 @@ export function registry(
     )) {
       expose(
         tool.name,
-        tool.description +
-          " · arguments JSON Schema " +
-          JSON.stringify(tool.schema).slice(0, 3500),
-        { arguments: obj },
+        String(tool.description).slice(0, 512),
+        {},
         (a) => {
           const current = s.need(conn.id, "connector");
           ensure(
@@ -482,10 +487,10 @@ export function registry(
             "外部工具授权已变化",
             403,
           );
-          work.mcp.validate(tool.schema, a.arguments);
+          work.mcp.validate(tool.schema, a);
           return { connector: conn.id, hash: tool.hash };
         },
-        { external: true, effect: (a) => applicationEffect(tool, a.arguments) },
+        { external: true, jsonSchema: tool.schema, effect: (a) => applicationEffect(tool, a) },
       );
     }
   return tools;

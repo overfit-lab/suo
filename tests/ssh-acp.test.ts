@@ -66,10 +66,10 @@ test("ACP bound to an SSH project uses a temp cwd, bridge tools and no native fi
   ];
   const prompted = JSON.parse(await runOnce("claude"));
   const system = JSON.stringify(prompted.systemPrompt);
-  assert.match(system, /远端 SSH 主机/);
-  assert.match(system, /MCP 工作区工具/);
+  assert.match(system, /remote SSH host/);
+  assert.match(system, /workspace tools/);
   assert.match(system, /suo_read/);
   const prompt = JSON.stringify(prompted.prompt);
-  assert.match(prompt, /当前工作区/);
+  assert.match(prompt, /Current workspace/);
   assert.match(prompt, /dev@acp\.example:/);
 });

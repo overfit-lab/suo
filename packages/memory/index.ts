@@ -23,8 +23,16 @@ export const memoryInput = {
   scope: scopes.optional(),
 };
 export const queryInput = {
-  query: z.string().trim().max(500).default(""),
-  includeArchive: z.boolean().default(true),
+  query: z
+    .string()
+    .trim()
+    .max(500)
+    .default("")
+    .describe("Keywords; empty lists index"),
+  includeArchive: z
+    .boolean()
+    .default(true)
+    .describe("Include archived"),
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(100).default(20),
 };
@@ -73,6 +81,9 @@ export class Memory {
       )
       .sort((a, b) => b.updated - a.updated);
   }
+  private status(row: Entry) {
+    return row.archived ? "archived" : row.status;
+  }
   private view(r: Entry, includeBody = true, shared = false): Item {
     return {
       id: r.id,
@@ -83,7 +94,7 @@ export class Memory {
       scope: r.scope,
       place: r.place,
       chat: r.chat || "",
-      status: r.archived ? "archived" : r.status,
+      status: this.status(r),
       revision: r.revision,
       updated: r.updated * 1000,
       created: (r.recorded_at ?? r.updated) * 1000,
@@ -101,9 +112,21 @@ export class Memory {
     return this.rows(chat, true, true).map((r) => this.view(r, true, shared));
   }
   page(chat: string, query: unknown) {
-    const { offset, limit, query: term } = z.object(queryInput).parse(query);
+    const {
+      offset,
+      limit,
+      query: term,
+      status,
+    } = z
+      .object({
+        ...queryInput,
+        status: z.enum(["confirmed", "proposed", "archived"]).optional(),
+      })
+      .parse(query);
     const shared = !!this.store.need(chat, "chat").shared;
-    const rows = this.rows(chat, true, true);
+    const rows = this.rows(chat, true, true).filter(
+      (row) => !status || this.status(row) === status,
+    );
     const result = term
       ? rows.filter((row) =>
           [row.key, this.files.text(row, shared)].some((t) =>

@@ -24,10 +24,14 @@ test("external stdio MCP requires user approval and rechecks access", async (ctx
   const tool = registry(core, "main", uid(), new AbortController().signal)[
     name
   ];
-  await assert.rejects(tool.call({ arguments: { value: 3 } }));
+  assert.doesNotMatch(tool.description, /JSON Schema/);
+  assert.deepEqual(tool.parameters.properties, {
+    value: { type: "string" },
+  });
+  await assert.rejects(tool.call({ value: 3 }));
   assert.equal(core.s.all("approval").length, 0);
   const approval = core.s.need(
-    (await tool.call({ arguments: { value: "/chat new sample" } })).id,
+    (await tool.call({ value: "/chat new sample" })).id,
   );
   assert.equal(approval.status, "pending");
   const operationStatus = (id: string) =>
@@ -39,7 +43,7 @@ test("external stdio MCP requires user approval and rechecks access", async (ctx
   assert.match(core.s.messages("main").at(-1)!.text, /chat new sample/);
   assert.equal(core.s.all("chat").length, 1);
   const expiring = core.s.need(
-    (await tool.call({ arguments: { value: "expiry" } })).id,
+    (await tool.call({ value: "expiry" })).id,
   );
   await core.poll(expiring.expires + 1);
   assert.equal(operationStatus(expiring.id), "expired");
@@ -47,7 +51,7 @@ test("external stdio MCP requires user approval and rechecks access", async (ctx
     core.decide(expiring.id, true, expiring.hash, expiring.revision),
   );
   const pending = core.s.need(
-    (await tool.call({ arguments: { value: "no" } })).id,
+    (await tool.call({ value: "no" })).id,
   );
   await action(core, "main", "mcp.disable", { id: row.id });
   await assert.rejects(
@@ -296,7 +300,7 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
     };
     if (requests === 1) {
       call.name = "tool_search";
-      call.arguments = JSON.stringify({ query: "topic_create" });
+      call.arguments = JSON.stringify({ query: "topic_create,tree_evolve" });
     }
     if (requests === 2) {
       call.name = "topic_create";
@@ -426,5 +430,48 @@ test(
     assert.match(reply, /execution finished/);
     assert.equal(core.s.all("file").length, 1);
     assert.equal(core.s.all("approval")[0].status, "approved");
+  },
+);
+
+test(
+  "ACP bridge lists primary tools first and discovers deferred tools through tool_search",
+  { timeout: 20000 },
+  async (ctx) => {
+    const { core, url } = await setup(ctx);
+    const token = uid();
+    const tools = registry(core, "main", uid(), AbortSignal.timeout(10000), {
+      backend: "codex",
+    });
+    core.runtime.bridges.set(token, tools);
+    const rpc = async (body: object) => {
+      const response = await fetch(`${url}/bridge`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()) as any;
+    };
+    const names = async () =>
+      (await rpc({ op: "list" })).tools.map((tool: any) => tool.name);
+    const before = await names();
+    assert.ok(before.includes("tool_search"));
+    assert.ok(before.includes("read"));
+    assert.ok(!before.includes("tree_evolve"));
+    assert.ok(!before.includes("schedule_list"));
+    const found = await rpc({
+      op: "call",
+      name: "tool_search",
+      args: { query: "tree_evolve,schedule_list" },
+    });
+    const discovered = found.items.map((item: any) => item.name);
+    assert.ok(discovered.includes("suo_tree_evolve"));
+    assert.ok(discovered.includes("suo_schedule_list"));
+    const after = await names();
+    assert.ok(after.includes("tree_evolve"));
+    assert.ok(after.includes("schedule_list"));
   },
 );

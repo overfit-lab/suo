@@ -77,8 +77,14 @@ export const workspaceAccess = z.enum(["read", "write", "shell"]);
 export type WorkspaceAccess = z.infer<typeof workspaceAccess>;
 export const taskAccess = z
   .object({
-    web: z.boolean().default(false),
-    workspace: workspaceAccess.or(z.literal("none")).optional(),
+    web: z
+      .boolean()
+      .default(false)
+      .describe("Allow web"),
+    workspace: workspaceAccess
+      .or(z.literal("none"))
+      .optional()
+      .describe("read, write, shell or none"),
   })
   .strict();
 const idSchema = z.string().regex(/^[\w-]{1,100}$/);

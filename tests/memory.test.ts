@@ -54,8 +54,8 @@ test("long term entries stay searchable when global and project context budgets 
     for (const key of ["a", "b", "c"])
       memory.add("main", { scope, key, title: key.repeat(1700) + " 乐谱归档" });
   const hot = memory.hot("main");
-  assert.equal(hot.memory.length, 4);
-  assert.equal(hot.memoryIndex?.count, 2);
+  assert.equal(hot.memory.length, 2);
+  assert.equal(hot.memoryIndex?.count, 4);
   assert.equal(memory.recall("main", { query: "乐谱归档" }).total, 6);
   assert.equal(memory.recall("main", { offset: 4, limit: 1 }).items.length, 1);
   assert.throws(() => memory.add("main", { title: "字".repeat(2001) }));
@@ -184,11 +184,11 @@ test("project memory lends unused context space and archived items remain discov
   const { memory, s } = core;
   for (const key of ["a", "b", "c"])
     memory.add("main", { key, title: key.repeat(1800) + " 约定" });
-  assert.equal(memory.hot("main").memory.length, 2);
+  assert.equal(memory.hot("main").memory.length, 1);
   s.patch("main", {
     projectId: s.put("project", { title: "本地", ownerChat: "main" }).id,
   });
-  assert.equal(memory.hot("main").memory.length, 3);
+  assert.equal(memory.hot("main").memory.length, 2);
   const row = memory.get("main", "c");
   memory.change("main", "archive", row);
   assert.equal(memory.recall("main", { query: "约定" }).total, 3);

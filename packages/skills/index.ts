@@ -1,3 +1,4 @@
+import { referencesSkill } from "../behavior/skillReferences.ts";
 import { runProgram, type Entry } from "./program.ts";
 import type { Life } from "../core/life.ts";
 import { registry } from "../tools/index.ts";
@@ -35,6 +36,36 @@ export class Skills {
   constructor(work: Life) {
     this.work = work;
     this.store = work.s;
+  }
+  deletionTarget(chat: string, id: string, revision: number) {
+    const skill = this.store.need(id, "skill");
+    ensure(skill.chat === chat, "请选择当前聊天的技能", 403);
+    const versions = this.store
+      .all("skill", chat)
+      .filter((row) => row.skillId === skill.skillId);
+    ensure(
+      skill.revision === revision &&
+        versions.every((row) => row.version <= skill.version),
+      "技能已变更，请重新选择最新版本",
+      409,
+    );
+    const ids = new Set(versions.map((row) => row.id));
+    const rule = this.store
+      .all("rule")
+      .find((row) => referencesSkill(row.spec.root, ids));
+    ensure(
+      !rule,
+      "请先移除行为树规则「" + rule?.title + "」对该技能的引用",
+      409,
+    );
+    return { skill, ids };
+  }
+  remove(chat: string, id: string, revision: number) {
+    return this.store.tx(() => {
+      const { skill, ids } = this.deletionTarget(chat, id, revision);
+      for (const version of ids) this.store.del(version);
+      return { id: skill.id, title: skill.title, removed: ids.size };
+    });
   }
   learn(chat: string, input: unknown, priorId?: string, source?: string) {
     const draft = skillSchema.parse(input);

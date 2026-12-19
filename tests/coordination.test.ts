@@ -60,7 +60,7 @@ test(
       );
       assert.equal(core.s.messages("main").at(-1)?.text, "资料查好后我会汇报");
       const tools = requests[0].tools!.map((tool) => tool.function.name);
-      assert.ok(tools.includes("task_create") && tools.includes("agent_send"));
+      assert.ok(tools.includes("task_create") && tools.includes("tool_search"));
       for (const name of [
         "bash",
         "workspace_request",

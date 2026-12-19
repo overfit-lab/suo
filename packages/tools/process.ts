@@ -5,8 +5,19 @@ import { assertWritable } from "../permissions/projects.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
 
-const command = z.string().trim().min(1).max(16000);
-const timeout = z.number().int().min(1).max(300).default(60);
+const command = z
+  .string()
+  .trim()
+  .min(1)
+  .max(16000)
+  ;
+const timeout = z
+  .number()
+  .int()
+  .min(1)
+  .max(300)
+  .default(60)
+  ;
 
 function report(id: string, job: HostJob) {
   const output = job.state.output;
@@ -56,8 +67,15 @@ export function processTools(
 
   expose(
     "bash",
-    "从当前工作区运行 Bash 命令。background=true 时立即返回进程 ID，后台进程在本轮结束时终止。",
-    { command, timeout, background: z.boolean().default(false) },
+    "Run a Bash command in the workspace. background=true returns a process ID immediately; background processes end with this turn.",
+    {
+      command,
+      timeout,
+      background: z
+        .boolean()
+        .default(false)
+        ,
+    },
     async (a, active) => {
       const { host, root } = await open();
       if (!readOnly) assertWritable(store, chat, project);
@@ -94,17 +112,22 @@ export function processTools(
   );
   expose(
     "process",
-    "查看后台进程：list 列出本次请求的进程；status 读取输出；wait 最多等待 seconds 秒；stop 终止进程。status、wait、stop 需要 id。",
+    "Manage background processes.",
     {
-      action: z.enum(["list", "status", "wait", "stop"]),
-      id: z.string().optional().describe("进程 ID；status、wait、stop 时提供"),
+      action: z
+        .enum(["list", "status", "wait", "stop"])
+        .describe("list; status, wait or stop by id"),
+      id: z
+        .string()
+        .optional()
+        .describe("Process ID for status, wait or stop"),
       seconds: z
         .number()
         .int()
         .min(1)
         .max(60)
         .default(10)
-        .describe("wait 的最长等待秒数"),
+        .describe("Max wait seconds"),
     },
     async (a) => {
       await open();

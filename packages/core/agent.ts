@@ -110,7 +110,7 @@ export async function agentReply(
           .map(({ id, title, description }) => ({
             id,
             title,
-            description: description.slice(0, 200),
+            description: description.slice(0, 80),
           }))
       : undefined;
   const context = {

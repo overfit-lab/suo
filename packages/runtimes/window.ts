@@ -95,7 +95,7 @@ export function requestGuard(
       ...(!overflow && start > 0 ? visible.slice(0, start) : []),
       {
         role: "user",
-        content: `【早前工作摘要，仅供参考】\n${notes}`,
+        content: `[Earlier work summary, reference only]\n${notes}`,
         timestamp: Date.now(),
       },
     ];

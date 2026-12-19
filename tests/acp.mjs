@@ -138,6 +138,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       plan("completed");
     }
+    await connection.callTool({
+      name: "suo_tool_search",
+      arguments: { query: "tree_evolve,skill_learn" },
+    });
     const { tools } = await connection.listTools();
     const { content } = await connection.callTool({
       name: "suo_status_get",

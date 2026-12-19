@@ -32,11 +32,17 @@ export function blackboard(s: Store, chat: string, now: number, busy: boolean) {
 }
 export const intentionInput = {
   title: z.string().trim().min(1).max(1000),
-  at: z.number().int().positive().optional(),
+  at: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("Future ms"),
   on: z
     .string()
     .regex(/^[\w.:-]{1,100}$/)
-    .optional(),
+    .optional()
+    .describe("Event name"),
 };
 export function intend(s: Store, chat: string, input: unknown) {
   const args = z.object(intentionInput).parse(input);

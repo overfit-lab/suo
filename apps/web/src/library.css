@@ -1,0 +1,162 @@
+.library {
+  container-type: inline-size;
+}
+.library header,
+.library-tools,
+.library-tools [role="group"],
+.memory-stack section > .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.library > header,
+.library-tools {
+  justify-content: space-between;
+}
+.library h1 {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.library > header > button {
+  flex: none;
+}
+.library .create-item {
+  margin-top: 20px;
+  background: var(--side);
+  padding: 20px;
+  border-radius: 16px;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.library textarea {
+  min-height: 100px;
+}
+.library-tools {
+  margin: 26px 0 18px;
+  flex-wrap: wrap;
+}
+.library-search {
+  position: relative;
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+.library-search svg {
+  position: absolute;
+  width: 17px;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.library-search input {
+  padding-left: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.library-tools [role="group"] {
+  gap: 2px;
+  flex-wrap: wrap;
+  background: var(--side);
+  border-radius: 12px;
+  padding: 4px;
+}
+.library-tools button {
+  color: var(--muted);
+}
+.library-tools button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #0001;
+}
+.project-grid,
+.memory-stack {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.project-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+}
+.library section {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  gap: 10px;
+  min-width: 0;
+}
+.library section[data-selected="true"] {
+  border-color: var(--accent);
+}
+.project-grid header svg {
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+  background: var(--mint);
+  color: var(--accent);
+  border-radius: 11px;
+}
+.library section :is(header, .row) > span {
+  margin-left: auto;
+  background: var(--mint);
+  color: var(--accent);
+  padding: 3px 9px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 20px;
+}
+.library section > .actions,
+.memory-stack section > .row:last-child {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.library section strong {
+  line-height: 1.65;
+  min-width: 0;
+}
+.memory-stack section > .row:first-child {
+  align-items: flex-start;
+}
+.memory-stack label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.library-empty {
+  text-align: center;
+  background: var(--side);
+  padding: 54px 16px;
+  border-radius: 16px;
+}
+@container (max-width:580px) {
+  .library-search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .library section,
+  .library .create-item {
+    padding: 14px;
+  }
+  .library-tools [role="group"] {
+    width: 100%;
+  }
+  .library-tools button {
+    flex: 1;
+    padding-inline: 5px;
+  }
+  .library .create-item .row {
+    flex-wrap: wrap;
+  }
+}

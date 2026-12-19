@@ -14,7 +14,8 @@ import {
 } from "./components/ui/dialog";
 import { CodeEditor } from "./CodeEditor";
 import { commandWarning } from "../../../packages/contracts/permissions";
-import type { Node } from "../../../packages/behavior/evaluator";
+import { referencesSkill } from "../../../packages/behavior/skillReferences";
+import { SkillToolbar } from "./SkillToolbar";
 import { stateLabels } from "../../../packages/contracts/labels";
 import "./skills.css";
 
@@ -42,11 +43,7 @@ function skillPayload(source: Item, edits: Edits) {
   };
 }
 
-function saveRevision(
-  skill: Item,
-  source: Item,
-  edits: Edits,
-): Promise<Item> {
+function saveRevision(skill: Item, source: Item, edits: Edits): Promise<Item> {
   return action(skill.chat, "skill.add", {
     id: skill.id,
     expectedRevision: skill.revision,
@@ -55,12 +52,6 @@ function saveRevision(
   });
 }
 
-function references(node: Node, id: string): boolean {
-  return (
-    (node.type === "skill" && node.skillId === id) ||
-    !!node.children?.some((child) => references(child, id))
-  );
-}
 function Evidence({ skill }: { skill: Item }) {
   const records = useQuery({
     queryKey: ["skillEvidence", skill.id, skill.revision],
@@ -218,7 +209,8 @@ function Inspect({
   const [review, setReview] = useState(false);
   const shell = skill.permissions?.includes("shell");
   const rules = state.data.rules.filter(
-    (rule) => rule.spec?.root && references(rule.spec.root, skill.id),
+    (rule) =>
+      rule.spec?.root && referencesSkill(rule.spec.root, new Set([skill.id])),
   );
   const detail = useQuery({
     queryKey: ["skill", skill.id, skill.hash],
@@ -452,21 +444,12 @@ export function SkillLibrary(state: ConfigurationState) {
         <p>没有匹配的技能</p>
       ) : (
         <div className="skill-detail">
-          <label>
-            技能版本{" "}
-            <select
-              aria-label="技能版本"
-              value={selected.id}
-              disabled={state.busy}
-              onChange={(event) => choose(event.target.value)}
-            >
-              {versions.map((skill) => (
-                <option key={skill.id} value={skill.id}>
-                  版本 {skill.version} · {skill.enabled ? "已启用" : "未启用"}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SkillToolbar
+            state={state}
+            versions={versions}
+            selected={selected}
+            choose={choose}
+          />
           <ConfigurationList {...state} key={selected.id} rows={[selected]}>
             <Inspect state={state} skill={selected} choose={choose} />
           </ConfigurationList>

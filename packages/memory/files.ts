@@ -14,7 +14,9 @@ import { digest, ensure, uid } from "../storage/index.ts";
 
 // Adapted from The Harness, harness_agent/memory/state.py. See LICENSE.
 const entryChars = 2000;
-export const scopes = z.enum(["private", "project", "chat", "scoped"]);
+export const scopes = z
+  .enum(["private", "project", "chat", "scoped"])
+  .describe("chat, project, private or scoped");
 export const keySchema = z
   .string()
   .trim()

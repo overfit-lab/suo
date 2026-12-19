@@ -296,7 +296,7 @@ test("Code Mode awaits the one approved external MCP call and receives its resul
   } = await core.mcp.discover(row.id);
   await action(core, "main", "mcp.authorize", { id: row.id, allowed: [name] });
   const result = tools().code_mode.call({
-    code: `const rows=await tools.${name}({arguments:{value:'approved'}});return rows[0].text`,
+    code: `const rows=await tools.${name}({value:'approved'});return rows[0].text`,
   });
   await decide(true, name);
   assert.equal(await result, "approved");

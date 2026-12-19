@@ -262,6 +262,7 @@ export function registerRoutes({
   route("GET", "/memory/:id/index", (id) => core.memory.catalog(id));
   route("GET", "/memory/:id", (id, _, q) =>
     core.memory.page(id, {
+      status: q.status,
       query: q.q,
       offset: Number(q.offset || 0),
       limit: Number(q.limit || 20),

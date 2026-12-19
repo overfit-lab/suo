@@ -19,6 +19,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ensure } from "../storage/index.ts";
 import { resultLimit } from "../tools/pages.ts";
+import { webPolicy } from "../tools/web.ts";
 import { renderTurn, systemPrompt } from "./prompt.ts";
 import { replay, assistantText } from "./transcript.ts";
 import type { Request, Runtimes } from "./index.ts";
@@ -119,7 +120,7 @@ function toolsFor(req: Request) {
                 : JSON.stringify({
                     truncated: true,
                     preview: json.slice(0, 12000),
-                    hint: "按偏移分段读取或在程序内筛选结果",
+                    hint: "Read in segments by offset or filter the results in code",
                   });
             return {
               output: [{ type: "text", text }],
@@ -171,6 +172,11 @@ export async function runPi(runtime: Runtimes, req: Request) {
   const path = binding && join(binding.directory, "pi.sqlite");
   if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
   const write = summarizer(models, model, key, req.budget);
+  const web = webPolicy(
+    runtime.store?.prefs() ?? {},
+    req.backend,
+    req.allowWeb,
+  );
   const open = async (resume: boolean) => {
     const data = await handoff(
       resume && binding ? binding.delta : req.context,
@@ -225,7 +231,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
       {
         model: { provider: model.provider, modelId: model.id },
         thinkingLevel: thinkingLevel ?? null,
-        instructions: systemPrompt(req.context, req.tools, req.backend),
+        instructions: systemPrompt(req.context, req.tools, req.backend, web),
         modelTools: tools.listed(),
       },
       context,

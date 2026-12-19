@@ -350,7 +350,7 @@ test("Full Access calls an authorized application once and respects later revoca
   } = await core.mcp.discover(row.id);
   await action(core, "main", "mcp.authorize", { id: row.id, allowed: [name] });
   const echo = tools()[name];
-  const result = await echo.call({ arguments: { value: "hello" } });
+  const result = await echo.call({ value: "hello" });
   assert.equal(result[0].text, "hello");
   assert.equal(
     core.s.byStatus("operation", "completed").filter((o) => o.title === name)
@@ -359,5 +359,5 @@ test("Full Access calls an authorized application once and respects later revoca
   );
   assert.equal(core.s.all("approval").length, 0);
   await action(core, "main", "mcp.disable", { id: row.id });
-  await assert.rejects(echo.call({ arguments: { value: "revoked" } }));
+  await assert.rejects(echo.call({ value: "revoked" }));
 });

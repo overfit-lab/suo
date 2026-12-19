@@ -98,7 +98,7 @@ export function shortenResults(messages: Message[], chars: number) {
     return {
       ...message,
       content: [
-        { type: "text", text: "结果节选\n" + excerpt(text, perResult) },
+        { type: "text", text: "Result excerpt\n" + excerpt(text, perResult) },
       ],
     };
   });

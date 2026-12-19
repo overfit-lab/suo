@@ -27,14 +27,14 @@ export function conversationTools(
   const { s, chats } = work;
   expose(
     "history_search",
-    "检索本聊天原文",
+    "Search original messages in this chat.",
     { query: text },
     (a) => s.search(a.query, chat, 10, "assistant").map(messageForAgent),
     { read: true },
   );
   expose(
     "message_get",
-    "查看原文",
+    "Read an original message.",
     { id },
     (a) => {
       const msg = s.msg(a.id);
@@ -44,12 +44,21 @@ export function conversationTools(
     { read: true },
   );
   const taskView = (row: Item) => taskForAgent(row, s.prefs().timezone);
-  for (const [kind, name] of Object.entries(conversationLists)) {
+  const listTitles: Record<string, [string, string]> = {
+    task: ["tasks", "task"],
+    topic: ["topics", "topic"],
+    commitment: ["commitments", "commitment"],
+    schedule: ["schedules", "schedule"],
+    rule: ["rules", "rule"],
+    skill: ["skills", "skill"],
+  };
+  for (const [kind] of Object.entries(conversationLists)) {
     const view =
       kind === "task" ? taskView : kind === "topic" ? topicForAgent : undefined;
+    const [plural, singular] = listTitles[kind] ?? [kind + "s", kind];
     expose(
       kind + "_list",
-      `当前聊天的${name}列表`,
+      `List ${plural} in this chat.`,
       {},
       () =>
         (kind === "rule"
@@ -60,7 +69,7 @@ export function conversationTools(
     );
     expose(
       kind + "_get",
-      `查看${name}`,
+      `Get one ${singular} by ID.`,
       { id },
       (a) => {
         const row = own(a.id, kind);
@@ -73,55 +82,65 @@ export function conversationTools(
   }
   expose(
     "memory_search",
-    "按关键词检索记忆，默认包含归档。留空可分页查看索引",
+    "Search memories by keyword.",
     queryInput,
     (a) => work.memory.recall(chat, a),
     { read: true },
   );
   expose(
     "memory_get",
-    "按地址、键或编号读取记忆",
-    { id: text, includeArchive: z.boolean().default(false) },
+    "Read a memory by address, key or ID.",
+    {
+      id: text,
+      includeArchive: z
+        .boolean()
+        .default(false)
+        .describe("Include archived"),
+    },
     (a) => work.memory.get(chat, a.id, a.includeArchive),
     { read: true },
   );
-  expose("notify_owner", "在本地收件区留言", { title: text, body: text }, (a) =>
+  expose("notify_owner", "Leave a message for the user.", { title: text, body: text }, (a) =>
     s.inbox(chat, a.title, a.body),
   );
   if (limited) return;
   expose(
     "memory_propose",
-    "提交记忆供用户确认。chat 当前聊天，project 当前项目，private 个人，scoped 由规则按需引用",
+    "Submit a memory for user confirmation; it takes effect once confirmed.",
     memoryInput,
     (a) => work.memory.add(chat, a, runId),
   );
   expose(
     "commitment_set",
-    "记录未闭环事项",
-    { title: text, next: text.optional() },
+    "Record an open commitment.",
+    { title: text, next: text.optional().describe("Next step") },
     (a) => s.put("commitment", { chat, ...a, status: "active" }),
   );
   expose(
     "intention_create",
-    "记录一次跟进意图，指定未来时间戳（毫秒）或事件名",
+    "Schedule a follow-up intention by future ms timestamp or event name.",
     intentionInput,
     (a) => intend(s, chat, a),
   );
   expose(
     "intention_list",
-    "查看跟进意图",
+    "List follow-up intentions.",
     {},
     () => s.all("intention", chat, 40),
     { read: true },
   );
-  expose("intention_cancel", "停止跟进", { id }, (a) =>
+  expose("intention_cancel", "Stop a follow-up intention.", { id }, (a) =>
     cancelIntention(s, chat, a.id),
   );
-  expose("commitment_close", "完成承诺", { id, proof: text }, (a) =>
-    s.patch(own(a.id, "commitment").id, {
-      proof: a.proof,
-      status: "completed",
-    }),
+  expose(
+    "commitment_close",
+    "Complete a commitment.",
+    { id, proof: text.describe("Evidence that the commitment is done") },
+    (a) =>
+      s.patch(own(a.id, "commitment").id, {
+        proof: a.proof,
+        status: "completed",
+      }),
   );
   const projects = () => {
     const linked = s.need(chat).projectId;
@@ -136,12 +155,12 @@ export function conversationTools(
       }),
     );
   };
-  expose("project_list", "查看已关联的项目和项目对话", {}, projects, {
+  expose("project_list", "List linked projects and their project chats.", {}, projects, {
     read: true,
   });
   expose(
     "project_get",
-    "查看项目和项目对话",
+    "Get a project and its project chat by ID.",
     { id },
     (a) => {
       const project = projects().find((p) => p.id === a.id);
@@ -150,17 +169,17 @@ export function conversationTools(
     },
     { read: true },
   );
-  expose("topic_create", "建立话题", { title: text }, (a) =>
+  expose("topic_create", "Create a topic.", { title: text }, (a) =>
     topicForAgent(chats.topic(chat, a.title)),
   );
   expose(
     "topic_update",
-    "保存决定和断点",
+    "Save a checkpoint and optional decision on a topic.",
     {
       id,
-      checkpoint: text,
-      decision: text.optional(),
-      expectedRevision: z.number(),
+      checkpoint: text.describe("Checkpoint/progress"),
+      decision: text.optional().describe("Decision"),
+      expectedRevision: z.number().describe("Topic revision"),
     },
     (a) => {
       const old = own(a.id, "topic");
@@ -181,23 +200,26 @@ export function conversationTools(
       return topicForAgent(updated);
     },
   );
-  expose("topic_link", "关联消息和话题", { messageId: id, topicId: id }, (a) =>
+  expose("topic_link", "Link a message to a topic.", { messageId: id, topicId: id }, (a) =>
     chats.link(chat, a.messageId, a.topicId),
   );
   expose(
     "schedule_create",
-    "创建提醒，when 为 ISO 时间",
+    "Create a reminder at an ISO time.",
     {
       title: text,
-      when: text,
-      repeat: z.enum(["once", "daily", "weekly", "weekdays"]).optional(),
+      when: text.describe("ISO time"),
+      repeat: z
+        .enum(["once", "daily", "weekly", "weekdays"])
+        .optional()
+        .describe("Repeat rule; defaults to once"),
     },
     (a) => work.schedule(chat, a.title, a.when, a.repeat),
   );
   expose(
     "schedule_update",
-    "改提醒时间",
-    { id, when: text, title: text },
+    "Reschedule a reminder; keeps its repeat rule and timezone.",
+    { id, when: text.describe("New time"), title: text.describe("New title") },
     (a) =>
       s.tx(() => {
         const old = own(a.id, "schedule");
@@ -205,21 +227,21 @@ export function conversationTools(
         return work.schedule(chat, a.title, a.when, old.repeat, old.zone);
       }),
   );
-  expose("schedule_cancel", "停止提醒", { id }, (a) =>
+  expose("schedule_cancel", "Cancel a reminder.", { id }, (a) =>
     s.patch(own(a.id, "schedule").id, { status: "cancelled" }),
   );
   const related = () =>
     s.all("chat").filter((c) => c.id === chat || c.origin === chat);
   expose(
     "chat_list",
-    "列出本人创建或管理的聊天",
+    "List chats you created or manage.",
     {},
     () => related().map((c) => ({ id: c.id, title: c.title })),
     { read: true },
   );
   expose(
     "chat_get",
-    "查看委派状态",
+    "Get chat details.",
     { id },
     (a) => {
       const c = related().find((c) => c.id === a.id);
@@ -231,12 +253,12 @@ export function conversationTools(
   );
   expose(
     "chat_open",
-    "创建可见聊天，可指定截止序号开分支",
+    "Create a chat; optionally fork a branch at a sequence number.",
     {
       title: text,
-      relation: z.enum(["new", "sub"]),
-      throughSeq: z.number().optional(),
-      prompt: text.optional(),
+      relation: z.enum(["new", "sub"]).describe("new or sub"),
+      throughSeq: z.number().optional().describe("Fork at sequence"),
+      prompt: text.optional().describe("Initial prompt"),
     },
     (a) => {
       ensure(related().length <= 8, "已达委派数量上限");
@@ -261,39 +283,50 @@ export function conversationTools(
       return { conversationId: c.id };
     },
   );
-  for (const name of ["chat_note", "chat_send"])
-    expose(name, "向自己创建的聊天发送便笺或请求", { id, text }, (a) => {
-      ensure(a.id !== chat && related().some((c) => c.id === a.id), "无权转发");
-      return name === "chat_note"
-        ? messageForAgent(s.add(a.id, "system", a.text, { from: chat }))
-        : chats.send(
-            a.id,
-            { text: a.text, clientMessageId: uid() },
-            "delegate",
-          );
-    });
-  expose("task_update", "更新待办", { id, title: text }, (a) =>
-    taskView(s.patch(own(a.id, "task").id, { title: a.title })),
+  for (const [name, description] of [
+    ["chat_note", "Leave a system note in a chat you created."],
+    ["chat_send", "Send a delegated request to a chat you created."],
+  ] as const)
+    expose(
+      name,
+      description,
+      { id, text },
+      (a) => {
+        ensure(a.id !== chat && related().some((c) => c.id === a.id), "无权转发");
+        return name === "chat_note"
+          ? messageForAgent(s.add(a.id, "system", a.text, { from: chat }))
+          : chats.send(
+              a.id,
+              { text: a.text, clientMessageId: uid() },
+              "delegate",
+            );
+      },
+    );
+  expose(
+    "task_update",
+    "Change a task's title.",
+    { id, title: text },
+    (a) => taskView(s.patch(own(a.id, "task").id, { title: a.title })),
   );
-  expose("task_cancel", "取消任务", { id }, (a) =>
+  expose("task_cancel", "Cancel a task.", { id }, (a) =>
     taskView(work.controlTask(own(a.id, "task").id, "cancel")),
   );
   expose(
     "agent_list",
-    "列出助手节点可选的助手标识，后台执行时传 background=true",
-    { background: z.boolean().optional() },
+    "List assistant IDs for agent nodes; background=true limits to background-capable assistants.",
+    { background: z.boolean().optional().describe("Background-capable only") },
     (args) => work.runtime.agents(args.background),
     { read: true },
   );
   expose(
     "agent_spawn",
-    "派遣尚未开始的任务",
+    "Start a task that has not started yet.",
     { id, relation: z.enum(["new", "sub", "worker"]) },
     (a) => taskView(work.controlTask(own(a.id, "task").id, "start", a)),
   );
   expose(
     "agent_status",
-    "查看派遣进度",
+    "Check task progress.",
     { id },
     (a) => taskView(own(a.id, "task")),
     {
@@ -302,13 +335,13 @@ export function conversationTools(
   );
   expose(
     "agent_send",
-    "向排队或执行中的任务追加要求，或答复任务提出的问题",
-    { id, note: text },
+    "Add a requirement to a queued or running task, or answer a task's question.",
+    { id, note: text.describe("Requirement or answer") },
     (a) => taskView(work.controlTask(own(a.id, "task").id, "send", a)),
   );
   expose(
     "tree_get",
-    "查看梭的行为树、内置事件以及本聊天可见的规则与开关",
+    "View suo's behavior tree, built-in events and rules visible to this chat.",
     {},
     () => ({
       ...work.tree.forAgent(chat),
@@ -319,7 +352,7 @@ export function conversationTools(
   );
   expose(
     "rule_simulate",
-    "用样例模拟行为树，无副作用",
+    "Simulate the behavior tree with a sample root and event; no side effects.",
     { root: obj, event: obj },
     (a) => tick(a.root, { event: a.event }),
     { read: true },
@@ -329,11 +362,11 @@ export function conversationTools(
     if (chat === "main" && learning.execute)
       expose(
         "tree_set_agent",
-        "设置所有聊天共用的内置助手节点。id 和根节点 revision 来自 tree_get，agent 取自 agent_list，传 null 恢复跟随。自定义规则使用 tree_evolve。",
+        "Set the built-in assistant node shared by all chats.",
         {
-          id,
-          revision: z.number().int().nonnegative(),
-          agent: z.string().min(1).nullable(),
+          id: id.describe("Node ID from tree_get"),
+          revision: z.number().int().nonnegative().describe("Root revision"),
+          agent: z.string().min(1).nullable().describe("Assistant ID; null inherits"),
         },
         (args) => {
           const current = learningCapabilities(s.prefs()["learning.mode"]);
@@ -348,12 +381,12 @@ export function conversationTools(
       );
     expose(
       "tree_evolve",
-      "创建或替换行为树规则。definition 结构见 tree_get 返回的 guide；修改前用 rule_simulate 验证，修改已有规则时带上 id、revision 和完整 definition。删除规则用 tree_remove。",
+      "Create or replace a behavior tree rule; definition structure is in the guide from tree_get. Updating needs id, revision and the full definition.",
       {
         title: text,
-        definition: obj,
-        id: id.optional(),
-        revision: z.number().optional(),
+        definition: obj.describe("See guide from tree_get"),
+        id: id.optional().describe("Rule ID"),
+        revision: z.number().optional().describe("Rule revision"),
       },
       (a) =>
         work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
@@ -367,8 +400,11 @@ export function conversationTools(
     );
     expose(
       "tree_remove",
-      "删除当前聊天的一条规则及其全部子节点。id 和 revision 来自 tree_get。",
-      { id, revision: z.number().int().positive() },
+      "Delete one rule in this chat and its child nodes.",
+      {
+        id: id.describe("Rule ID"),
+        revision: z.number().int().positive().describe("Current revision"),
+      },
       (a) => work.tree.remove(chat, a.id, a.revision, false),
       {
         effect: "delete",
@@ -379,19 +415,35 @@ export function conversationTools(
       },
     );
     expose(
+      "skill_remove",
+      "Delete all versions of one skill in this chat. Use the latest version's id and revision from skill_list.",
+      { id, revision: z.number().int().positive() },
+      (a) => {
+        ensure(learningCapabilities(s.prefs()["learning.mode"]).author, "学习已暂停");
+        return work.skills.remove(chat, a.id, a.revision);
+      },
+      {
+        effect: "delete",
+        approval: (a) => {
+          const { skill, ids } = work.skills.deletionTarget(chat, a.id, a.revision);
+          return `删除技能「${skill.title}」的全部 ${ids.size} 个版本`;
+        },
+      },
+    );
+    expose(
       "skill_learn",
-      '提交说明或 JavaScript 程序技能。隔离运行，无 Node.js、fetch 或其他模块。需要命令时声明 permissions:["shell"]，用户审阅授权后可用 await tools.bash({command}) 和 tools.process。程序技能同时提供 program 与 test：program 导出 main(input) 返回 {status:"ok",data}；test 导出 main() 返回 true；可选 check 导出 main({input,result}) 返回 true；test 与 check 可导入同目录的 ./program.mjs。examples 为 {input,expected} 样例。',
+      'Submit an instruction or JavaScript program skill. Program skills need program and test: program exports main(input) returning {status: "ok"|"escalate"|"needs_input"|"failed"}; test exports main() returning true or {ok:true}; optional check exports main({input, result}) returning true; test and check may import main from ./program.mjs. Basic JavaScript only (no Node.js, fetch or modules). permissions:["shell"] allows tools.bash and tools.process after user approval. examples: {input, expected}.',
       { ...skillSchema.shape, priorId: id.optional() },
       (a) => work.skills.learn(chat, a, a.priorId, runId),
     );
   }
   if (!learning.execute) return;
-  expose("skill_test", "在隔离环境执行测试", { id }, (a, active) =>
+  expose("skill_test", "Run a skill's test.", { id }, (a, active) =>
     work.skills.test(own(a.id, "skill").id, active),
   );
   expose(
     "skill_run",
-    "执行程序技能或试运行待验证版本",
+    "Run a program skill or trial a version pending verification.",
     { id, input: obj },
     (a, active) =>
       work.skills.execute(own(a.id, "skill").id, a.input, active, {
@@ -400,7 +452,7 @@ export function conversationTools(
   );
   expose(
     "skill_check",
-    "使用此版本的检查器独立核验",
+    "Verify independently with this version's checker.",
     { id, input: obj, result: obj },
     (a, active) =>
       work.skills.run(

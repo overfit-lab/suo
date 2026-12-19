@@ -1,8 +1,8 @@
-import { useDeferredValue, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Item, timestamp } from "./api";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
+
 import { MemoryControls } from "./MemoryControls";
 import { stateLabels } from "../../../packages/contracts/labels";
 import { memoryLabels } from "../../../packages/contracts/policies";
@@ -25,29 +25,35 @@ export function MemoryCount({
   const { data } = useMemoryCatalog(chat, cursor);
   return data ? `${data.length} 条` : null;
 }
-export function MemoryList({ chat, data }: Workspace) {
-  const [term, setTerm] = useState("");
-  const search = useDeferredValue(term.trim());
+export function MemoryList({
+  chat,
+  data,
+  search,
+  status,
+}: Workspace & { search: string; status: string }) {
   const [page, select] = useState(0);
   const size = 20;
   const { data: result, isError } = useQuery({
-    queryKey: ["memory", chat.id, data.cursor, search, page],
+    queryKey: ["memory", chat.id, data.cursor, search, status, page],
     queryFn: () =>
       api<{ total: number; items: Item[]; invalidFiles: number }>(
-        `memory/${chat.id}?q=${encodeURIComponent(search)}&offset=${page * size}&limit=${size}`,
+        `memory/${chat.id}?q=${encodeURIComponent(search)}${status ? "&status=" + status : ""}&offset=${page * size}&limit=${size}`,
       ),
   });
+  useEffect(() => {
+    if (result && page && page * size >= result.total)
+      select(Math.max(0, Math.ceil(result.total / size) - 1));
+  }, [result, page]);
   return (
-    <div className="page-list">
-      <Input
-        aria-label="查找记忆"
-        placeholder="查找名称或内容"
-        value={term}
-        onChange={(e) => {
-          setTerm(e.target.value);
-          select(0);
-        }}
-      />
+    <div className="memory-stack">
+      {!result && !isError && <small role="status">正在读取记忆…</small>}
+      {result?.total === 0 && (
+        <p className="library-empty">
+          {search || status
+            ? "没有匹配的记忆，试试其他关键词或状态。"
+            : "添加第一条记忆，记录偏好或常用信息。"}
+        </p>
+      )}
       {isError && <p role="alert">读取记忆失败，请刷新后重试。</p>}
       {result && (
         <>
@@ -80,8 +86,8 @@ export function MemoryList({ chat, data }: Workspace) {
           {result.items.map((row) => (
             <section key={row.id}>
               <div className="row">
-                <strong>{row.title}</strong>
-                <small>{stateLabels[row.status]}</small>
+                <strong className="whitespace-pre-wrap">{row.title}</strong>
+                <span>{stateLabels[row.status]}</span>
               </div>
               <small>
                 {row.name && `${row.name} · `}

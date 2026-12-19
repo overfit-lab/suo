@@ -56,6 +56,8 @@ function rollback({ core, args, need }: ActionContext) {
 export const skillActions: Record<string, ActionHandler> = {
   "skill.add": ({ core, chat, args, id }) =>
     core.skills.learn(chat, args.skill, id, "owner"),
+  "skill.delete": ({ core, chat, id, expectedRevision }) =>
+    core.skills.remove(chat, id, expectedRevision),
   "skill.test": ({ core, need }) => core.skills.test(need("skill").id),
   "skill.verify": verify,
   "skill.confirm": confirm,

@@ -118,11 +118,13 @@ export async function createServer(home: string, dev = false) {
     const body = req.body as any;
     if (body.op === "list") {
       return {
-        tools: Object.entries(tools).map(([name, t]) => ({
-          name,
-          description: t.description,
-          schema: t.parameters,
-        })),
+        tools: Object.entries(tools)
+          .filter(([, t]) => t.listed)
+          .map(([name, t]) => ({
+            name,
+            description: t.description,
+            schema: t.parameters,
+          })),
         resources: [
           { id: "status", title: "当前执行状态", uri: "suo://current/status" },
         ],

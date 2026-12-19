@@ -34,8 +34,7 @@ function syncTools(entries: typeof tools) {
       { description: tool.description, inputSchema },
       async (args) => {
         const data = await rpc({ op: "call", name: tool.name, args });
-        if (tool.name === "workspace_request")
-          syncTools((await rpc({ op: "list" })).tools);
+        syncTools((await rpc({ op: "list" })).tools);
         return { content: [{ type: "text", text: JSON.stringify(data) }] };
       },
     );

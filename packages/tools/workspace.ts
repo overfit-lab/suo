@@ -15,7 +15,10 @@ import { digest, ensure, uid, type Store } from "../storage/index.ts";
 import type { Expose } from "./index.ts";
 
 const file = z.string().min(1).max(1000);
-const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const hash = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .describe("Hash from read; needed to overwrite or edit");
 const folder = file.default(".");
 
 async function locate(
@@ -104,18 +107,26 @@ export function workspaceTools(
     return openWorkspaceHost(store, project, chat);
   }
   const page = {
-    path: folder,
-    offset: z.number().int().min(0).max(5000).default(0),
+    path: folder.describe("Directory path"),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .max(5000)
+      .default(0)
+      .describe("Page offset"),
   };
   for (const name of ["ls", "find", "grep"]) {
     expose(
       name,
       {
-        ls: "列出工作区目录",
-        find: "递归查找文件名包含指定文字的项目，跳过 node_modules 子目录",
-        grep: "递归按字面量检索 UTF-8 文件，返回匹配行，跳过 node_modules 子目录",
+        ls: "List workspace files.",
+        find: "Find files by name under path; skips node_modules.",
+        grep: "Search UTF-8 files for literal text and return lines; skips node_modules.",
       }[name]!,
-      name === "ls" ? page : { ...page, query: z.string().min(1).max(300) },
+      name === "ls"
+        ? page
+        : { ...page, query: z.string().min(1).max(300).describe("Match text") },
       async (a, active) => {
         let { host, root } = await open();
         const items = [];
@@ -175,8 +186,16 @@ export function workspaceTools(
   }
   expose(
     "read",
-    "读取工作区 UTF-8 文件，返回全文哈希和下一段偏移",
-    { path: file, offset: z.number().int().nonnegative().default(0) },
+    "Read a workspace UTF-8 file; returns hash and next offset.",
+    {
+      path: file,
+      offset: z
+        .number()
+        .int()
+        .nonnegative()
+        .default(0)
+        .describe("Read offset"),
+    },
     async (a) => {
       const { host, root } = await open();
       await locate(host, root, a.path);
@@ -211,8 +230,12 @@ export function workspaceTools(
   };
   expose(
     "write",
-    "创建工作区文件，覆盖已有文件必须提交 read 返回的 hash",
-    { path: file, content: z.string().max(200000), hash: hash.optional() },
+    "Create or overwrite a workspace file.",
+    {
+      path: file,
+      content: z.string().max(200000),
+      hash: hash.optional(),
+    },
     async (a) => {
       const { host, root } = await writablePath(a.path, true);
       if (!a.hash) {
@@ -230,11 +253,15 @@ export function workspaceTools(
   );
   expose(
     "edit",
-    "用新文本替换文件中唯一一处匹配，需 read 返回的 hash",
+    "Replace the single matching occurrence in a workspace file.",
     {
       path: file,
       hash,
-      oldText: z.string().min(1).max(64000),
+      oldText: z
+        .string()
+        .min(1)
+        .max(64000)
+        .describe("Exact text; must match once"),
       newText: z.string().max(64000),
     },
     async (a) => {

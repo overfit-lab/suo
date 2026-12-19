@@ -54,7 +54,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       JSON.stringify({
         methods,
         sessionId,
-        history: prompt.includes("【以往对话"),
+        history: prompt.includes("Earlier conversation"),
         labels: prompt.match(/标签[甲乙丙丁]/gu),
       }),
     );

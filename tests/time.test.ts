@@ -65,12 +65,12 @@ test("timestamps render byte-identically in UTC and Shanghai processes with an e
   assert.doesNotMatch(shanghai, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
   assert.equal(
     output.history,
-    `【用户 · ${local}】\n消息`,
+    `【User · ${local}】\n消息`,
   );
   assert.match(
     output.turn,
     new RegExp(
-      `【当前时间】\\n${local.replaceAll("+", "\\+")} 星期五 Asia/Shanghai`,
+      `【Current time】\\n${local.replaceAll("+", "\\+")} 星期五 Asia/Shanghai`,
     ),
   );
 });
@@ -79,7 +79,7 @@ test("the current time block and message headers share the same timestamp", () =
   const output = JSON.parse(renderInProcess("UTC"));
   const [header] = output.history.split("\n");
   const timeLine = output.turn.split("\n")[1];
-  assert.equal(header, `【用户 · ${local}】`);
+  assert.equal(header, `【User · ${local}】`);
   assert.equal(timeLine, `${local} 星期五 Asia/Shanghai`);
   assert.ok(header.includes(local) && timeLine.startsWith(local));
 });

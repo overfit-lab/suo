@@ -91,7 +91,7 @@ export function workspaceAccessTools(
       projectChat: project?.projectChat,
       guidance:
         foreign && !planning
-          ? "可在这里查阅。修改或测试请交给项目对话，交办时指定 projectId。"
+          ? "Read-only here. Delegate changes or tests to the project conversation with projectId."
           : undefined,
     };
   }
@@ -99,14 +99,23 @@ export function workspaceAccessTools(
   if (readOnly && !planning) return;
   expose(
     "workspace_request",
-    "切换工作区。projectId 指定已连接项目，其他目录用 directory，填 null 请用户指定。指定目录或项目时默认只读。两者省略时恢复本对话的工作区和权限。项目修改交给对应的项目对话。",
+    "Switch workspace. projectId picks a connected project, directory another folder, null asks the user. A specified directory or project is read-only by default; omit both to restore this chat's workspace and permissions.",
     {
       directory: workspaceDirectory.nullish(),
-      projectId: id.min(1).optional(),
-      reason: z.string().trim().min(1).max(1000),
-      access: planning
+      projectId: id
+        .min(1)
+        .optional()
+        .describe("Connected project ID"),
+      reason: z
+        .string()
+        .trim()
+        .min(1)
+        .max(1000)
+        .describe("Why access is needed"),
+      access: (planning
         ? z.literal("read").default("read")
-        : workspaceAccess.optional(),
+        : workspaceAccess.optional()
+      ).describe("Access level; read-only by default when directory or project is set"),
     },
     (args, _signal, { workspace: grant }) => {
       ensure(grant, "请先申请目录访问权限", 403);
@@ -147,17 +156,31 @@ export function taskTool(
   const permissionRevision = s.need(chat, "chat").agentRevision ?? 0;
   expose(
     "task_create",
-    "交办后台任务。跨项目修改指定 projectId，由对应的项目对话执行并汇报。goal 写明独立执行所需的背景、约束和验收条件。files 指定附件。联网设 access.web=true，文件操作设 access.workspace 为 read 或 write，项目命令和测试设 shell。省略 directory 使用已绑定项目或默认工作区，填 null 请用户指定目录。auto=false 只记录待办。默认 worker 逐项汇报，sub 开子聊天合并汇报，new 开独立聊天。notify 可设 on_done 逐项汇报、on_all_done 同轮合并汇报、note 仅记录、none 静默。",
+    "Create a background task.",
     {
       title: text,
-      goal: text,
-      auto: z.boolean().optional(),
+      goal: text.describe("Goal, constraints and acceptance criteria"),
+      auto: z
+        .boolean()
+        .optional()
+        .describe("false records the task only"),
       access: taskAccess.optional(),
-      directory: workspaceDirectory.nullish(),
-      projectId: id.min(1).optional(),
-      files: z.array(id).optional(),
-      relation: z.enum(["new", "sub", "worker"]).optional(),
-      notify: z.enum(["on_done", "on_all_done", "note", "none"]).optional(),
+      directory: workspaceDirectory
+        .nullish()
+        .describe("Defaults to bound project or default workspace; null asks the user"),
+      projectId: id
+        .min(1)
+        .optional()
+        .describe("Project conversation to handle the task"),
+      files: z.array(id).optional().describe("Attached file IDs"),
+      relation: z
+        .enum(["new", "sub", "worker"])
+        .optional()
+        .describe("worker (default), sub child chat, or new chat"),
+      notify: z
+        .enum(["on_done", "on_all_done", "note", "none"])
+        .optional()
+        .describe("on_done per item, on_all_done merged, note record only, none silent"),
     },
     (a, _signal, { workspace: grant }) => {
       const source = s.get(runId)?.messageId;

@@ -40,7 +40,7 @@
 .skill-detail {
   min-width: 0;
 }
-.skill-detail > label,
+.skill-toolbar,
 .skill-meta {
   display: flex;
   justify-content: space-between;
@@ -49,11 +49,12 @@
   color: var(--muted);
   font-size: 13px;
 }
-.skill-detail select {
-  color: var(--ink);
-  background: var(--side);
-  padding: 4px 8px;
-  border-radius: 6px;
+.skill-toolbar {
+  align-items: center;
+}
+.skill-toolbar > [data-slot="select-trigger"] {
+  flex: 1 1 165px;
+  max-width: 320px;
 }
 .skill-tabs {
   display: flex;

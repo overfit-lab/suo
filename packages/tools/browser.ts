@@ -173,28 +173,52 @@ export function browserTool(
   }
   expose(
     "browser",
-    interactive
-      ? "浏览公开网页。open 需 url；read 返回正文、链接与编号（offset 读取后续内容）；click 需最新 ref；fill 需最新 ref 和 text；scroll 需 pixels；wait 需 ms；back、close 无参数。"
-      : "浏览公开网页。open 需 url；read 返回正文（offset 读取后续内容）；scroll 需 pixels；wait 需 ms；close 无参数。",
+    "Browse public web pages.",
     {
       action: interactive
-        ? z.enum([
-            "open",
-            "read",
-            "click",
-            "fill",
-            "scroll",
-            "wait",
-            "back",
-            "close",
-          ])
-        : z.enum(["open", "read", "scroll", "wait", "close"]),
-      url: z.string().max(4096).optional(),
-      ref: z.number().int().positive().optional(),
-      text: z.string().max(2000).optional(),
-      pixels: z.number().int().min(-5000).max(5000).default(700),
-      ms: z.number().int().min(1).max(5000).default(500),
-      offset: z.number().int().nonnegative().default(0),
+        ? z
+            .enum([
+              "open",
+              "read",
+              "click",
+              "fill",
+              "scroll",
+              "wait",
+              "back",
+              "close",
+            ])
+            .describe("open(url); read(offset) returns text, links and refs; click/fill use the latest ref (fill also text); scroll(pixels); wait(ms); back; close")
+        : z
+            .enum(["open", "read", "scroll", "wait", "close"])
+            .describe("open(url); read(offset) returns text; scroll(pixels); wait(ms); close"),
+      url: z.string().max(4096).optional().describe("URL"),
+      ref: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("Latest element ref"),
+      text: z.string().max(2000).optional().describe("Text"),
+      pixels: z
+        .number()
+        .int()
+        .min(-5000)
+        .max(5000)
+        .default(700)
+        .describe("Scroll pixels"),
+      ms: z
+        .number()
+        .int()
+        .min(1)
+        .max(5000)
+        .default(500)
+        .describe("Wait ms"),
+      offset: z
+        .number()
+        .int()
+        .nonnegative()
+        .default(0)
+        .describe("Read offset"),
     },
     async (a, active) => {
       ensure(!busy, "请依次操作同一浏览器");

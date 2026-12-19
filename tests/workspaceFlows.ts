@@ -110,8 +110,11 @@ export async function workspaceFlows({
   await button("添加应用").click();
   await page.getByLabel("应用连接地址").waitFor();
   await button("取消").click();
-  await button("技能").click();
+  await button("返回聊天").click();
+  await button("打开技能").click();
   await button("回聊天教梭新技能").waitFor();
+  await button("返回聊天").click();
+  await button("打开设置").click();
   await page
     .getByRole("navigation", { name: "设置分类" })
     .getByRole("button", { name: "模型服务" })
@@ -329,12 +332,16 @@ export async function workspaceFlows({
     const directory = join(root, "project");
     mkdirSync(directory);
     await button("打开项目").click();
+    await button("添加项目").click();
     await page.getByPlaceholder("添加项目").fill("读书笔记");
     await button("添加").click();
+    await button("待绑定").click();
     await button("绑定目录").click();
     await page.getByRole("textbox", { name: "绑定项目目录" }).fill(directory);
     await button("绑定").click();
+    await button("已绑定").click();
     await button("解除绑定").waitFor();
+    await capture("suo-projects");
     assert.equal(core.s.all("project")[0].directory, directory);
     await button("返回聊天").click();
     await button("打开任务").click();
@@ -379,8 +386,7 @@ export async function workspaceFlows({
     await button("试运行").click();
     await page.getByText(/"事项": "整理笔记"/).waitFor();
     await button("返回聊天").click();
-    await button("打开设置").click();
-    await button("技能").click();
+    await button("打开技能").click();
     await button("用自己的数据试一试").click();
     await page.getByLabel("title", { exact: true }).fill(" 周末读书 ");
     await button("试运行").click();
@@ -397,7 +403,11 @@ export async function workspaceFlows({
       { ...personalSkill, permissions: ["shell"] },
       prior.id,
     );
-    await page.getByLabel("技能版本").selectOption(revision.id);
+    const version = page.getByRole("combobox", { name: "技能版本" });
+    await version.click();
+    await page
+      .getByRole("option", { name: new RegExp("版本 " + revision.version) })
+      .click();
     await button("测试").click();
     assert.equal(
       await page.locator(".skill-code .cm-content").innerText(),
@@ -407,6 +417,13 @@ export async function workspaceFlows({
     await button("仅授权此版本").click();
     await button("撤销 Shell 授权").click();
     await button("审阅并授权 Shell").waitFor();
+    await button("删除技能").click();
+    await button("取消").click();
+    await button("删除技能").click();
+    await button("确认删除").click();
+    await page.getByText("这个聊天还没有技能").waitFor();
+    assert.equal(core.s.get(prior.id), undefined);
+    assert.equal(core.s.get(revision.id), undefined);
     assert.deepEqual(errors, []);
     console.log("Project permissions and personal skill verification passed");
   }
