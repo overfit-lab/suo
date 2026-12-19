@@ -1,0 +1,24 @@
+.code-editor {
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--side);
+  color: var(--ink);
+  overflow: hidden;
+  font: 13px/1.6 ui-monospace, monospace;
+  user-select: text;
+}
+.code-editor .cm-editor {
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.code-editor .cm-editor .cm-scroller {
+  font: inherit;
+  overflow: auto;
+}
+.code-editor .cm-editor .cm-content {
+  font: inherit;
+}
+.code-editor[data-readonly="true"] .cm-cursor {
+  display: none;
+}

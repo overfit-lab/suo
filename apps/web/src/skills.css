@@ -71,17 +71,57 @@
   border-color: var(--accent);
   color: var(--accent);
 }
-.skill-detail pre.skill-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow: auto;
+.skill-code {
+  min-width: 0;
   max-height: 42dvh;
   line-height: 1.7;
   font-size: 13px;
   background: var(--side);
-  padding: 14px;
   border-radius: 10px;
   tab-size: 2;
+}
+pre.skill-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  padding: 14px;
+}
+.code-editor.skill-code {
+  overflow: hidden;
+}
+.skill-code .cm-editor {
+  max-height: 42dvh;
+}
+.skill-code .cm-scroller {
+  max-height: 42dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.skill-detail .skill-code .cm-content,
+.modal .skill-code .cm-content {
+  padding: 14px;
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+.skill-code-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.skill-dirty {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.skill-access {
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 12px;
+  margin: 12px 0;
 }
 .page-content[data-page="技能"] {
   width: min(92%, 1080px);
@@ -103,12 +143,6 @@
 }
 .page-content[data-page="技能"] .skill-catalog > div {
   max-height: 64dvh;
-}
-.skill-access {
-  border: 1px solid var(--line);
-  padding: 12px;
-  border-radius: 12px;
-  margin: 12px 0;
 }
 @media (max-width: 850px) {
   .skill-library,

@@ -399,7 +399,10 @@ export async function workspaceFlows({
     );
     await page.getByLabel("技能版本").selectOption(revision.id);
     await button("测试").click();
-    assert.equal(await page.locator(".skill-code").textContent(), personalSkill.test);
+    assert.equal(
+      await page.locator(".skill-code .cm-content").innerText(),
+      personalSkill.test,
+    );
     await button("审阅并授权 Shell").click();
     await button("仅授权此版本").click();
     await button("撤销 Shell 授权").click();

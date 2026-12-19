@@ -98,3 +98,77 @@ test("revoking Shell cancels an active command", async (ctx) => {
   await action(core, "main", "skill.shell", { ...grant, revoke: true });
   await assert.rejects(running);
 });
+
+test("editing skill source saves a new version that later runs the edited program", async (ctx) => {
+  const { core } = fixture(ctx);
+  const original = {
+    title: "换算",
+    description: "旧程序",
+    program: `export function main({value}){return {status:"ok",data:value*2}}`,
+    test: "export function main(){return true}",
+  };
+  const skill = core.skills.learn("main", original);
+  assert.deepEqual(await core.skills.run(skill.id, "program", { value: 3 }), {
+    status: "ok",
+    data: 6,
+  });
+  const edited = await action(core, "main", "skill.add", {
+    id: skill.id,
+    expectedRevision: skill.revision,
+    title: skill.title,
+    skill: {
+      ...original,
+      program: `export function main({value}){return {status:"ok",data:value*10}}`,
+    },
+  });
+  assert.equal(edited.skillId, skill.skillId);
+  assert.equal(edited.version, skill.version + 1);
+  assert.notEqual(edited.hash, skill.hash);
+  assert.equal(edited.status, "proposed");
+  assert.equal(edited.enabled, false);
+  assert.equal(edited.tested, undefined);
+  assert.deepEqual(await core.skills.run(edited.id, "program", { value: 3 }), {
+    status: "ok",
+    data: 30,
+  });
+  assert.deepEqual(await core.skills.run(skill.id, "program", { value: 3 }), {
+    status: "ok",
+    data: 6,
+  });
+});
+
+test("edited Shell skills require fresh authorization and run their new command", async (ctx) => {
+  const { core } = fixture(ctx);
+  const skill = core.skills.learn("main", definition);
+  await action(core, "main", "skill.shell", {
+    id: skill.id,
+    hash: skill.hash,
+    confirmed: true,
+  });
+  assert.equal((await core.skills.test(skill.id)).tested.ok, true);
+  const current = core.s.need(skill.id);
+  const edited = await action(core, "main", "skill.add", {
+    id: skill.id,
+    expectedRevision: current.revision,
+    title: skill.title,
+    skill: {
+      ...definition,
+      program: `export async function main(){\n const reply=await tools.bash({command:"printf 'edited-result'"});\n return {status:"ok",data:reply.output}\n }`,
+      test: `import {main as run} from './program.mjs';export async function main(){return (await run()).data==="edited-result"}`,
+      check: `export function main({result}){return result.data==="edited-result"}`,
+    },
+  });
+  assert.equal(edited.shellGrant, undefined);
+  assert.equal(edited.tested, undefined);
+  assert.equal(edited.status, "proposed");
+  await assert.rejects(core.skills.test(edited.id), /授权/);
+  await assert.rejects(core.skills.run(edited.id, "program", {}), /授权/);
+  await action(core, "main", "skill.shell", {
+    id: edited.id,
+    hash: edited.hash,
+    confirmed: true,
+  });
+  const tested = await core.skills.test(edited.id);
+  assert.equal(tested.tested.ok, true, tested.tested.reason);
+  assert.equal((await core.skills.run(edited.id, "program", {})).data, "edited-result");
+});
