@@ -1,5 +1,5 @@
 import type { Chats } from "./index.ts";
-import type { Item, Message } from "../contracts/index.ts";
+import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import { ensure, type Store } from "../storage/index.ts";
 
 const segmenter = new Intl.Segmenter("zh-CN", { granularity: "word" });
@@ -65,7 +65,7 @@ export function resolveTopic(
   source: string,
 ) {
   const selected = body.topicHint ?? quote?.meta.topic;
-  const user = source === "web" || source === "cli";
+  const user = isUserSource(source);
   const separate =
     user &&
     !quote &&

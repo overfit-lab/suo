@@ -23,15 +23,23 @@ function setup(t: TestContext) {
   mkdirSync(project);
   const core = new Suo(join(root, "private"));
   const ctrl = new AbortController();
+  let chat = "main";
   const tools = (scope: ToolScope = {}) =>
-    registry(core, "main", uid(), ctrl.signal, scope);
+    registry(
+      core,
+      scope.worker ? core.s.need(scope.worker.id).chat : chat,
+      uid(),
+      ctrl.signal,
+      scope,
+    );
   async function bind() {
     const { id } = await action(core, "main", "project.add", { title: "文档" });
-    await action(core, "main", "project.bind", {
+    const { projectChat } = await action(core, "main", "project.bind", {
       id,
       confirmed: true,
       directory: project,
     });
+    chat = projectChat;
     return id;
   }
   async function decide(allow: boolean, expect: string) {
@@ -121,7 +129,7 @@ test("After interrupting a cell, a long sequence of nested tools can finish in t
 });
 test("Read-only, delegated and worker capabilities are intersected with role, workspace and web routing", async (t) => {
   const { core, tools, bind, project } = setup(t);
-  assert.equal(tools().bash, undefined);
+  assert.ok(tools().bash);
   await bind();
   const read = tools({ readOnly: true });
   assert.ok(read.read && read.grep && read.web_fetch);

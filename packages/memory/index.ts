@@ -1,3 +1,4 @@
+import { invalidateSessions } from "../runtimes/session.ts";
 import { z } from "zod";
 import { Store, digest, ensure, uid } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
@@ -237,6 +238,7 @@ export class Memory {
     const { head, body } = this.files.read(r);
     if (op === "forget") {
       this.store.tx(() => {
+        invalidateSessions(this.store);
         if (
           head.source_message_id &&
           this.store.findMessage(head.source_message_id)?.chat === head.source

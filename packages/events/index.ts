@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { reportSchema } from "../tasks/reports.ts";
 import { repetition } from "../core/repetition.ts";
 import { Store, digest, uid } from "../storage/index.ts";
 import { blackboard, observe } from "../autonomy/index.ts";
@@ -31,6 +32,7 @@ const schema = z
       })
       .optional(),
     messageId: z.string().optional(),
+    taskReport: reportSchema.optional(),
     ambiguous: z.array(z.string()).optional(),
     workspaceId: z.string().optional(),
     action: z.object({ name: z.string(), status: z.string() }).optional(),
@@ -43,7 +45,7 @@ export function eventFacts(work: Life, chat: string, input: EventInput) {
   const event = schema.parse(input);
   event.correlationId ??= event.id;
   const facts = {
-    ...blackboard(work.s, chat, event.occurredAt, work.active.has(chat)),
+    ...blackboard(work.s, chat, event.occurredAt, work.live.has(chat)),
     event,
     source: event.source,
     action: event.action,
@@ -58,7 +60,7 @@ export function enqueue(s: Store, chat: string, input: EventInput) {
 export async function deliver(work: Life) {
   for (const row of work.s.byStatus("delivery", "queued")) {
     try {
-      await work.fire(row.chat, row.event);
+      await work.post(row.chat, row.event);
       work.s.del(row.id);
     } catch {
       work.s.patch(row.id, { status: "needs_review" });
@@ -70,7 +72,7 @@ export async function deliver(work: Life) {
 }
 // Ignore delivery-specific IDs. Escalations have their own stable identity
 // even when a later message uses different wording.
-function repeatedEvent(
+export function repeatedEvent(
   work: Life,
   chat: string,
   event: AgentEvent,
@@ -114,7 +116,7 @@ export function record(
         correlationId: event.correlationId,
         route,
         repeated:
-          phase === "event"
+          phase === "event" && status === "completed"
             ? repeatedEvent(work, chat, event, route)
             : undefined,
         ruleIds,
@@ -171,7 +173,7 @@ export function replay(s: Store, chat: string, definition: unknown) {
     seen.add(key);
     Object.assign(cooldowns, result.touched);
     if (
-      (result.plan.some((n) => n.type === "wake") ? "model" : "handled") ===
+      (result.plan.some((n) => n.type === "agent") ? "agent" : "handled") ===
       row.route
     )
       agreed++;

@@ -13,7 +13,7 @@ export const meetingRule = {
             op: "eq",
             value: true,
           },
-          { type: "wake", reason: "有撞会，请提出协调建议" },
+          { type: "agent", reason: "有撞会，请提出协调建议" },
         ],
       },
       {

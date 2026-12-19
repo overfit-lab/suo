@@ -1,16 +1,28 @@
 import { inboxCounts } from "./inbox.ts";
+import { defaultWorkspace } from "../permissions/defaultWorkspace.ts";
+import { projectBusy } from "../tasks/project.ts";
+import { projectConversation } from "../permissions/projects.ts";
 import { background } from "../tasks/background.ts";
-import { agentReply, replyScope } from "../behavior/agent.ts";
+import { reportsFor } from "../tasks/reports.ts";
+import { agentReply, branchReply, replyScope } from "./agent.ts";
 import { eventFacts, record } from "../events/index.ts";
 import { type Inbound } from "../behavior/execute.ts";
 import { postMessage } from "../contracts/index.ts";
 import { Life, err } from "./life.ts";
 import { sanitize } from "../context/index.ts";
-import type { Message, Snapshot } from "../contracts/index.ts";
+import type { ChannelRuntime, Message, Snapshot } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 const concurrency = { foreground: 6, background: 2 };
 
 export class Suo extends Life {
+  channels: Record<string, ChannelRuntime> = {};
+  turns = new Map<
+    string,
+    {
+      ctrl: AbortController;
+      stream: { id: string; chat: string; text: string; messageId: string };
+    }
+  >();
   drainScheduled = false;
   start() {
     this.recover();
@@ -20,10 +32,14 @@ export class Suo extends Life {
     }, 1000);
     this.timer.unref();
     this.drain();
+    for (const channel of Object.values(this.channels))
+      void Promise.resolve(channel.start()).catch((e) => console.error(err(e)));
   }
   async close() {
     this.closed = true;
     clearInterval(this.timer);
+    for (const channel of Object.values(this.channels))
+      await Promise.resolve(channel.stop()).catch((e) => console.error(err(e)));
     for (const ctrl of this.active.values()) ctrl.abort();
     for (const id of this.mcp.pool.keys()) await this.mcp.close(id);
     while (this.active.size || this.busy)
@@ -59,6 +75,13 @@ export class Suo extends Life {
       intentions: s.all("intention"),
       commitments: s.all("commitment"),
       preferences: s.prefs(),
+      channels: Object.fromEntries(
+        Object.entries(this.channels).map(([name, channel]) => [
+          name,
+          channel.status(),
+        ]),
+      ),
+      workspaceBinding: defaultWorkspace(s).binding,
       searchServices: this.search.services(),
       backends: this.runtime.installed(),
       workerBackends: this.runtime.workerBackends(),
@@ -82,10 +105,27 @@ export class Suo extends Life {
   }
   drain() {
     if (this.closed) return;
-    let foreground = this.live.size;
-    for (const msg of this.s.queue()) {
+    let foreground = this.turns.size;
+    const queued = this.s
+      .queue()
+      .sort(
+        (left, right) =>
+          (right.meta.priority ?? 0) - (left.meta.priority ?? 0) ||
+          Number(!!left.meta.taskReport) - Number(!!right.meta.taskReport),
+      );
+    for (const msg of queued) {
       if (foreground >= concurrency.foreground) break;
-      if (!this.active.has(msg.chat)) {
+      if (projectConversation(this.s, msg.chat) && projectBusy(this, msg.chat))
+        continue;
+      if (!msg.meta.waitForTurn || !this.live.has(msg.chat)) {
+        if (
+          msg.meta.taskReport &&
+          reportsFor(this.s, msg.chat, msg.meta.taskReport).length !==
+            msg.meta.taskReport.length
+        ) {
+          this.s.updateMessage(msg.id, "cancelled");
+          continue;
+        }
         foreground++;
         void this.turn(msg).catch((e) => console.error(err(e)));
       }
@@ -93,6 +133,10 @@ export class Suo extends Life {
     let active = this.s.byStatus("task", "running").length;
     for (const task of this.s.byStatus("task", "queued")) {
       if (active >= concurrency.background) break;
+      if (task.batchId && this.s.get(task.batchId)?.status === "running")
+        continue;
+      if (task.relation === "project" && projectBusy(this, task.targetChat))
+        continue;
       if (!this.active.has(task.id)) {
         active++;
         void this.background(task).catch((e) => console.error(err(e)));
@@ -104,7 +148,7 @@ export class Suo extends Life {
     const scope = replyScope(this, m);
     const { chat, backend, interactive, readOnly } = scope;
     const ctrl = new AbortController();
-    this.active.set(chat.id, ctrl);
+    const concurrent = this.live.has(chat.id);
     const run = s.tx(() => {
       s.updateMessage(m.id, "running");
       return s.put("run", {
@@ -116,14 +160,41 @@ export class Suo extends Life {
       });
     });
     const stream = { id: run.id, chat: chat.id, text: "", messageId: m.id };
+    this.active.set(run.id, ctrl);
     this.live.set(chat.id, stream);
+    this.turns.set(run.id, { ctrl, stream });
     try {
       ensure(!chat.archived, "聊天已归档");
       const inbound: Inbound = {
         readOnly,
         signal: ctrl.signal,
-        run: (instructions) =>
-          agentReply.call(this, m, run, ctrl, stream, scope, instructions),
+        agent: m.source === "automation" ? m.meta.agent : undefined,
+        fallback: backend,
+        run: async (agent, instructions, signal, branch) => {
+          const reply = branch
+            ? await branchReply(
+                this,
+                m,
+                agent,
+                signal,
+                instructions,
+                run.id,
+                branch,
+              )
+            : await agentReply.call(
+                this,
+                m,
+                run,
+                signal,
+                stream,
+                scope,
+                agent,
+                instructions,
+                concurrent,
+              );
+          inbound.response = reply?.id;
+          return reply?.text;
+        },
       };
       await this.fire(
         m.chat,
@@ -154,14 +225,15 @@ export class Suo extends Life {
           s.updateMessage(m.id, "done");
           s.patch(run.id, {
             status: "completed",
-            backend: "tree",
+            backend: s.need(run.id).response ? s.need(run.id).backend : "tree",
             response: inbound.response,
           });
         });
       }
     } catch (e) {
       if (s.need(run.id).status !== "running") return;
-      const stopped = ctrl.signal.aborted;
+      const stopped =
+        ctrl.signal.aborted || (e instanceof Error && e.name === "AbortError");
       const why = stopped ? "这次回复已停止。" : err(e);
       s.tx(() => {
         s.updateMessage(m.id, stopped ? "cancelled" : "failed");
@@ -183,14 +255,26 @@ export class Suo extends Life {
       for (const row of s.queue("steering"))
         if (row.meta.steerRun === run.id)
           s.updateMessage(row.id, "queued", { steerRun: null });
-      this.live.delete(m.chat);
-      this.active.delete(m.chat);
+      this.turns.delete(run.id);
+      this.active.delete(run.id);
+      if (this.live.get(m.chat) === stream) {
+        const prior = [...this.turns.values()].findLast(
+          (turn) => turn.stream.chat === m.chat,
+        );
+        if (prior) this.live.set(m.chat, prior.stream);
+        else this.live.delete(m.chat);
+      }
       s.emit("run.settled", m.chat, run.id);
       this.scheduleDrain();
     }
   }
   background = background;
-  steering = new Map<string, (text: string, consumed: () => void) => void>();
+  stopTurn(chat: string, id = this.live.get(chat)?.id) {
+    if (id === undefined) return;
+    const turn = this.turns.get(id);
+    ensure(turn?.stream.chat === chat, "本次回复已经结束", 409);
+    turn.ctrl.abort();
+  }
   submit(chat: string, input: unknown, source: string, runId?: string) {
     const body = postMessage.parse(input);
     const target = runId ?? this.live.get(chat)?.id;
@@ -203,7 +287,6 @@ export class Suo extends Life {
       steer &&
       m.status === "queued" &&
       !m.meta.steerRun &&
-      !body.attachmentIds.length &&
       !body.replyTo &&
       m.meta.topic === this.s.msg(this.live.get(chat)!.messageId).meta.topic
     ) {
@@ -213,15 +296,20 @@ export class Suo extends Life {
         source: m.source,
         text: m.text,
         topic: m.meta.topic,
+        files: m.meta.files,
         messageId: m.id,
         occurredAt: m.created,
       });
       const decision = this.tree.decide("event", facts.event.kind, chat, facts);
       if (
         !decision.selected.length &&
-        decision.route === "model" &&
+        decision.route === "agent" &&
+        this.s.need(target).backend ===
+          (decision.agent ?? replyScope(this, m).backend) &&
         !m.meta.candidates?.length &&
-        !this.s.byStatus("approval", "pending", chat).length &&
+        !this.s
+          .byStatus("approval", "pending", chat)
+          .some((row) => row.details?.runId === target) &&
         !this.tree
           .visibleRules(chat)
           .some(
@@ -232,13 +320,22 @@ export class Suo extends Life {
           )
       ) {
         this.s.updateMessage(m.id, "steering", { steerRun: target });
-        steer(m.text, () => {
-          if (this.s.findMessage(m.id)?.status === "steering")
-            this.s.tx(() => {
-              this.s.updateMessage(m.id, "done", { runId: target });
-              record(this, chat, facts, "model", []);
-            });
-        });
+        const files = body.attachmentIds.map((id) => ({
+          id,
+          title: this.s.need(id, "file").title,
+        }));
+        steer(
+          files.length
+            ? `${m.text}\n【本次附件】\n${JSON.stringify(files)}`
+            : m.text,
+          () => {
+            if (this.s.findMessage(m.id)?.status === "steering")
+              this.s.tx(() => {
+                this.s.updateMessage(m.id, "done", { runId: target });
+                record(this, chat, facts, "agent", []);
+              });
+          },
+        );
       }
     }
     this.scheduleDrain();

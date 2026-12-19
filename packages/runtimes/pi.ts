@@ -1,136 +1,307 @@
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import {
+  createAssistantMessageEventStream,
+  isContextOverflow,
+  type Models,
+} from "@earendil-works/pi-ai";
+import { handoff, requestGuard } from "./window.ts";
+import { summarizer } from "./summary.ts";
+import {
+  Harness,
+  MemoryStorage,
+  createRegistry,
+  defineExtension,
+  defineTool,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ensure } from "../storage/index.ts";
 import { resultLimit } from "../tools/pages.ts";
-import { RunWindow } from "./window.ts";
-import { systemPrompt } from "./prompt.ts";
-import { summarizer } from "./summary.ts";
-import type { Controls } from "./options.ts";
+import { renderTurn, systemPrompt } from "./prompt.ts";
+import { replay, assistantText } from "./transcript.ts";
 import type { Request, Runtimes } from "./index.ts";
 
-/** 通过 Pi 运行直连模型请求，处理流式输出、转向与上下文整理。 */
-export async function runPi(runtime: Runtimes, req: Request): Promise<string> {
+function provider(
+  models: Models,
+  apiKey: string,
+  req: Request,
+  delta: (text: string) => void,
+  guard: ReturnType<typeof requestGuard>,
+) {
+  const wrapped: Models = Object.create(models);
+  let failure: unknown;
+  wrapped.streamSimple = (model, input, options) => {
+    const stream = createAssistantMessageEventStream();
+    const generate = async () => {
+      let overflow = false;
+      while (true) {
+        const messages = await guard.prepare(input.messages, overflow);
+        req.signal.throwIfAborted();
+        req.budget?.request();
+        const events = models.streamSimple(
+          model,
+          { messages },
+          { ...options, apiKey },
+        );
+        let streamed = false;
+        overflow = false;
+        for await (const event of events) {
+          if (event.type === "text_delta") {
+            streamed = true;
+            delta(event.delta);
+          }
+          if (
+            event.type === "error" &&
+            !streamed &&
+            isContextOverflow(event.error, model.contextWindow)
+          ) {
+            overflow = true;
+            break;
+          }
+          if (event.type === "done") req.budget?.record(event.message.usage);
+          if (event.type === "error")
+            failure = new Error(event.error.errorMessage || "模型服务异常");
+          stream.push(event);
+        }
+        if (!overflow) return;
+      }
+    };
+    void generate().catch((error) => {
+      failure = error;
+      stream.push({
+        type: "error",
+        reason: "error",
+        error: {
+          ...assistantText(model, ""),
+          stopReason: "error",
+          errorMessage: String(error),
+        },
+      });
+    });
+    return stream;
+  };
+  wrapped.completeSimple = async (model, input, options) => {
+    req.budget?.request("summary");
+    const answer = await models.completeSimple(model, input, {
+      ...options,
+      apiKey,
+    });
+    req.budget?.record(answer.usage);
+    if (answer.stopReason === "stop") req.budget?.compact(false);
+    return answer;
+  };
+  return { models: wrapped, error: () => failure };
+}
+
+function toolsFor(req: Request) {
+  const registry = createRegistry();
+  const catalog = new Map<string, ToolRegistration>();
+  const sync = () => {
+    const added: ToolRegistration[] = [];
+    for (const [name, tool] of Object.entries(req.tools)) {
+      if (catalog.has(name)) continue;
+      const registration = defineTool({
+        name,
+        description: tool.description,
+        parameters: tool.parameters,
+        execute: async (args) => {
+          try {
+            const active = req.tools[name];
+            ensure(active, "此工具当前不可用，请使用最新的可用工具列表", 403);
+            const data = await active.call(args);
+            sync();
+            const json = JSON.stringify(data) ?? "null";
+            const text =
+              json.length <= resultLimit
+                ? json
+                : JSON.stringify({
+                    truncated: true,
+                    preview: json.slice(0, 12000),
+                    hint: "按偏移分段读取或在程序内筛选结果",
+                  });
+            return {
+              output: [{ type: "text", text }],
+              control: { addTools: listed().map((item) => item.name) },
+            };
+          } catch (error) {
+            return {
+              isError: true,
+              output: [
+                {
+                  type: "text",
+                  text: error instanceof Error ? error.message : "操作失败",
+                },
+              ],
+            };
+          }
+        },
+      });
+      catalog.set(name, registration);
+      added.push(registration);
+    }
+    if (added.length)
+      registry.install(
+        defineExtension({ name: `suo-${catalog.size}`, tools: added }),
+      );
+  };
+  const listed = () =>
+    [...catalog.values()].filter((tool) => req.tools[tool.name]?.listed);
+  sync();
+  return {
+    registry,
+    listed,
+  };
+}
+
+export async function runPi(runtime: Runtimes, req: Request) {
   const { models, model, name, levels } = runtime.piModel(req.backend);
-  const thinkingLevel = levels.find(
-    (level) => level === req.selection?.effort,
-  );
+  const thinkingLevel = levels.find((level) => level === req.selection?.effort);
   ensure(!req.selection?.effort || thinkingLevel, "当前模型不支持该推理强度");
   const key = runtime.key(name);
   ensure(key, "请在设置中配置模型密钥");
-  const { Agent } = await import("@earendil-works/pi-agent-core");
-
   let output = "";
-
-  const catalog = () =>
-    Object.entries(req.tools)
-      .filter(([, tool]) => tool.listed)
-      .map(([name, tool]) => ({
-        name,
-        label: name,
-        description: tool.description,
-        parameters: tool.parameters,
-        execute: async (_id: string, args: unknown) => {
-          const data = await tool.call(args);
-          const json = JSON.stringify(data);
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text:
-                  json.length <= resultLimit
-                    ? json
-                    : JSON.stringify({
-                        truncated: true,
-                        preview: json.slice(0, 12000),
-                        hint: "按偏移分段读取或在程序内筛选结果",
-                      }),
-              },
-            ],
-            details: {},
-          };
-        },
-      }));
-  const window = new RunWindow(
-    req,
-    model,
-    summarizer(models, model, key, req.budget),
-  );
-  let streamed = false;
-  const agent = new Agent({
-    initialState: {
-      systemPrompt: systemPrompt(req),
-      messages: window.history(),
-      model,
-      tools: catalog(),
-      ...(thinkingLevel ? { thinkingLevel } : {}),
-    },
-    prepareNextTurnWithContext: ({ context }) => {
-      return { context: { ...context, tools: catalog() } };
-    },
-    prepareRequest: async ({ context }) => {
-      const messages = await window.prepare(context.messages);
-      req.signal.throwIfAborted();
-      req.budget?.request();
-      streamed = false;
-      // The running loop and Agent.continue() must see the same transcript
-      // and the same tools, including those discovered since the first call.
-      if (messages !== context.messages) agent.state.messages = messages;
-      agent.state.tools = context.tools ?? [];
-      return {
-        context: { ...context, messages },
-        model: { ...model, contextWindow: window.size },
-      };
-    },
-    getApiKey: () => key,
-    streamFn: models.streamSimple.bind(models),
-    toolExecution: "sequential",
-    sessionId: req.runId,
-  });
-  const stop = () => agent.abort();
-  req.signal.addEventListener("abort", stop, { once: true });
-  const pending = new Map<object, () => void>();
-  req.onSteer?.((text, consumed) => {
-    const message = {
-      role: "user" as const,
-      content: text,
-      timestamp: Date.now(),
-    };
-    pending.set(message, consumed);
-    agent.steer(message);
-  });
-  agent.subscribe((event) => {
-    if (event.type === "message_start") {
-      pending.get(event.message)?.();
-      pending.delete(event.message);
-    }
-    if (event.type === "message_end" && event.message.role === "assistant")
-      req.budget?.record(event.message.usage);
-    if (
-      event.type === "message_update" &&
-      event.assistantMessageEvent.type === "text_delta"
-    ) {
-      streamed ||= !!event.assistantMessageEvent.delta;
-      output += event.assistantMessageEvent.delta;
-      req.delta(event.assistantMessageEvent.delta);
-    }
-  });
-  try {
-    req.signal.throwIfAborted();
-    await agent.prompt(window.current());
-    while (!streamed && !req.signal.aborted) {
-      const messages = await window.recover(agent.state.messages);
-      if (!messages) break;
-      req.signal.throwIfAborted();
-      agent.state.messages = messages;
-      await agent.continue();
-    }
-    req.signal.throwIfAborted();
-    ensure(
-      !agent.state.errorMessage,
-      agent.state.errorMessage || "模型服务异常",
+  const delta = (text: string) => {
+    output += text;
+    req.delta(text);
+  };
+  const tools = toolsFor(req);
+  const binding = req.session;
+  const path = binding && join(binding.directory, "pi.sqlite");
+  if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
+  const write = summarizer(models, model, key, req.budget);
+  const open = async (resume: boolean) => {
+    const data = await handoff(
+      resume && binding ? binding.delta : req.context,
+      req,
+      model.contextWindow,
+      write,
     );
-    ensure(output, "模型没有返回文本");
-    return output;
+    const current = renderTurn(data, req.input);
+    const guard = requestGuard(req, current, model.contextWindow, write);
+    const client = provider(models, key, req, delta, guard);
+    const storage = path
+      ? await openNodeSqliteStorage(path)
+      : new MemoryStorage();
+    let harness: Harness | undefined;
+    try {
+      harness = await Harness.open(
+        storage,
+        {
+          models: client.models,
+          registry: tools.registry,
+          settings: { toolExecution: "sequential", retry: { enabled: false } },
+        },
+        context,
+      );
+      const root = await harness.root(context);
+      if (resume)
+        ensure(
+          binding?.previous === String(root.id) &&
+            (await root.context(context)).entries.length,
+          "需要重新载入聊天记录",
+        );
+      return { root, harness, guard, client, current, data };
+    } catch (error) {
+      guard.dispose();
+      if (harness) await harness.close(context);
+      else await storage.close(context);
+      throw error;
+    }
+  };
+  const { root, harness, guard, client, current, data } =
+    path && binding?.previous && existsSync(path)
+      ? await open(true).catch(() => {
+          req.signal.throwIfAborted();
+          for (const suffix of ["", "-shm", "-wal", "-journal"])
+            rmSync(path + suffix, { force: true });
+          return open(false);
+        })
+      : await open(false);
+  const pending = new Set<Promise<void>>();
+  try {
+    await root.configure(
+      {
+        model: { provider: model.provider, modelId: model.id },
+        thinkingLevel: thinkingLevel ?? null,
+        instructions: systemPrompt(req.context, req.tools, req.backend),
+        modelTools: tools.listed(),
+      },
+      context,
+    );
+    const history = replay(data, model);
+    if (history.length)
+      await root.submit(
+        { type: "write", entry: { kind: "suo.history", model: history } },
+        context,
+      );
+    req.signal.throwIfAborted();
+    const submission = await root.submit(
+      { type: "input", requestId: req.runId, content: current },
+      context,
+    );
+    const stop = () => {
+      void root.abort(context).catch(() => {});
+    };
+    req.signal.addEventListener("abort", stop, { once: true });
+    if (req.signal.aborted) stop();
+    req.onSteer?.((text, consumed) => {
+      const admitted = root
+        .submit(
+          {
+            type: "input",
+            content: text,
+            whenBusy: "steer",
+            whenIdle: "reject",
+          },
+          context,
+        )
+        .then(async (steer) => {
+          const status = await steer.wait(context);
+          if (status.status === "done") consumed();
+        })
+        .catch(() => {});
+      pending.add(admitted);
+    });
+    try {
+      const result = await submission.wait(context);
+      await Promise.all(pending);
+      req.signal.throwIfAborted();
+      if (result.status !== "done")
+        throw client.error() ?? new Error(result.reason);
+      ensure(output, "模型没有返回文本");
+      if (binding && result.type === "input") {
+        const view = await root.context(context);
+        const edits = view.entries
+          .filter(
+            (entry) =>
+              entry.id >= result.entry &&
+              entry.model?.some(
+                (message) =>
+                  message.role === "toolResult" ||
+                  (message.role === "assistant" &&
+                    message.content.some((block) => block.type === "toolCall")),
+              ),
+          )
+          .map((entry) => ({ target: entry.id, action: "omit" as const }));
+        if (edits.length) {
+          await root.submit(
+            {
+              type: "write",
+              entry: { kind: "suo.receipts", edits },
+            },
+            context,
+          );
+        }
+        binding.opened(String(root.id));
+      }
+      return output;
+    } finally {
+      req.signal.removeEventListener("abort", stop);
+    }
   } finally {
-    window.dispose();
-    req.signal.removeEventListener("abort", stop);
+    guard.dispose();
+    await harness.close(context);
   }
 }

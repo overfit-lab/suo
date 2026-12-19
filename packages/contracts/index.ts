@@ -1,5 +1,7 @@
 import type { Activity } from "./activity.ts";
 import { z } from "zod";
+import type { QqUnauthorizedOpenid } from "./qq.ts";
+export type { QqUnauthorizedOpenid } from "./qq.ts";
 export interface Item {
   id: string;
   kind: string;
@@ -9,6 +11,27 @@ export interface Item {
   updated: number;
   revision: number;
   [key: string]: any;
+}
+export function isUserSource(source: string) {
+  return source === "web" || source === "cli" || source === "qq";
+}
+export interface ChannelStatus {
+  enabled: boolean;
+  configured: boolean;
+  running: boolean;
+  connected: boolean;
+  appId: string;
+  sandbox: boolean;
+  allowedUsers: string[];
+  allowedUsersSource: "local" | "environment" | "none";
+  unauthorizedOpenids: QqUnauthorizedOpenid[];
+  secretSource: "local" | "environment" | "none";
+  lastError?: string;
+}
+export interface ChannelRuntime {
+  start(): Promise<void> | void;
+  stop(): Promise<void> | void;
+  status(): ChannelStatus;
 }
 export interface Message {
   activity?: Activity;
@@ -39,6 +62,8 @@ export interface Snapshot {
   approvals: Item[];
   attempts: Item[];
   preferences: Record<string, string>;
+  channels?: Record<string, ChannelStatus>;
+  workspaceBinding: string;
   backends: string[];
   workerBackends: string[];
   sandbox: string;
@@ -72,7 +97,7 @@ export const postMessage = z
     focusRevision: z.number().int().optional(),
     historyRevision: z.number().int().nonnegative().optional(),
     replyTo: idSchema.optional(),
-    mode: z.enum(["queue", "steer"]).default("queue"),
+    mode: z.enum(["now", "queue", "steer"]).default("now"),
   })
   .strict()
   .refine((d) => d.text || d.attachmentIds.length, "消息不能为空");

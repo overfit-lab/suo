@@ -1,80 +1,107 @@
-import { Worker } from "node:worker_threads";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { ensure, Problem } from "../storage/index.ts";
 import type { Tools } from "./index.ts";
 
 export class CodeMode {
-  private state = "{}";
+  private state: unknown = {};
   private busy = false;
+
   async run(code: string, tools: Tools, signal: AbortSignal) {
     ensure(!this.busy, "请依次运行程序");
     const names = () =>
       Object.keys(tools).filter((name) => name !== "code_mode");
-    const worker = new Worker(
-      new URL("../../apps/code-runner/index.mjs", import.meta.url),
-      {
-        execArgv: [],
-        env: {},
-        workerData: { code, names: names(), state: this.state },
-        resourceLimits: {
-          maxOldGenerationSizeMb: 64,
-          maxYoungGenerationSizeMb: 12,
-          stackSizeMb: 4,
-        },
-      },
-    );
-    this.busy = true;
     const controller = new AbortController();
-    const deadline = AbortSignal.any([
-      signal,
-      controller.signal,
-      AbortSignal.timeout(180000),
-    ]);
-    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-    deadline.addEventListener("abort", () => reject(deadline.reason), {
-      once: true,
+    let pending = 0;
+    let remaining = 3000;
+    let start = performance.now();
+    const interrupt = () => controller.abort(new Problem("程序超时"));
+    let timer = setTimeout(interrupt, remaining);
+    const sandbox = new CodemodeSandbox({
+      memoryLimitBytes: 32 * 1024 * 1024,
+      timeoutMs: 180000,
+      globals: [
+        {
+          name: "invoke",
+          async execute(input, active) {
+            const { name, args } = input as { name: string; args: unknown };
+            ensure(names().includes(name), "程序无权调用此工具", 403);
+            ensure(pending < 6, "请同时执行最多 6 个工具调用");
+            ensure(
+              Buffer.byteLength(JSON.stringify(input)) <= 300000,
+              "工具参数过大",
+            );
+            if (++pending === 1) {
+              clearTimeout(timer);
+              remaining -= performance.now() - start;
+            }
+            try {
+              const data = await tools[name].call(args, active.signal);
+              const reply = {
+                data,
+                names: name === "workspace_request" ? names() : undefined,
+              };
+              ensure(
+                Buffer.byteLength(JSON.stringify(reply)) <= 512000,
+                "工具返回结果过大",
+              );
+              return reply;
+            } finally {
+              if (--pending === 0 && !controller.signal.aborted) {
+                start = performance.now();
+                timer = setTimeout(interrupt, remaining);
+              }
+            }
+          },
+        },
+      ],
     });
-    worker.once("error", (err) =>
-      reject(new Problem("代码执行失败：" + err.message.slice(0, 1000))),
-    );
-    worker.once("exit", () => reject(new Problem("代码执行意外中止")));
-    worker.on("message", async ({ id, name, json }) => {
-      if (deadline.aborted) return;
-      try {
-        if (id === undefined) {
-          const { state, result } = JSON.parse(json);
-          const saved = JSON.stringify(state);
-          ensure(Buffer.byteLength(saved) <= 256000, "程序状态超过 256 KB");
-          this.state = saved;
-          resolve(result);
-          return;
-        }
-        ensure(
-          typeof name === "string" && names().includes(name),
-          "程序无权调用此工具",
-          403,
-        );
-        const data = await tools[name].call(JSON.parse(json), deadline);
-        const reply = JSON.stringify({
-          data,
-          ...(name === "workspace_request" ? { names: names() } : {}),
-        });
-        ensure(Buffer.byteLength(reply) <= 512000, "工具返回结果过大");
-        worker.postMessage({ id, json: reply });
-      } catch (error) {
-        if (id === undefined) return reject(error);
-        const message = error instanceof Error ? error.message : "工具调用失败";
-        worker.postMessage({
-          id,
-          json: JSON.stringify({ error: message.slice(0, 1000) }),
-        });
-      }
-    });
+    this.busy = true;
     try {
-      return await promise;
+      const result = await sandbox.execute(
+        `
+        const state = load('state');
+        function catalog(names) {
+          return Object.freeze(Object.fromEntries(names.map(name => [name, async (args={}) => {
+            const reply = await invoke({name,args});
+            if (reply.names) tools = catalog(reply.names);
+            return reply.data;
+          }])));
+        }
+        let tools = catalog(${JSON.stringify(names())});
+        const value = await (async () => {\n${code}\n})();
+        store('state', state);
+        return value ?? null;
+      `,
+        {
+          signal: AbortSignal.any([signal, controller.signal]),
+          store: { state: this.state },
+        },
+      );
+      signal.throwIfAborted();
+      controller.signal.throwIfAborted();
+      if (!result.ok)
+        throw new Problem(
+          result.error.kind === "timeout"
+            ? "程序超时"
+            : result.error.message.slice(0, 1000),
+        );
+      ensure(!pending, "程序结束前请 await 所有工具调用");
+      const state = result.storeWrites.set.state ?? this.state;
+      ensure(
+        Buffer.byteLength(JSON.stringify(state)) <= 256000,
+        "程序状态超过 256 KB",
+      );
+      ensure(
+        Buffer.byteLength(JSON.stringify([state, result.value])) <= 512000,
+        "程序结果和状态合计过大",
+      );
+      this.state = state;
+      return result.value ?? null;
     } finally {
+      clearTimeout(timer);
       controller.abort();
-      await worker.terminate();
       this.busy = false;
+      await sandbox.close();
     }
   }
 }

@@ -25,7 +25,7 @@ async function setup(t: TestContext) {
     rmSync(directory, { recursive: true, force: true });
   });
   const { id } = await action(core, "main", "project.add", { title: "示例" });
-  await action(core, "main", "project.bind", {
+  const { projectChat } = await action(core, "main", "project.bind", {
     id,
     confirmed: true,
     directory,
@@ -33,13 +33,13 @@ async function setup(t: TestContext) {
   const tools = (scope?: ToolScope) =>
     registry(
       core,
-      "main",
+      projectChat,
       uid(),
       AbortSignal.any([ctrl.signal, AbortSignal.timeout(8000)]),
       scope,
     );
   const set = (permission: string) =>
-    core.chats.change("main", { backend: testModel, permission });
+    core.chats.change(projectChat, { backend: testModel, permission });
   const pending = () => {
     const list = core.s.byStatus("approval", "pending");
     assert.equal(list.length, 1);
@@ -49,7 +49,7 @@ async function setup(t: TestContext) {
     const row = pending();
     return core.decide(row.id, allow, row.hash, row.revision);
   };
-  return { core, tools, directory, set, pending, decide };
+  return { core, tools, directory, set, pending, decide, projectChat };
 }
 
 test("Previously saved choices retain their scope when reopening the store", async (context) => {
@@ -58,15 +58,18 @@ test("Previously saved choices retain their scope when reopening the store", asy
   const external = core.chats.new({ title: "外部助手", backend: "fixture" });
   core.chats.change("main", { permission: "plan" });
   core.chats.change(ask.id, { permission: "ask" });
-  core.chats.change(external.id, { permission: "read-only" });
+  core.chats.change(external.id, { permission: "plan" });
+  core.chats.change(external.id, { backend: testModel });
+  assert.equal(core.s.need(external.id).permission, "plan");
+  core.chats.change(external.id, { backend: "fixture" });
   const reopened = await restart();
   assert.equal(reopened.s.need("main").permission, "plan");
   assert.equal(reopened.s.need(ask.id).permission, "ask");
-  assert.equal(reopened.s.need(external.id).permission, "read-only");
+  assert.equal(reopened.s.need(external.id).permission, "plan");
 });
 
 test("Permission choices are scoped to one conversation and expanding them via slash requires confirmation", async (t) => {
-  const { core, set, tools } = await setup(t);
+  const { core, set, tools, projectChat } = await setup(t);
   const options = await core.runtime.options(testModel);
   assert.equal(options.permission?.currentValue, "auto");
   assert.deepEqual(options.permission?.options.map((o) => o.value).sort(), [
@@ -79,15 +82,15 @@ test("Permission choices are scoped to one conversation and expanding them via s
   set("ask");
   for (const mode of ["auto", "full"]) {
     const cmd = `/permissions ${mode.toUpperCase()}`;
-    const preview = await slash(core, "main", cmd);
+    const preview = await slash(core, projectChat, cmd);
     assert.ok("confirm" in preview && preview.confirm);
-    assert.notEqual(core.s.need("main").permission, mode);
-    await slash(core, "main", cmd, true);
-    assert.equal(core.s.need("main").permission, mode);
+    assert.notEqual(core.s.need(projectChat).permission, mode);
+    await slash(core, projectChat, cmd, true);
+    assert.equal(core.s.need(projectChat).permission, mode);
   }
   const other = core.chats.new({ title: "另一个聊天", backend: testModel });
   assert.match((await slash(core, other.id, "/permissions")).text, /auto/);
-  await slash(core, "main", "/permissions plan");
+  await slash(core, projectChat, "/permissions plan");
   const readonly = tools();
   assert.ok(readonly.read);
   assert.equal(
@@ -100,7 +103,7 @@ test("Permission choices are scoped to one conversation and expanding them via s
     "npm test",
     "cat .env",
   ])
-    await assert.rejects(readonly.bash.call({ command }), /Plan/);
+    await assert.rejects(readonly.bash.call({ command }), { statusCode: 403 });
   assert.equal(readonly.write, undefined);
 });
 
@@ -233,7 +236,8 @@ test("Shell changes in another registered project require its own conversation e
 });
 
 test("Full Access retains directory consent, explicit behavior rules and disabled permissions", async (t) => {
-  const { core, tools, set, directory, decide, pending } = await setup(t);
+  const { core, tools, set, directory, decide, pending, projectChat } =
+    await setup(t);
   set("full");
   const r = tools();
   await r.bash.call({ command: "echo ready > result" });
@@ -251,7 +255,7 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   assert.equal(pending().details.directory, other);
   await decide(false);
   await assert.rejects(folder);
-  core.tree.save("main", "每次询问", {
+  core.tree.save(projectChat, "每次询问", {
     phase: "before_action",
     on: "bash",
     root: { type: "ask" },
@@ -260,7 +264,7 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   assert.equal(pending().details.args.command, "touch blocked");
   await decide(false);
   await assert.rejects(guarded);
-  core.tree.save("main", "停止", {
+  core.tree.save(projectChat, "停止", {
     phase: "before_action",
     on: "bash",
     root: { type: "stop" },

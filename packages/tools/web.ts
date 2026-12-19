@@ -1,3 +1,4 @@
+import { capabilities } from "../runtimes/capabilities.ts";
 import { textPage, resultLimit } from "./pages.ts";
 import { lookup } from "node:dns/promises";
 import http from "node:http";
@@ -299,7 +300,7 @@ export function webPolicy(
   backend: string,
   allowWeb?: boolean,
 ) {
-  const pi = !backend || backend.startsWith("pi/");
+  const pi = capabilities(backend).localTools;
   const search = pi ? "suo" : (prefs[`web.${backend}.search`] ?? "native");
   const browser = pi ? "suo" : (prefs[`web.${backend}.browser`] ?? "native");
   return {

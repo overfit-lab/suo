@@ -45,10 +45,6 @@ export async function slash(
   if (name === "/help") return result(slashHelp("web"));
   const assistant = c.backend || s.prefs()["agent.default"];
   if (name === "/permissions" && verb) {
-    ensure(
-      assistant?.startsWith("pi/"),
-      "请在聊天输入栏选择此外部助手提供的权限模式",
-    );
     const selected = permissions.find(
       (mode) => mode.value === words.toLowerCase(),
     );
@@ -61,12 +57,12 @@ export async function slash(
   if (["/status", "/doctor", "/permissions"].includes(name))
     return result({
       backend: assistant,
-      permission:
-        c.permission ||
-        (assistant?.startsWith("pi/") ? defaultPermission : undefined),
+      permission: c.permission || defaultPermission,
       sandbox: core.skills.engine,
       tools: Object.keys(
-        registry(core, chat, "preview", new AbortController().signal),
+        registry(core, chat, "preview", new AbortController().signal, {
+          backend: assistant,
+        }),
       ),
       queue: s.queue().length,
       timezone: s.prefs().timezone,
@@ -158,12 +154,14 @@ export async function slash(
     return list(
       kind === "memory"
         ? core.memory.owner(chat)
-        : s.all(kind, kind === "topic" ? chat : undefined),
+        : s.all(kind, ["topic", "task"].includes(kind) ? chat : undefined),
     );
   }
   const resolveId = (type: string, key: string) => {
     const found = (
-      type === "memory" ? core.memory.owner(chat) : s.all(type)
+      type === "memory"
+        ? core.memory.owner(chat)
+        : s.all(type, type === "task" ? chat : undefined)
     ).filter((r) => r.id === key || r.id.startsWith(key) || r.title === key);
     ensure(key && found.length === 1, "找不到目标或名称重复");
     return found[0];
@@ -251,6 +249,7 @@ export async function slash(
     await action(core, chat, operation, {
       id: target.id,
       operation: verb,
+      note: rest.join(" "),
       directory: rest.join(" "),
       confirmed,
       version: Number(rest[0]),

@@ -1,0 +1,80 @@
+.qq-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.qq-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.qq-status[data-online="true"] {
+  color: var(--accent);
+}
+.setting-row.qq-account {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 58px;
+  padding-block: 12px;
+}
+.qq-account > svg,
+.qq-account > button[data-variant="ghost"] {
+  color: var(--muted);
+}
+.qq-account > button[data-variant="ghost"]:hover {
+  color: #bc4e40;
+}
+.qq-id {
+  font:
+    13px/1.55 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.qq-account time {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.qq-editor {
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+.qq-editor form {
+  margin: 0;
+  gap: 18px;
+}
+.qq-editor [data-slot="dialog-footer"] {
+  margin-top: 4px;
+}
+.qq-credentials {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+}
+@container (max-width: 420px) {
+  .setting-row.qq-account {
+    gap: 9px;
+  }
+  .qq-account .qq-id {
+    font-size: 12px;
+  }
+}
+@container (max-width: 350px) {
+  .setting-row.qq-account {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .qq-account > svg {
+    display: none;
+  }
+  .qq-account .qq-id {
+    letter-spacing: -0.25px;
+  }
+}

@@ -19,12 +19,21 @@ export async function approvalFlows({
   writeFileSync(join(directory, "prompt.ts"), "请列出资料来源");
   const chat = core.chats.new({ title: "检查项目文案", backend: testModel });
   const run = core.runtime.run;
-  core.runtime.run = async ({ tools, input }) => {
-    await tools.workspace_request.call({
-      directory: input.includes("指定") ? undefined : directory,
-      reason: "查找项目里的提示词",
-    });
-    return `${input}的结果为${(await tools.read.call({ path: "prompt.ts" })).text}`;
+  core.runtime.run = async ({ tools, input, context }) => {
+    if (context.reports) return context.reports[0].result;
+    if (tools.task_create) {
+      if (input === "还在吗") return "可以继续聊天";
+      await tools.task_create.call({
+        title: input,
+        directory: input.includes("指定") ? null : directory,
+        goal: "查找项目里的提示词",
+        access: { workspace: "read" },
+      });
+      return "已交办";
+    }
+    const summary = `${context.title}的结果为${(await tools.read.call({ path: "prompt.ts" })).text}`;
+    await tools.result_submit.call({ summary });
+    return summary;
   };
   try {
     await page.setViewportSize({ width: 1280, height: 850 });
@@ -38,8 +47,13 @@ export async function approvalFlows({
     await send("检查项目");
     await page.getByText(directory, { exact: true }).waitFor();
     await capture("suo-approval");
+    await message.fill("还在吗");
+    await message.press("Enter");
+    await page.getByText("可以继续聊天", { exact: true }).waitFor();
     await button("仅本次允许").click();
-    await page.getByText("检查项目的结果为请列出资料来源").waitFor();
+    await page
+      .getByText("检查项目的结果为请列出资料来源", { exact: true })
+      .waitFor();
     assert.ok(!core.s.need(chat.id).projectId);
     await page.setViewportSize({ width: 390, height: 844 });
     await send("检查指定目录");
@@ -53,12 +67,23 @@ export async function approvalFlows({
       0,
     );
     await button("允许并绑定项目").click();
-    await page.getByText("检查指定目录的结果为请列出资料来源").waitFor();
+    await page
+      .getByText("检查指定目录的结果为请列出资料来源", { exact: true })
+      .waitFor();
     assert.equal(
       core.s.need(core.s.need(chat.id).projectId).directory,
       directory,
     );
-    core.runtime.run = async ({ tools, input }) => {
+    core.runtime.run = async ({ tools, input, context }) => {
+      if (context.reports) return context.reports[0].result;
+      if (tools.task_create) {
+        await tools.task_create.call({
+          title: input,
+          goal: input,
+          access: { workspace: "shell" },
+        });
+        return "已交办";
+      }
       const command =
         input === "清理文件"
           ? "rm report.txt"
@@ -68,7 +93,9 @@ export async function approvalFlows({
       const first = await tools.bash.call({ command });
       const second = await tools.bash.call({ command: "pwd" });
       assert.equal(second.output.trim(), directory);
-      return `${input}完成 ${first.output}`;
+      const summary = `${input}完成 ${first.output}`;
+      await tools.result_submit.call({ summary });
+      return summary;
     };
     const ask = async (text: string) => {
       await message.fill(text);
@@ -101,10 +128,23 @@ export async function approvalFlows({
       await button("权限模式").filter({ hasText: name }).waitFor();
     };
     await ask("自动查看");
-    await page.getByText("自动查看完成 请列出资料来源").waitFor();
+    await page
+      .getByText("自动查看完成 请列出资料来源", { exact: true })
+      .waitFor();
     await setPermission("Full Access");
     await page.reload();
     await button("权限模式").filter({ hasText: "Full Access" }).waitFor();
+    const project = core.s.need(core.s.need(chat.id).projectId);
+    await button("打开项目").click();
+    await page
+      .getByRole("region", { name: project.title, exact: true })
+      .getByRole("button", { name: "打开项目对话" })
+      .click();
+    await page.getByText("清理文件完成", { exact: true }).waitFor();
+    assert.equal(
+      new URL(page.url()).searchParams.get("chat"),
+      project.projectChat,
+    );
     assert.deepEqual(errors, []);
   } finally {
     core.runtime.run = run;

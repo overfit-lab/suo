@@ -2,6 +2,11 @@ import { IANAZone } from "luxon";
 import { quietPattern } from "../../autonomy/index.ts";
 import { quotaFields, type QuotaKey } from "../../contracts/policies.ts";
 import { ensure } from "../../storage/index.ts";
+import { workspaceSettings } from "../../contracts/workspace.ts";
+import {
+  configureWorkspace,
+  validateWorkspaceQuota,
+} from "../../permissions/defaultWorkspace.ts";
 import { validateQuota } from "../budget.ts";
 import { backend } from "./backend.ts";
 import type { ActionContext } from "./types.ts";
@@ -20,6 +25,8 @@ const generalFields = [
 
 function validateSetting(context: ActionContext, key: string, value: unknown) {
   const { core } = context;
+  if (key === workspaceSettings.directory) return;
+  if (key === workspaceSettings.quota) return validateWorkspaceQuota(value);
   if (Object.hasOwn(quotaFields, key)) {
     validateQuota(key as QuotaKey, value);
     return;
@@ -56,7 +63,9 @@ function validateSetting(context: ActionContext, key: string, value: unknown) {
     return;
   }
   ensure(
-    typeof value === "string" && value.length < 160 && generalFields.includes(key),
+    typeof value === "string" &&
+      value.length < 160 &&
+      generalFields.includes(key),
     "未知设置",
   );
   if (key === "timezone") ensure(IANAZone.isValidZone(value), "时区无效");
@@ -68,9 +77,16 @@ function validateSetting(context: ActionContext, key: string, value: unknown) {
   if (key === "agent.default") backend(core, value);
 }
 
-export function configAction({ core, args }: ActionContext) {
-  const values = args.values as Record<string, unknown>;
-  for (const [key, value] of Object.entries(values))
-    validateSetting({ core, args } as ActionContext, key, value);
-  return core.s.patch("preferences", { values: { ...core.s.prefs(), ...values } });
+export function configAction(context: ActionContext) {
+  const { core, args } = context;
+  const changes = args.values as Record<string, unknown>;
+  for (const [key, value] of Object.entries(changes))
+    validateSetting(context, key, value);
+  const values = { ...core.s.prefs(), ...changes };
+  return core.s.patch(
+    "preferences",
+    Object.hasOwn(changes, workspaceSettings.directory)
+      ? configureWorkspace(core.s, values)
+      : { values },
+  );
 }

@@ -80,7 +80,7 @@ export async function meetings(this: Life, now: number) {
       title: row.title,
       conflict,
     };
-    await this.fire(row.chat, {
+    await this.post(row.chat, {
       ...event,
       notice: {
         title: row.title,

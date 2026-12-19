@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
 import {
   Empty,
@@ -9,87 +10,87 @@ import {
 import { Cable, Sparkles, Plus } from "lucide-react";
 import { Button } from "./components/ui/button";
 import type { Workspace } from "./main";
-import { useAutomation, json } from "./useAutomation";
-import { AutomationForm } from "./AutomationForm";
-import { AutomationList } from "./AutomationList";
-export function Automation(work: Workspace & { fixedTab?: 1 | 2 }) {
-  const state = useAutomation(work);
+import {
+  useConfiguration,
+  json,
+  type ConfigurationKind,
+} from "./useConfiguration";
+import { ConfigurationForm } from "./ConfigurationForm";
+import { ConfigurationList } from "./ConfigurationList";
+
+const tabs: Record<ConfigurationKind, string> = {
+  rule: "规则配置",
+  skill: "技能",
+  mcp: "MCP",
+  history: "执行记录",
+};
+
+export function AdvancedConfiguration(work: Workspace) {
+  const [kind, select] = useState<ConfigurationKind>("rule");
+  return (
+    <>
+      <Tabs
+        value={kind}
+        onValueChange={(value) => select(value as ConfigurationKind)}
+      >
+        <TabsList className="tabs" variant="line" aria-label={work.panel}>
+          {Object.entries(tabs).map(([value, label]) => (
+            <TabsTrigger key={value} value={value}>
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <Configuration {...work} key={kind} kind={kind} />
+    </>
+  );
+}
+
+export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
+  const state = useConfiguration(work);
   const {
     data,
     chat,
-    panel,
-    show,
-    fixedTab,
     advanced,
-    setTrial,
-    tab,
-    switchTo,
+    kind,
     draft,
     edit,
     result,
-    set,
     proof,
-    verify,
     busy,
     rows,
     run,
   } = state;
-  const tabs = advanced
-    ? { 0: "行为树", 1: "技能", 2: "MCP", 3: "执行记录" }
-    : { 0: "我的规则", 3: "最近活动" };
   return (
     <>
-      {fixedTab === undefined && (
-        <Tabs
-          value={String(tab)}
-          onValueChange={(value) => {
-            switchTo(Number(value));
-            setTrial(undefined);
-            edit(null);
-            set(null);
-            verify(null);
-          }}
-        >
-          <TabsList className="tabs" variant="line" aria-label={panel}>
-            {Object.entries(tabs).map(([key, label]) => (
-              <TabsTrigger key={key} value={key}>
-                {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      )}
-      {fixedTab && (
+      {!advanced && (
         <div className="settings-heading">
-          <h2>{tab === 1 ? "技能" : "应用连接"}</h2>
+          <h2>{kind === "skill" ? "技能" : "应用连接"}</h2>
           {!draft &&
-            (tab === 2 ? (
+            (kind === "mcp" ? (
               <Button size="sm" variant="outline" onClick={() => edit({})}>
                 <Plus />
                 添加应用
               </Button>
             ) : (
-              <Button size="sm" variant="outline" onClick={() => show("")}>
+              <Button size="sm" variant="outline" onClick={() => work.show("")}>
                 回聊天教梭新技能
               </Button>
             ))}
         </div>
       )}
-      {(fixedTab === undefined || rows.length > 0 || draft) && (
+      {(advanced || rows.length > 0 || draft) && (
         <p>
           {!advanced
-            ? [
-                "规则可以应用到所有聊天，也可以只在指定聊天中运行。",
-                "梭学会的做法可以重复使用。你可以在聊天里告诉梭想让它学什么。",
-                "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。",
-                "查看「" + chat.title + "」里自动处理过的事项。",
-              ][tab]
-            : tab === 2
+            ? kind === "skill"
+              ? "梭学会的做法可以重复使用。你可以在聊天里告诉梭想让它学什么。"
+              : "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。"
+            : kind === "mcp"
               ? "全局连接 · 仅测试可信的本机命令或 HTTPS 服务"
               : chat.title + " · 沙盒 " + data.sandbox}
         </p>
       )}
-      <AutomationForm {...state} />
+      <ConfigurationForm {...state} />
       {advanced && result && (
         <section>
           <strong>运行结果</strong>
@@ -118,17 +119,17 @@ export function Automation(work: Workspace & { fixedTab?: 1 | 2 }) {
       )}
       {!rows.length &&
         !draft &&
-        (fixedTab ? (
+        (!advanced ? (
           <Empty className="mt-7 border border-solid">
             <EmptyHeader>
               <EmptyMedia variant="icon">
-                {tab === 1 ? <Sparkles /> : <Cable />}
+                {kind === "skill" ? <Sparkles /> : <Cable />}
               </EmptyMedia>
               <EmptyTitle>
-                {tab === 1 ? "这个聊天还没有技能" : "还没有连接应用"}
+                {kind === "skill" ? "这个聊天还没有技能" : "还没有连接应用"}
               </EmptyTitle>
               <EmptyDescription>
-                {tab === 1
+                {kind === "skill"
                   ? "在聊天里告诉梭你希望它记住的做法。学会后，你可以在这里试用、核验或停用技能。"
                   : "添加应用后，可以在这里查看它提供的工具，选择允许梭使用的功能。"}
               </EmptyDescription>
@@ -137,15 +138,15 @@ export function Automation(work: Workspace & { fixedTab?: 1 | 2 }) {
         ) : (
           <Empty className="empty">
             <EmptyDescription>
-              {tab === 3
-                ? "这个聊天的自动化活动会显示在这里"
-                : tab === 0
-                  ? "创建规则，让助手在指定时间或收到特定消息时执行操作。"
+              {kind === "history"
+                ? "这个聊天的执行记录会显示在这里"
+                : kind === "rule"
+                  ? "可以在行为树中创建规则。"
                   : "暂无记录"}
             </EmptyDescription>
           </Empty>
         ))}
-      <AutomationList {...state} />
+      <ConfigurationList {...state} />
     </>
   );
 }

@@ -83,7 +83,7 @@ test("deletion requires the current revision and protects built-ins and other re
   assert.ok(core.s.need(row.id));
   await remove(core, paused);
   assert.equal(core.s.get(row.id), undefined);
-  assert.equal(core.tree.decide("event", single.on, "main", {}).route, "model");
+  assert.equal(core.tree.decide("event", single.on, "main", {}).route, "agent");
 });
 
 test("agent removal requires approval for that version of a local rule and rejects protected scopes", async (t) => {
@@ -136,11 +136,12 @@ test("a running branch finishes its remaining steps before the owner removes it"
     on: "message.received",
     root: {
       type: "sequence",
-      children: [{ type: "wake" }, { type: "remind", template: "已结束" }],
+      children: [{ type: "agent" }, { type: "remind", template: "已结束" }],
     },
   });
   const controller = new AbortController();
   await core.fire("main", { kind: "message.received", text: "开始" }, "event", {
+    fallback: core.s.prefs()["agent.default"],
     signal: controller.signal,
     run: async () => {
       await assert.rejects(remove(core, core.s.need(rule.id)), /正在执行/);

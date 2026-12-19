@@ -21,7 +21,10 @@ const groups: Group[] = [
   {
     title: "交互模式",
     only: "cli",
-    entries: [["/exit", "", "退出交互模式，服务继续运行"]],
+    entries: [
+      ["/steer", "<内容>", "向当前回复补充指令，回复结束后转为下一条消息"],
+      ["/exit", "", "退出交互模式，服务继续运行"],
+    ],
   },
   {
     title: "聊天管理",
@@ -78,6 +81,7 @@ const groups: Group[] = [
       ["/task list", "", "列出任务"],
       ["/task show", "<任务>", "查看任务详情"],
       ["/task cancel", "<任务>", "取消任务"],
+      ["/task send", "<任务> <要求>", "向任务补充要求或答复问题"],
       ["/task retry", "<任务>", "重新派遣任务"],
       ["/remind", "<YYYY-MM-DDTHH:mm> <内容>", "设置一次提醒"],
       ["/schedule list", "", "列出日程"],

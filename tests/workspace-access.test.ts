@@ -47,16 +47,27 @@ function session(t: TestContext) {
   return { ...context, directory, ctrl, tools, args };
 }
 
-test("an owner can approve a folder once and continue searching in the same interactive turn", async (t) => {
+test("a one-time folder approval waits in the worker while the owner continues chatting", async (t) => {
   const { core, directory } = session(t);
   core.runtime.run = async ({ tools, input }) => {
-    if (input === "下一轮") return typeof tools.read;
-    await tools.workspace_request.call({ directory, reason: "查找提示词" });
+    if (input === "下一轮") {
+      await assert.rejects(tools.read.call({ path: "example.ts" }));
+      return "默认工作区";
+    }
+    if (tools.task_create) {
+      await tools.task_create.call({
+        title: input,
+        directory,
+        goal: "查找提示词",
+      });
+      return "已交办";
+    }
     assert.equal(tools.bash, undefined);
     assert.equal(tools.write, undefined);
     await assert.rejects(tools.read.call({ path: ".env" }));
     const { items } = await tools.grep.call({ query: "prompt" });
     const { text } = await tools.read.call({ path: items[0].path });
+    await tools.result_submit.call({ summary: text });
     return text;
   };
   core.submit("main", input("查阅目录"), "web");
@@ -68,19 +79,25 @@ test("an owner can approve a folder once and continue searching in the same inte
     await sleep(10);
   assert.equal(pending(core).details.directory, directory);
   assert.equal(pending(core).details.workspace.access, "read");
+  const followup = core.submit("main", input("下一轮"), "cli");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(core.s.msg(followup.messageId).status, "done");
+  assert.equal(core.s.messages("main").at(-1)!.text, "默认工作区");
   await consent(core);
   await idle(core);
   assert.match(core.s.messages("main").at(-1)!.text, /take notes/);
   assert.equal(core.s.all("project").length, 0);
   core.submit("main", input("下一轮"), "web");
   await idle(core);
-  assert.equal(core.s.messages("main").at(-1)!.text, "undefined");
+  assert.equal(core.s.messages("main").at(-1)!.text, "默认工作区");
 });
 
 test("a workspace task can receive a directory from the owner, with shell commands gated separately", async (t) => {
   const { core, tools, directory } = session(t);
   const creation = tools.task_create.call({
     title: "扫描仓库",
+    directory: null,
+    auto: false,
     goal: "检查提示词",
     access: { workspace: "shell" },
   });
@@ -88,8 +105,8 @@ test("a workspace task can receive a directory from the owner, with shell comman
   assert.equal(preview.details.workspace.task, true);
   assert.equal(core.s.all("task").length, 0);
   await consent(core, true, { directory });
-  const task = await creation;
-  assert.equal(tools.read, undefined);
+  const task = core.controlTask((await creation).id, "start");
+  await assert.rejects(tools.read.call({ path: "example.ts" }));
   core.runtime.run = async ({ tools }) => {
     assert.equal(tools.workspace_request, undefined);
     const result = await tools.bash.call({
@@ -134,8 +151,12 @@ test("binding through a pending task persists the directory, reuses the project 
   const signal = AbortSignal.timeout(5000);
   const chat = next.chats.new({ title: "独立聊天" });
   const other = registry(next, chat.id, uid(), signal);
-  assert.equal(other.read, undefined);
+  await assert.rejects(other.read.call({ path: "example.ts" }));
   const main = registry(next, "main", uid(), signal);
+  await main.workspace_request.call({
+    projectId: project.id,
+    reason: "查阅项目",
+  });
   assert.match(
     (await main.read.call({ path: "example.ts" })).text,
     /take notes/,
@@ -156,7 +177,12 @@ test("binding through a pending task persists the directory, reuses the project 
 test("owner denial, cancellation and timeout never create a task or bind a directory", async (t) => {
   const { core, tools, directory, ctrl, args } = session(t);
   const no = assert.rejects(
-    tools.task_create.call({ title: "检索", goal: "查文案", directory }),
+    tools.task_create.call({
+      title: "检索",
+      goal: "查文案",
+      directory,
+      auto: false,
+    }),
     /拒绝/,
   );
   await consent(core, false);
@@ -236,7 +262,12 @@ test("the tree can stop direct and delegated access and restricted runs cannot e
   });
   await assert.rejects(tools.workspace_request.call(args), /阻止/);
   await assert.rejects(
-    tools.task_create.call({ title: "测试", goal: "查文案", directory }),
+    tools.task_create.call({
+      title: "测试",
+      goal: "查文案",
+      directory,
+      auto: false,
+    }),
     /阻止/,
   );
   assert.equal(core.s.all("approval").length, 0);
@@ -330,7 +361,7 @@ test(
     );
     const names = async () =>
       (await client.listTools()).tools.map((tool) => tool.name);
-    assert.ok(!(await names()).includes("suo_read"));
+    assert.ok((await names()).includes("suo_write"));
     const request = client.callTool({
       name: "suo_workspace_request",
       arguments: { directory, reason: "检查提示词" },
@@ -351,6 +382,7 @@ test(
     assert.ok(mounted.includes("suo_read"));
     assert.ok(mounted.every((name) => after.includes(name)));
     assert.ok(after.includes("suo_read"));
+    assert.ok(!after.includes("suo_write"));
     assert.ok(!after.includes("suo_bash"));
     const response = await client.callTool({
       name: "suo_read",

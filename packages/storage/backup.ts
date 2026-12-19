@@ -1,4 +1,6 @@
 import { profileFiles } from "../contracts/profile.ts";
+import { workspaceSettings } from "../contracts/workspace.ts";
+import { canonical, containsPath } from "../permissions/directories.ts";
 import {
   createCipheriv,
   createDecipheriv,
@@ -23,7 +25,7 @@ import {
   appendFileSync,
   linkSync,
 } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { join, dirname, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { createGzip, createGunzip } from "node:zlib";
@@ -37,8 +39,19 @@ function keyFor(pass: string, salt: Buffer) {
   );
   return scryptSync(pass, salt, 32, { N: 65536, maxmem: 128 * 1024 * 1024 });
 }
+function workspaceRecord(name: string) {
+  return (
+    name.startsWith(workspaceSettings.folder + "/") &&
+    name
+      .split("/")
+      .every(
+        (part) =>
+          part && part !== "." && part !== ".." && !/[\\:\x00-\x1f]/.test(part),
+      )
+  );
+}
 function* paths(folder: string): Generator<string> {
-  if (existsSync(folder))
+  if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory())
     for (const item of readdirSync(folder, { withFileTypes: true })) {
       const name = join(folder, item.name);
       if (item.isDirectory()) yield* paths(name);
@@ -52,14 +65,20 @@ async function* records(home: string, snapshot: string) {
       .map((name) => join(home, name))
       .filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile()),
     ...paths(join(home, "artifacts")),
+    ...paths(join(home, workspaceSettings.folder)),
     ...paths(join(home, "tree")),
     ...[...paths(join(home, "memory"))].filter((p) => p.endsWith(".md")),
   ]) {
     const name =
       file === snapshot
         ? "suo.sqlite"
-        : relative(home, file).replaceAll("\\", "/");
+        : relative(home, file).replaceAll(sep, "/");
+    if (name.startsWith(workspaceSettings.folder + "/")) {
+      if (lstatSync(file).nlink !== 1) continue;
+      ensure(workspaceRecord(name), `请检查工作区文件名 ${name}`);
+    }
     const header = Buffer.from(JSON.stringify([name, statSync(file).size]));
+    ensure(header.length <= 4096, "备份文件路径过长");
     const length = Buffer.alloc(4);
     length.writeUInt32BE(header.length);
     yield length;
@@ -70,6 +89,13 @@ async function* records(home: string, snapshot: string) {
 export async function exportHome(home: string, dest: string, pass: string) {
   ensure(existsSync(join(home, "suo.sqlite")), "没有可导出的数据库");
   ensure(!existsSync(dest), "备份文件已存在");
+  ensure(
+    !containsPath(
+      canonical(join(resolve(home), workspaceSettings.folder)),
+      canonical(resolve(dest)),
+    ),
+    "请选择内置工作区以外的备份位置",
+  );
   const salt = randomBytes(16),
     nonce = randomBytes(12),
     cipher = createCipheriv("aes-256-gcm", keyFor(pass, salt), nonce);
@@ -124,6 +150,7 @@ async function extract(path: string, home: string) {
       ensure(
         typeof name === "string" &&
           (Object.values<string>(profileFiles).includes(name) ||
+            workspaceRecord(name) ||
             /^(suo\.sqlite|(artifacts|tree)\/[\w./-]+|memory\/(archive\/)?[\p{L}\p{N}_-]+\.md)$/u.test(
               name,
             )) &&
@@ -191,6 +218,7 @@ export async function restoreHome(src: string, dest: string, pass: string) {
         "数据库校验失败",
       );
       store.tx(() => {
+        store.db.prepare("DELETE FROM items WHERE kind='nativeSession'").run();
         for (const type of [
           "project",
           "skill",
@@ -239,10 +267,14 @@ export async function restoreHome(src: string, dest: string, pass: string) {
         for (const msg of [...store.queue(), ...store.queue("steering")])
           store.updateMessage(msg.id, "interrupted");
         store.patch("preferences", {
+          workspaceBinding: null,
+          workspaceIdentity: null,
           values: {
             ...store.prefs(),
+            [workspaceSettings.directory]: "",
             "agent.default": "",
             "learning.mode": "frozen",
+            "qq.enabled": "off",
           },
         });
         store.inbox(

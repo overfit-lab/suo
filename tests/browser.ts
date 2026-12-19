@@ -87,30 +87,33 @@ async function capture(name: string) {
     });
 }
 async function checkPageScroll(title: string) {
-  const state = await page.locator(".page-scroll").evaluate((view) => {
-    const toolbar = document.querySelector(".topbar")!;
-    const start = toolbar.getBoundingClientRect();
-    view.scrollTop = view.scrollHeight;
-    const bottom = view.getBoundingClientRect().bottom;
-    const remaining = view.scrollHeight - view.scrollTop - view.clientHeight;
-    const contentBottom = view
-      .querySelector(".page-content")!
-      .getBoundingClientRect().bottom;
-    const state = {
-      pageWidth: view.scrollWidth - view.clientWidth,
-      toolbarWidth: toolbar.scrollWidth - toolbar.clientWidth,
-      shellWidth: document.documentElement.scrollWidth - innerWidth,
-      shellHeight: document.documentElement.scrollHeight - innerHeight,
-      toolbarMoved: start.top !== toolbar.getBoundingClientRect().top,
-      gap: view.getBoundingClientRect().top - start.bottom,
-      bottom,
-      remaining,
-      contentBottom,
-      height: innerHeight,
-    };
-    view.scrollTop = 0;
-    return state;
-  });
+  const state = await page
+    .locator('.page-scroll, [role="region"][aria-label="行为树"]')
+    .evaluate((view) => {
+      const toolbar = document.querySelector(".topbar")!;
+      const start = toolbar.getBoundingClientRect();
+      view.scrollTop = view.scrollHeight;
+      const bottom = view.getBoundingClientRect().bottom;
+      const remaining = view.scrollHeight - view.scrollTop - view.clientHeight;
+      const contentBottom = (
+        view.querySelector(".page-content") ??
+        view.querySelector('[aria-label="行为树画布"]')!
+      ).getBoundingClientRect().bottom;
+      const state = {
+        pageWidth: view.scrollWidth - view.clientWidth,
+        toolbarWidth: toolbar.scrollWidth - toolbar.clientWidth,
+        shellWidth: document.documentElement.scrollWidth - innerWidth,
+        shellHeight: document.documentElement.scrollHeight - innerHeight,
+        toolbarMoved: start.top !== toolbar.getBoundingClientRect().top,
+        gap: view.getBoundingClientRect().top - start.bottom,
+        bottom,
+        remaining,
+        contentBottom,
+        height: innerHeight,
+      };
+      view.scrollTop = 0;
+      return state;
+    });
   assert.ok(
     state.pageWidth === 0 &&
       state.toolbarWidth === 0 &&

@@ -1,4 +1,5 @@
 import { ensure } from "../storage/index.ts";
+import { isReadOnly } from "../contracts/permissions.ts";
 
 export type Selection = {
   model?: string | null;
@@ -30,6 +31,25 @@ const categories = {
   effort: ["thought_level", "reasoning_effort", "effort", "reasoning"],
   permission: ["mode", "permission_mode"],
 };
+function nativeMode(session: Session, permission?: string | null) {
+  const group = resolve(session, "permission")?.group;
+  if (!group) {
+    ensure(
+      !isReadOnly(permission),
+      "当前助手无法确认只读权限，请选择支持只读模式的助手。",
+      403,
+    );
+    return undefined;
+  }
+  const choices = isReadOnly(permission)
+    ? ["read-only", "plan"]
+    : ["default", "ask", "read-only", "plan"];
+  const mode = choices.find((value) =>
+    group.options.some((option) => option.value === value),
+  );
+  ensure(mode, "当前助手缺少匹配的权限模式，请更换助手或调整权限。", 403);
+  return mode;
+}
 function resolve(session: Session, key: keyof Selection) {
   const config = session.configOptions?.find(
     (option) =>
@@ -69,10 +89,13 @@ export async function configure(
     method: string,
     params: Record<string, string>,
   ) => Promise<{ configOptions?: Config[] }>,
+  applyPermission: boolean,
 ) {
   const { sessionId } = session;
   const keys = ["model", "effort", "permission"] as const;
   for (const key of keys) {
+    if (key === "permission" && applyPermission)
+      selection.permission = nativeMode(session, selection.permission);
     const value = selection[key];
     if (!value) continue;
     const control = resolve(session, key);

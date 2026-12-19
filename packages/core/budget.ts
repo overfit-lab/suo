@@ -50,6 +50,16 @@ export function allowance(s: Store, lane: Lane, now = Date.now()) {
   return Math.max(0, limit - Number(count.n));
 }
 
+export function canQueueWake(store: Store, now = Date.now()) {
+  const queued = store
+    .queue()
+    .filter(
+      (message) =>
+        message.source === "automation" || message.source === "delegate",
+    );
+  return allowance(store, "autonomous", now) > queued.length;
+}
+
 function quotaMessage(key: QuotaKey, limit: number) {
   return `已达到你设置的「${quotaFields[key].title}」${limit}。可在「设置 → 记忆与学习 → 运行额度」中调整或清空。`;
 }

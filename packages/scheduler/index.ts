@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import { digest } from "../storage/index.ts";
 import { expireApproval } from "../permissions/expire.ts";
 import { deliver } from "../events/index.ts";
-import { allowance } from "../core/budget.ts";
+import { canQueueWake } from "../core/budget.ts";
 import { quiet } from "../autonomy/index.ts";
 export function nextTime(
   millis: number,
@@ -40,16 +40,10 @@ export async function poll(this: Life, now = Date.now()) {
         ...this.s.byStatus("intention", "active", undefined, now),
         ...this.s.byStatus("intention", "due"),
       ]) {
-        if (this.s.need(r.chat, "chat").archived || this.active.has(r.chat))
-          continue;
+        if (this.s.need(r.chat, "chat").archived) continue;
         if (!["active", "due"].includes(this.s.get(r.id)?.status)) continue;
-        const queued = this.s
-          .queue()
-          .filter(
-            (m) => m.source === "automation" || m.source === "delegate",
-          ).length;
-        if (allowance(this.s, "autonomous", now) <= queued) break;
-        await this.fire(r.chat, {
+        if (!canQueueWake(this.s, now)) break;
+        await this.post(r.chat, {
           kind: "intention.due",
           source: "intention",
           id: r.id,
@@ -85,7 +79,7 @@ export async function poll(this: Life, now = Date.now()) {
         });
       }
     for (const row of this.s.byStatus("occurrence", "queued")) {
-      await this.fire(row.chat, {
+      await this.post(row.chat, {
         id: row.id,
         kind: "schedule.due",
         occurredAt: now,

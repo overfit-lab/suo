@@ -1,10 +1,6 @@
 import { ensure, uid, Problem } from "../storage/index.ts";
 import { webPolicy } from "../tools/web.ts";
-import {
-  configure,
-  type Controls,
-  type Session,
-} from "./options.ts";
+import { configure, type Controls, type Session } from "./options.ts";
 import { systemPrompt, externalTurn } from "./prompt.ts";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
@@ -18,11 +14,15 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Request, Runtimes } from "./index.ts";
 
-export type Probe = Pick<Request, "runId" | "backend" | "signal" | "selection"> & {
+export type Probe = Pick<
+  Request,
+  "runId" | "backend" | "signal" | "selection"
+> & {
   probe: true;
 };
 
-/** 通过外部 ACP 助手运行请求；probe 时为选项探测。 */
+export function runAcp(runtime: Runtimes, req: Probe): Promise<Controls>;
+export function runAcp(runtime: Runtimes, req: Request): Promise<string>;
 export async function runAcp(
   runtime: Runtimes,
   req: Request | Probe,
@@ -33,7 +33,8 @@ export async function runAcp(
     Array.isArray(adapter) && adapter.length,
     "这台设备找不到所选助手，请重新选择。",
   );
-  const cwd = join(runtime.home, "runtime", req.runId);
+  const binding = probe ? undefined : req.session;
+  const cwd = binding?.directory ?? join(runtime.home, "runtime", req.runId);
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   const env = Object.fromEntries(
     [
@@ -75,11 +76,10 @@ export async function runAcp(
   if (!probe) runtime.bridges.set(token, req.tools);
   const app = client({ name: "suo" })
     .onNotification("session/update", ({ params }) => {
+      if (!sessionId || params.sessionId !== sessionId) return;
       const data = params.update;
       if (
         !probe &&
-        sessionId &&
-        params.sessionId === sessionId &&
         (data.sessionUpdate === "tool_call" ||
           data.sessionUpdate === "tool_call_update" ||
           data.sessionUpdate === "plan")
@@ -97,6 +97,8 @@ export async function runAcp(
       const option = params.options.find((opt) => opt.kind === "allow_once");
       const ok =
         !probe &&
+        sessionId &&
+        params.sessionId === sessionId &&
         option &&
         (await req.permission(
           params.toolCall.title || "外部 Agent 请求权限",
@@ -155,11 +157,16 @@ export async function runAcp(
         : [];
     const system = probe
       ? ""
-      : systemPrompt(mcpServers.length ? req : { ...req, tools: {} }, web);
+      : systemPrompt(
+          req.context,
+          mcpServers.length ? req.tools : {},
+          req.backend,
+          web,
+        );
     const caps = init.agentCapabilities?.sessionCapabilities as
       { systemPrompt?: object } | undefined;
     const elevated = !!caps?.systemPrompt && !!system;
-    const session = await conn.agent.request<Session>("session/new", {
+    const payload = {
       ...(elevated
         ? {
             systemPrompt: {
@@ -175,12 +182,36 @@ export async function runAcp(
             _meta: { claudeCode: { options: { disallowedTools: disabled } } },
           }
         : {}),
-    });
+    };
+    const previous = binding?.previous;
+    let resumed: Session | undefined;
+    if (previous) {
+      const features = init.agentCapabilities;
+      const methods = [
+        ...(features?.sessionCapabilities?.resume ? ["session/resume"] : []),
+        ...(features?.loadSession ? ["session/load"] : []),
+      ];
+      for (const method of methods) {
+        try {
+          const state = await conn.agent.request<Session>(method, {
+            ...payload,
+            sessionId: previous,
+          });
+          resumed = { ...state, sessionId: previous };
+          break;
+        } catch {
+          req.signal.throwIfAborted();
+        }
+      }
+    }
+    const session =
+      resumed ?? (await conn.agent.request<Session>("session/new", payload));
     sessionId = session.sessionId;
     const controls = await configure(
       session,
-      req.selection || {},
+      { ...req.selection },
       (method, params) => conn.agent.request(method, params),
+      !probe,
     );
     if (probe) return controls;
     clearTimeout(startup);
@@ -189,7 +220,13 @@ export async function runAcp(
       prompt: [
         {
           type: "text",
-          text: [!elevated && system, externalTurn(req.context, req.input)]
+          text: [
+            !elevated && !resumed && system,
+            externalTurn(
+              resumed && binding ? binding.delta : req.context,
+              req.input,
+            ),
+          ]
             .filter(Boolean)
             .join("\n\n"),
         },
@@ -197,6 +234,7 @@ export async function runAcp(
     });
     req.signal.throwIfAborted();
     ensure(output, "Agent 未回复，请检查认证和运行环境");
+    binding?.opened(sessionId);
     return output;
   } catch (error) {
     if (req.signal.aborted) throw req.signal.reason;
@@ -211,7 +249,7 @@ export async function runAcp(
     runtime.bridges.delete(token);
     conn.close();
     proc.kill();
-    if (probe) rmSync(cwd, { force: true, recursive: true });
+    if (!binding) rmSync(cwd, { force: true, recursive: true });
     setTimeout(() => {
       if (proc.exitCode === null) proc.kill("SIGKILL");
     }, 1500).unref();

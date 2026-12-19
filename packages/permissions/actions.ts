@@ -33,8 +33,14 @@ export function approval(
   details: any,
 ) {
   checkApproval(this, chat, type, details);
-  return this.s.put("approval", {
+  const task = details.taskId && this.s.get(details.taskId);
+  const originChat =
+    task?.relation === "project" && task.targetChat === chat
+      ? task.chat
+      : undefined;
+  const row = this.s.put("approval", {
     chat,
+    originChat,
     title,
     type,
     details,
@@ -44,6 +50,8 @@ export function approval(
       Date.now() +
       (type === "native" || details.source === "code_mode" ? 120000 : 86400000),
   });
+  if (originChat) this.s.emit("approval.forwarded", originChat, row.id);
+  return row;
 }
 export async function checkAction(
   this: Life,
@@ -64,6 +72,13 @@ export async function checkAction(
         )
       : policy.effect;
   const effect = evaluateEffect();
+  ensure(
+    policy.shell !== "read" || effect === "read",
+    policy.mode === "plan"
+      ? "当前仅支持读取和查询"
+      : "请将修改交给对应的项目对话",
+    403,
+  );
   const action = {
     ...details,
     ...(policy.shell ? { shell: true } : {}),
@@ -163,6 +178,7 @@ function waitForOwner(
       clearTimeout(timer);
       signal.removeEventListener("abort", expire);
       resolve(work.s.need(a.id, "approval"));
+      work.behaviors.get(signal)?.wake();
     };
     const expire = () => {
       expireApproval(work.s, a);
@@ -174,17 +190,14 @@ function waitForOwner(
     else signal.addEventListener("abort", expire, { once: true });
   });
 }
-export async function afterAction(
-  this: Life,
-  chat: string,
-  id: string,
-  name: string,
-) {
+export async function afterAction(this: Life, operation: Item) {
+  const { chat, id, title: name, decisionId } = operation;
   try {
-    await this.fire(
+    await this.post(
       chat,
       { id, kind: name, action: { name, status: "completed" } },
       "after_action",
+      decisionId ? this.active.get(decisionId) : undefined,
     );
   } catch (error) {
     this.s.inbox(chat, "操作已完成，后续规则未能执行", err(error), {
@@ -321,7 +334,7 @@ export async function invokeMcp(
     if (approval) work.waiting.get(approval.id)?.(false, err(e));
     throw e;
   }
-  await work.afterAction(chat, op.id, name);
+  await work.afterAction(op);
   if (approval) work.waiting.get(approval.id)?.(true, result);
   return result;
 }

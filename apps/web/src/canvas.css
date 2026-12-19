@@ -1,0 +1,199 @@
+.bt-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--paper);
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in srgb, var(--ink) 9%, transparent) 1px,
+    transparent 0
+  );
+  background-size: 20px 20px;
+  container-type: inline-size;
+  user-select: none;
+}
+.bt-stage > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+.bt-stage > svg:active {
+  cursor: grabbing;
+}
+.bt-stage [role="button"] {
+  cursor: pointer;
+  outline: none;
+}
+.bt-atom {
+  color: var(--ink);
+}
+.bt-lines {
+  color: color-mix(in srgb, var(--ink) 25%, transparent);
+  pointer-events: none;
+}
+.bt-lines path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+}
+.bt-lines [data-trail="true"] {
+  color: var(--muted);
+}
+.bt-lines text,
+.bt-caption {
+  font:
+    500 11.5px system-ui,
+    sans-serif;
+  fill: var(--muted);
+  stroke: var(--paper);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.bt-lines text {
+  font:
+    10px ui-monospace,
+    monospace;
+}
+.bt-core,
+.bt-fold rect {
+  fill: var(--paper);
+  stroke: color-mix(in srgb, currentColor 28%, var(--line));
+  stroke-width: 1.4;
+}
+.bt-atom:is(:hover, [data-on="true"], [data-match="true"]) .bt-core,
+.bt-atom [role="button"]:focus-visible .bt-core {
+  stroke: currentColor;
+  stroke-width: 2.2;
+  fill: var(--side);
+}
+.bt-atom:is(:hover, [data-on="true"], [data-match="true"], [data-signal])
+  .bt-caption {
+  fill: currentColor;
+}
+.bt-atom[data-muted="true"] {
+  opacity: 0.45;
+}
+.bt-ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.25;
+}
+.bt-atom[data-folded="true"] .bt-ring {
+  stroke-dasharray: 3 3;
+}
+.bt-fold text {
+  font:
+    600 10px ui-monospace,
+    monospace;
+  fill: currentColor;
+  pointer-events: none;
+}
+.bt-atom[data-folded="false"]:not(:hover, :focus-within, [data-on="true"])
+  .bt-fold {
+  opacity: 0;
+}
+.bt-fold:is(:hover, :focus-visible) rect {
+  fill: currentColor;
+}
+.bt-fold:is(:hover, :focus-visible) text {
+  fill: var(--paper);
+}
+.bt-shell
+  :is([data-signal="success"], [data-signal="lit"], [data-preview="true"]) {
+  color: var(--accent);
+}
+.bt-shell [data-signal="failure"] {
+  color: var(--destructive);
+}
+.bt-shell [data-signal="unknown"] {
+  color: var(--muted);
+}
+.bt-atom:is([data-signal], [data-preview="true"]) .bt-core {
+  stroke: currentColor;
+  fill: color-mix(in srgb, currentColor 10%, var(--paper));
+  stroke-width: 2;
+}
+.bt-atom[data-preview="true"] .bt-core {
+  stroke-dasharray: 4 3;
+}
+.bt-hud,
+.bt-zoom,
+.bt-legend,
+.bt-legend span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.bt-hud,
+.bt-zoom,
+.bt-legend {
+  position: absolute;
+  font-size: 11px;
+  color: var(--muted);
+}
+.bt-hud {
+  top: 12px;
+  left: 14px;
+  pointer-events: none;
+}
+.bt-hud span,
+.bt-zoom,
+.bt-legend {
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--paper) 93%, transparent);
+}
+.bt-legend {
+  bottom: 12px;
+  left: 14px;
+  gap: 11px;
+  pointer-events: none;
+}
+.bt-legend span:before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.bt-legend span:first-child:before {
+  border-radius: 50%;
+}
+.bt-legend span:nth-child(3):before {
+  transform: rotate(45deg);
+}
+.bt-legend span:last-child:before {
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  background: currentColor;
+}
+.bt-zoom {
+  right: 14px;
+  bottom: 12px;
+  gap: 2px;
+  padding: 4px;
+  box-shadow: 0 2px 8px #00000008;
+}
+.bt-zoom button {
+  font-size: 12px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+@container (width < 520px) {
+  .bt-legend {
+    display: none;
+  }
+  .bt-hud {
+    top: 7px;
+    left: 8px;
+  }
+  .bt-zoom {
+    bottom: 7px;
+    right: 8px;
+  }
+}

@@ -13,11 +13,12 @@ import {
   Settings2,
   Timer,
   Sparkles,
+  MessageCircle,
 } from "lucide-react";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import { action, api, flash, query, refresh } from "./api";
 import type { Workspace } from "./main";
-import { Automation } from "./Automation";
+import { Configuration } from "./Configuration";
 import { ProviderSettings, useProviders } from "./ProviderSettings";
 import {
   Choice,
@@ -32,6 +33,7 @@ import { Separator } from "./components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group";
 import { confirmChoice } from "./components/Decision";
 import { WebSettings } from "./WebSettings";
+import { QqSettings } from "./QqSettings";
 import "./settings.css";
 
 const sections = [
@@ -39,6 +41,7 @@ const sections = [
   { value: "profile", label: "个性设定", icon: Fingerprint },
   { value: "assistants", label: "助手", icon: Bot },
   { value: "models", label: "模型服务", icon: Boxes },
+  { value: "qq", label: "QQ 机器人", icon: MessageCircle },
   { value: "web", label: "联网", icon: Globe },
   { value: "runs", label: "跟进与额度", icon: Timer },
   { value: "learning", label: "记忆与学习", icon: Brain },
@@ -323,9 +326,9 @@ export function Settings(work: Workspace) {
           </div>
         </aside>
         <div className="settings-pane" key={current.value}>
-          {!["models", "skills", "connections"].includes(current.value) && (
-            <h2>{current.label}</h2>
-          )}
+          {!["models", "qq", "skills", "connections"].includes(
+            current.value,
+          ) && <h2>{current.label}</h2>}
           {current.value === "general" && <General work={work} save={save} />}
           {current.value === "profile" && (
             <ProfileSettings
@@ -339,6 +342,9 @@ export function Settings(work: Workspace) {
           )}
           {current.value === "models" && <ProviderSettings {...work} />}
           {current.value === "web" && <WebSettings data={data} save={save} />}
+          {current.value === "qq" && (
+            <QqSettings data={data} title={current.label} />
+          )}
           {current.value === "runs" && <RunSettings data={data} save={save} />}
           {current.value === "learning" && (
             <>
@@ -363,9 +369,10 @@ export function Settings(work: Workspace) {
             </>
           )}
           {(current.value === "skills" || current.value === "connections") && (
-            <Automation
+            <Configuration
+              key={current.value}
               {...work}
-              fixedTab={current.value === "skills" ? 1 : 2}
+              kind={current.value === "skills" ? "skill" : "mcp"}
             />
           )}
         </div>

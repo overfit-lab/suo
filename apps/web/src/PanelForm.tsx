@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -34,6 +35,17 @@ export function PanelForm({
   agent,
   workers,
 }: PanelState) {
+  const [access, setAccess] = useState("none");
+  const project = data.projects.find(
+    (row) => row.id === chat.projectId && row.directory,
+  );
+  const workspace = project ? "项目目录" : "默认工作区";
+  const handoff =
+    project &&
+    project.projectChat !== chat.id &&
+    (access === "write" || access === "shell");
+  const target =
+    handoff && data.chats.find((row) => row.id === project.projectChat);
   return (
     <>
       {" "}
@@ -60,6 +72,7 @@ export function PanelForm({
             });
             set("");
             form.reset();
+            setAccess("none");
             archive(false);
             if (calendar)
               selectDate(DateTime.fromISO(String(args.at), { zone }));
@@ -141,31 +154,45 @@ export function PanelForm({
                 className="data-[state=closed]:hidden"
               >
                 <Label>
-                  <Checkbox disabled={!workers.length} name="auto" />{" "}
+                  <Checkbox
+                    disabled={!handoff && !workers.length}
+                    name="auto"
+                  />{" "}
                   添加后立即执行
                 </Label>
-                <div className="row">
-                  <NativeSelect
-                    defaultValue={workers.includes(agent) ? agent : workers[0]}
-                    name="backend"
-                    aria-label="执行助手"
-                  >
-                    {workers.map((id) => (
-                      <NativeSelectOption key={id} value={id}>
-                        {labelOf(id)}
+                {target ? (
+                  <p>
+                    执行对话 · {target.title} ·{" "}
+                    {labelOf(target.backend || preferences["agent.default"])}
+                  </p>
+                ) : (
+                  <div className="row">
+                    <NativeSelect
+                      defaultValue={
+                        workers.includes(agent) ? agent : workers[0]
+                      }
+                      name="backend"
+                      aria-label="执行助手"
+                    >
+                      {workers.map((id) => (
+                        <NativeSelectOption key={id} value={id}>
+                          {labelOf(id)}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                    <NativeSelect aria-label="执行方式" name="relation">
+                      <NativeSelectOption value="worker">
+                        临时执行
                       </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                  <NativeSelect aria-label="执行方式" name="relation">
-                    <NativeSelectOption value="worker">
-                      临时执行
-                    </NativeSelectOption>
-                    <NativeSelectOption value="sub">子聊天</NativeSelectOption>
-                    <NativeSelectOption value="new">
-                      独立聊天
-                    </NativeSelectOption>
-                  </NativeSelect>
-                </div>
+                      <NativeSelectOption value="sub">
+                        子聊天
+                      </NativeSelectOption>
+                      <NativeSelectOption value="new">
+                        独立聊天
+                      </NativeSelectOption>
+                    </NativeSelect>
+                  </div>
+                )}
                 <p>
                   执行助手会收到任务内容和选中的附件。可以单独授权它使用以下能力。
                 </p>
@@ -173,26 +200,27 @@ export function PanelForm({
                   <Checkbox name="web" />
                   允许联网查阅资料
                 </Label>
-                {data.projects.some(
-                  (row) => row.id === chat.projectId && row.directory,
-                ) && (
-                  <Label>
-                    项目目录
-                    <NativeSelect
-                      name="workspace"
-                      aria-label="项目目录权限"
-                      defaultValue="none"
-                    >
-                      {Object.entries(workspaceLevels).map(([level, label]) => (
-                        <NativeSelectOption key={level} value={level}>
-                          {label}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </Label>
-                )}
+                <Label>
+                  {workspace}
+                  <NativeSelect
+                    key={workspace}
+                    name="workspace"
+                    aria-label={`${workspace}权限`}
+                    value={access}
+                    onChange={(event) => setAccess(event.target.value)}
+                  >
+                    {Object.entries(workspaceLevels).map(([level, label]) => (
+                      <NativeSelectOption key={level} value={level}>
+                        {label}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Label>
                 <p>
-                  修改文件和运行命令遵循各聊天的权限模式。外部助手自带的工具由其自身管理。
+                  {project
+                    ? "项目修改由项目对话处理。"
+                    : "文件和命令使用默认工作区。"}
+                  外部助手自带的工具由其自身管理。
                 </p>
                 {data.files
                   .filter((row) => row.chat === chat.id)

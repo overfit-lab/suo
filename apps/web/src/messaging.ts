@@ -1,6 +1,6 @@
 import type { Item, Message } from "./api";
 
-export type DeliveryMode = "queue" | "steer";
+export type DeliveryMode = "now" | "queue" | "steer";
 
 export interface LiveReply {
   id: string;

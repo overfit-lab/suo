@@ -1,5 +1,13 @@
 import { commandWarning } from "./permissions.ts";
 
+export const workspaceSettings = {
+  directory: "workspace.directory",
+  quota: "workspace.quotaMB",
+  folder: "workspace",
+  defaultQuotaMB: 1024,
+  bytesPerMB: 1024 * 1024,
+} as const;
+
 export const workspaceLevels: Record<string, string> = {
   none: "不共享",
   read: "只读",
@@ -16,7 +24,7 @@ export const directoryPermission = {
     "助手会读取相关文本。" +
     (access === "read" ? "" : "修改文件和运行命令遵循当前聊天的权限模式。") +
     (access === "shell" ? commandWarning : ""),
-  binding: "绑定后，当前聊天会关联该项目。所有关联聊天均可持续读取此目录。",
+  binding: "绑定后，主对话和关联聊天可持续查阅该目录，项目对话负责修改。",
 };
 
 export function directoryFields({

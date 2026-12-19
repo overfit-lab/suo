@@ -2,7 +2,14 @@ import { readProfile, writeProfile } from "../packages/storage/profile.ts";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { action } from "../packages/core/commands.ts";
 import { Suo } from "../packages/core/index.ts";
 import { exportHome, restoreHome } from "../packages/storage/backup.ts";
 import { uid } from "../packages/storage/index.ts";
@@ -15,6 +22,15 @@ test("authenticated backup round trip preserves history while disabling automati
     archive = join(base, "data.suo");
   const pass = uid();
   const core = new Suo(home);
+  writeFileSync(join(home, "workspace", "工作 记录.md"), "草稿");
+  const customDirectory = join(base, "custom");
+  await action(core, "main", "config", {
+    values: {
+      "workspace.directory": customDirectory,
+      "workspace.quotaMB": "23",
+    },
+  });
+  writeFileSync(join(customDirectory, "external.txt"), "外部资料");
   const token = uid("private_key");
   core.runtime.setKey("opencode-go", token);
   const custom = core.runtime.save({
@@ -43,6 +59,9 @@ test("authenticated backup round trip preserves history while disabling automati
       text: "设定 " + key,
     });
   await core.close();
+  await assert.rejects(
+    exportHome(home, join(home, "workspace", "data.suo"), pass),
+  );
   await exportHome(home, archive, pass);
   await assert.rejects(restoreHome(archive, dest, uid()));
   assert.ok(!existsSync(dest));
@@ -52,6 +71,11 @@ test("authenticated backup round trip preserves history while disabling automati
   assert.ok(!readFileSync(join(dest, "suo.sqlite")).includes(token));
   const next = new Suo(dest);
   try {
+    const restored = next.s.prefs()["workspace.directory"];
+    assert.equal(restored, join(dest, "workspace"));
+    assert.equal(next.s.prefs()["workspace.quotaMB"], "23");
+    assert.equal(readFileSync(join(restored, "工作 记录.md"), "utf8"), "草稿");
+    assert.equal(existsSync(join(restored, "external.txt")), false);
     for (const key of ["soul", "user"])
       assert.equal(readProfile(next.s, key).text, "设定 " + key);
     assert.equal(next.s.messages("main")[0].text, "test");

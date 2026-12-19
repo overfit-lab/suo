@@ -1,3 +1,4 @@
+import { qqSettingsFlow } from "./qqSettingsFlow.ts";
 import { personalSkill } from "./personalSkill.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ export async function workspaceFlows({
   checkDropdowns,
   checkPageScroll,
 }: BrowserFixture) {
-  await button("打开自动化").click();
+  await button("打开行为树").click();
   await button("返回聊天").click();
   await button("打开设置").click();
   assert.doesNotMatch(
@@ -47,6 +48,19 @@ export async function workspaceFlows({
   await page.getByRole("option", { name: "Asia/Tokyo" }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await qqSettingsFlow({ page, button, checkPageScroll });
+  await button("跟进与额度").click();
+  const quota = page.getByLabel("空间配额（MB）");
+  assert.equal(await quota.inputValue(), "1024");
+  await page.getByText("已用 0 MB。", { exact: false }).waitFor();
+  await quota.fill("64");
+  await quota.press("Enter");
+  await button("更改位置").click();
+  const workspace = join(root, "工作区");
+  await page.getByRole("textbox", { name: "更改工作区位置" }).fill(workspace);
+  await button("保存位置").click();
+  await page.getByText(workspace, { exact: true }).waitFor();
+  assert.equal(core.s.prefs()["workspace.quotaMB"], "64");
   await button("助手").click();
   await page.getByRole("combobox", { name: "当前聊天" }).waitFor();
   await checkDropdowns();

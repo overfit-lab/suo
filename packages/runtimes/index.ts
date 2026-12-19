@@ -1,5 +1,8 @@
 import type { ProgressUpdate } from "./progress.ts";
-import { defaultPermission, permissions } from "../contracts/permissions.ts";
+import { capabilities, transport } from "./capabilities.ts";
+import type { SessionBinding } from "./session.ts";
+import { webPolicy } from "../tools/web.ts";
+import { permissionControl } from "../contracts/permissions.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import { Providers } from "./providers.ts";
 import type { Store } from "../storage/index.ts";
@@ -9,8 +12,15 @@ import { ensure, uid } from "../storage/index.ts";
 import type { Tools } from "../tools/index.ts";
 import type { Budget } from "../core/budget.ts";
 import { runPi } from "./pi.ts";
-import { runAcp, type Probe } from "./acp.ts";
+import { runAcp } from "./acp.ts";
+interface HarnessAdapter {
+  window?: (backend: string) => number;
+  scope: (backend: string) => unknown;
+  options: (backend: string, model?: string) => Promise<Controls>;
+  run: (request: Request) => Promise<string>;
+}
 export interface Request {
+  session?: SessionBinding;
   budget?: Budget;
   saveHistory?: (last: string, summary: string) => void;
   onSteer?: (steer: (text: string, consumed: () => void) => void) => void;
@@ -44,49 +54,80 @@ export class Runtimes extends Providers {
     return Object.keys(this.adapters).sort();
   }
   workerBackends() {
-    const trusted = new Set(
-      process.env.SUO_TRUSTED_WORKERS?.split(",").map((name) => name.trim()),
+    return this.installed().filter((name) => capabilities(name).background);
+  }
+  agents(background = false) {
+    const connected = new Set(this.configured());
+    return [
+      ...(background ? this.workerBackends() : this.installed()),
+      ...this.availableModels().filter((name) =>
+        connected.has(name.split("/")[1]),
+      ),
+    ];
+  }
+  requireAgent(name: string, background = false) {
+    ensure(this.agents().includes(name), "请选择已连接的助手");
+    ensure(
+      !background || capabilities(name).background,
+      "请选择支持后台任务的助手",
     );
-    return this.installed().filter((name) => trusted.has(name));
+  }
+  window(backend: string) {
+    return backend
+      ? this.drivers[transport(backend)].window?.(backend)
+      : undefined;
+  }
+  scope(backend: string) {
+    return [
+      transport(backend),
+      backend && this.drivers[transport(backend)].scope(backend),
+      webPolicy(this.store?.prefs() ?? {}, backend),
+    ];
   }
   async options(backend: string, model?: string): Promise<Controls> {
-    if (backend.startsWith("pi/")) {
-      const levels = this.piModel(backend).levels;
-      return {
-        permission: {
-          currentValue: defaultPermission,
-          options: [...permissions],
-        },
-        ...(levels.length > 1
+    const controls = await this.drivers[transport(backend)].options(
+      backend,
+      model,
+    );
+    return { ...controls, permission: permissionControl };
+  }
+  async run(req: Request) {
+    req.signal.throwIfAborted();
+    ensure(req.backend, "请先在设置里连接模型服务或选择外部助手。");
+    return this.drivers[transport(req.backend)].run(req);
+  }
+
+  private drivers: Record<ReturnType<typeof transport>, HarnessAdapter> = {
+    pi: {
+      window: (backend) => this.piModel(backend).model.contextWindow,
+      scope: (backend) => {
+        const { model } = this.piModel(backend);
+        return [model.api, model.baseUrl];
+      },
+      options: async (backend) => {
+        const { levels } = this.piModel(backend);
+        return levels.length > 1
           ? {
               effort: {
                 currentValue: "",
                 options: levels.map((value) => ({ name: value, value })),
               },
             }
-          : {}),
-      };
-    }
-    return this.acp({
-      probe: true,
-      runId: uid("options"),
-      backend,
-      selection: { model },
-      signal: AbortSignal.timeout(20000),
-    });
-  }
-  async run(req: Request) {
-    req.signal.throwIfAborted();
-    ensure(req.backend, "请先在设置里连接模型服务或选择外部助手。");
-    return req.backend.startsWith("pi/") ? this.pi(req) : this.acp(req);
-  }
-
-  pi(req: Request) {
-    return runPi(this, req);
-  }
-  private acp(req: Request): Promise<string>;
-  private acp(req: Probe): Promise<Controls>;
-  private acp(req: Request | Probe) {
-    return runAcp(this, req);
-  }
+          : {};
+      },
+      run: (request) => runPi(this, request),
+    },
+    acp: {
+      scope: (backend) => this.adapters[backend],
+      options: (backend, model) =>
+        runAcp(this, {
+          probe: true,
+          runId: uid("options"),
+          backend,
+          selection: { model },
+          signal: AbortSignal.timeout(20000),
+        }),
+      run: (request) => runAcp(this, request),
+    },
+  };
 }

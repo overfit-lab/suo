@@ -12,16 +12,15 @@ import { ruleScope } from "./api";
 import { Button } from "./components/ui/button";
 import { api, flash, type Item, timestamp } from "./api";
 import { stateLabels } from "../../../packages/contracts/labels.ts";
-import { type AutomationState, json, eventNames } from "./useAutomation";
-export function AutomationList({
+import { type ConfigurationState, json } from "./useConfiguration";
+export function ConfigurationList({
   data,
   chat,
   draft,
   advanced,
-  setTrigger,
   trial,
   setTrial,
-  tab,
+  kind,
   edit,
   result,
   set,
@@ -31,10 +30,9 @@ export function AutomationList({
   rows,
   run,
   open,
-}: AutomationState) {
+}: ConfigurationState) {
   return (
     <>
-      {" "}
       {rows.map((row) => (
         <section key={row.id}>
           <div className="row">
@@ -43,24 +41,21 @@ export function AutomationList({
             </strong>
             <small>
               {stateLabels[row.status]}{" "}
-              {tab !== 3 && (row.enabled ? "已启用" : "未启用")}
+              {kind !== "history" && (row.enabled ? "已启用" : "未启用")}
             </small>
           </div>
           <small>
-            {tab === 0 && `${ruleScope(data, row)} · `}
+            {kind === "rule" && `${ruleScope(data, row)} · `}
             {timestamp(row.updated)}
           </small>
           <p>
             {advanced
               ? row.error || row.description || row.spec?.on || row.event
               : row.error
-                ? "处理时遇到问题，请检查输入或暂停这条规则。"
-                : row.description || eventNames[row.spec?.on || row.event]}
+                ? "处理时遇到问题，请检查配置。"
+                : row.description}
           </p>
-          {!advanced && tab === 0 && (
-            <RuleSummary row={row} edit={edit} setTrigger={setTrigger} />
-          )}
-          {!advanced && tab === 1 && row.kindName === "program" && (
+          {!advanced && kind === "skill" && row.kindName === "program" && (
             <>
               {row.localTrusted && (
                 <p>此技能有权访问本机文件和网络，请仅运行你信任的技能。</p>
@@ -147,7 +142,7 @@ export function AutomationList({
               )}
             </>
           )}
-          {advanced && tab === 1 && row.kindName === "program" && (
+          {advanced && kind === "skill" && row.kindName === "program" && (
             <Collapsible>
               <CollapsibleTrigger>版本与执行权限</CollapsibleTrigger>
               <CollapsibleContent>
@@ -197,16 +192,16 @@ export function AutomationList({
               </CollapsibleContent>
             </Collapsible>
           )}
-          {tab === 3 ? (
-            advanced && <pre>{json(row.trace)}</pre>
+          {kind === "history" ? (
+            <pre>{json(row.trace)}</pre>
           ) : (
             <fieldset disabled={busy} className="actions">
-              {advanced && tab !== 2 && (
+              {advanced && kind !== "mcp" && (
                 <Button size="sm" variant="outline" onClick={() => open(row)}>
                   查看与编辑
                 </Button>
               )}
-              {advanced && tab === 0 && (
+              {kind === "rule" && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -227,7 +222,7 @@ export function AutomationList({
                   模拟回放
                 </Button>
               )}
-              {advanced && tab === 1 && row.kindName === "program" && (
+              {advanced && kind === "skill" && row.kindName === "program" && (
                 <>
                   <Button
                     size="sm"
@@ -261,7 +256,7 @@ export function AutomationList({
                   )}
                 </>
               )}
-              {tab === 2 && (
+              {kind === "mcp" && (
                 <>
                   <Button
                     size="sm"
@@ -314,9 +309,9 @@ export function AutomationList({
                   )}
                 </>
               )}
-              {(tab !== 2 || row.enabled) &&
+              {(kind !== "mcp" || row.enabled) &&
                 (advanced ||
-                  tab !== 1 ||
+                  kind !== "skill" ||
                   row.kindName !== "program" ||
                   row.status === "effective" ||
                   row.enabled) && (
@@ -328,7 +323,7 @@ export function AutomationList({
                     {row.enabled ? "停用" : "启用"}
                   </Button>
                 )}
-              {tab === 0 && (
+              {kind === "rule" && (
                 <DeleteRule
                   chat={chat}
                   data={data}
@@ -360,58 +355,6 @@ export function AutomationList({
           )}
         </section>
       ))}
-    </>
-  );
-}
-function RuleSummary({
-  row,
-  edit,
-  setTrigger,
-}: {
-  row: Item;
-  edit: (value: unknown) => void;
-  setTrigger: (value: string) => void;
-}) {
-  const { root, on } = row.spec;
-  const message =
-    on === "message.received" &&
-    root.type === "sequence" &&
-    root.children.length === 2 &&
-    root.children[0].path === "event.text" &&
-    root.children[0].op === "eq" &&
-    root.children[1].type === "remind";
-  const meeting =
-    on === "calendar.meeting_soon" &&
-    root.type === "remind" &&
-    root.template.startsWith("{{event.title}} · ");
-  if (!message && !meeting) return null;
-  const keyword = message ? root.children[0].value : undefined;
-  const template = message
-    ? root.children[1].template
-    : root.template.slice("{{event.title}} · ".length);
-  return (
-    <>
-      <p>
-        {keyword && `「${keyword}」 → `}
-        {template}
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() => {
-          setTrigger(on);
-          edit({
-            title: row.title,
-            id: row.id,
-            revision: row.revision,
-            keyword,
-            spec: row.spec,
-            template,
-          });
-        }}
-      >
-        编辑规则
-      </Button>
     </>
   );
 }

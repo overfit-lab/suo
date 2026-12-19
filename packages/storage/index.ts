@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { mkdirSync, chmodSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { Message, Item } from "../contracts/index.ts";
+import { defaultTimezone } from "../context/time.ts";
 export const uid = (p = "r") =>
   p + "_" + randomUUID().replaceAll("-", "").slice(0, 20);
 export const digest = (o: unknown) =>
@@ -70,7 +71,7 @@ export class Store {
         "settings",
         {
           values: {
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            timezone: defaultTimezone,
             "agent.default": "",
             "search.provider": "auto",
             "web.fetch": "on",

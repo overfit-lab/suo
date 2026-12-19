@@ -7,11 +7,29 @@ import {
 import { askValue, confirmAction, confirmChoice } from "./components/Decision";
 import { Download } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { action, download, type Item } from "./api";
+import { action, download, type Item, type Snapshot } from "./api";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
 import { Values } from "./Values";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
+
+function taskDirectory(data: Snapshot, task: Item) {
+  const access = workspaceLevels[task.access.workspace];
+  if (task.workspaceRequest) return "项目目录 · 等待授权";
+  if (task.temporaryWorkspace)
+    return `项目目录 · 仅本次 · ${access} · ${task.temporaryWorkspace.directory}`;
+  if (task.access.workspace === "none") return `工作区 · ${access}`;
+  if (task.binding === data.workspaceBinding) return `默认工作区 · ${access}`;
+  return data.projects.some(
+    (project) =>
+      project.id === task.projectId &&
+      project.binding &&
+      project.binding === task.binding,
+  )
+    ? `项目目录 · ${access}`
+    : "工作区 · 授权已失效";
+}
+
 export function PanelRows({
   work,
   chat,
@@ -28,6 +46,9 @@ export function PanelRows({
   workers,
 }: PanelState) {
   const target = useRef<HTMLElement>(null);
+  const inProject = data.projects.some(
+    (p) => p.binding && p.projectChat === chat.id,
+  );
   useLayoutEffect(() => {
     target.current?.scrollIntoView({ block: "center" });
   }, [work.item]);
@@ -89,22 +110,7 @@ export function PanelRows({
                 <CollapsibleContent>
                   <p>{row.goal}</p>
                   <p>联网查阅 · {row.access.web ? "允许" : "未授权"}</p>
-                  <p>
-                    项目目录 ·{" "}
-                    {row.temporaryWorkspace
-                      ? `仅本次 · ${workspaceLevels[row.access.workspace]} · ${row.temporaryWorkspace.directory}`
-                      : row.access.workspace !== "none" &&
-                          !data.projects.some(
-                            (project) =>
-                              !!row.binding &&
-                              project.binding === row.binding &&
-                              project.id ===
-                                data.chats.find((c) => c.id === row.chat)
-                                  ?.projectId,
-                          )
-                        ? "授权已失效"
-                        : workspaceLevels[row.access.workspace]}
-                  </p>
+                  <p>{taskDirectory(data, row)}</p>
                   {[...row.files, ...(row.artifacts || [])].map(
                     (file: string) => (
                       <a
@@ -154,6 +160,23 @@ export function PanelRows({
               )}
               {panel === "任务" && (
                 <>
+                  {["queued", "running"].includes(row.status) &&
+                    !row.temporaryWorkspace &&
+                    !row.workspaceRequest && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          const note = await askValue(
+                            `向「${row.title}」补充要求`,
+                            "",
+                          );
+                          if (note?.trim()) await control("send", note);
+                        }}
+                      >
+                        补充要求
+                      </Button>
+                    )}
                   {[
                     "pending_dispatch",
                     "waiting_input",
@@ -174,6 +197,7 @@ export function PanelRows({
                       variant="outline"
                       onClick={async () => {
                         const backend =
+                          row.relation !== "project" &&
                           row.chat === chat.id &&
                           workers.includes(agent) &&
                           row.backend !== agent &&
@@ -233,23 +257,30 @@ export function PanelRows({
                       size="sm"
                       onClick={() => go(row.targetChat)}
                     >
-                      查看执行
+                      {row.relation === "project" ? "打开项目对话" : "查看执行"}
                     </Button>
                   )}
                 </>
               )}
               {panel === "项目" && (
                 <>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      edit({
-                        projectId: chat.projectId === row.id ? null : row.id,
-                      })
-                    }
-                  >
-                    {chat.projectId === row.id ? "解除关联" : "关联当前聊天"}
-                  </Button>
+                  {row.binding && row.projectChat && (
+                    <Button size="sm" onClick={() => go(row.projectChat)}>
+                      打开项目对话
+                    </Button>
+                  )}
+                  {!inProject && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        edit({
+                          projectId: chat.projectId === row.id ? null : row.id,
+                        })
+                      }
+                    >
+                      {chat.projectId === row.id ? "解除关联" : "关联当前聊天"}
+                    </Button>
+                  )}
                   {!row.directory && (
                     <Button
                       size="sm"
@@ -257,7 +288,7 @@ export function PanelRows({
                       onClick={async () => {
                         const directory = await askValue("绑定项目目录", "", {
                           message:
-                            "输入本机绝对路径。关联的聊天可以查找和读取项目文本。修改文件和运行命令遵循各聊天的权限模式。",
+                            "输入本机绝对路径。主对话和关联聊天可查阅项目，修改由项目对话处理。",
                           accept: "绑定",
                         });
                         if (directory)

@@ -12,6 +12,7 @@ import {
   Layers,
   MessageCircle,
   MessagesSquare,
+  Network,
   NotebookPen,
   PanelLeft,
   Pencil,
@@ -21,8 +22,6 @@ import {
   Settings2,
   SquarePen,
   Trash2,
-  Workflow,
-  Network,
 } from "lucide-react";
 import { Dropdown, IconButton, type MenuItem } from "./components/Actions";
 import { Button } from "./components/ui/button";
@@ -44,7 +43,6 @@ export function navigation(
     ["日程", CalendarDays],
     ["项目", FolderOpen],
     ["记忆", NotebookPen],
-    ["自动化", Workflow],
     ["行为树", Network],
   ] as const;
   const pageMenu = [
@@ -60,6 +58,9 @@ export function navigation(
   }));
   const visible = data.chats.filter((row) => !row.archived);
   const activeTasks = data.tasks.filter((task) => !ended(task));
+  const projects = new Set(
+    data.projects.filter((p) => p.binding).map((p) => p.projectChat),
+  );
   function menu(row: Item) {
     const items: MenuItem[] = [
       {
@@ -104,12 +105,13 @@ export function navigation(
           }),
       });
     if (row.id !== "main")
+      items.push({
+        label: row.pinned ? "取消置顶" : "置顶",
+        icon: <Pin />,
+        onClick: () => void edit({ pinned: !row.pinned }, row),
+      });
+    if (row.id !== "main" && !projects.has(row.id))
       items.push(
-        {
-          label: row.pinned ? "取消置顶" : "置顶",
-          icon: <Pin />,
-          onClick: () => void edit({ pinned: !row.pinned }, row),
-        },
         {
           label: row.archived ? "恢复聊天" : "归档",
           icon: <Archive />,
@@ -149,6 +151,8 @@ export function navigation(
           <Button variant="plain" size="plain" onClick={() => go(row.id)}>
             {row.pinned ? (
               <Pin />
+            ) : projects.has(row.id) ? (
+              <FolderOpen />
             ) : row.mode === "fork" ? (
               <GitBranch />
             ) : sub ? (

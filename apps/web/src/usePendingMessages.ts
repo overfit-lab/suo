@@ -45,7 +45,7 @@ export function usePendingMessages({
       ),
     );
     if (pending.mode === "steer" && receipt.delivery === "queued")
-      flash("已排队，将在当前回复结束后处理");
+      flash("已作为新消息发送");
     refresh();
   }
 

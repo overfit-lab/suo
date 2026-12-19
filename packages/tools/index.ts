@@ -1,3 +1,5 @@
+import { verifyTask } from "../permissions/task.ts";
+import { capabilities } from "../runtimes/capabilities.ts";
 import { subjectOf } from "../runtimes/progress.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { textPage } from "./pages.ts";
@@ -10,7 +12,7 @@ import type { Budget } from "../core/budget.ts";
 import { conversationTools } from "./conversation.ts";
 import { repetition } from "../core/repetition.ts";
 import { CodeMode } from "./code.ts";
-import { workspaceAccessTools } from "./access.ts";
+import { workspaceAccessTools, taskTool } from "./access.ts";
 import type { WorkspacePlan } from "../permissions/workspace.ts";
 import {
   runPermission,
@@ -18,6 +20,7 @@ import {
   type ActionPolicy,
 } from "../permissions/mode.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
+import { checkpointForAgent } from "../context/agentView.ts";
 import { webFetch, webPolicy } from "./web.ts";
 import { browserTool } from "./browser.ts";
 import { z } from "zod";
@@ -50,7 +53,12 @@ export type Expose = (
 ) => void;
 export type ToolScope = {
   budget?: Budget;
-  worker?: Item;
+  worker?: Pick<Item, "id">;
+  assignedFiles?: string[];
+  outcome?: (result: {
+    submission?: { summary: string; files?: string[] };
+    question?: string;
+  }) => void;
   limited?: boolean;
   readOnly?: boolean;
   backend?: string;
@@ -76,7 +84,11 @@ const primary = new Set([
   "artifact_get",
   "artifact_create",
   "task_create",
+  "agent_status",
+  "agent_send",
+  "task_cancel",
   "workspace_request",
+  "project_list",
   "history_search",
   "memory_search",
   "memory_propose",
@@ -84,6 +96,8 @@ const primary = new Set([
   "schedule_list",
   "task_get",
   "tree_get",
+  "agent_list",
+  "tree_set_agent",
   "rule_simulate",
   "schedule_create",
   "tree_evolve",
@@ -100,7 +114,15 @@ export function registry(
   scope: ToolScope = {},
 ) {
   const { s, chats } = work;
-  const { worker, limited = false } = scope;
+  const { limited = false } = scope;
+  const worker = scope.worker && s.need(scope.worker.id, "task");
+  if (worker)
+    ensure(
+      (worker.relation === "project" ? worker.targetChat : worker.chat) ===
+        chat,
+      "任务与当前聊天不匹配",
+      403,
+    );
   const conversation = s.need(chat, "chat");
   const readOnly =
     scope.readOnly ?? (!worker && isReadOnly(conversation.permission));
@@ -109,7 +131,7 @@ export function registry(
     worker?.backend ||
     conversation.backend ||
     s.prefs()["agent.default"];
-  const pi = !backend || backend.startsWith("pi/");
+  const pi = capabilities(backend).localTools;
   const names = toolNames(pi);
   const permission = runPermission(s, conversation, backend, worker);
   const planning = readOnly && permission() === "plan";
@@ -133,7 +155,10 @@ export function registry(
     tools[name] = {
       listed: !pi || (!policy.external && primary.has(name)),
       external: policy.external,
-      description,
+      description:
+        policy.shell === "read"
+          ? `仅用于读取和查询。${description}`
+          : description,
       get parameters() {
         return (parameters ??= z.toJSONSchema(schema, {
           target: "draft-7",
@@ -154,6 +179,7 @@ export function registry(
         };
         const op = s.put("operation", {
           chat,
+          decisionId: work.behaviors.get(signal)?.key,
           title: name,
           runId,
           status: "running",
@@ -190,6 +216,7 @@ export function registry(
             approval,
           });
           active.throwIfAborted();
+          if (worker?.relation === "project") verifyTask(s, worker);
           const output = await fn(args, active, grant);
           if (policy.external) {
             const request = { ...details, ...output, name, effect };
@@ -200,7 +227,7 @@ export function registry(
             ...actionReceipt(name, output),
             subject: subjectOf(s, name, args, output),
           });
-          if (!readOnly && !limited) await work.afterAction(chat, op.id, name);
+          if (!readOnly && !limited) await work.afterAction(op);
           return output === undefined ? { ok: true } : output;
         } catch (e) {
           const row = s.get(op.id);
@@ -255,6 +282,8 @@ export function registry(
     },
     { read: true },
   );
+  if (!limited && !worker && !readOnly)
+    taskTool(work, chat, runId, expose, capabilities(backend).background);
   if (!limited) {
     if (pi) {
       const code = new CodeMode();
@@ -269,7 +298,6 @@ export function registry(
     workspaceAccessTools(
       work,
       chat,
-      runId,
       signal,
       tools,
       expose,
@@ -330,7 +358,6 @@ export function registry(
       task: worker?.id,
       status: s.get(runId)?.status,
       tools: Object.keys(tools).map(names.exposed),
-      runId,
     }),
     { read: true },
   );
@@ -350,7 +377,9 @@ export function registry(
     { id, offset: z.number().int().nonnegative().default(0) },
     (a) => {
       ensure(
-        !worker || worker.files.includes(a.id) || s.get(a.id)?.runId === runId,
+        !worker ||
+          (scope.assignedFiles ?? worker.files).includes(a.id) ||
+          s.get(a.id)?.runId === runId,
         "不在任务范围",
       );
       const data = chats.readFile(a.id, chat);
@@ -366,7 +395,7 @@ export function registry(
       { progress: text, next: text.optional() },
       (a) => {
         const task = work.controlTask(worker.id, "progress", a);
-        return { checkpoint: task.checkpoint };
+        return { checkpoint: checkpointForAgent(task.checkpoint) };
       },
     );
     expose(
@@ -381,7 +410,8 @@ export function registry(
             "请选择本次任务生成的文件",
           );
         }
-        s.patch(worker.id, { submission: a, question: null });
+        if (scope.outcome) scope.outcome({ submission: a });
+        else s.patch(worker.id, { submission: a, question: null });
         return { submitted: true, files: a.files };
       },
     );
@@ -390,7 +420,8 @@ export function registry(
       "请求缺失信息",
       { question: text.trim().min(1) },
       (a) => {
-        s.patch(worker.id, { question: a.question, submission: null });
+        if (scope.outcome) scope.outcome({ question: a.question });
+        else s.patch(worker.id, { question: a.question, submission: null });
         return { requested: true };
       },
     );

@@ -5,7 +5,7 @@ import type { Suo } from "../index.ts";
 export function backend(core: Suo, name: string) {
   ensure(
     core.runtime.installed().includes(name) ||
-      (name.startsWith("pi/") && core.runtime.availableModels().includes(name)),
+      core.runtime.availableModels().includes(name),
     "找不到所选助手，请刷新助手列表",
   );
   return name;

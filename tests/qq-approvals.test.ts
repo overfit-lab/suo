@@ -1,0 +1,120 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { action } from "../packages/core/commands.ts";
+import { fixture, idle, input } from "./fixture.ts";
+import { FakeTransport, enableQq, until } from "./qqFixture.ts";
+
+async function setup(ctx: TestContext) {
+  const { core } = fixture(ctx);
+  const transport = new FakeTransport();
+  const qq = enableQq(core, transport, { allowedUsers: ["A", "B"] });
+  core.channels.qq = qq;
+  await qq.start();
+  const emit = (openid: string, msgId: string, text: string) =>
+    transport.emit({ openid, msgId, text, receivedAt: Date.now() });
+  const pending = () => core.s.byStatus("approval", "pending");
+  return { core, emit, pending, sent: transport.sent, qq };
+}
+
+test("QQ sends a safe reminder during a live approval, then replies to the same message after the decision", async (ctx) => {
+  const { core, emit, pending, sent } = await setup(ctx);
+  core.runtime.run = async (request) =>
+    (await request.permission("私密标题", { token: "hidden" }))
+      ? "继续执行"
+      : "已停止";
+  emit("A", "ask", "请执行");
+  await until(() => sent.length === 1);
+  const [approval] = pending();
+  assert.ok(approval);
+  assert.match(sent[0].text, /待审批.*到期/);
+  assert.match(sent[0].text, /收件箱/);
+  assert.doesNotMatch(sent[0].text, /私密标题|hidden/);
+  emit("B", "list", "待审批");
+  emit("B", "list", "待审批");
+  await until(() => sent.length === 2);
+  assert.match(sent[1].text, /待审批 1 项/);
+  assert.equal(core.s.messages("main").length, 1);
+  assert.equal(pending().length, 1);
+  await core.decide(approval.id, false, approval.hash, approval.revision);
+  await idle(core);
+  await until(() => sent.length === 3);
+  assert.equal(sent[2].text, "已停止");
+  assert.deepEqual(
+    sent.map((m) => [m.openid, m.msgId, m.msgSeq]),
+    [
+      ["A", "ask", 1],
+      ["B", "list", 1],
+      ["A", "ask", 2],
+    ],
+  );
+  emit("B", "list-after", "待审批");
+  await until(() => sent.length === 4);
+  assert.equal(sent[3].text, "当前没有待审批事项。");
+});
+
+test("Web approvals are visible on request only, and expired requests stay out of the summary", async (ctx) => {
+  const { core, emit, pending, sent, qq } = await setup(ctx);
+  core.runtime.run = async (r) =>
+    r.input === "本机请求" ? String(await r.permission("隐私", {})) : "完成";
+  emit("A", "hi", "你好");
+  await idle(core);
+  core.submit("main", input("本机请求"), "web");
+  await until(() => pending().length === 1);
+  emit("unknown", "forbidden", "待审批");
+  emit("B", "list", "待审批");
+  await until(() => sent.some((m) => m.msgId === "list"));
+  const [approval] = pending();
+  core.s.patch(approval.id, { expires: Date.now() - 1 });
+  emit("A", "again", "待审批");
+  await until(() => sent.some((m) => m.msgId === "again"));
+  core.stopTurn("main");
+  await idle(core);
+  await qq.stop();
+  assert.deepEqual(
+    sent.map((m) => m.msgId),
+    ["hi", "list", "again"],
+  );
+  assert.match(sent[1].text, /待审批 1 项/);
+  assert.match(sent[2].text, /没有待审批/);
+});
+
+test("a project approval is forwarded once to the QQ account that delegated the task", async (ctx) => {
+  const { core, emit, pending, sent } = await setup(ctx);
+  const directory = mkdtempSync(join(tmpdir(), "suo-qq-project-"));
+  ctx.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { id } = await action(core, "main", "project.add", { title: "项目" });
+  const { projectChat } = await action(core, "main", "project.bind", {
+    id,
+    directory,
+    confirmed: true,
+  });
+  core.chats.change(projectChat, { permission: "ask" });
+  core.runtime.run = async ({ context, tools }) => {
+    if (context.chat === projectChat) {
+      await tools.write.call({ path: "note.txt", content: "private" });
+      return "完成";
+    }
+    await tools.task_create.call({
+      title: "修改",
+      goal: "改文件",
+      projectId: id,
+      access: { workspace: "write" },
+      notify: "none",
+    });
+    return "已交办";
+  };
+  emit("B", "delegate", "交给项目");
+  await until(() => pending().length === 1 && sent.length >= 2);
+  const [approval] = pending();
+  assert.equal(approval.originChat, "main");
+  await core.decide(approval.id, false, approval.hash, approval.revision);
+  await idle(core);
+  const reminders = sent.filter((m) => m.text.includes("待审批"));
+  assert.equal(reminders.length, 1);
+  assert.equal(reminders[0].openid, "B");
+  assert.equal(reminders[0].msgId, "delegate");
+  assert.doesNotMatch(reminders[0].text, /note.txt|private/);
+});

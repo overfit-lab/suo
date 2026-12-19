@@ -24,7 +24,7 @@ import { Reply } from "./Reply";
 import { action, flash, download, timestamp, type Message } from "./api";
 import { Dropdown, IconButton, RadioMenu } from "./components/Actions";
 import { Button } from "./components/ui/button";
-import { confirmChoice } from "./components/Decision";
+import { askValue, confirmChoice } from "./components/Decision";
 import { stateLabels } from "../../../packages/contracts/labels.ts";
 import type { ChatState } from "./useChat";
 export function Avatar({ error = false }: { error?: boolean }) {
@@ -44,6 +44,7 @@ export function renderMessage(
   row: Message,
   previous?: Message,
 ) {
+  if (row.meta.taskReport) return null;
   const {
     data,
     chat,
@@ -75,7 +76,7 @@ export function renderMessage(
   const own =
     user &&
     !optimistic &&
-    ["web", "cli"].includes(row.source) &&
+    ["web", "cli", "qq"].includes(row.source) &&
     !row.meta.suppressed;
   const source = !user && messages.find((msg) => msg.id === row.meta.replyTo);
   const canRetry =
@@ -83,10 +84,10 @@ export function renderMessage(
     row.meta.replyTo &&
     (row.role === "assistant" || row.meta.runId || row.meta.error) &&
     (!source ||
-      (["web", "cli"].includes(source.source) && !source.meta.suppressed));
+      (["web", "cli", "qq"].includes(source.source) && !source.meta.suppressed));
   const editHere = editing?.id === row.id;
   const linkedTopic = data.topics.find((topic) => topic.id === row.meta.topic);
-  const task = data.tasks.find(
+  const tasks = data.tasks.filter(
     (task) =>
       task.source === row.id || (!task.source && task.id === row.meta.task),
   );
@@ -215,11 +216,17 @@ export function renderMessage(
                 </form>
               ) : user ? (
                 <div className="user-text">{row.text}</div>
+              ) : row.meta.batchResult ? (
+                <details>
+                  <summary>已完成 · {row.meta.batchResult}</summary>
+                  <Reply text={row.text} />
+                </details>
               ) : (
                 <Reply text={row.text} error={row.meta.error} />
               )}
-              {task && (
+              {tasks.map((task) => (
                 <Button
+                  key={task.id}
                   variant="plain"
                   size="plain"
                   className="task-card"
@@ -229,10 +236,12 @@ export function renderMessage(
                   <span className="truncate">{task.title}</span>
                   <small>{stateLabels[task.status]}</small>
                 </Button>
-              )}
-              {row.role === "user" && (linkedTopic || row.source === "cli") && (
+              ))}
+              {row.role === "user" &&
+                (linkedTopic || row.source === "cli" || row.source === "qq") && (
                 <div className="flex justify-end items-center gap-2 mt-1">
                   {row.source === "cli" && <small>来自终端</small>}
+                  {row.source === "qq" && <small>来自 QQ</small>}
                   {linkedTopic && (
                     <RadioMenu
                       label="所属话题"
@@ -303,16 +312,47 @@ export function renderMessage(
                 </div>
               )}
               {row.status === "steering" && <small>正在补充指令</small>}
-              {row.status === "queued" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    action(chat.id, "queue", { id: row.id, cancel: true })
-                  }
-                >
-                  排队中 · 撤回
-                </Button>
+              {own && row.status === "queued" && (
+                <div className="pending-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={async () => {
+                      const text = await askValue("编辑排队消息", row.text);
+                      if (text?.trim() && text !== row.text)
+                        await action(chat.id, "queue", { id: row.id, text });
+                    }}
+                  >
+                    编辑
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={async () => {
+                      if (
+                        await confirmChoice(
+                          "停止当前回复并优先发送这条消息？",
+                          { accept: "立即发送" },
+                        )
+                      )
+                        await action(chat.id, "queue", {
+                          id: row.id,
+                          sendNow: true,
+                        });
+                    }}
+                  >
+                    立即发送
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      action(chat.id, "queue", { id: row.id, cancel: true })
+                    }
+                  >
+                    排队中 · 撤回
+                  </Button>
+                </div>
               )}
               {!optimistic && ["failed", "cancelled"].includes(row.status) && (
                 <small>{stateLabels[row.status]}</small>

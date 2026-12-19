@@ -1,4 +1,7 @@
-import { permissionNotice } from "../../../packages/contracts/permissions.ts";
+import {
+  permissionControl,
+  permissionNotice,
+} from "../../../packages/contracts/permissions.ts";
 import { useQuery } from "@tanstack/react-query";
 import { Brain, ChevronDown, ShieldCheck, Box } from "lucide-react";
 import { RadioMenu } from "./components/Actions";
@@ -20,18 +23,6 @@ const levels: Record<string, string> = {
   xhigh: "极高",
   max: "最高",
   auto: "自动",
-};
-const modes: Record<string, string> = {
-  "read-only": "只读",
-  "workspace-write": "工作区写入",
-  "agent-full-access": "完全访问",
-  bypassPermissions: "跳过审批",
-  acceptEdits: "允许编辑",
-  autoEdit: "自动编辑",
-  plan: "仅规划",
-  default: "默认权限",
-  auto: "Auto",
-  full: "Full Access",
 };
 export function ComposerOptions({
   chat,
@@ -56,25 +47,14 @@ export function ComposerOptions({
     enabled: builtin && !!data.keys.length && !panel,
     staleTime: 300000,
   });
-  const controls = options.data || {};
+  const controls: Controls = options.data ?? { permission: permissionControl };
   const provider = (id: string) =>
     data.providerNames[id.split("/")[1]] || id.split("/")[1];
   const choices = (key: keyof Controls) =>
     (controls[key]?.options || []).map(({ value, name, description }) => ({
       value,
-      ...(builtin && key === "permission" ? { description } : {}),
-      label:
-        (key === "effort"
-          ? levels[value]
-          : key === "permission"
-            ? builtin
-              ? name
-              : backend === "codex" && value === "agent"
-                ? "自动审核"
-                : modes[value]
-            : undefined) ||
-        name ||
-        value,
+      ...(key === "permission" ? { description } : {}),
+      label: (key === "effort" && levels[value]) || name || value,
     }));
   const modelList = builtin
     ? (models.data || [])
@@ -124,22 +104,15 @@ export function ComposerOptions({
         value={current}
         options={items}
         change={async (value) => {
+          const notice = permission && permissionNotice(value);
           if (
-            permission &&
-            !["read-only", "plan", "ask", "default"].includes(value)
-          ) {
-            const selected = group.options.find(
-              (option) => option.value === value,
-            );
-            if (
-              !(await confirmChoice(
-                (builtin && permissionNotice(value)) ||
-                  `切换到「${items.find((item) => item.value === value)?.label}」后，${labelOf(backend)} 可能会直接执行操作。${selected?.description || ""}`,
-                { title: "更改权限", accept: "确认切换" },
-              ))
-            )
-              return;
-          }
+            notice &&
+            !(await confirmChoice(notice, {
+              title: "更改权限",
+              accept: "确认切换",
+            }))
+          )
+            return;
           await edit({ backend, [key]: value || null });
         }}
       >
@@ -211,13 +184,7 @@ export function ComposerOptions({
         trigger
       )}
       {control("effort")}
-      <div className="permission-slot">
-        {options.isError ? (
-          <small title={options.error.message}>选项不可用</small>
-        ) : (
-          control("permission")
-        )}
-      </div>
+      <div className="permission-slot">{control("permission")}</div>
     </>
   );
 }

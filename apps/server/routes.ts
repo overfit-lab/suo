@@ -1,4 +1,18 @@
 import { activityFor } from "../../packages/core/activity.ts";
+import {
+  defaultWorkspace,
+  verifyDefaultWorkspace,
+  workspaceUsage,
+} from "../../packages/permissions/defaultWorkspace.ts";
+import { treeCommits, treeDiff } from "../../packages/behavior/versions.ts";
+import { program } from "../../packages/behavior/program.ts";
+import {
+  ruleSchema,
+  validateTree,
+  type Node,
+} from "../../packages/behavior/evaluator.ts";
+import { blackboard } from "../../packages/autonomy/index.ts";
+import { phaseNames, type Phase } from "../../packages/contracts/behavior.ts";
 import { inboxPage } from "../../packages/core/inbox.ts";
 import { readProfile, writeProfile } from "../../packages/storage/profile.ts";
 import { searchService } from "../../packages/tools/web.ts";
@@ -7,11 +21,15 @@ import { existsSync } from "node:fs";
 import type { Suo } from "../../packages/core/index.ts";
 import { action, slash, backend } from "../../packages/core/commands.ts";
 import { ensure, digest } from "../../packages/storage/index.ts";
-import { commands, workspaceDirectory } from "../../packages/contracts/index.ts";
+import {
+  commands,
+  workspaceDirectory,
+} from "../../packages/contracts/index.ts";
 import { sanitize } from "../../packages/context/index.ts";
 import { apiKey } from "../../packages/storage/credentials.ts";
 import { ledger } from "../../packages/memory/ledger.ts";
 import type { FastifyInstance } from "fastify";
+import type { QqChannel } from "./qq-channel.ts";
 
 export interface RouteContext {
   app: FastifyInstance;
@@ -21,6 +39,7 @@ export interface RouteContext {
   prefix: string;
   dev: boolean;
   ui: string;
+  qq: QqChannel;
 }
 
 /** 注册页面使用的全部 JSON 接口与幂等请求处理。 */
@@ -32,6 +51,7 @@ export function registerRoutes({
   prefix,
   dev,
   ui,
+  qq,
 }: RouteContext) {
   type Handler = (id: string, args: any, query: any, cli: boolean) => any;
   function route(
@@ -84,6 +104,9 @@ export function registerRoutes({
     });
   }
   const pending = new Set<string>();
+  route("GET", "/workspace/usage", () => ({
+    bytes: workspaceUsage(verifyDefaultWorkspace(s, defaultWorkspace(s))),
+  }));
   route("GET", "/profile/:id", (id) => readProfile(s, id));
   route("PATCH", "/profile/:id", (id, body) => writeProfile(s, id, body));
   route("GET", "/inbox", (_, __, q) => inboxPage(s, q.filter, q.before));
@@ -91,6 +114,9 @@ export function registerRoutes({
   route("POST", "/assistants/refresh", () => core.runtime.installed(true));
   route("GET", "/health", () => ({ ok: true, web: dev || existsSync(ui) }));
   route("GET", "/models", () => core.runtime.availableModels());
+  route("GET", "/agents", (_, __, query) =>
+    core.runtime.agents(query.background === "true"),
+  );
   route("GET", "/providers", () => core.runtime.providers());
   route("POST", "/providers", (_, body) => core.runtime.save(body));
   route("POST", "/search-keys", (_, body) => {
@@ -110,6 +136,8 @@ export function registerRoutes({
     core.runtime.setKey(provider, key);
     return { ok: true };
   });
+  route("GET", "/channels/qq", () => qq.status());
+  route("POST", "/channels/qq", async (_, body) => qq.configure(body));
   route("GET", "/conversations", (_, _body, q) => {
     const ids = q.q ? s.search(q.q, undefined, 200).map((m) => m.chat) : [];
     return core
@@ -174,6 +202,7 @@ export function registerRoutes({
             : undefined,
       })),
       live: live ? { ...live, activity: turns.get(live.id) } : null,
+      cursor: s.cursor(),
       historyRevision: c.historyRevision || 0,
       revision: c.revision,
     };
@@ -240,9 +269,63 @@ export function registerRoutes({
   route("GET", "/memory/:id/ledger", (chat) =>
     ledger(core.memory, chat, core.tree.visibleRules(chat)),
   );
-  route("GET", "/tree", () => core.tree.root());
+  route("GET", "/tree", () => core.tree.overview());
+  route("GET", "/tree/commits", (_, __, query) => {
+    const offset = z.coerce
+      .number()
+      .int()
+      .nonnegative()
+      .parse(query.offset ?? 0);
+    return treeCommits(s.home, offset);
+  });
+  route("GET", "/tree/commits/:id", (id) => treeDiff(s.home, id));
+  route("POST", "/tree/import-preview", (_id, args) => {
+    const { branches } = z
+      .object({
+        branches: z
+          .array(
+            z.object({
+              title: z.string().trim().min(1).max(120),
+              spec: ruleSchema,
+            }),
+          )
+          .min(1),
+      })
+      .parse(args);
+    return branches.map(({ title, spec }) => {
+      validateTree(spec.root as Node, spec.phase);
+      const { scope, ...portable } = spec;
+      return { title, spec: portable };
+    });
+  });
+  route("POST", "/tree/simulate", (_id, args) => {
+    const { chat, phase, on, facts } = z
+      .object({
+        chat: z.string(),
+        phase: z.enum(Object.keys(phaseNames) as Phase[]),
+        on: z.string().min(1),
+        facts: z.record(z.string(), z.unknown()),
+      })
+      .parse(args);
+    const { run } = program(
+      core.tree,
+      phase,
+      on,
+      chat,
+      {
+        ...blackboard(s, chat, Date.now(), core.live.has(chat)),
+        ...facts,
+      },
+      false,
+    );
+    run.tick();
+    return run.trace().map(({ path, status, missing }) => ({
+      path,
+      status: missing ? "unknown" : status,
+      text: run.frames.get(path)?.action?.text,
+    }));
+  });
   route("GET", "/tree/history", () => s.all("execution", undefined, 100));
-  route("GET", "/tree/revisions", () => s.all("ruleVersion"));
   route("GET", "/skills/:id/evidence", (id) => {
     const skill = s.need(id, "skill");
     return [...s.all("skillRun", skill.chat), ...s.all("skillTest", skill.chat)]
@@ -253,17 +336,12 @@ export function registerRoutes({
   route("GET", "/skills/:id/versions", (id) =>
     s.all("skill").filter((r) => r.skillId === s.need(id, "skill").skillId),
   );
-  for (const kind of ["topic", "task", "run", "skill", "connector"])
+  for (const kind of ["topic", "task", "run", "skill", "connector", "approval"])
     route("GET", `/${kind}s/:id`, (id) => s.need(id, kind));
   route("GET", "/context/:id", (id) => s.need(id, "run").context || {});
   route("POST", "/runs/:id/cancel", (id) => {
     const r = s.need(id, "run");
-    ensure(
-      r.status === "running" && core.live.get(r.chat)?.id === id,
-      "运行已结束",
-      409,
-    );
-    core.active.get(r.chat)?.abort();
+    core.stopTurn(r.chat, id);
     return { ok: true };
   });
   route("POST", "/runs/:id/steer", (id, body) => {

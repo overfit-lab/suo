@@ -1,4 +1,6 @@
+import { projectConversation } from "../permissions/projects.ts";
 import { resolveTopic } from "./topics.ts";
+import { invalidateSessions } from "../runtimes/session.ts";
 import { permissionValues } from "../contracts/permissions.ts";
 import type { Memory } from "../memory/index.ts";
 import { reference, context, short } from "./assembly.ts";
@@ -131,16 +133,8 @@ export class Chats {
     if ("backend" in changes && changes.backend !== chat.backend) {
       changes.model ??= null;
       changes.effort ??= null;
-      if (!("permission" in changes))
-        changes.permission =
-          chat.backend?.startsWith("pi/") && changes.backend?.startsWith("pi/")
-            ? (chat.permission ?? null)
-            : null;
     }
-    const backend =
-      ("backend" in changes ? changes.backend : chat.backend) ||
-      this.s.prefs()["agent.default"];
-    if (changes.permission && backend?.startsWith("pi/"))
+    if (changes.permission)
       ensure(
         permissionValues.includes(changes.permission),
         "请选择可用的权限模式",
@@ -148,13 +142,18 @@ export class Chats {
     if ("model" in changes && changes.model !== chat.model)
       changes.effort ??= null;
     ensure(!(id === "main" && changes.archived), "主对话不可归档");
+    if (
+      changes.archived ||
+      ("projectId" in changes && changes.projectId !== chat.projectId)
+    )
+      ensure(!projectConversation(this.s, id), "请先解除项目目录绑定", 409);
     if (changes.projectId) this.s.need(changes.projectId, "project");
     if (changes.focus)
       ensure(
         this.s.need(changes.focus, "topic").chat === id,
         "话题不属于这个聊天",
       );
-    return this.s.patch(
+    const updated = this.s.patch(
       id,
       {
         ...changes,
@@ -168,10 +167,14 @@ export class Chats {
       },
       expectedRevision,
     );
+    if (updated.projectId !== chat.projectId || updated.archived)
+      invalidateSessions(this.s, id);
+    return updated;
   }
   remove(id: string, rev?: number) {
     const c = this.s.need(id, "chat");
     ensure(id !== "main", "此聊天不可删除", 409);
+    ensure(!projectConversation(this.s, id), "请先解除项目目录绑定", 409);
     ensure(!rev || rev === c.revision, "记录已变化", 409);
     ensure(
       !this.s
@@ -216,6 +219,7 @@ export class Chats {
           "DELETE FROM items WHERE kind IN ('rule','ruleVersion') AND json_extract(payload,'$.spec.scope.conversationId')=?",
         )
         .run(id);
+      invalidateSessions(this.s, id);
       this.s.db.prepare("DELETE FROM items WHERE chat=?").run(id);
       this.s.del(id);
     });
@@ -243,6 +247,16 @@ export class Chats {
       },
       id,
     );
+  }
+  copyFile(id: string, from: string, to: string) {
+    const file = this.s.need(id, "file");
+    ensure(file.chat === from, "附件不属于这个聊天", 403);
+    return this.file(
+      to,
+      file.title,
+      readFileSync(this.path(id)),
+      file.generated,
+    ).id;
   }
   readFile(id: string, chat: string) {
     const file = this.s.need(id, "file");
@@ -323,7 +337,7 @@ export class Chats {
     id: string,
     input: unknown,
     source = "web",
-    origin?: { cause: string; correlationId?: string },
+    origin?: { cause: string; correlationId?: string; agent?: string },
   ) {
     const body = postMessage.parse(input);
     return this.s.once("msg:" + id + ":" + body.clientMessageId, body, () => {
@@ -367,6 +381,7 @@ export class Chats {
           files: body.attachmentIds,
           replyTo: body.replyTo,
           clientMessageId: body.clientMessageId,
+          waitForTurn: body.mode === "queue",
           ...origin,
           focusBefore: chat.focus ?? null,
           focusRevision: chat.focusRevision,

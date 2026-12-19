@@ -1,5 +1,11 @@
 import type { Chats } from "./index.ts";
-import { rewindMessage, type Item, type Message } from "../contracts/index.ts";
+import { invalidateSessions } from "../runtimes/session.ts";
+import {
+  isUserSource,
+  rewindMessage,
+  type Item,
+  type Message,
+} from "../contracts/index.ts";
 import { ensure, uid } from "../storage/index.ts";
 export function rewind(this: Chats, id: string, input: unknown) {
   const body = rewindMessage.parse(input);
@@ -31,7 +37,7 @@ export function rewind(this: Chats, id: string, input: unknown) {
       keepAnswer ||
         (anchor.chat === id &&
           anchor.role === "user" &&
-          ["cli", "web"].includes(anchor.source) &&
+          isUserSource(anchor.source) &&
           !anchor.meta.suppressed),
       "只能修改自己的消息",
     );
@@ -76,6 +82,7 @@ export function trimHistory(
     )
     .all(id, through);
   const removed = new Set(suffix.map((row) => String(row.id)));
+  invalidateSessions(s, id);
   const affectedTopics = new Set(suffix.map((row) => row.topic));
   const links = new Set<string>();
   for (const kind of ["task", "commitment"]) {

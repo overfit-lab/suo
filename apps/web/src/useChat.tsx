@@ -20,7 +20,7 @@ const slashPages = new Map([
   ["/files", "文件"],
   ["/topic list", "话题"],
   ["/memory list", "记忆"],
-  ["/rule list", "自动化"],
+  ["/rule list", "行为树"],
   ["/settings", "设置"],
 ]);
 
@@ -283,7 +283,7 @@ export function useChat({
     }
   }
 
-  async function send(mode: DeliveryMode = "queue") {
+  async function send(mode: DeliveryMode = "now") {
     if (busy || (!text.trim() && !files.length)) return;
     suggest(false);
     if (text.trim().startsWith("/")) {

@@ -16,14 +16,15 @@ export function historyFor<T extends { id: string }>(
 ) {
   const { chat, id } = current;
   const key = "recap_" + digest([chat, scope.key]);
-  function* read(from: number, through?: number) {
-    for (const row of s.history(chat, id, from, through))
+  function* read(from: number, through?: number, exclude = id) {
+    for (const row of s.history(chat, exclude, from, through))
       if (scope.includes(row.meta.topic)) yield row;
   }
-  const signature = (through: number) => {
+  const signature = (through: number, exclude = id, steerRun?: string) => {
     const hash = createHash("sha256");
-    for (const row of read(after, through))
-      hash.update(JSON.stringify(render(row)));
+    for (const row of read(after, through, exclude))
+      if (!steerRun || row.meta.steerRun !== steerRun)
+        hash.update(JSON.stringify(render(row)));
     return hash.digest("hex");
   };
   let cached = s.get(key);
@@ -35,6 +36,7 @@ export function historyFor<T extends { id: string }>(
     cached = undefined;
   }
   const history: T[] = [];
+  const positions = new Map<string, number>();
   let remaining = window && window > 0 ? window : 24000;
   let omitted = false;
   for (const row of read(cached?.through ?? after)) {
@@ -44,6 +46,7 @@ export function historyFor<T extends { id: string }>(
     }
     const info = render(row);
     history.push(info);
+    positions.set(row.id, row.seq);
     remaining -= textTokens(JSON.stringify(info));
   }
   history.reverse();
@@ -73,6 +76,12 @@ export function historyFor<T extends { id: string }>(
       );
   };
   return {
+    timeline: {
+      scope: scope.key,
+      signature,
+      positions,
+      after: cached?.through ?? after,
+    },
     history,
     omitted,
     earlier: cached?.text as string | undefined,

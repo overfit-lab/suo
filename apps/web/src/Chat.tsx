@@ -1,8 +1,3 @@
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "./components/ui/tooltip";
 import { Progress } from "./Activity";
 import { ApprovalCard } from "./ApprovalCard";
 import {
@@ -48,6 +43,7 @@ import { Landscape } from "./Landscape";
 import type { Workspace } from "./main";
 import { useChat } from "./useChat";
 import { Avatar, renderMessage } from "./ChatRow";
+import { Timeline } from "./Timeline";
 export function Chat(work: Workspace) {
   const state = useChat(work);
   const {
@@ -205,36 +201,7 @@ export function Chat(work: Workspace) {
           </MessageGroup>
         </ScrollArea>
       )}
-      {messages.filter((row) => row.role === "user").length > 1 && (
-        <nav className="timeline" aria-label="跳到消息">
-          {messages
-            .filter((row) => row.role === "user")
-            .slice(-22)
-            .map((row) => (
-              <Tooltip key={row.id}>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="plain"
-                    size="plain"
-                    aria-label={"跳到 " + (row.text.slice(0, 36) || "附件")}
-                    onClick={() => {
-                      follow.current = false;
-                      document.getElementById("msg-" + row.id)?.scrollIntoView({
-                        block: "center",
-                        behavior: "smooth",
-                      });
-                    }}
-                  >
-                    <span />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="left" className="max-w-64">
-                  {row.text.slice(0, 80) || "附件"}
-                </TooltipContent>
-              </Tooltip>
-            ))}
-        </nav>
-      )}
+      <Timeline messages={messages} log={log} follow={follow} />
       <div className="column compose-area">
         {!empty && away && (
           <Button
@@ -409,9 +376,8 @@ export function Chat(work: Workspace) {
                 </IconButton>
                 <ComposerOptions {...{ chat, data, edit, show, panel }} />
                 {running &&
-                  text.trim() &&
+                  !!(text.trim() || files.length) &&
                   !reply &&
-                  !files.length &&
                   !text.startsWith("/") && (
                     <Button
                       size="sm"
@@ -426,7 +392,7 @@ export function Chat(work: Workspace) {
                   <IconButton
                     label="停止"
                     className="send"
-                    onClick={() => action(chat.id, "stop")}
+                    onClick={() => action(chat.id, "stop", { id: running.id })}
                   >
                     <Square fill="currentColor" />
                   </IconButton>

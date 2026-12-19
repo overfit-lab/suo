@@ -3,12 +3,13 @@ import { slashHelp } from "../../packages/contracts/commands.ts";
 
 export const webCommand = "web";
 export const stopCommand = "server stop";
+export const statusCommand = "server status";
 const flags = ["--help", "-h"];
 
 const helpForms = new Set([
   "/help",
   ...flags,
-  ...[webCommand, "server", stopCommand].flatMap((command) =>
+  ...[webCommand, "server", stopCommand, statusCommand].flatMap((command) =>
     flags.map((flag) => `${command} ${flag}`),
   ),
 ]);
@@ -32,6 +33,7 @@ function cliHelp() {
 服务管理（在终端执行）
   npm start                      启动服务，按 Ctrl+C 停止
   npm run suo -- ${webCommand}             查看 Web 地址
+  npm run suo -- ${statusCommand}   检查服务状态
   npm stop                       停止空闲服务
   npm run suo -- ${stopCommand}     停止空闲服务，等同于 npm stop
 

@@ -1,6 +1,5 @@
 import {
   operationNames,
-  branchNames,
   parentsFor,
   phaseNames,
   type Phase,
@@ -15,7 +14,6 @@ import {
 } from "./components/ui/native-select";
 import { options } from "./TreeNodes";
 import type { Item } from "./api";
-import type { Draft } from "./treeDraft";
 
 export function ScopeField({
   chats,
@@ -37,29 +35,6 @@ export function ScopeField({
         {chats.map((row) => (
           <NativeSelectOption key={row.id} value={row.id}>
             仅 {row.title}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </Label>
-  );
-}
-export function ParentField({
-  spec,
-  change,
-}: {
-  spec: Draft["spec"];
-  change: (parent: Parent) => void;
-}) {
-  return (
-    <Label>
-      所在位置
-      <NativeSelect
-        value={spec.parent}
-        onChange={(event) => change(event.target.value as Parent)}
-      >
-        {parentsFor(spec.phase).map((id) => (
-          <NativeSelectOption key={id} value={id}>
-            {branchNames[id]}
           </NativeSelectOption>
         ))}
       </NativeSelect>

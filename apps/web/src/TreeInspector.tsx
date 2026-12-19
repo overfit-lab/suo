@@ -1,366 +1,323 @@
-import { memoryLabels } from "../../../packages/contracts/policies";
+import { Plus, Trash2, LockKeyhole } from "lucide-react";
+import { actionsFor, parentsFor } from "../../../packages/contracts/behavior";
+import { AgentField } from "./AgentField";
 import { useMemoryCatalog } from "./MemoryList";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Label } from "./components/ui/label";
 import {
   NativeSelect,
   NativeSelectOption,
 } from "./components/ui/native-select";
-import { Label } from "./components/ui/label";
-import { Checkbox } from "./components/ui/checkbox";
-import { Input } from "./components/ui/input";
-import { ArrowLeft, ArrowRight, Plus, Trash2 } from "lucide-react";
-import { action } from "./api";
-import { IconButton, Dropdown } from "./components/Actions";
-import { Button } from "./components/ui/button";
+import { Switch } from "./components/ui/switch";
 import { confirmChoice } from "./components/Decision";
-import { ScopeField, ParentField, TriggerField } from "./BranchFields";
-import { triggerDefaults } from "./treeDraft";
+import { ScopeField, TriggerField } from "./BranchFields";
 import {
-  kinds,
-  states,
   branches,
-  modifiers,
-  options,
-  summary,
   createNode,
+  kinds,
+  modifiers,
+  nodeTypes,
   NodeFields,
+  options,
 } from "./TreeNodes";
+import { availableSkills, triggerDefaults, type Draft } from "./treeDraft";
+import { activityText } from "./treeActivity";
+import { acceptsChildren, ancestors, type TreeItem } from "./treeModel";
 import type { TreeEditor } from "./useTreeEditor";
-import { useState } from "react";
-function Replay({ chat, spec }: { chat: string; spec: TreeEditor["spec"] }) {
-  const [report, set] = useState<{
-    matched: number;
-    total: number;
-    agreed: number;
-    unknown: number;
-  }>();
-  return (
-    <>
-      <Button
-        variant="outline"
-        onClick={async () => set(await action(chat, "rule.replay", { spec }))}
-      >
-        回放当前聊天
-      </Button>
-      {report && (
-        <p>
-          近 {report.total} 次事件中匹配 {report.matched} 次，其中{" "}
-          {report.agreed} 次与原来的处理方式一致，另有 {report.unknown}{" "}
-          次信息不足。
-        </p>
-      )}
-    </>
-  );
-}
-export function TreeInspector({
-  data,
-  chat,
-  saved,
-  draft,
-  path,
-  focus,
-  preview,
-  trial,
-  testing,
-  test,
-  sample,
-  example,
-  conflict,
-  check,
-  busy,
-  dirty,
-  inspector,
-  spec,
-  on,
-  phase,
-  skills,
-  current,
-  siblings,
-  index,
-  load,
-  change,
-  update,
-  replace,
-  patch,
-  move,
-  removeNode,
-  append,
-  simulate,
-  types,
-}: TreeEditor) {
+
+function NodeForm({ editor }: { editor: TreeEditor }) {
+  const {
+    current,
+    node,
+    update,
+    replace,
+    data,
+    chat,
+    edit,
+    parents,
+    reparent,
+    original,
+    stale,
+  } = editor;
+  const { draft, path, creating, under } = current!;
+  const { spec } = draft;
+  const { phase, on, parent } = spec;
+  const value = node!;
+  const scope = spec.scope?.conversationId || chat.id;
   const { data: catalog = [] } = useMemoryCatalog(
-    chat.id,
+    scope,
     data.cursor,
-    current?.type === "inject",
+    value.type === "inject",
   );
+  const setSpec = (fields: Partial<Draft["spec"]>) =>
+    update({ ...draft, spec: { ...spec, ...fields } });
+  const patch = (fields: Record<string, unknown>) =>
+    replace({ ...value, ...fields });
+  const top = !path.length;
+  const name = top ? draft.title : (value.label ?? "");
+  const ready =
+    draft.title.trim() &&
+    on.trim() &&
+    (value.type !== "skill" || value.skillId) &&
+    (!["inject", "remind"].includes(value.type) ||
+      value.memory?.length ||
+      value.template?.trim());
   return (
-    <>
-      {" "}
-      <div
-        className="tree-inspector"
-        ref={inspector}
-        role="region"
-        aria-label="节点属性"
-        tabIndex={0}
-      >
-        {testing ? (
-          <>
-            <h2>模拟执行</h2>
-            <p>
-              只检查分支和计划，不发送消息或运行技能。冷却时间按首次触发计算。
-            </p>
-            <Label>
-              {on === "message.received" ? "示例消息" : "示例标题"}
-              <Input
-                value={sample}
-                onChange={(event) => {
-                  example(event.target.value);
-                  trial(undefined);
-                }}
-              />
-            </Label>
-            {on === "calendar.meeting_soon" && (
-              <Label>
-                <Checkbox
-                  checked={conflict}
-                  onCheckedChange={(checked) => {
-                    check(checked === true);
-                    trial(undefined);
-                  }}
-                />
-                与其他日程冲突
-              </Label>
-            )}
-            <Button onClick={simulate} disabled={busy}>
-              开始模拟
-            </Button>
-            {phase === "event" && (
-              <Replay key={JSON.stringify(spec)} chat={chat.id} spec={spec} />
-            )}
-            {preview && (
-              <div className="tree-result">
-                <b>模拟结果 · {states[preview.status]}</b>
-                {preview.plan.map((step, position) => (
-                  <p key={position}>
-                    {kinds[step.type][0]} · {step.text || summary(step, skills)}
-                  </p>
-                ))}
-              </div>
-            )}
-            <Button
-              variant="ghost"
-              onClick={() => {
-                test(false);
-                trial(undefined);
-              }}
-            >
-              返回编辑
-            </Button>
-          </>
-        ) : current && path ? (
-          <>
-            <div className="row">
-              <h2>节点设置</h2>
-              <Button size="sm" variant="ghost" onClick={() => focus(null)}>
-                分支设置
-              </Button>
-            </div>
-            <Label>
-              节点类型
-              <NativeSelect
-                value={current.type}
-                onChange={async (event) => {
-                  const next = event.target.value;
-                  if (
-                    current.children &&
-                    !branches.includes(next) &&
-                    !modifiers.includes(next) &&
-                    !(await confirmChoice(
-                      "替换后将移除子分支，可通过撤销恢复。",
-                      { accept: "替换" },
-                    ))
-                  )
-                    return;
-                  replace(createNode(next, phase, current));
-                }}
-              >
-                {options(types)}
-              </NativeSelect>
-            </Label>
-            <p>{kinds[current.type][2]}</p>
-            {current.type === "inject" && (
-              <Label>
-                引用记忆
-                <NativeSelect
-                  aria-label="引用记忆"
-                  value={current.memory?.[0] || ""}
-                  onChange={(e) =>
-                    patch({
-                      memory: e.target.value ? [e.target.value] : undefined,
-                    })
-                  }
-                >
-                  <NativeSelectOption value="">仅使用文字</NativeSelectOption>
-                  {catalog
-                    .filter((m) => m.status === "confirmed")
-                    .map((m) => (
-                      <NativeSelectOption key={m.id} value={m.id}>
-                        {memoryLabels[m.scope]} · {m.name || m.title}
-                      </NativeSelectOption>
-                    ))}
-                </NativeSelect>
-              </Label>
-            )}
-            <NodeFields node={current} skills={skills} patch={patch} />
-            {branches.includes(current.type) && (
-              <Dropdown
-                align="start"
-                items={Object.entries(types).map(([type, label]) => ({
-                  label,
-                  onClick: () => append(path, type),
-                }))}
-              >
-                <Button variant="outline">
-                  <Plus />
-                  添加子节点
-                </Button>
-              </Dropdown>
-            )}
-            {modifiers.includes(current.type) && (
-              <Button
-                variant="outline"
-                onClick={() => replace(current.children![0])}
-              >
-                移除此层，保留子节点
-              </Button>
-            )}
-            {siblings.length > 1 && (
-              <div className="row">
-                <IconButton
-                  label="向左移"
-                  disabled={!index}
-                  onClick={() => move(-1)}
-                >
-                  <ArrowLeft />
-                </IconButton>
-                <IconButton
-                  label="向右移"
-                  disabled={index === siblings.length - 1}
-                  onClick={() => move(1)}
-                >
-                  <ArrowRight />
-                </IconButton>
-              </div>
-            )}
-            {removeNode ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="red"
-                onClick={removeNode}
-              >
-                <Trash2 />
-                删除节点
-              </Button>
-            ) : (
-              saved.id && (
-                <p>
-                  移除此节点会清空整条
-                  {saved.spec.parent === "root" ? "分支" : "规则"}
-                  。请使用上方的删除按钮。
-                </p>
+    <form
+      className="bt-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) editor.save();
+      }}
+    >
+      <Label>
+        名称
+        <Input
+          autoFocus={creating}
+          value={name}
+          maxLength={120}
+          required={top}
+          placeholder={top ? "节点名称" : kinds[value.type][0]}
+          onChange={(event) =>
+            top
+              ? update({ ...draft, title: event.target.value })
+              : patch({ label: event.target.value })
+          }
+        />
+      </Label>
+      {(creating || top) && (
+        <Label>
+          上级节点
+          <NativeSelect
+            value={under}
+            onChange={(event) => reparent(event.target.value)}
+          >
+            {parents
+              .filter(
+                (item) =>
+                  creating ||
+                  (item.group && parentsFor(phase).includes(item.group)),
               )
-            )}
-          </>
-        ) : (
-          <>
-            <h2>分支设置</h2>
-            <Label>
-              名称
-              <Input
-                maxLength={120}
-                value={draft.title}
-                onChange={(event) =>
-                  change({ ...draft, title: event.target.value })
-                }
-              />
-            </Label>
-            <ScopeField
-              chats={data.chats}
-              value={spec.scope?.conversationId}
-              change={(conversationId) =>
-                update({ scope: { ...spec.scope, conversationId } })
-              }
-            />
-            {spec.scope?.workspaceId && <p>仅处理指定项目的事件。</p>}
-            <ParentField spec={spec} change={(parent) => update({ parent })} />
-            <TriggerField
-              key={`${draft.id}-${phase}`}
-              parent={spec.parent}
-              phase={phase}
-              on={on}
-              change={(on) => update({ on, dedupeBy: undefined })}
-              changePhase={async (next, event) => {
-                const config = triggerDefaults(spec.parent, next);
-                if (event !== undefined) config.on = event;
-                if (next.includes("action") && phase.includes("action"))
-                  config.on = on;
+              .map((item) => (
+                <NativeSelectOption key={item.id} value={item.id}>
+                  {Array.from(ancestors(original, item.id))
+                    .reverse()
+                    .map((id) => original.byId.get(id)?.title)
+                    .join(" › ")}
+                </NativeSelectOption>
+              ))}
+          </NativeSelect>
+        </Label>
+      )}
+      {top && (
+        <>
+          <TriggerField
+            parent={parent}
+            phase={phase}
+            on={on}
+            change={(on) => setSpec({ on, dedupeBy: undefined })}
+            changePhase={async (next, event) => {
+              const config = triggerDefaults(parent, next);
+              if (event !== undefined) config.on = event;
+              if (phase.includes("action") && next.includes("action"))
+                config.on = on;
+              if (actionsFor[phase] !== actionsFor[next]) {
                 if (
-                  [phase, next].some((key) =>
-                    ["context", "before_action"].includes(key),
-                  )
-                ) {
-                  if (
-                    !(await confirmChoice(
-                      "切换运行阶段会替换现有节点。可通过撤销恢复。",
-                      { accept: "切换阶段" },
-                    ))
-                  )
-                    return;
-                  const first =
-                    next === "context"
-                      ? "inject"
-                      : next === "before_action"
-                        ? "ask"
-                        : "remind";
-                  update({ ...config, root: createNode(first, next) });
-                } else update(config);
-              }}
-            />
+                  !creating &&
+                  !(await confirmChoice(
+                    "切换触发时机会替换当前节点和子节点。",
+                    { accept: "切换" },
+                  ))
+                )
+                  return;
+                setSpec({
+                  ...config,
+                  root: createNode(actionsFor[next][0], next),
+                });
+              } else setSpec(config);
+            }}
+          />
+          {creating && phase === "event" && on === "message.received" && (
             <Label>
-              执行顺序
+              消息包含
               <Input
-                type="number"
-                value={spec.order}
-                onChange={(event) =>
-                  update({ order: Number(event.target.value) })
-                }
+                placeholder="留空匹配所有消息"
+                value={edit?.keyword ?? ""}
+                onChange={(event) => editor.setKeyword(event.target.value)}
               />
             </Label>
-            <p>点击画布上的节点编辑。顺序值较小的分支先运行。</p>
-            {draft.id && (
-              <Button
-                variant="outline"
-                disabled={dirty || busy}
-                onClick={async () => {
-                  const next = await action(
-                    chat.id,
-                    draft.enabled ? "rule.disable" : "rule.enable",
-                    { id: draft.id, expectedRevision: draft.revision },
-                  );
-                  load(next);
-                }}
-              >
-                {draft.enabled ? "暂停规则" : "启用规则"}
-              </Button>
-            )}
-          </>
+          )}
+          <ScopeField
+            chats={data.chats}
+            value={spec.scope?.conversationId}
+            change={(conversationId) =>
+              setSpec({ scope: { ...spec.scope, conversationId } })
+            }
+          />
+        </>
+      )}
+      <Label>
+        节点类型
+        <NativeSelect
+          value={value.type}
+          onChange={async (event) => {
+            const next = event.target.value;
+            if (
+              value.children &&
+              !creating &&
+              !branches.includes(next) &&
+              !modifiers.includes(next) &&
+              !(await confirmChoice("替换后将移除全部子节点。", {
+                accept: "替换",
+              }))
+            )
+              return;
+            const updated = createNode(
+              next,
+              phase,
+              creating && !value.children ? undefined : value,
+            );
+            if (!top && name) updated.label = name;
+            replace(updated);
+          }}
+        >
+          {options(nodeTypes(phase))}
+        </NativeSelect>
+      </Label>
+      {value.type === "inject" && (
+        <Label>
+          引用记忆
+          <NativeSelect
+            value={value.memory?.[0] || ""}
+            onChange={(event) =>
+              patch({
+                memory: event.target.value ? [event.target.value] : undefined,
+              })
+            }
+          >
+            <NativeSelectOption value="">仅使用文字</NativeSelectOption>
+            {catalog
+              .filter((entry) => entry.status === "confirmed")
+              .map((entry) => (
+                <NativeSelectOption key={entry.id} value={entry.id}>
+                  {entry.title}
+                </NativeSelectOption>
+              ))}
+          </NativeSelect>
+        </Label>
+      )}
+      <NodeFields
+        node={value}
+        phase={phase}
+        trigger={on}
+        skills={availableSkills(data.skills, scope)}
+        patch={patch}
+      />
+      {top && (
+        <Label>
+          执行顺序
+          <Input
+            type="number"
+            step="any"
+            value={spec.order}
+            onChange={(event) => setSpec({ order: Number(event.target.value) })}
+          />
+        </Label>
+      )}
+      {modifiers.includes(value.type) && !creating && (
+        <Button variant="outline" onClick={() => replace(value.children![0])}>
+          移除此层，保留子节点
+        </Button>
+      )}
+      {stale && <div role="alert">节点已有更新，请取消修改后重新选择。</div>}
+      <div className="bt-actions">
+        <Button type="submit" disabled={!edit || !ready || stale}>
+          {creating ? "创建节点" : "保存修改"}
+        </Button>
+        {edit && (
+          <Button variant="ghost" onClick={editor.cancel}>
+            取消
+          </Button>
         )}
-        {dirty && (
-          <Button variant="ghost" onClick={() => load(saved)}>
-            放弃修改
+        {!edit && (
+          <Button variant="ghost" className="red" onClick={editor.remove}>
+            <Trash2 />
+            删除节点
           </Button>
         )}
       </div>
-    </>
+    </form>
+  );
+}
+
+export function TreeInspector({
+  editor,
+  item,
+  add,
+}: {
+  editor: TreeEditor;
+  item: TreeItem;
+  add: (node: TreeItem) => void;
+}) {
+  const { entry, draft } = item;
+  const creating = editor.edit?.creating;
+  const switchable = (entry && !entry.locked) || (draft && !item.path?.length);
+  return (
+    <fieldset className="bt-form" disabled={editor.busy}>
+      <div className="bt-heading">
+        <h2>{creating ? "新建行为树节点" : item.title}</h2>
+        {!creating &&
+          (switchable ? (
+            <Switch
+              aria-label={item.title}
+              checked={draft?.enabled ?? item.enabled}
+              disabled={!!editor.edit}
+              onCheckedChange={editor.toggle}
+            />
+          ) : (
+            entry?.locked && <LockKeyhole size={16} aria-label="固定节点" />
+          ))}
+      </div>
+      {!creating && (
+        <small>
+          {item.subtree
+            ? `${item.subtree.total} 个节点 · ${item.subtree.uses} 次触发`
+            : activityText(item.stats, item.type === "condition")}
+        </small>
+      )}
+      {!draft && <p>{item.detail}</p>}
+      {entry?.node && (
+        <Label>
+          执行助手
+          <AgentField
+            shared
+            title={`执行助手 · ${item.title}`}
+            trigger={entry.trigger}
+            value={entry.node.agent}
+            change={editor.agent}
+          />
+        </Label>
+      )}
+      {acceptsChildren(item) && !editor.edit && (
+        <Button variant="outline" onClick={() => add(item)}>
+          <Plus />
+          添加子节点
+        </Button>
+      )}
+      {draft && <NodeForm editor={editor} />}
+      {!editor.edit &&
+        item.children?.map((child) => (
+          <Button
+            key={child.id}
+            size="sm"
+            variant="ghost"
+            className="justify-start"
+            onClick={() => editor.select(child)}
+          >
+            <span className="truncate">{child.title}</span>
+          </Button>
+        ))}
+    </fieldset>
   );
 }

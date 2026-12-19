@@ -52,7 +52,12 @@ export function triggerTitle({
   const operation = Object.hasOwn(operationNames, on) ? operationNames[on] : on;
   return `${phase === "before_action" ? "操作前" : "操作后"} · ${operation}`;
 }
-export function triggerDefaults(parent: Parent, phase: Phase) {
+export function triggerDefaults(
+  parent: Parent,
+  phase: Phase = (Object.keys(defaultParent) as Phase[]).find(
+    (key) => defaultParent[key] === parent,
+  ) ?? "event",
+) {
   return {
     parent: parentsFor(phase).includes(parent) ? parent : defaultParent[phase],
     phase,
@@ -63,5 +68,16 @@ export function triggerDefaults(parent: Parent, phase: Phase) {
           ? "message"
           : "task_create",
     dedupeBy: undefined,
+  };
+}
+export function newBranch(
+  title: string,
+  trigger: Pick<Draft["spec"], "parent" | "phase" | "on">,
+  conversationId: string | undefined,
+  root: Node,
+): Draft {
+  return {
+    title,
+    spec: { ...trigger, scope: { conversationId }, order: 100, root },
   };
 }

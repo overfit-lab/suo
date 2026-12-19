@@ -8,7 +8,7 @@
   padding: 20px 0 14px;
   border-bottom: 1px solid var(--line);
 }
-.inbox-page article h3 {
+.inbox-page article > h3 {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.55;
@@ -22,10 +22,27 @@
   vertical-align: middle;
   margin-right: 8px;
 }
-.inbox-page article p {
+.inbox-page article > p {
   white-space: pre-wrap;
   margin: 10px 0;
   line-height: 1.7;
+}
+.inbox-page article .markdown {
+  margin: 10px 0;
+  line-height: 1.7;
+}
+.inbox-page article .markdown p {
+  margin: 0 0 12px;
+  white-space: normal;
+}
+.inbox-page article .markdown :is(p, ul, ol) + p {
+  margin-top: 1em;
+}
+.inbox-page article .markdown > :first-child {
+  margin-top: 0;
+}
+.inbox-page article .markdown > :last-child {
+  margin-bottom: 0;
 }
 .notice-actions {
   display: flex;

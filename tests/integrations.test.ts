@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { idle } from "./fixture.ts";
@@ -121,8 +121,8 @@ function toolCall(
   ]);
 }
 
-test("Pi uses a newly approved directory on the next model request without restarting the turn", async (ctx) => {
-  const { core } = await setup(ctx);
+test("Pi keeps tool declarations stable while enforcing a new read-only directory", async (ctx) => {
+  const { core, home } = await setup(ctx);
   const original = globalThis.fetch;
   const directory = mkdtempSync(resolve(tmpdir(), "suo-pi-"));
   writeFileSync(resolve(directory, "prompt.ts"), "test-content-788");
@@ -131,11 +131,11 @@ test("Pi uses a newly approved directory on the next model request without resta
     rmSync(directory, { recursive: true, force: true });
   });
   core.runtime.setKey("openai", "fixture");
-  const requests: { names: string[]; input: string }[] = [];
+  const requests: { tools: { name: string }[]; input: string }[] = [];
   globalThis.fetch = async (_, init) => {
     const req = JSON.parse(String(init?.body));
     requests.push({
-      names: req.tools.map((tool: { name: string }) => tool.name),
+      tools: req.tools,
       input: JSON.stringify(req.input),
     });
     if (requests.length === 1)
@@ -145,7 +145,13 @@ test("Pi uses a newly approved directory on the next model request without resta
         JSON.stringify({ directory, reason: "扫描提示词" }),
       );
     if (requests.length === 2)
-      return toolCall(2, "read", JSON.stringify({ path: "prompt.ts" }));
+      return toolCall(
+        2,
+        "write",
+        JSON.stringify({ path: "blocked", content: "x" }),
+      );
+    if (requests.length === 3)
+      return toolCall(3, "read", JSON.stringify({ path: "prompt.ts" }));
     return sse(completed);
   };
   const runId = uid();
@@ -170,12 +176,14 @@ test("Pi uses a newly approved directory on the next model request without resta
   assert.ok(a);
   await core.decide(a.id, true, a.hash, a.revision);
   assert.equal(await output, "已收到");
-  assert.equal(requests.length, 3);
-  assert.ok(requests[0].names.includes("workspace_request"));
-  assert.ok(!requests[0].names.includes("read"));
-  assert.ok(requests[1].names.includes("read"));
-  assert.ok(!requests[1].names.includes("bash"));
-  assert.match(requests[2].input, /test-content-788/);
+  assert.equal(requests.length, 4);
+  assert.ok(requests[0].tools.some((tool) => tool.name === "write"));
+  for (const request of requests.slice(1))
+    assert.deepEqual(request.tools, requests[0].tools);
+  assert.match(requests[2].input, /工具当前不可用/);
+  assert.equal(existsSync(resolve(home, "workspace", "blocked")), false);
+  assert.equal(existsSync(resolve(directory, "blocked")), false);
+  assert.match(requests[3].input, /test-content-788/);
 });
 
 test("a long conversation delivers the final answer after repeated tool calls and large cumulative token usage", async (ctx) => {
@@ -391,12 +399,18 @@ test(
     let log = "",
       reply = "";
     let sent = false,
+      opened = false,
       approved = false;
     client.stderr.on("data", (chunk) => {
       log += chunk;
       if (!sent && log.includes("> ")) {
         sent = true;
         client.stdin.write("create my document\n");
+      }
+      const approval = log.match(/\/approve [\w-]+/);
+      if (!opened && approval) {
+        opened = true;
+        client.stdin.write(approval[0] + "\n");
       }
       if (!approved && log.includes("[y/N]")) {
         approved = true;

@@ -49,7 +49,7 @@ export async function chatFlows({
   await page.waitForFunction(
     () => document.querySelector(".log")!.scrollTop < 2,
   );
-  await button("打开自动化").click();
+  await button("打开行为树").click();
   await button("返回聊天").click();
   assert.ok(await page.locator(".log").evaluate((el) => el.scrollTop < 2));
   await jumps.last().click();
@@ -285,7 +285,6 @@ export async function chatFlows({
   for (const title of [
     "日程",
     "收件箱",
-    "自动化",
     "行为树",
     "项目",
     "记忆",
@@ -297,6 +296,11 @@ export async function chatFlows({
     "任务",
   ]) {
     await button("切换页面").click();
+    if (title === "行为树")
+      assert.equal(
+        await page.getByRole("menuitem", { name: "自动化" }).count(),
+        0,
+      );
     await page.getByRole("menuitem", { name: title, exact: true }).click();
     await page.getByRole("heading", { name: title, exact: true }).waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0);

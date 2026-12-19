@@ -10,7 +10,7 @@ import { ArrowUpRight } from "lucide-react";
 import { Button } from "./components/ui/button";
 
 import type { Workspace } from "./main";
-import { Automation } from "./Automation";
+import { AdvancedConfiguration } from "./Configuration";
 import { Inbox } from "./Inbox";
 import { usePanel } from "./usePanel";
 const Settings = lazy(async () => ({
@@ -23,6 +23,26 @@ const BehaviorTree = lazy(async () => ({
 import { PanelForm } from "./PanelForm";
 import { PanelRows } from "./PanelRows";
 export function Panel(work: Workspace) {
+  if (work.panel !== "行为树" && work.panel !== "设置")
+    return <Page {...work} />;
+  return (
+    <Suspense
+      fallback={
+        <div className="page-content" aria-busy="true">
+          <Skeleton className="h-48" />
+        </div>
+      }
+    >
+      {work.panel === "行为树" ? (
+        <BehaviorTree {...work} />
+      ) : (
+        <Settings {...work} />
+      )}
+    </Suspense>
+  );
+}
+
+function Page(work: Workspace) {
   const state = usePanel(work);
   const {
     chat,
@@ -50,18 +70,6 @@ export function Panel(work: Workspace) {
     title,
     time,
   } = state;
-  if (panel === "设置" || panel === "行为树")
-    return (
-      <Suspense
-        fallback={
-          <div className="page-content" aria-busy="true">
-            <Skeleton className="h-48" />
-          </div>
-        }
-      >
-        {panel === "设置" ? <Settings {...work} /> : <BehaviorTree {...work} />}
-      </Suspense>
-    );
   return (
     <ScrollArea
       className="page-frame"
@@ -199,9 +207,7 @@ export function Panel(work: Workspace) {
               <PanelRows {...state} />
             </div>
           )}
-          {(panel === "自动化" || panel === "高级配置") && (
-            <Automation {...work} />
-          )}
+          {panel === "高级配置" && <AdvancedConfiguration {...work} />}
         </div>
       </div>
     </ScrollArea>

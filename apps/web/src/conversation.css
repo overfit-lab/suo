@@ -22,8 +22,7 @@
   opacity: 0.3;
   transition: width 0.16s ease;
 }
-.timeline button:is(:hover, :focus-visible) span,
-.timeline button:last-child span {
+.timeline button:is(:hover, :focus-visible, [aria-current]) span {
   opacity: 1;
 }
 .conversation {

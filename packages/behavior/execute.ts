@@ -1,4 +1,6 @@
 import { learningCapabilities } from "../contracts/policies.ts";
+import { automatedReply, canQueueAgent } from "../core/agent.ts";
+import { queueReport } from "../tasks/reports.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
 import { ensure, Problem, digest } from "../storage/index.ts";
@@ -11,212 +13,258 @@ import {
   dedupeKey,
   record,
   enqueue,
+  repeatedEvent,
 } from "../events/index.ts";
+import { program } from "./program.ts";
 export type Inbound = {
   readOnly?: boolean;
   response?: string;
   signal: AbortSignal;
-  run: (instructions?: string) => Promise<void>;
+  agent?: string;
+  fallback: string;
+  run: (
+    agent: string,
+    instructions: string | undefined,
+    signal: AbortSignal,
+    branch?: string,
+  ) => Promise<string | void>;
 };
+
+export async function post(
+  this: Life,
+  chat: string,
+  input: EventInput,
+  phase = "event",
+  owner?: AbortController,
+) {
+  const started = Promise.withResolvers<void>();
+  const finished = this.fire(
+    chat,
+    input,
+    phase,
+    undefined,
+    started.resolve,
+    owner,
+  );
+  await Promise.race([started.promise, finished]);
+}
+
 export async function fire(
   this: Life,
   chat: string,
   input: EventInput,
   phase = "event",
   inbound?: Inbound,
+  started?: () => void,
+  owner?: AbortController,
 ) {
   const facts = {
     ...eventFacts(this, chat, input),
     readOnly: inbound?.readOnly,
   };
   const { event } = facts;
-  const decision = this.tree.decide(phase, event.kind, chat, facts);
-  const key = record(
-    this,
+  const { run, entries, revision } = program(
+    this.tree,
+    phase,
+    event.kind,
     chat,
     facts,
-    decision.route,
-    decision.selected.map(({ rule }) => rule.id),
-    phase,
-    "running",
   );
+  const key = record(this, chat, facts, "none", [], phase, "running");
   if (!key) return 0;
-  try {
-    const count = await execute.call(this, chat, facts, decision, inbound);
-    this.s.patch(key, { status: "completed" });
-    return count;
-  } catch (error) {
-    this.s.patch(key, { status: "needs_review" });
-    throw error;
-  }
-}
-async function execute(
-  this: Life,
-  chat: string,
-  facts: ReturnType<typeof eventFacts>,
-  { selected, route }: ReturnType<Life["tree"]["decide"]>,
-  inbound?: Inbound,
-) {
-  const { event } = facts;
-  const run = async (instructions?: string) => {
-    if (!inbound)
-      return wake(this, chat, instructions || event.title || "跟进", event);
-    inbound.signal.throwIfAborted();
-    await this.checkAction(
-      chat,
-      "agent_run",
-      { source: event.source, event: event.kind },
-      inbound.signal,
+  const controller = new AbortController();
+  const signal = inbound
+    ? AbortSignal.any([controller.signal, inbound.signal])
+    : controller.signal;
+  this.active.set(key, controller);
+  const hits = new Map<string, Item>();
+  const versions = Object.fromEntries(
+    [...entries].map(([id, entry]) => [id, entry.rule?.version]),
+  );
+  let route = "none";
+  const hit = (rule: Item) => {
+    const current = this.s.need(rule.id, "rule");
+    ensure(
+      current.enabled && current.version === rule.version,
+      "规则已更新或停用",
     );
-    inbound.signal.throwIfAborted();
-    await inbound.run(instructions);
-    inbound.signal.throwIfAborted();
-  };
-  if (
-    route === "model" &&
-    !selected.some((item) => item.result.plan.some((n) => n.type === "wake"))
-  )
-    await run();
-  if (route === "notify" && event.notice) {
-    const notice = event.notice;
-    this.s.once("notice:" + digest([chat, event.id]), notice, () => {
-      const item = this.s.inbox(chat, notice.title, notice.body, {
-        schedule: notice.schedule,
+    if (hits.has(rule.id)) return true;
+    const id =
+      "hit_" +
+      digest([
+        rule.id,
+        rule.version,
+        chat,
+        dedupeKey(rule.spec.dedupeBy, facts),
+      ]);
+    if (this.s.get(id)) return false;
+    this.s.tx(() => {
+      hits.set(
+        rule.id,
+        this.s.put(
+          "execution",
+          {
+            chat,
+            title: rule.title,
+            ruleId: rule.id,
+            eventId: event.id,
+            correlationId: event.correlationId,
+            version: rule.version,
+            status: "running",
+            event: event.kind,
+          },
+          id,
+        ),
+      );
+      this.s.patch(rule.id, {
+        hits: (current.hits || 0) + 1,
+        lastHit: Date.now(),
       });
-      if (notice.message)
-        this.s.add(chat, "system", notice.message, {
+    });
+    return true;
+  };
+  run.options.stop = () => {
+    controller.abort();
+    owner?.abort();
+  };
+  run.options.start = (node, path, leafSignal) => {
+    const active = AbortSignal.any([signal, leafSignal]);
+    this.behaviors.set(active, { key, wake: run.wake });
+    active.throwIfAborted();
+    const entry = entries.get(path.split(".")[0])!;
+    const rule = entry.rule;
+    if (rule) {
+      if (route === "none" && rule.spec.parent !== "self_maintenance")
+        route = "handled";
+      if (!hit(rule)) return "skip";
+      if (node.type === "stop") return;
+      if (node.type !== "agent")
+        return this.step(chat, rule, node, event, active).then((receipt) => {
+          if (receipt && inbound) inbound.response = receipt.id;
+          return receipt?.value;
+        });
+    }
+    if (node.type === "agent") {
+      route = "agent";
+      const override = rule
+        ? (node.agent ?? inbound?.agent)
+        : (inbound?.agent ?? node.agent);
+      const agent = override ?? inbound?.fallback;
+      if (!inbound) {
+        const text =
+          [node.text, event.title].filter(Boolean).join(" · ") ||
+          rule?.title ||
+          "跟进";
+        if (!rule) return queueAgent(this, chat, text, event, agent);
+        return automatedReply(this, chat, text, event, agent, active);
+      }
+      return this.checkAction(
+        chat,
+        "agent_run",
+        { source: event.source, event: event.kind, agent },
+        active,
+      ).then(() => {
+        active.throwIfAborted();
+        return inbound.run(
+          agent,
+          node.text || undefined,
+          active,
+          rule ? path : undefined,
+        );
+      });
+    }
+    if (entry.id === "default_notice" && event.notice) {
+      route = "notify";
+      const notice = event.notice;
+      this.s.once("notice:" + digest([chat, event.id]), notice, () => {
+        const item = this.s.inbox(chat, notice.title, notice.body, {
           schedule: notice.schedule,
         });
-      return item.id;
+        if (notice.message)
+          this.s.add(chat, "system", notice.message, {
+            schedule: notice.schedule,
+          });
+        return item.id;
+      });
+    }
+    if (entry.id === "clarify") route = "clarify";
+  };
+  let failure: unknown;
+  try {
+    await run.run(signal, () => {
+      this.s.patch(key, {
+        trace: run.trace(),
+        route,
+        ruleIds: [...hits.keys()],
+        versions,
+        treeRevision: revision,
+      });
+      if (run.frames.get("root")?.status === "running") started?.();
     });
-  }
-  if (inbound && event.messageId) {
     if (
+      inbound &&
+      event.messageId &&
       event.kind === "message.received" &&
-      (route === "clarify" || route === "none")
+      ["none", "clarify"].includes(route)
     ) {
       const text =
         route === "clarify"
-          ? `你指的是${event.ambiguous!.map((title: string) => `「${title}」`).join("还是")}？请在聊天详情里选择话题，或在消息中写出名称。`
+          ? `你指的是${event.ambiguous!.map((title) => `「${title}」`).join("还是")}？请在聊天详情里选择话题，或在消息中写出名称。`
           : "这条消息未交给模型。可在行为树的消息分发中开启「交给主助手」。";
       inbound.response = this.s.add(chat, "assistant", text, {
         replyTo: event.messageId,
       }).id;
     }
-  }
-  // Each branch reaches its own wake node before the shared assistant turn.
-  // Actions following that node resume only when the turn has succeeded.
-  const branches = new Set(
-    selected.map((match) => runBranch(this, chat, facts, match, inbound)),
-  );
-  try {
-    while (branches.size) {
-      const calls: { text: string; check: () => void }[] = [];
-      for (const branch of branches) {
-        const next = await branch.next();
-        if (next.done) branches.delete(branch);
-        else calls.push(next.value);
-      }
-      if (calls.length) {
-        for (const call of calls) call.check();
-        await run(
-          calls
-            .map((call) => call.text)
-            .filter(Boolean)
-            .join("\n"),
-        );
-      }
-    }
+    return hits.size;
   } catch (error) {
-    await Promise.allSettled(
-      [...branches].map((branch) => branch.throw(error)),
-    );
-    throw error;
-  }
-  return selected.length;
-}
-async function* runBranch(
-  work: Life,
-  chat: string,
-  facts: ReturnType<typeof eventFacts>,
-  { rule, result }: ReturnType<Life["tree"]["decide"]>["selected"][number],
-  inbound?: Inbound,
-) {
-  const { event } = facts;
-  const key =
-    "hit_" +
-    digest([rule.id, rule.version, chat, dedupeKey(rule.spec.dedupeBy, facts)]);
-  if (work.s.get(key)) return;
-  inbound?.signal.throwIfAborted();
-  const ctrl = new AbortController();
-  const check = () => {
-    ctrl.signal.throwIfAborted();
-    const current = work.s.need(rule.id, "rule");
-    ensure(
-      current.enabled && current.version === rule.version,
-      "规则已更新或停用",
-    );
-    return current;
-  };
-  const hit = work.s.tx(() => {
-    const record = work.s.put(
-      "execution",
-      {
-        chat,
-        title: rule.title,
-        ruleId: rule.id,
-        eventId: event.id,
-        correlationId: event.correlationId,
-        version: rule.version,
-        status: "running",
-        trace: result.trace,
-        event: event.kind,
-      },
-      key,
-    );
-    const current = check();
-    work.s.patch(rule.id, {
-      hits: (current.hits || 0) + 1,
-      lastHit: Date.now(),
-    });
-    work.tree.recordCooldowns(rule, chat, result.touched);
-    return record;
-  });
-  work.active.set(hit.id, ctrl);
-  const stop = () => ctrl.abort();
-  inbound?.signal.addEventListener("abort", stop, { once: true });
-  try {
-    for (const step of result.plan) {
-      check();
-      if (step.type === "wake") {
-        yield { text: step.text || (inbound ? "" : rule.title), check };
-        continue;
-      }
-      const receipt = await work.step(chat, rule, step, event, ctrl.signal);
-      if (receipt && inbound) inbound.response = receipt.id;
-    }
-    work.s.patch(hit.id, { status: "completed" });
-  } catch (e) {
-    if (
-      result.plan.some((n) => n.type === "skill") &&
-      !event.kind.startsWith("skill.")
-    )
-      enqueue(work.s, chat, {
-        kind: "skill.failed",
-        id: hit.id,
-        source: "skill",
-        cause: event.id,
-        correlationId: event.correlationId,
-        title: rule.title,
-      });
-    work.s.patch(hit.id, { status: "needs_review", error: err(e) });
-    work.s.inbox(chat, "自动化需要核对 · " + rule.title, err(e), {
-      ref: hit.id,
-    });
-    if (inbound) throw e;
+    if (!signal.aborted) failure = error;
+    if (inbound) throw error;
+    return hits.size;
   } finally {
-    inbound?.signal.removeEventListener("abort", stop);
-    work.active.delete(hit.id);
+    this.active.delete(key);
+    const stopped = signal.aborted;
+    this.s.patch(key, {
+      status: stopped ? "cancelled" : failure ? "needs_review" : "completed",
+      trace: run.trace(),
+      error: failure ? err(failure) : undefined,
+      repeated:
+        phase === "event" ? repeatedEvent(this, chat, event, route) : undefined,
+    });
+    for (const [id, record] of hits) {
+      const frame = run.frames.get(id)!;
+      const result = run.preview(id);
+      const problem = frame.error;
+      this.tree.recordCooldowns(entries.get(id)!.rule!, chat, result.touched);
+      this.s.patch(record.id, {
+        status:
+          frame.status === "cancelled"
+            ? "cancelled"
+            : problem
+              ? "needs_review"
+              : "completed",
+        trace: result.trace,
+        error: problem ? err(problem) : undefined,
+      });
+      if (!problem) continue;
+      if (
+        result.trace.some(
+          (row) => row.type === "skill" && row.status === "failure",
+        ) &&
+        !event.kind.startsWith("skill.")
+      )
+        enqueue(this.s, chat, {
+          kind: "skill.failed",
+          id: record.id,
+          source: "skill",
+          cause: event.id,
+          correlationId: event.correlationId,
+          title: record.title,
+        });
+      if (failure)
+        this.s.inbox(chat, "自动化需要核对 · " + record.title, err(problem), {
+          ref: record.id,
+        });
+    }
   }
 }
 export async function step(
@@ -234,14 +282,11 @@ export async function step(
     await this.checkAction(chat, "notify_owner", { text }, signal);
     signal.throwIfAborted();
     s.inbox(chat, rule.title, text, { rule: rule.id });
-    return s.add(chat, "system", text, {
+    const message = s.add(chat, "system", text, {
       rule: rule.id,
       replyTo: event.messageId,
     });
-  }
-  if (node.type === "stop") {
-    this.active.get(chat)?.abort();
-    return;
+    return { id: message.id, value: text };
   }
   if (node.type === "skill") {
     const skill = s.need(node.skillId, "skill");
@@ -251,15 +296,7 @@ export async function step(
     );
     await this.checkAction(chat, "skill_run", { skillId: skill.id }, signal);
     const input = node.input ?? event;
-    let result: any;
-    for (let i = 0; i <= Math.min(node.retries || 0, 3); i++) {
-      try {
-        result = await this.skills.execute(skill.id, input, signal);
-        break;
-      } catch (e) {
-        if (signal.aborted || i >= (node.retries || 0)) throw e;
-      }
-    }
+    const result = await this.skills.execute(skill.id, input, signal);
     signal.throwIfAborted();
     ensure(
       s.need(rule.id).enabled &&
@@ -284,22 +321,38 @@ export async function step(
         });
       throw new Problem(msg);
     }
-    return s.add(
+    const message = s.add(
       chat,
       "system",
       JSON.stringify(result.data ?? result).slice(0, 6000),
       { rule: rule.id, replyTo: event.messageId },
     );
+    return { id: message.id, value: result.data ?? result };
   }
 }
 
-async function wake(work: Life, chat: string, text: string, event: AgentEvent) {
-  const s = work.s,
-    c = s.need(chat, "chat");
-  const backend = c.backend || s.prefs()["agent.default"];
-  const id = "wake_" + digest([event.kind, event.id, chat]);
-  if (c.archived || !backend.startsWith("pi/")) {
+function queueAgent(
+  work: Life,
+  chat: string,
+  text: string,
+  event: AgentEvent,
+  agent?: string,
+) {
+  const s = work.s;
+  const id = "agent_" + digest([event.kind, event.id, chat]);
+  if (!canQueueAgent(work, chat, agent)) {
     s.once(id, { chat, text }, () => s.inbox(chat, "需要处理", text));
+    return;
+  }
+  if (event.taskReport) {
+    queueReport(
+      s,
+      chat,
+      event.taskReport,
+      id,
+      text === event.title ? "任务进展 · " + text : text,
+      agent,
+    );
     return;
   }
   work.chats.send(
@@ -310,6 +363,6 @@ async function wake(work: Life, chat: string, text: string, event: AgentEvent) {
       clientMessageId: id,
     },
     "automation",
-    { cause: event.id, correlationId: event.correlationId },
+    { cause: event.id, correlationId: event.correlationId, agent },
   );
 }

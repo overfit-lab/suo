@@ -6,6 +6,7 @@ import {
   phaseNames,
   defaultParent,
   parentsFor,
+  stopTargets,
   type Phase,
   type Parent,
 } from "../contracts/behavior.ts";
@@ -64,9 +65,60 @@ export const ruleSchema = z
   });
 export function validateTree(root: Node, phase = "event") {
   let count = 0;
+  const agents = new Set<string>();
   function walk(node: Node, depth: number) {
     ensure(depth <= 12 && ++count <= 128, "规则超过深度或节点限制");
     ensure(node && typeof node.type === "string", "节点缺少类型");
+    ensure(
+      node.label === undefined || typeof node.label === "string",
+      "请用文字填写节点名称",
+    );
+    ensure(
+      node.agent === undefined ||
+        (node.type === "agent" &&
+          typeof node.agent === "string" &&
+          node.agent.trim()),
+      "请为助手节点选择有效的助手",
+    );
+    if (node.agent) agents.add(node.agent);
+    if (node.type === "stop" && node.target !== undefined)
+      ensure(
+        phase !== "before_action" &&
+          typeof node.target === "string" &&
+          Object.hasOwn(stopTargets, node.target),
+        "请选择有效的停止范围",
+      );
+    if (node.type === "parallel")
+      ensure(
+        [undefined, "all", "any", "collect"].includes(node.policy),
+        "请选择并行完成条件",
+      );
+    if (node.type === "retry")
+      ensure(
+        Number.isInteger(node.count ?? 1) &&
+          (node.count ?? 1) >= 0 &&
+          (node.count ?? 1) <= 3,
+        "重试次数应为 0 至 3 次",
+      );
+    if (node.type === "timeout" || node.type === "cooldown")
+      ensure(
+        Number.isFinite(node.seconds ?? 60) &&
+          (node.seconds ?? 60) > 0 &&
+          (node.seconds ?? 60) <= 2147483,
+        "请填写有效时长",
+      );
+    if (node.output !== undefined)
+      ensure(
+        ["skill", "agent"].includes(node.type) &&
+          typeof node.output === "string" &&
+          /^[a-zA-Z][\w]{0,63}$/.test(node.output),
+        "请填写有效的结果名称",
+      );
+    if (node.type === "agent")
+      ensure(
+        node.reason === undefined || typeof node.reason === "string",
+        "请用文本填写助手要求",
+      );
     ensure(
       combos.includes(node.type) || node.children === undefined,
       "操作和条件节点不能包含子节点",
@@ -106,102 +158,11 @@ export function validateTree(root: Node, phase = "event") {
     }
   }
   walk(root, 1);
-  if (phase === "event" || phase === "after_action") {
-    const wakes = (node: Node): number => {
-      const counts = (node.children || []).map(wakes);
-      return node.type === "wake"
-        ? 1
-        : node.type === "selector"
-          ? Math.max(0, ...counts)
-          : counts.reduce((a, b) => a + b, 0);
-    };
-    ensure(wakes(root) <= 1, "每次事件可交给助手一次");
-  }
+  return agents;
 }
-export function tick(
-  root: Node,
-  facts: Facts,
-  cooldowns: Record<string, number> = {},
-  now = Date.now(),
-) {
-  validateTree(root, "simulation");
-  type Status = "success" | "failure" | "unknown";
-  const plan: Node[] = [];
-  const trace: { path: string; type: string; status: Status }[] = [];
-  const touched: Record<string, number> = {};
-  function visit(node: Node, path: string): Status {
-    ensure(trace.length < 1024, "规则求值超出步数限制");
-    const start = plan.length;
-    const prior = { ...touched };
-    const finish = (status: Status) => {
-      if (status !== "success") {
-        plan.splice(start);
-        for (const key of Object.keys(touched))
-          if (!Object.hasOwn(prior, key)) delete touched[key];
-      }
-      trace.push({ path, type: node.type, status });
-      return status;
-    };
-    if (node.type === "condition") {
-      const value = read(facts, node.path);
-      return finish(
-        value === undefined && node.op !== "exists"
-          ? "unknown"
-          : operators[node.op](value, node.value)
-            ? "success"
-            : "failure",
-      );
-    }
-    if (leaf.includes(node.type)) {
-      const text = String(node.template || node.reason || "")
-        .replace(/{{([\w.]+)}}/g, (_, key) => String(read(facts, key) ?? ""))
-        .slice(0, 4000);
-      plan.push({ ...node, text });
-      return finish("success");
-    }
-    const children = node.children!;
-    if (node.type === "cooldown" && (cooldowns[path] || 0) > now)
-      return finish("failure");
-    let unknown = false;
-    let passed = 0;
-    for (const [idx, child] of children.entries()) {
-      const status = visit(child, `${path}.${idx}`);
-      if (node.type === "selector" && status === "success") {
-        if (
-          unknown &&
-          plan
-            .slice(start)
-            .some((step) => !["remind", "nothing", "stop"].includes(step.type))
-        )
-          return finish("unknown");
-        return finish("success");
-      }
-      if (node.type === "sequence" && status !== "success")
-        return finish(status);
-      if (node.type === "inverter")
-        return finish(
-          status === "unknown"
-            ? status
-            : status === "success"
-              ? "failure"
-              : "success",
-        );
-      if (node.type === "force_success")
-        return finish(status === "unknown" ? status : "success");
-      if (node.type === "cooldown" && status === "success")
-        touched[path] = now + Math.max(1, Number(node.seconds) || 60) * 1000;
-      if (node.type === "retry" && status === "success")
-        for (const step of plan.slice(start))
-          step.retries = Math.min(3, Math.max(0, Number(node.count) || 1));
-      if (status === "unknown") unknown = true;
-      if (status === "success") passed++;
-    }
-    const ok =
-      node.type === "parallel" && node.policy !== "all"
-        ? passed > 0
-        : passed === children.length;
-    return finish(ok ? "success" : unknown ? "unknown" : "failure");
-  }
-  const status = visit(root, "root");
-  return { status, plan, trace, touched };
+export function condition(node: Node, facts: Facts) {
+  const value = read(facts, node.path);
+  if (value === undefined && node.op !== "exists") return undefined;
+  return operators[node.op](value, node.value);
 }
+export { tick } from "./machine.ts";

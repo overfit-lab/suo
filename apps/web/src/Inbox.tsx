@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { action, api, flash, timestamp, type Item } from "./api";
 import { ApprovalCard } from "./ApprovalCard";
+import { Reply } from "./Reply";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
 import type { Workspace } from "./main";
@@ -129,7 +130,7 @@ export function Inbox({
               {origin && origin.title + " · "}
               {timestamp(row.created, data.preferences.timezone)}
             </small>
-            <p>{row.body}</p>
+            <Reply text={row.body} />
             <div className="notice-actions">
               {(source || origin) && (
                 <Button

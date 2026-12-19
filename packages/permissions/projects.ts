@@ -1,56 +1,33 @@
-import { realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, isAbsolute, join, parse, relative, sep } from "node:path";
-import { ensure, Problem, uid, type Store } from "../storage/index.ts";
-import { workspaceDirectory, type Item } from "../contracts/index.ts";
+import { invalidateProjectSessions } from "../runtimes/session.ts";
+import type { Chats } from "../context/index.ts";
+import { basename } from "node:path";
+import { ensure, type Store, uid } from "../storage/index.ts";
+import type { Item } from "../contracts/index.ts";
+import { workspaceSettings } from "../contracts/workspace.ts";
+import {
+  checkDirectory,
+  containsPath,
+  directoryPath,
+  inspectDirectory,
+  overlaps,
+  sameDirectory,
+  type Directory,
+  type Workspace,
+} from "./directories.ts";
+import {
+  defaultWorkspace,
+  verifyDefaultWorkspace,
+} from "./defaultWorkspace.ts";
 
-const invalidPathCharacters = /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
-export const sensitive =
-  /^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$/i;
-export type Directory = { directory: string; identity: string };
-export type Workspace = Directory & { binding?: string; projectId?: string };
-
-export function sameDirectory(current: Directory | Item, target: Directory) {
-  return (
-    current.directory === target.directory &&
-    current.identity === target.identity
-  );
-}
-
-export function containsPath(parent: string, path: string) {
-  const child = relative(parent, path);
-  return !isAbsolute(child) && child !== ".." && !child.startsWith(".." + sep);
-}
-
-export function directoryTarget(s: Store, input: string): Directory {
-  const parsed = workspaceDirectory.safeParse(input);
+export function directoryTarget(store: Store, input: string): Directory {
+  const target = inspectDirectory(directoryPath(input));
+  checkDirectory(store, target.directory);
   ensure(
-    parsed.success && !invalidPathCharacters.test(parsed.data),
-    "请填写有效的目录路径",
+    !overlaps(target.directory, defaultWorkspace(store).directory),
+    "请选择与默认工作区相互独立的项目目录",
+    403,
   );
-  const raw = parsed.data;
-  const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
-  ensure(isAbsolute(path), "请填写绝对路径或以 ~/ 开头的目录");
-  try {
-    const directory = realpathSync(path);
-    const home = realpathSync(s.home);
-    const stat = statSync(directory, { bigint: true });
-    ensure(stat.isDirectory(), "请选择一个目录");
-    ensure(
-      directory !== parse(directory).root &&
-        !containsPath(directory, home) &&
-        !containsPath(home, directory) &&
-        !containsPath(directory, realpathSync(homedir())) &&
-        !directory.split(sep).some((part) => sensitive.test(part)) &&
-        !invalidPathCharacters.test(directory),
-      "该目录受保护，请选择具体的项目目录",
-      403,
-    );
-    return { directory, identity: `${stat.dev}:${stat.ino}` };
-  } catch (error) {
-    if (error instanceof Problem) throw error;
-    throw new Problem("请检查目录是否存在且可访问");
-  }
+  return target;
 }
 
 export function verifyDirectory(s: Store, target: Directory) {
@@ -59,8 +36,7 @@ export function verifyDirectory(s: Store, target: Directory) {
   return now.directory;
 }
 
-export function boundProject(s: Store, chat: string): Workspace | undefined {
-  const project = s.get(s.need(chat, "chat").projectId || "");
+export function projectWorkspace(project?: Item): Workspace | undefined {
   if (!project?.directory || !project.binding || !project.identity) return;
   return {
     directory: project.directory,
@@ -70,9 +46,70 @@ export function boundProject(s: Store, chat: string): Workspace | undefined {
   };
 }
 
+export function boundProject(s: Store, chat: string) {
+  return projectWorkspace(s.get(s.need(chat, "chat").projectId || ""));
+}
+
+export function visibleProjects(s: Store, chat: string) {
+  const linked = s.need(chat, "chat").projectId;
+  return s
+    .all("project")
+    .filter((p) => p.id === linked || (chat === "main" && p.binding));
+}
+
+// The most specific bound folder owns each path, including nested projects.
+export function projectLookup(s: Store) {
+  const projects = s
+    .all("project")
+    .filter((p) => p.binding && p.directory)
+    .sort((a, b) => b.directory.length - a.directory.length);
+  return (path: string) =>
+    projects.find((p) => containsPath(p.directory, path));
+}
+
+export function projectConversation(s: Store, chat: string) {
+  const project = s.get(s.need(chat, "chat").projectId || "");
+  return project?.binding && project.projectChat === chat ? project : undefined;
+}
+
+export function currentWorkspace(store: Store, chat: string) {
+  return (
+    (chat === "main" ? undefined : boundProject(store, chat)) ??
+    defaultWorkspace(store)
+  );
+}
+
+export function workspaceContext(store: Store, workspace: Workspace) {
+  if (workspace.isDefault)
+    return {
+      title: "默认工作区",
+      directory: workspace.directory,
+      quotaMB: Number(store.prefs()[workspaceSettings.quota]),
+    };
+  return {
+    title: workspace.projectId
+      ? store.need(workspace.projectId).title
+      : "临时授权目录",
+    directory: workspace.directory,
+    projectId: workspace.projectId,
+  };
+}
+
+export function taskWorkspace(store: Store, task: Item): Workspace | undefined {
+  if (task.access.workspace === "none" || task.workspaceRequest) return;
+  if (task.temporaryWorkspace) return task.temporaryWorkspace;
+  const workspace = defaultWorkspace(store);
+  if (task.binding === workspace.binding) return workspace;
+  const project = projectWorkspace(store.get(task.projectId || ""));
+  if (project && task.binding === project.binding) return project;
+}
+
 export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
+  if (grant.isDefault) return verifyDefaultWorkspace(s, grant);
   if (grant.binding) {
-    const project = boundProject(s, chat);
+    const project = projectWorkspace(
+      visibleProjects(s, chat).find((p) => p.id === grant.projectId),
+    );
     ensure(
       project?.binding === grant.binding &&
         project.projectId === grant.projectId &&
@@ -84,45 +121,119 @@ export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
   return verifyDirectory(s, grant);
 }
 
+export function foreignProject(s: Store, chat: string, grant: Workspace) {
+  if (grant.isDefault) return;
+  const project = projectLookup(s)(grant.directory);
+  if (
+    project &&
+    (project.projectChat !== chat || project.binding !== grant.binding)
+  )
+    return project;
+}
+
+export function assertWritable(s: Store, chat: string, grant: Workspace) {
+  ensure(!foreignProject(s, chat, grant), "请将修改交给对应的项目对话", 403);
+}
+
 export function createProject(s: Store, chat: string, title: string) {
   ensure(title?.trim(), "请输入项目名称");
   const project = s.put("project", { title, ownerChat: chat });
-  s.patch(chat, { projectId: project.id });
+  if (!projectConversation(s, chat)) s.patch(chat, { projectId: project.id });
   return project;
 }
 
+function ensureConversation(chats: Chats, project: Item, origin: string) {
+  const { s } = chats;
+  const existing = s.get(project.projectChat || "");
+  if (
+    existing?.kind === "chat" &&
+    existing.projectId === project.id &&
+    !existing.archived &&
+    existing.id !== "main"
+  )
+    return existing.id;
+  const source = s.get(origin) ?? s.need("main", "chat");
+  const target = chats.new({
+    title: project.title.slice(0, 120),
+    projectId: project.id,
+    backend: source.backend || undefined,
+  });
+  return s.patch(target.id, {
+    permission: source.permission,
+    model: source.model,
+    effort: source.effort,
+  }).id;
+}
+
+export function ensureProjectConversations(chats: Chats) {
+  for (const project of chats.s.all("project")) {
+    if (!project.binding) continue;
+    chats.s.tx(() => {
+      const projectChat = ensureConversation(
+        chats,
+        project,
+        project.ownerChat || "main",
+      );
+      if (projectChat !== project.projectChat)
+        chats.s.patch(project.id, { projectChat });
+    });
+  }
+}
+
 export function bindProject(
-  s: Store,
+  chats: Chats,
   chat: string,
   project: Item,
   target: Directory,
 ) {
-  const same = project.binding && sameDirectory(project, target);
-  return s.patch(project.id, {
-    ...target,
-    binding: same ? project.binding : uid("binding"),
-    ownerChat: chat,
+  const s = chats.s;
+  return s.tx(() => {
+    ensure(
+      !s
+        .all("project")
+        .some(
+          (p) =>
+            p.id !== project.id &&
+            p.binding &&
+            p.directory === target.directory,
+        ),
+      "该目录已绑定项目，请打开对应的项目对话",
+      409,
+    );
+    const same = project.binding && sameDirectory(project, target);
+    if (!same) invalidateProjectSessions(s, project.id);
+    const projectChat = ensureConversation(chats, project, chat);
+    return s.patch(project.id, {
+      ...target,
+      binding: same ? project.binding : uid("binding"),
+      projectChat,
+    });
   });
 }
 
-// Linking an existing project preserves its owner and prior grants.
 export function linkDirectory(
-  s: Store,
+  chats: Chats,
   chat: string,
   target: Directory,
 ): Workspace {
+  const s = chats.s;
   const current = s.get(s.need(chat, "chat").projectId || "");
   const matching = s
     .all("project")
     .find((p) => p.binding && sameDirectory(p, target));
   if (matching) {
+    ensure(
+      !projectConversation(s, chat) || current?.id === matching.id,
+      "请在主对话中关联其他项目",
+    );
     s.patch(chat, { projectId: matching.id });
   } else {
+    ensure(!projectConversation(s, chat), "请在主对话中绑定其他项目");
     const project =
       current && (!current.directory || current.directory === target.directory)
         ? current
         : createProject(s, chat, basename(target.directory));
-    bindProject(s, chat, project, target);
+    bindProject(chats, chat, project, target);
   }
   return boundProject(s, chat)!;
 }

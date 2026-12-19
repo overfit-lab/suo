@@ -1,0 +1,63 @@
+import { createInterface } from "node:readline";
+import { readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+
+const send = (data) =>
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...data }) + "\n");
+const methods = [];
+let sessionId;
+function chunk(text) {
+  send({
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      },
+    },
+  });
+}
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  methods.push(method);
+  if (method === "initialize") {
+    send({
+      id,
+      result: {
+        protocolVersion: params.protocolVersion,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {} },
+        },
+      },
+    });
+  } else if (method === "session/new") {
+    sessionId = randomUUID();
+    writeFileSync("handle", sessionId);
+    send({ id, result: { sessionId } });
+  } else if (method === "session/load" || method === "session/resume") {
+    sessionId = readFileSync("handle", "utf8");
+    if (
+      params.sessionId !== sessionId ||
+      process.argv[2] === "expired" ||
+      (method === "session/resume" && process.argv[2] === "load")
+    ) {
+      send({ id, error: { code: -32000, message: "expired" } });
+      continue;
+    }
+    if (method === "session/load") chunk("旧回复回放");
+    send({ id, result: {} });
+  } else if (method === "session/prompt") {
+    const prompt = params.prompt[0].text;
+    chunk(
+      JSON.stringify({
+        methods,
+        sessionId,
+        history: prompt.includes("【以往对话"),
+        labels: prompt.match(/标签[甲乙丙丁]/gu),
+      }),
+    );
+    send({ id, result: { stopReason: "end_turn" } });
+  }
+}

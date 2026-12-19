@@ -1,12 +1,10 @@
 import { confirmChoice } from "./components/Decision";
 import { useEffect, useState, useRef } from "react";
-import type { Draft } from "./treeDraft";
 
 const views = new Map([
   ["任务", "tasks"],
   ["日程", "calendar"],
   ["收件箱", "inbox"],
-  ["自动化", "automation"],
   ["行为树", "tree"],
   ["项目", "projects"],
   ["记忆", "memory"],
@@ -20,13 +18,11 @@ const views = new Map([
 const address = () => new URLSearchParams(location.search);
 const page = (route: URLSearchParams) =>
   [...views].find(([, value]) => value === route.get("view"))?.[0] || "";
-export type TreeEdit = { draft: Draft; path?: number[] };
 type Entry = {
   index: number;
   depth: number;
   chatBelow?: boolean;
   parent?: string;
-  editor?: TreeEdit;
 };
 const readEntry = (): Entry => history.state ?? { index: 0, depth: 0 };
 const url = (params: URLSearchParams) =>
@@ -62,12 +58,9 @@ export function useNavigation(reset: () => void) {
     panel === "设置" &&
     route.get("section") === "models" &&
     route.has("provider");
-  const editing = panel === "行为树" ? entry.editor : undefined;
-  const backLabel = editing
-    ? "返回全树"
-    : service
-      ? "返回模型服务"
-      : "返回" + (entry.parent || "聊天");
+  const backLabel = service
+    ? "返回模型服务"
+    : "返回" + (entry.parent || "聊天");
   async function allowDeparture() {
     if (!unsaved.current) return true;
     if (!(await confirmChoice("放弃尚未保存的修改？", { accept: "放弃修改" })))
@@ -85,11 +78,7 @@ export function useNavigation(reset: () => void) {
     history.replaceState(readEntry(), "", url(params));
     sync();
   }
-  async function push(
-    params: URLSearchParams,
-    child = false,
-    editor?: TreeEdit,
-  ) {
+  async function push(params: URLSearchParams, child = false) {
     if (unsaved.current && !(await allowDeparture())) return;
     const depth = child && panel ? entry.depth + 1 : 0;
     const chatBelow = child && (!panel || entry.chatBelow);
@@ -99,7 +88,6 @@ export function useNavigation(reset: () => void) {
         depth,
         chatBelow,
         parent: child ? panel : undefined,
-        editor,
       },
       "",
       url(params),
@@ -122,7 +110,7 @@ export function useNavigation(reset: () => void) {
       return;
     }
     const params = pageParams(route, name, section, provider);
-    if (params.toString() === route.toString() && !editing) {
+    if (params.toString() === route.toString()) {
       reset();
       return;
     }
@@ -146,9 +134,6 @@ export function useNavigation(reset: () => void) {
     if (filter === "active") params.delete("filter");
     else params.set("filter", filter);
     replace(params);
-  }
-  function editTree(editor: TreeEdit) {
-    return push(new URLSearchParams(route), true, editor);
   }
   function go(chat: string, message = "") {
     const params = new URLSearchParams({ chat });
@@ -201,8 +186,6 @@ export function useNavigation(reset: () => void) {
     item: route.get("item"),
     filter: route.get("filter") || "active",
     selectFilter,
-    editTree,
-    editing,
     unsaved,
   };
 }

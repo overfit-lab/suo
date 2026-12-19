@@ -1,4 +1,6 @@
+import { capabilities } from "../runtimes/capabilities.ts";
 import { expireApproval } from "../permissions/expire.ts";
+import { pruneSessions } from "../runtimes/session.ts";
 import type { Life } from "./life.ts";
 import type { Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
@@ -8,7 +10,6 @@ import type { Item } from "../contracts/index.ts";
 function resumable(s: Store, task: Item) {
   if (
     task.relation !== "worker" ||
-    !task.backend?.startsWith("pi/") ||
     task.submission ||
     task.question ||
     !task.checkpoint?.next ||
@@ -18,6 +19,7 @@ function resumable(s: Store, task: Item) {
   const attempt = s.get(task.runId);
   if (
     attempt?.kind !== "attempt" ||
+    !capabilities(attempt.backend).audited ||
     attempt.taskId !== task.id ||
     attempt.status !== "running"
   )
@@ -44,6 +46,7 @@ function resumable(s: Store, task: Item) {
 }
 export function recover(this: Life) {
   const s = this.s;
+  pruneSessions(s);
   s.tx(() => {
     for (const msg of s.queue("steering"))
       s.updateMessage(msg.id, "queued", { steerRun: null });
@@ -68,7 +71,12 @@ export function recover(this: Life) {
         s.patch(task.id, { status: "queued", progress: task.checkpoint.next });
       }
     for (const row of s.byStatus("decision", "running")) {
-      s.patch(row.id, { status: "needs_review" });
+      s.patch(row.id, {
+        status: "needs_review",
+        trace: row.trace?.map((node: { status: string }) =>
+          node.status === "running" ? { ...node, status: "cancelled" } : node,
+        ),
+      });
       if (
         !row.facts.event.messageId &&
         !row.ruleIds.length &&

@@ -10,7 +10,7 @@ function preview({ core, chat, args }: ActionContext) {
   const root = spec.root as Node;
   validateTree(root, spec.phase);
   return tick(root, {
-    ...blackboard(core.s, chat, Date.now(), core.active.has(chat)),
+    ...blackboard(core.s, chat, Date.now(), core.live.has(chat)),
     event: { ...args.event, kind: spec.on },
     action: args.action,
   });
@@ -48,4 +48,6 @@ export const ruleActions: Record<string, ActionHandler> = {
     core.s.patch(need("rule").id, { enabled: false }),
   "tree.toggle": ({ core, args, id, expectedRevision }) =>
     core.tree.toggle(id, args.enabled, expectedRevision),
+  "tree.agent": ({ core, args, id, expectedRevision }) =>
+    core.tree.setAgent(id, args.agent, expectedRevision),
 };

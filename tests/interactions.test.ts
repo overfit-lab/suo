@@ -5,7 +5,31 @@ import { action } from "../packages/core/commands.ts";
 import { inboxPage } from "../packages/core/inbox.ts";
 import { activityFor } from "../packages/core/activity.ts";
 import { registry } from "../packages/tools/index.ts";
-import { radialLayout, zoomAt } from "../apps/web/src/treeLayout.ts";
+import { anchorAt, treeLayout, zoomAt } from "../apps/web/src/treeLayout.ts";
+import { at, moveNode, prune, setNode } from "../apps/web/src/treeEdits.ts";
+import { summarizeTree } from "../apps/web/src/treeActivity.ts";
+
+test("tree and branch totals aggregate action calls separately from condition checks", () => {
+  const label = { title: "节点", detail: "" };
+  const stats = { uses: 4, done: 3, failed: 1, last: 1 };
+  const branch = {
+    ...label,
+    id: "sequence",
+    type: "sequence",
+    children: [
+      { ...label, id: "gate", type: "condition", stats },
+      { ...label, id: "notice", type: "remind", stats },
+    ],
+  };
+  const root = {
+    ...label,
+    id: "root",
+    type: "root",
+    children: [branch, { ...label, id: "assistant", type: "agent", stats }],
+  };
+  assert.deepEqual(summarizeTree(root), { total: 5, uses: 8 });
+  assert.deepEqual(summarizeTree(branch), { total: 3, uses: 4 });
+});
 
 test("sorting notices by arrival keeps pagination stable when they are read and archived", async (ctx) => {
   const { core, restart } = fixture(ctx);
@@ -71,7 +95,7 @@ test("chat progress follows the message page and omits search terms, results and
   );
 });
 
-test("radial groups keep labels apart across aspect ratios and zoom keeps its anchor", () => {
+test("tree layout preserves sibling order, separates labels and zoom keeps its anchor", () => {
   const root = {
     id: "root",
     title: "梭",
@@ -84,10 +108,33 @@ test("radial groups keep labels apart across aspect ratios and zoom keeps its an
       })),
     })),
   };
-  for (const aspect of [0.6, 1, 1.5]) {
-    const { nodes } = radialLayout(root, aspect);
+  for (const direction of ["radial", "down", "right", "up"] as const) {
+    const { nodes } = treeLayout(root, direction);
     assert.equal(nodes.size, 25);
-    assert.equal(Math.hypot(nodes.get("root")!.x, nodes.get("root")!.y), 0);
+    if (direction === "right") {
+      assert.ok(nodes.get("root")!.x < nodes.get("b0")!.x);
+      assert.ok(nodes.get("b0")!.y < nodes.get("b1")!.y);
+    } else if (direction !== "radial") {
+      assert.equal(
+        nodes.get("root")!.y < nodes.get("b0")!.y,
+        direction === "down",
+      );
+      assert.ok(nodes.get("b0")!.x < nodes.get("b1")!.x);
+    } else {
+      const center = nodes.get("root")!;
+      const angles = root.children.map((child) => {
+        const node = nodes.get(child.id)!;
+        return Math.atan2(node.y - center.y, node.x - center.x);
+      });
+      const turn = 2 * Math.PI;
+      const clockwise = angles.map(
+        (angle) => (angle - angles[0] + turn) % turn,
+      );
+      assert.deepEqual(
+        clockwise,
+        clockwise.toSorted((left, right) => left - right),
+      );
+    }
     for (const p of nodes.values())
       for (const q of nodes.values())
         if (p.id !== q.id)
@@ -101,4 +148,28 @@ test("radial groups keep labels apart across aspect ratios and zoom keeps its an
     y: -4,
     scale: 2,
   });
+  assert.deepEqual(
+    anchorAt({ x: 1, y: 0, scale: 2 }, { x: 4, y: -1 }, { x: 1, y: 5 }),
+    { x: 7, y: -12, scale: 2 },
+  );
+});
+
+test("editing, moving and pruning preserve independent branches and the original draft", () => {
+  const reminder = { type: "remind", template: "发票" };
+  const group = { type: "parallel", children: [{ type: "nothing" }] };
+  const root = { type: "sequence", children: [reminder, group] };
+  const moved = moveNode(root, [0], [1], "inside")!;
+  assert.deepEqual(moved.path, [0, 1]);
+  assert.deepEqual(at(moved.root, moved.path), reminder);
+  assert.equal(moveNode(moved.root, [0], [0, 1], "after"), undefined);
+  assert.equal(moveNode(root, [1, 0], [0], "before"), undefined);
+  const reversed = moveNode(root, [1], [0], "before")!;
+  assert.deepEqual(reversed.root.children, [group, reminder]);
+  const updated = setNode(root, [1, 0], reminder);
+  assert.deepEqual(prune(updated, [1, 0]), {
+    root: { type: "sequence", children: [reminder] },
+    parent: [],
+  });
+  assert.equal(prune(group, [0]), null);
+  assert.equal(at(root, [1, 0]).type, "nothing");
 });

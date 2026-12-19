@@ -1,7 +1,11 @@
 import { learningCapabilities } from "../contracts/policies.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
-import { branchNames, type Parent } from "../contracts/behavior.ts";
+import {
+  branchNames,
+  type AgentNode,
+  type Parent,
+} from "../contracts/behavior.ts";
 export type Entry = {
   id: string;
   title: string;
@@ -11,6 +15,7 @@ export type Entry = {
   locked: boolean;
   fields?: string[];
   trigger?: string;
+  node?: AgentNode;
   rule?: Item;
 };
 export function rootOf(store: Store, rules = store.all("rule")) {
@@ -46,9 +51,19 @@ export function rootOf(store: Store, rules = store.all("rule")) {
     title,
     description,
     phase,
-    enabled: locked || !settings?.disabled.includes(id),
+    enabled: locked || !settings?.disabled?.includes(id),
     locked,
     fields,
+  });
+  const agent = (
+    id: string,
+    title: string,
+    description: string,
+    trigger?: string,
+  ): Entry => ({
+    ...builtin(id, title, description, "event"),
+    trigger,
+    node: { type: "agent", agent: settings?.agents?.[id] },
   });
   const branch = (
     id: Exclude<Parent, "root">,
@@ -59,68 +74,63 @@ export function rootOf(store: Store, rules = store.all("rule")) {
     kind: "builtin" as const,
     id,
     title: branchNames[id],
+    customStart: head.length,
     type,
+    policy: type === "parallel" ? "collect" : undefined,
     children: [...head, ...under(id), ...tail] as Entry[],
   });
+  const head = [
+    branch("safety", "parallel", [
+      builtin(
+        "native",
+        "助手权限请求",
+        "按聊天的权限模式处理，关闭后直接拒绝",
+        "approval",
+      ),
+      builtin(
+        "mcp",
+        "外部工具调用",
+        "按聊天的权限模式处理，关闭后直接拒绝",
+        "approval",
+      ),
+    ]),
+    branch("context_assembly", "parallel", [
+      builtin(
+        "base_context",
+        "当前对话",
+        "时间、引用与本次附件",
+        "context",
+        true,
+        ["chat", "now", "timezone", "quote", "files"],
+      ),
+      builtin("history", "聊天记录", "近期消息与历史摘要", "context", false, [
+        "history",
+        "snapshot",
+        "compact",
+      ]),
+      builtin("topics", "相关话题", "话题进度与已做的决定", "context", false, [
+        "topic",
+        "topics",
+        "comparison",
+      ]),
+      builtin("memory", "个人记忆", "与当前请求相关的记忆", "context", false, [
+        "memory",
+      ]),
+      builtin("tasks", "待办事项", "任务进度与未完成的承诺", "context", false, [
+        "tasks",
+        "commitments",
+      ]),
+    ]),
+  ];
   return {
     id: "root",
     title: "梭",
     type: "parallel",
+    policy: "collect",
     revision: settings?.revision ?? 0,
+    customStart: head.length,
     children: [
-      branch("safety", "parallel", [
-        builtin(
-          "native",
-          "助手权限请求",
-          "按聊天的权限模式处理，关闭后直接拒绝",
-          "approval",
-        ),
-        builtin(
-          "mcp",
-          "外部工具调用",
-          "按聊天的权限模式处理，关闭后直接拒绝",
-          "approval",
-        ),
-      ]),
-      branch("context_assembly", "parallel", [
-        builtin(
-          "base_context",
-          "当前对话",
-          "时间、引用与本次附件",
-          "context",
-          true,
-          ["chat", "now", "timezone", "quote", "files"],
-        ),
-        builtin("history", "聊天记录", "近期消息与历史摘要", "context", false, [
-          "history",
-          "snapshot",
-          "compact",
-        ]),
-        builtin(
-          "topics",
-          "相关话题",
-          "话题进度与已做的决定",
-          "context",
-          false,
-          ["topic", "topics", "comparison"],
-        ),
-        builtin(
-          "memory",
-          "个人记忆",
-          "与当前请求相关的记忆",
-          "context",
-          false,
-          ["memory"],
-        ),
-        builtin(
-          "tasks",
-          "待办事项",
-          "任务进度与未完成的承诺",
-          "context",
-          false,
-          ["tasks", "commitments"],
-        ),
-      ]),
+      ...head,
       ...under("root").map((entry) => ({
         ...entry,
         kind: "custom" as const,
@@ -139,52 +149,38 @@ export function rootOf(store: Store, rules = store.all("rule")) {
           ),
         ],
         [
-          {
-            ...builtin(
-              "agent_request",
-              "执行自动化请求",
-              "处理规则和其他聊天交来的请求",
-              "event",
-            ),
-            trigger: "agent.requested",
-          },
+          agent(
+            "agent_request",
+            "执行自动化请求",
+            "处理规则和其他聊天交来的请求",
+            "agent.requested",
+          ),
           builtin("default_notice", "显示提醒", "按约定送达提醒", "event"),
-          {
-            ...builtin(
-              "skill_request",
-              "协助处理技能异常",
-              "技能需要判断时交给助手",
-              "event",
-            ),
-            trigger: "skill.escalated",
-          },
-          {
-            ...builtin(
-              "task_request",
-              "执行后台任务",
-              "将已派遣的工作交给助手",
-              "event",
-            ),
-            trigger: "task.dispatched",
-          },
-          {
-            ...builtin(
-              "intention_request",
-              "主动跟进",
-              "在约定条件满足时跟进",
-              "event",
-            ),
-            trigger: "intention.due",
-          },
-          {
-            ...builtin(
-              "owner_message",
-              "交给主助手",
-              "未被规则处理的用户消息",
-              "event",
-            ),
-            trigger: "message.received",
-          },
+          agent("task_report", "汇报任务进展", "任务结束或需要补充时跟进"),
+          agent(
+            "skill_request",
+            "协助处理技能异常",
+            "技能需要判断时交给助手",
+            "skill.escalated",
+          ),
+          agent(
+            "task_request",
+            "执行后台任务",
+            "将已派遣的工作交给助手",
+            "task.dispatched",
+          ),
+          agent(
+            "intention_request",
+            "主动跟进",
+            "在约定条件满足时跟进",
+            "intention.due",
+          ),
+          agent(
+            "owner_message",
+            "交给主助手",
+            "未被规则处理的用户消息",
+            "message.received",
+          ),
         ],
       ),
       branch("self_maintenance", "parallel", [

@@ -28,7 +28,8 @@ export const ruleGuide = {
       selector: "依次尝试子节点，第一个成功的生效",
       sequence: "依次执行子节点，全部成功才成功",
       parallel:
-        "并行执行子节点；policy 为 all（默认）时全部成功才成功，其他值时任一成功即可",
+        "policy 为 all（默认）时全部成功，any 时任一成功，提前确定结果时停止其余子节点。collect 等待全部结束并收集执行错误。",
+      timeout: "子节点超过 seconds 秒后停止并返回失败",
       retry: "失败时重试 count 次，仅一个子节点",
       cooldown: "seconds 秒冷却，仅一个子节点",
       inverter: "取反子节点结果，仅一个子节点",
@@ -41,10 +42,11 @@ export const ruleGuide = {
     },
     leaf: {
       remind: "发送提醒，template 支持 {{path}} 占位",
-      wake: "将事件交给助手",
+      agent:
+        "交给助手。reason 可填工作要求，agent 可填 agent_list 中的助手标识，省略时跟随聊天或任务。助手和技能可填 output，后续节点通过 results.名称 读取结果。",
       skill: "调用程序技能，锁定 skillId 和 version",
       nothing: "结束并视为已处理",
-      stop: "拒绝该操作",
+      stop: "操作前拒绝本次操作。其他阶段默认停止本次执行，操作完成后同时停止发起操作的执行。target 填 branch 时仅结束当前规则。",
       inject: "注入上下文，template 或 memory（记忆地址数组）",
       ask: "请求用户审批",
     },

@@ -9,10 +9,12 @@ import {
 import { poll } from "../scheduler/index.ts";
 import { schedule, meeting, meetings } from "../scheduler/calendar.ts";
 import { task, controlTask } from "../tasks/index.ts";
-import { fire, step } from "../behavior/execute.ts";
+import { fire, post, step } from "../behavior/execute.ts";
 import { recover } from "./recovery.ts";
 import { Search } from "../tools/web.ts";
 import { Store } from "../storage/index.ts";
+import { ensureProjectConversations } from "../permissions/projects.ts";
+import { initializeWorkspace } from "../permissions/defaultWorkspace.ts";
 import { Memory } from "../memory/index.ts";
 import { Chats } from "../context/index.ts";
 import { Tree } from "../behavior/index.ts";
@@ -30,7 +32,9 @@ export class Life {
   mcp: Connectors;
   search: Search;
   active = new Map<string, AbortController>();
+  behaviors = new WeakMap<AbortSignal, { key: string; wake: () => void }>();
   live = new Map<string, any>();
+  steering = new Map<string, (text: string, consumed: () => void) => void>();
   waiting = new Map<string, (decision: boolean, result?: string) => void>();
   unhandled = new Map<string, (key: string) => number | undefined>();
   busy = false;
@@ -38,11 +42,15 @@ export class Life {
   closed = false;
   constructor(home: string) {
     this.s = new Store(home);
+    initializeWorkspace(this.s);
     this.memory = new Memory(this.s);
     this.chats = new Chats(this.s, this.memory);
-    this.tree = new Tree(this.s, this.memory);
+    ensureProjectConversations(this.chats);
     this.skills = new Skills(this.s);
     this.runtime = new Runtimes(home, this.s);
+    this.tree = new Tree(this.s, this.memory, (name, background) =>
+      this.runtime.requireAgent(name, background),
+    );
     this.mcp = new Connectors(this.s);
     this.search = new Search(this.runtime.credentials);
   }
@@ -59,6 +67,7 @@ export class Life {
   task = task;
   controlTask = controlTask;
   fire = fire;
+  post = post;
   step = step;
   recover = recover;
 }

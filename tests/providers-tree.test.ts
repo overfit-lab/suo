@@ -310,7 +310,7 @@ test("the bot root drives routing and context assembly in every conversation", a
   });
   tree.save("main", "显式唤醒", {
     on: "message.received",
-    root: { type: "wake" },
+    root: { type: "agent" },
   });
   await send("继续");
   assert.equal(inputs.length, 1);
@@ -395,7 +395,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
   core.tree.toggle("owner_message", false, 0);
   assert.equal(
     independent.tree.decide("event", "message.received", "main", {}).route,
-    "model",
+    "agent",
   );
 });
 test("permission switches never auto-grant and fresh guard decisions cover pending actions", async (ctx) => {

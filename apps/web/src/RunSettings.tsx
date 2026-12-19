@@ -1,5 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { quotaFields, eventNames } from "../../../packages/contracts/policies";
-import { action, type Snapshot, type Item, timestamp } from "./api";
+import { workspaceSettings } from "../../../packages/contracts/workspace";
+import { action, api, type Snapshot, type Item, timestamp } from "./api";
+import { askValue } from "./components/Decision";
 import {
   PreferenceInput,
   Choice,
@@ -16,6 +19,19 @@ export function RunSettings({
   save: (key: string, value: string) => Promise<void>;
 }) {
   const prefs = data.preferences;
+  const directory = prefs[workspaceSettings.directory];
+  const usage = useQuery({
+    queryKey: ["workspace-usage", data.workspaceBinding],
+    queryFn: () => api<{ bytes: number }>("workspace/usage"),
+    staleTime: 0,
+  });
+  const used = usage.data && usage.data.bytes / workspaceSettings.bytesPerMB;
+  const space =
+    used === undefined
+      ? usage.error
+        ? "请检查工作区位置和读取权限。"
+        : "正在计算已用空间…"
+      : `已用 ${used > 0 && used < 0.01 ? "< 0.01" : Number(used.toFixed(2))} MB。`;
   function field(
     key: string,
     title: string,
@@ -82,6 +98,33 @@ export function RunSettings({
               </Button>
             </SettingRow>
           ))}
+      </SettingsGroup>
+      <SettingsGroup title="默认工作区">
+        <SettingRow
+          title="工作区位置"
+          note={<span className="[overflow-wrap:anywhere]">{directory}</span>}
+        >
+          <Button
+            variant="outline"
+            onClick={async () => {
+              const path = await askValue("更改工作区位置", directory, {
+                message:
+                  "各聊天可按权限读写此目录。请输入绝对路径或以 ~/ 开头的路径，留空恢复默认位置。新目录会自动创建，原文件保留在原处。",
+                accept: "保存位置",
+              });
+              if (path !== null)
+                await save(workspaceSettings.directory, path.trim());
+            }}
+          >
+            更改位置
+          </Button>
+        </SettingRow>
+        {field(
+          workspaceSettings.quota,
+          "空间配额（MB）",
+          String(workspaceSettings.defaultQuotaMB),
+          `${space}填写正整数。达到配额时保留已有文件，暂停增加占用空间的写入。`,
+        )}
       </SettingsGroup>
       <SettingsGroup title="运行额度">
         {Object.entries(quotaFields).map(([key, { title, note, period }]) =>

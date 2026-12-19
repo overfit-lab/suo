@@ -1,12 +1,12 @@
 import { learningCapabilities } from "../contracts/policies.ts";
-import { blackboard } from "../autonomy/index.ts";
-import { ensure, Problem, Store, uid } from "../storage/index.ts";
+import { decide } from "./program.ts";
+import { assignLeafIds, TreeActivity } from "./activity.ts";
+import { ensure, Store, uid } from "../storage/index.ts";
 import { recordRevision } from "./versions.ts";
 import type { Item } from "../contracts/index.ts";
 import {
   ruleSchema,
   validateTree,
-  tick,
   type Node,
   type Facts,
 } from "./evaluator.ts";
@@ -17,9 +17,34 @@ import type { Memory } from "../memory/index.ts";
 export class Tree {
   memory: Memory;
   store: Store;
-  constructor(store: Store, memory: Memory) {
+  requireAgent: (name: string, background: boolean) => void;
+  activity: TreeActivity;
+  constructor(
+    store: Store,
+    memory: Memory,
+    requireAgent: Tree["requireAgent"],
+  ) {
     this.memory = memory;
     this.store = store;
+    this.requireAgent = requireAgent;
+    this.activity = new TreeActivity(store);
+  }
+  overview() {
+    const root = this.root();
+    const recent = this.store.all("decision", undefined, 1)[0];
+    const lit: string[] =
+      recent?.treeRevision === root.revision &&
+      recent.trace &&
+      Object.entries(recent.versions ?? {}).every(
+        ([id, version]) => this.store.get(id)?.version === version,
+      )
+        ? recent.trace
+            .filter((step: { status: string }) =>
+              ["running", "success"].includes(step.status),
+            )
+            .map((step: { path: string }) => step.path)
+        : [];
+    return { ...root, lit, activity: this.activity.snapshot() };
   }
   visible(rule: Item, chat: string) {
     const { conversationId, workspaceId } = rule.spec.scope;
@@ -38,10 +63,23 @@ export class Tree {
   forAgent(chat: string) {
     return rootOf(this.store, this.visibleRules(chat));
   }
+  hasEventOverride(chat: string, trigger: string) {
+    return this.forAgent(chat).children.some((branch) => {
+      const entries: Entry[] =
+        branch.kind === "custom" ? [branch] : branch.children;
+      return entries.some(
+        (entry) =>
+          entry.enabled &&
+          entry.phase === "event" &&
+          (entry.rule?.spec.on === trigger ||
+            (entry.trigger === trigger && entry.node?.agent)),
+      );
+    });
+  }
   private cooldownId(rule: Item, chat: string) {
     return `cooldown_${rule.id}_${chat}`;
   }
-  private cooldowns(rule: Item, chat: string) {
+  cooldowns(rule: Item, chat: string) {
     const state = this.store.get(this.cooldownId(rule, chat));
     return state?.version === rule.version ? state?.values : {};
   }
@@ -109,6 +147,7 @@ export class Tree {
       for (const row of this.store.all("ruleCooldown")) {
         if (row.id === this.cooldownId(rule, row.chat)) this.store.del(row.id);
       }
+      this.activity.clear(rule.id);
       this.store.del(rule.id);
       recordRevision(this.store.home, rule.id, null);
       return { id: rule.id, title: rule.title };
@@ -140,7 +179,9 @@ export class Tree {
         403,
       );
     }
-    validateTree(spec.root as Node, spec.phase);
+    const agents = validateTree(spec.root as Node, spec.phase);
+    for (const agent of agents)
+      this.requireAgent(agent, spec.on !== "message.received");
     const bind = (node: Node) => {
       if (node.type === "inject" && node.memory) {
         this.memory.files.refresh();
@@ -174,6 +215,7 @@ export class Tree {
       for (const child of node.children || []) bind(child);
     };
     bind(spec.root as Node);
+    assignLeafIds(spec.root as Node, old?.spec.root);
     const chat = spec.scope.conversationId;
     if (chat) this.store.need(chat, "chat");
     ensure(
@@ -219,12 +261,26 @@ export class Tree {
   root() {
     return rootOf(this.store);
   }
-  toggle(id: string, enabled: boolean, revision: number) {
+  private editable(revision: number) {
     const root = this.root();
     ensure(root.revision === revision, "行为树已变更，请刷新", 409);
-    const entries = root.children
+    return root.children
       .flatMap((branch) => (branch.kind === "builtin" ? branch.children : []))
       .filter((entry) => !entry.rule && !entry.locked);
+  }
+  setAgent(id: string, agent: string | null, revision: number) {
+    const entry = this.editable(revision).find((item) => item.id === id);
+    ensure(entry?.node?.type === "agent", "请选择助手节点");
+    const agents = { ...this.store.get("bot_tree")?.agents };
+    if (agent === null) delete agents[id];
+    else {
+      this.requireAgent(agent, entry.trigger !== "message.received");
+      agents[id] = agent;
+    }
+    return this.store.put("treeSettings", { agents }, "bot_tree");
+  }
+  toggle(id: string, enabled: boolean, revision: number) {
+    const entries = this.editable(revision);
     ensure(
       entries.some((entry) => entry.id === id) && typeof enabled === "boolean",
       "该节点不可更改",
@@ -235,72 +291,7 @@ export class Tree {
     return this.store.put("treeSettings", { disabled }, "bot_tree");
   }
   decide(phase: string, on: string, chat: string, facts: Facts) {
-    const conversation = this.store.need(chat, "chat");
-    if (phase === "before_action")
-      facts = { ...blackboard(this.store, chat, Date.now(), true), ...facts };
-    const workspace = facts.event?.workspaceId ?? conversation.projectId;
-    const selected: { rule: Item; result: ReturnType<typeof tick> }[] = [];
-    const fields: string[] = [];
-    let route: "notify" | "model" | "handled" | "none" | "clarify" = "none";
-    const clarify =
-      phase === "event" &&
-      on === "message.received" &&
-      facts.event?.ambiguous?.length;
-    let approval: "ask" | "deny" = "deny";
-    let expire = false;
-    for (const branch of this.root().children) {
-      const direct = branch.kind === "custom";
-      if (direct && clarify) continue;
-      // Explicit root branches handle an event before the fallback selector.
-      if (!direct && branch.type === "selector" && route !== "none") continue;
-      const entries: Entry[] = direct ? [branch] : branch.children;
-      for (const entry of entries) {
-        if (!entry.enabled || entry.phase !== phase) continue;
-        const rule = entry.rule;
-        if (!rule) {
-          if (entry.fields) fields.push(...entry.fields);
-          if (phase === "approval" && entry.id === on) approval = "ask";
-          if (entry.id === "expire") expire = true;
-          if (entry.id === "default_notice" && facts.event?.notice)
-            route = "notify";
-          if (entry.trigger === on) route = "model";
-          if (entry.id === "clarify" && clarify) {
-            route = "clarify";
-            break;
-          }
-          continue;
-        }
-        if (
-          facts.readOnly ||
-          rule.spec.on !== on ||
-          (rule.spec.scope.conversationId &&
-            rule.spec.scope.conversationId !== chat) ||
-          (rule.spec.scope.workspaceId &&
-            rule.spec.scope.workspaceId !== workspace)
-        )
-          continue;
-        const result = tick(
-          rule.spec.root,
-          { ...facts, chat: { id: chat, projectId: conversation.projectId } },
-          this.cooldowns(rule, chat),
-          facts.now,
-        );
-        if (
-          phase === "before_action" &&
-          (result.status === "unknown" ||
-            result.plan.some((step) => step.type === "stop"))
-        )
-          throw new Problem(`规则「${rule.title}」阻止此操作`, 403);
-        if (result.status !== "success") continue;
-        selected.push({ rule, result });
-        if (phase === "event" && (direct || branch.type === "selector")) {
-          if (result.plan.some((step) => step.type === "wake")) route = "model";
-          else if (route === "none") route = "handled";
-          if (!direct) break;
-        }
-      }
-    }
-    return { selected, route, fields, approval, expire };
+    return decide(this, phase, on, chat, facts);
   }
   evaluate(phase: string, on: string, chat: string, facts: Facts) {
     return this.decide(phase, on, chat, facts).selected;

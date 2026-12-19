@@ -39,8 +39,11 @@ test("owner-created root branches handle events, survive a restart and allow def
   };
   const another = next.chats.new({ title: "其他聊天" });
   assert.equal(await send(next, "项目链接", another.id), "请打开项目主页");
+  assert.ok(next.tree.overview().lit.includes(`${branch.id}.1`));
   assert.deepEqual(calls, []);
   assert.equal(await send(next, "普通问题"), "助手已回复");
+  assert.ok(next.tree.overview().lit.includes("owner_message"));
+  assert.ok(!next.tree.overview().lit.includes(branch.id));
   assert.deepEqual(calls, ["普通问题"]);
   const latest = next.s.need(branch.id);
   await action(next, "main", "rule.disable", {
@@ -104,7 +107,7 @@ test("an assistant can create and edit a top-level subtree scoped to its own cha
   assert.equal(await send(core, "标记"), "第一版");
 });
 
-test("matching siblings run in order and share one explicit assistant turn, independently of the fallback", async (ctx) => {
+test("matching siblings start independent assistant turns and resume their own sequences", async (ctx) => {
   const { core } = fixture(ctx);
   core.tree.toggle("owner_message", false, 0);
   const calls: string[] = [];
@@ -127,7 +130,7 @@ test("matching siblings run in order and share one explicit assistant turn, inde
       ...when(
         "处理",
         remind(text),
-        { type: "wake", reason: text },
+        { type: "agent", reason: text },
         remind(text + "完成"),
       ),
       order,
@@ -137,7 +140,7 @@ test("matching siblings run in order and share one explicit assistant turn, inde
     root: remind("默认回复"),
   });
   await send(core, "处理");
-  assert.deepEqual(calls, ["甲\n乙"]);
+  assert.deepEqual(calls, ["甲", "乙"]);
   assert.deepEqual(
     core.s
       .messages("main")
@@ -156,7 +159,7 @@ test("root placement never grants new actions or bypasses safety checks, scope o
     on: "agent_run",
     root: { type: "stop" },
   });
-  core.tree.save("main", "自定义处理", when("触发", { type: "wake" }));
+  core.tree.save("main", "自定义处理", when("触发", { type: "agent" }));
   core.runtime.run = async () => "意外运行";
   assert.match((await send(core, "触发")) || "", /限制操作/);
   assert.throws(() =>
@@ -235,23 +238,24 @@ test("moving an existing rule between dispatch and the root changes how it handl
   assert.equal(await send(core, "报销"), "常规回复");
 });
 
-test("interrupting a shared assistant turn cancels the following actions for every waiting branch", async (ctx) => {
+test("interrupting a tree cancels the following actions for every waiting branch", async (ctx) => {
   const { core } = fixture(ctx);
   for (const name of ["甲", "乙"])
     core.tree.save(
       "main",
       name,
-      when("处理", { type: "wake", reason: name }, remind(name + "已处理")),
+      when("处理", { type: "agent", reason: name }, remind(name + "已处理")),
     );
   const controller = new AbortController();
   await assert.rejects(
     core.fire("main", { kind: "message.received", text: "处理" }, "event", {
+      fallback: core.s.prefs()["agent.default"],
       signal: controller.signal,
       run: async () => controller.abort(),
     }),
     { name: "AbortError" },
   );
   assert.equal(core.s.byStatus("execution", "running").length, 0);
-  assert.equal(core.s.byStatus("execution", "needs_review").length, 2);
+  assert.equal(core.s.byStatus("execution", "cancelled").length, 2);
   assert.ok(core.s.messages("main").every((m) => !m.text.includes("已处理")));
 });

@@ -1,6 +1,7 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
 import { enqueue } from "./index.ts";
+import { taskReport } from "../tasks/reports.ts";
 
 export function finishAction(
   s: Store,
@@ -42,6 +43,7 @@ export function finishTask(
       id: task.runId || `${id}_${task.revision}`,
       source: "task",
       taskId: id,
+      taskReport: taskReport(s, task),
       title: task.title,
       correlationId: id,
     });

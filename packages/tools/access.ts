@@ -8,20 +8,38 @@ import {
 } from "../contracts/index.ts";
 import type { Life } from "../core/life.ts";
 import {
-  boundProject,
+  currentWorkspace,
+  foreignProject,
+  assertWritable,
+  taskWorkspace,
   verifyWorkspace,
-  type Workspace,
 } from "../permissions/projects.ts";
+import type { Workspace } from "../permissions/directories.ts";
 import { planWorkspace } from "../permissions/workspace.ts";
+import { taskForAgent } from "../context/agentView.ts";
 import { ensure } from "../storage/index.ts";
 import { type Expose, type Tools, text, id } from "./index.ts";
-import { requestedTaskAccess } from "../tasks/index.ts";
+import { planTask } from "../tasks/index.ts";
 import { workspaceTools } from "./workspace.ts";
+
+function requestedAccess({
+  access,
+  directory,
+  projectId,
+}: {
+  access?: WorkspaceAccess;
+  directory?: string | null;
+  projectId?: string;
+}): WorkspaceAccess {
+  return (
+    access ??
+    (directory === undefined && projectId === undefined ? "shell" : "read")
+  );
+}
 
 export function workspaceAccessTools(
   work: Life,
   chat: string,
-  runId: string,
   signal: AbortSignal,
   tools: Tools,
   expose: Expose,
@@ -31,16 +49,12 @@ export function workspaceAccessTools(
   planning = false,
 ) {
   const s = work.s;
-  const permissionRevision = s.need(chat, "chat").agentRevision ?? 0;
-  const project = boundProject(s, chat);
   if (worker) {
-    const task = s.need(worker.id, "task");
-    ensure(task.chat === chat, "任务与当前聊天不匹配", 403);
-    const grant =
-      task.temporaryWorkspace ||
-      (task.binding && task.binding === project?.binding ? project : undefined);
-    if (grant && task.access.workspace !== "none")
-      workspaceTools(expose, s, chat, signal, task.access.workspace, grant);
+    const grant = taskWorkspace(s, worker);
+    if (grant) {
+      if (worker.access.workspace !== "read") assertWritable(s, chat, grant);
+      workspaceTools(expose, s, chat, signal, worker.access.workspace, grant);
+    }
     return;
   }
 
@@ -49,6 +63,9 @@ export function workspaceAccessTools(
   const mounted = new Set<string>();
   let controller: AbortController | undefined;
   function mount(grant: Workspace, access: WorkspaceAccess) {
+    const project = foreignProject(s, chat, grant);
+    const foreign = !!project;
+    if (foreign || readOnly) access = "read";
     controller?.abort();
     for (const name of mounted) delete tools[name];
     mounted.clear();
@@ -63,67 +80,105 @@ export function workspaceAccessTools(
       AbortSignal.any([signal, controller.signal]),
       access,
       grant,
+      !!grant.binding && (planning || (foreign && !readOnly)),
     );
     return {
       directory: grant.directory,
       access,
       tools: [...mounted].map(exposedName),
-      bound: !!grant.binding,
+      bound: !!grant.projectId,
+      projectId: grant.projectId ?? project?.id,
+      projectChat: project?.projectChat,
+      guidance:
+        foreign && !planning
+          ? "可在这里查阅。修改或测试请交给项目对话，交办时指定 projectId。"
+          : undefined,
     };
   }
-  if (project) mount(project, readOnly && !planning ? "read" : "shell");
-  if (readOnly) return;
+  mount(currentWorkspace(s, chat), requestedAccess({}));
+  if (readOnly && !planning) return;
   expose(
     "workspace_request",
-    "申请访问本机项目目录，成功后提供所申请 access 对应的目录工具。directory 为用户指定的目录，reason 为用途。",
+    "切换工作区。projectId 指定已连接项目，其他目录用 directory，填 null 请用户指定。指定目录或项目时默认只读。两者省略时恢复本对话的工作区和权限。项目修改交给对应的项目对话。",
     {
-      directory: workspaceDirectory.optional(),
+      directory: workspaceDirectory.nullish(),
+      projectId: id.min(1).optional(),
       reason: z.string().trim().min(1).max(1000),
-      access: workspaceAccess.default("read"),
+      access: planning
+        ? z.literal("read").default("read")
+        : workspaceAccess.optional(),
     },
     (args, _signal, { workspace: grant }) => {
       ensure(grant, "请先申请目录访问权限", 403);
       verifyWorkspace(s, chat, grant);
-      return mount(grant, args.access);
+      return mount(grant, requestedAccess(args));
     },
     {
-      workspace: (a) =>
-        planWorkspace(s, chat, a.access, a.reason, false, a.directory),
+      read: planning,
+      workspace: (a) => {
+        const plan = planWorkspace(
+          s,
+          chat,
+          requestedAccess(a),
+          a.reason,
+          false,
+          a.directory,
+          a.projectId,
+        );
+        ensure(
+          !planning || "grant" in plan,
+          "Plan 模式仅可查阅已授权的目录",
+          403,
+        );
+        return plan;
+      },
     },
   );
+}
+
+export function taskTool(
+  work: Life,
+  chat: string,
+  runId: string,
+  expose: Expose,
+  background: boolean,
+) {
+  const { s } = work;
+  const permissionRevision = s.need(chat, "chat").agentRevision ?? 0;
   expose(
     "task_create",
-    "在需要独立、长时间或并行处理时交办任务。默认只分配附件；access.web 允许联网，access.workspace 允许访问本机文件（提供 directory 时默认为 read）。relation 默认为 worker，可选 new 或 sub。默认立即排队执行，auto=false 时等待手动派遣。",
+    "交办后台任务。跨项目修改指定 projectId，由对应的项目对话执行并汇报。goal 写明独立执行所需的背景、约束和验收条件。files 指定附件。联网设 access.web=true，文件操作设 access.workspace 为 read 或 write，项目命令和测试设 shell。省略 directory 使用已绑定项目或默认工作区，填 null 请用户指定目录。auto=false 只记录待办。默认 worker 逐项汇报，sub 开子聊天合并汇报，new 开独立聊天。notify 可设 on_done 逐项汇报、on_all_done 同轮合并汇报、note 仅记录、none 静默。",
     {
       title: text,
       goal: text,
       auto: z.boolean().optional(),
       access: taskAccess.optional(),
-      directory: workspaceDirectory.optional(),
+      directory: workspaceDirectory.nullish(),
+      projectId: id.min(1).optional(),
       files: z.array(id).optional(),
       relation: z.enum(["new", "sub", "worker"]).optional(),
+      notify: z.enum(["on_done", "on_all_done", "note", "none"]).optional(),
     },
     (a, _signal, { workspace: grant }) => {
       const source = s.get(runId)?.messageId;
-      return work.task(
+      const task = work.task(
         chat,
         a.title,
         {
           auto: true,
           ...a,
           source,
+          batchId: runId,
           topic: source ? s.msg(source).meta.topic : null,
         },
         grant,
         permissionRevision,
       );
+      return taskForAgent(task, s.prefs().timezone);
     },
     {
-      workspace: (a) => {
-        const { workspace } = requestedTaskAccess(a);
-        if (workspace === "none") return;
-        return planWorkspace(s, chat, workspace, a.goal, true, a.directory);
-      },
+      workspace: (args) =>
+        background && args.auto !== false ? undefined : planTask(s, chat, args),
     },
   );
 }

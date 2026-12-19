@@ -233,6 +233,11 @@ export function shellTargets(command: string, root: string): ShellTarget[] {
             )
           )
             effects.push("delete");
+          // Literal paths in inline programs also belong to the addressed project.
+          for (const match of script.matchAll(
+            /(["'`])((?:\.{0,2}\/|[A-Za-z]:[\\/])[^"'`\n]+)\1/g,
+          ))
+            add("change", path(match[2]));
           if (/\.(?:post|put|patch|send)\s*\(/i.test(script))
             effects.push("send");
         }

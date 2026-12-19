@@ -5,12 +5,19 @@ import {
   boundProject,
   directoryTarget,
   linkDirectory,
-  sameDirectory,
+  projectWorkspace,
+  visibleProjects,
+  currentWorkspace,
   verifyDirectory,
   verifyWorkspace,
+} from "./projects.ts";
+import {
+  directoryPath,
+  sameDirectory,
   type Directory,
   type Workspace,
-} from "./projects.ts";
+} from "./directories.ts";
+import { defaultWorkspace } from "./defaultWorkspace.ts";
 
 export type WorkspaceRequest = {
   reason: string;
@@ -32,21 +39,39 @@ export function planWorkspace(
   access: WorkspaceAccess,
   reason: string,
   task: boolean,
-  path?: string,
+  path?: string | null,
+  projectId?: string,
 ): WorkspacePlan {
   const current = s.need(chat, "chat");
   const project = boundProject(s, chat);
-  const target = path ? directoryTarget(s, path) : undefined;
-  if (project && (!target || sameDirectory(project, target))) {
-    verifyWorkspace(s, chat, project);
-    return { grant: project };
+  const workspace = defaultWorkspace(s);
+  const accept = (grant: Workspace) => {
+    verifyWorkspace(s, chat, grant);
+    return { grant };
+  };
+  if (projectId !== undefined) {
+    ensure(path === undefined, "请单独指定项目或目录");
+    const grant = projectWorkspace(
+      visibleProjects(s, chat).find((p) => p.id === projectId),
+    );
+    ensure(grant, "请选择已连接的项目", 403);
+    return accept(grant);
   }
+  if (path === undefined)
+    return accept(task && project ? project : currentWorkspace(s, chat));
+  if (path && directoryPath(path) === workspace.directory)
+    return accept(workspace);
+  const target = path ? directoryTarget(s, path) : undefined;
+  const registered =
+    target &&
+    visibleProjects(s, chat).find((p) => p.binding && sameDirectory(p, target));
+  if (registered) return accept(projectWorkspace(registered)!);
   return {
     request: {
       access,
       reason,
       task,
-      path,
+      path: path ?? undefined,
       target,
       projectId: current.projectId,
       binding: project?.binding,
@@ -104,5 +129,5 @@ export function approveWorkspace(
   };
   work.tree.evaluate("before_action", details.name, chat, { action });
   if (request.task) checkWorkspaceRules(work, chat, action);
-  return choice.bind ? linkDirectory(s, chat, target) : target;
+  return choice.bind ? linkDirectory(work.chats, chat, target) : target;
 }

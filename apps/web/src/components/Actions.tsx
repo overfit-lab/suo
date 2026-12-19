@@ -27,6 +27,7 @@ export function RadioMenu({
     label: string;
     group?: string;
     description?: string | null;
+    disabled?: boolean;
   }[];
   change: (value: string) => void;
   align?: "start" | "end";
@@ -54,7 +55,11 @@ export function RadioMenu({
                   {item.group}
                 </DropdownMenuLabel>
               )}
-              <DropdownMenuRadioItem value={item.value} aria-label={item.label}>
+              <DropdownMenuRadioItem
+                value={item.value}
+                disabled={item.disabled}
+                aria-label={item.label}
+              >
                 {item.description ? (
                   <span className="radio-description">
                     {item.label}
@@ -99,10 +104,12 @@ export type MenuItem = {
 export function Dropdown({
   items,
   children,
+  className = "",
   align = "end",
 }: {
   items: MenuItem[];
   children: ReactNode;
+  className?: string;
   align?: "start" | "end";
 }) {
   return (
@@ -111,7 +118,7 @@ export function Dropdown({
       <DropdownMenuContent
         collisionPadding={10}
         sideOffset={6}
-        className="menu"
+        className={`menu ${className}`}
         align={align}
       >
         {items.map((item) => (

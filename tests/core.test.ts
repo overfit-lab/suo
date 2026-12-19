@@ -241,6 +241,11 @@ test("an agent-authored message rule consumes just its matching input with the b
 });
 test("meeting rule fires once on a conflict, stays deterministic otherwise", async (ctx) => {
   const { core } = fixture(ctx);
+  const calls: string[] = [];
+  core.runtime.run = async (request) => {
+    calls.push(request.input);
+    return "建议";
+  };
   core.tree.save("main", "会前处理", spec);
   const now = Date.now();
   core.meeting("main", "评审", now + 600000);
@@ -252,8 +257,8 @@ test("meeting rule fires once on a conflict, stays deterministic otherwise", asy
   core.meeting("main", "设计讨论", now + 700000);
   await core.poll(now + 100001);
   await core.poll(now + 100002);
-  assert.equal(core.s.queue().length, 1);
-  assert.match(core.s.queue()[0].text, /撞会/);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /撞会/);
   const event = {
     kind: spec.on,
     meetingId: "more",

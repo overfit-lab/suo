@@ -3,44 +3,43 @@ import { useQuery } from "@tanstack/react-query";
 import { action, api, flash, type Item } from "./api";
 import type { Workspace } from "./main";
 export const json = (value: any) => JSON.stringify(value, null, 2);
-const defaults = [
-  {
+const defaults = {
+  rule: {
     parent: "root",
     on: "message.received",
     root: { type: "sequence", children: [] },
   },
-  { description: "" },
-  { transport: "stdio", command: "", args: [] },
-];
-export { eventNames } from "../../../packages/contracts/policies";
-export function useAutomation({
+  skill: { description: "" },
+  mcp: { transport: "stdio", command: "", args: [] },
+};
+export type ConfigurationKind = keyof typeof defaults | "history";
+export function useConfiguration({
   data,
   chat,
   panel,
-  show,
-  openChild,
-  fixedTab,
-}: Workspace & { fixedTab?: 1 | 2 }) {
+  kind,
+}: Workspace & { kind: ConfigurationKind }) {
   const advanced = panel === "高级配置";
-  const [trigger, setTrigger] = useState("message.received");
   const [trial, setTrial] = useState<{ id: string; input: unknown }>();
-  const [tab, switchTo] = useState<number>(fixedTab ?? 0),
-    [draft, edit] = useState<any>(),
+  const [draft, edit] = useState<any>(),
     [result, set] = useState<any>(),
     [proof, verify] = useState<any>(),
     [busy, lock] = useState(false);
   const { data: history } = useQuery({
     queryKey: ["tree-history", data.cursor],
     queryFn: () => api<Item[]>("tree/history"),
-    enabled: tab === 3,
+    enabled: kind === "history",
   });
-  const rows: Item[] = [
-    data.rules,
-    data.skills,
-    data.connectors,
-    history || [],
-  ][tab].filter((row: Item) => tab === 0 || tab === 2 || row.chat === chat.id);
-  const kind = ["rule", "skill", "mcp"][tab];
+  const entries: Item[] = {
+    rule: data.rules,
+    skill: data.skills,
+    mcp: data.connectors,
+    history: history ?? [],
+  }[kind];
+  const rows =
+    kind === "skill" || kind === "history"
+      ? entries.filter((row) => row.chat === chat.id)
+      : entries;
   async function run(op: string, row: Item, args?: any) {
     lock(true);
     try {
@@ -52,17 +51,17 @@ export function useAutomation({
       if (op === "verify") verify({ id: row.id, run: response.run });
       else verify(null);
       set(
-        op === "test" && tab === 0
+        op === "test" && kind === "rule"
           ? response
           : op === "verify"
             ? response.result
-            : op === "test" && tab === 1
+            : op === "test" && kind === "skill"
               ? response.tested
               : null,
       );
       if (op === "confirm") setTrial(undefined);
       flash(
-        op === "test" && tab === 1 && !response.tested?.ok
+        op === "test" && kind === "skill" && !response.tested?.ok
           ? "技能自测未通过，请让梭检查这个技能。"
           : "已完成",
       );
@@ -71,8 +70,9 @@ export function useAutomation({
     }
   }
   async function open(row?: Item) {
-    let source = row?.spec || defaults[tab];
-    if (row && tab === 1) {
+    if (kind === "history") return;
+    let source = row?.spec || defaults[kind];
+    if (row && kind === "skill") {
       const { description, program, test, check, examples } = await api(
         "skills/" + row.id,
       );
@@ -90,17 +90,9 @@ export function useAutomation({
   return {
     data,
     chat,
-    panel,
-    show,
-    openChild,
-    fixedTab,
     advanced,
-    trigger,
-    setTrigger,
     trial,
     setTrial,
-    tab,
-    switchTo,
     draft,
     edit,
     result,
@@ -108,11 +100,10 @@ export function useAutomation({
     proof,
     verify,
     busy,
-    history,
     rows,
     kind,
     run,
     open,
   };
 }
-export type AutomationState = ReturnType<typeof useAutomation>;
+export type ConfigurationState = ReturnType<typeof useConfiguration>;

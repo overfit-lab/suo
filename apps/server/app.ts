@@ -21,6 +21,7 @@ import {
 import { sanitize } from "../../packages/context/index.ts";
 import { apiKey } from "../../packages/storage/credentials.ts";
 import { ledger } from "../../packages/memory/ledger.ts";
+import { QqChannel } from "./qq-channel.ts";
 export const secret = () => randomBytes(32).toString("base64url");
 export async function createServer(home: string, dev = false) {
   const app = Fastify({
@@ -29,6 +30,8 @@ export async function createServer(home: string, dev = false) {
     forceCloseConnections: true,
   });
   const core = new Suo(home);
+  const qq = new QqChannel(core);
+  core.channels.qq = qq;
   const s = core.s;
   const cliToken = secret();
   const prefix = "/api/v1";
@@ -202,7 +205,7 @@ export async function createServer(home: string, dev = false) {
       )
       .send(createReadStream(core.chats.path(file.id)));
   });
-  registerRoutes({ app, core, s, cliToken, prefix, dev, ui });
+  registerRoutes({ app, core, s, cliToken, prefix, dev, ui, qq });
   if (dev) {
     const { createServer: makeVite } = await import("vite");
     const vite = await makeVite({

@@ -62,7 +62,7 @@ test("stopping one running conversation does not cancel a parallel reply or a qu
     return "完成 " + req.input;
   };
   core.chats.send("main", input("慢"));
-  core.chats.send("main", input("排队"));
+  core.chats.send("main", { ...input("排队"), mode: "queue" });
   core.chats.send(other.id, input("并行"));
   core.drain();
   await action(core, "main", "stop", {});

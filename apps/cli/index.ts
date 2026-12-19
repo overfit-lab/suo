@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { promptApproval } from "./approval.ts";
+import { followChat } from "./events.ts";
+import type { Message } from "../../packages/contracts/index.ts";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
@@ -7,7 +9,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { showHelp, stopCommand, webCommand } from "./help.ts";
+import { showHelp, statusCommand, stopCommand, webCommand } from "./help.ts";
 
 const home = resolve(process.env.SUO_HOME || join(homedir(), ".suo"));
 let info: { url: string; token: string };
@@ -37,6 +39,10 @@ async function run() {
   const one = process.argv.slice(2).join(" ").trim();
   if (showHelp(one)) return;
   const available = await connected();
+  if (one === statusCommand) {
+    console.log(available ? `服务运行中 ${info.url}/` : "服务未连接");
+    return;
+  }
   if (one === stopCommand) {
     if (available) await request("shutdown", {});
     console.log(available ? "正在停止梭" : "服务已停止");
@@ -71,13 +77,24 @@ async function run() {
   const cancel = () => void request("actions", { op: "stop" }).catch(() => {});
   process.on("SIGINT", cancel);
   rl?.on("SIGINT", cancel);
+  const listener = new AbortController();
   if (rl) {
     console.error("梭 · 主对话   /help 查看命令  /exit 退出");
-    const { messages } = await request("conversations/main/messages?limit=5");
-    for (const msg of messages)
+    const { messages, cursor } = await request(
+      "conversations/main/messages?limit=5",
+    );
+    for (const msg of messages.filter((row: Message) => !row.meta.taskReport))
       console.error(
         `${msg.role === "user" ? "你" : "梭"}  ${msg.text.slice(0, 400)}`,
       );
+    void followChat(
+      info,
+      request,
+      rl,
+      cursor,
+      messages.at(-1)?.seq ?? 0,
+      listener.signal,
+    );
   }
   try {
     do {
@@ -86,7 +103,21 @@ async function run() {
       if (!text) continue;
       if (rl && showHelp(text)) continue;
       try {
-        if (text.startsWith("/") && !text.startsWith("//")) {
+        const approve = text.match(/^\/approve\s+([\w-]+)$/);
+        if (rl && approve) {
+          const row = await request("approvals/" + approve[1]);
+          if (row.status !== "pending") throw new Error("申请已处理");
+          const decision = await promptApproval(row, rl);
+          if (decision)
+            await request(`approvals/${row.id}/decision`, {
+              ...decision,
+              hash: row.hash,
+              expectedRevision: row.revision,
+            });
+          continue;
+        }
+        const steer = text.match(/^\/steer\s+([\s\S]+)$/);
+        if (!steer && text.startsWith("/") && !text.startsWith("//")) {
           let result = await request("commands", { text });
           if (result.confirm) {
             console.error(result.text);
@@ -105,9 +136,11 @@ async function run() {
           continue;
         }
         const { messageId } = await request("conversations/main/messages", {
-          text: text.replace(/^\/\//, "/"),
+          text: steer ? steer[1] : text.replace(/^\/\//, "/"),
+          mode: steer ? "steer" : "now",
           clientMessageId: crypto.randomUUID(),
         });
+        if (rl || steer) continue;
         let printed = 0;
         const shown = new Set<string>();
         for (;;) {
@@ -116,13 +149,7 @@ async function run() {
           );
           if (approval && !shown.has(approval.id)) {
             shown.add(approval.id);
-            const decision = await promptApproval(approval, rl);
-            if (decision)
-              await request(`approvals/${approval.id}/decision`, {
-                ...decision,
-                hash: approval.hash,
-                expectedRevision: approval.revision,
-              });
+            await promptApproval(approval, null);
           }
           if (response) {
             console.log(response.text.slice(printed));
@@ -143,6 +170,7 @@ async function run() {
       }
     } while (!one);
   } finally {
+    listener.abort();
     rl?.close();
   }
 }

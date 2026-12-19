@@ -1,5 +1,3 @@
-import { realpathSync } from "node:fs";
-import { dirname, basename, join } from "node:path";
 import {
   defaultPermission,
   type PermissionMode,
@@ -8,7 +6,9 @@ import { ensure, type Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { strongest, type Effect } from "./effects.ts";
 import { shellTargets } from "./shell.ts";
-import { containsPath, type Workspace } from "./projects.ts";
+import { canonical, containsPath, type Workspace } from "./directories.ts";
+import { projectLookup } from "./projects.ts";
+import { defaultWorkspace } from "./defaultWorkspace.ts";
 import type { WorkspacePlan } from "./workspace.ts";
 
 export type ActionGrant = { workspace?: Workspace; external?: boolean };
@@ -17,7 +17,7 @@ export type ActionPolicy = {
   workspace?: WorkspacePlan;
   external?: boolean;
   effect?: Effect;
-  shell?: boolean;
+  shell?: boolean | "read";
   mode?: PermissionMode;
 };
 
@@ -28,48 +28,44 @@ export function runPermission(
   worker?: Item,
 ) {
   const revision = chat.agentRevision ?? 0;
+  const project = worker?.relation === "project";
   const selected =
-    backend?.startsWith("pi/") &&
-    (!worker || worker.permissionRevision === revision) &&
+    !!backend &&
+    (!worker ||
+      (project ? worker.targetRevision : worker.permissionRevision) ===
+        revision) &&
     (chat.backend || store.prefs()["agent.default"]) === backend;
   return (): PermissionMode | undefined => {
-    if (!selected) return;
     const current = store.need(chat.id, "chat");
-    if ((current.agentRevision ?? 0) === revision && !current.archived)
-      return chat.permission || defaultPermission;
+    const origin = project ? store.need(worker.chat, "chat") : undefined;
+    if (
+      !selected ||
+      (current.agentRevision ?? 0) !== revision ||
+      current.archived
+    )
+      return;
+    const mode: PermissionMode = chat.permission || defaultPermission;
+    if (!origin) return mode;
+    const source: PermissionMode = origin.permission || defaultPermission;
+    if (mode === "plan" || source === "plan") return "plan";
+    if (mode === "ask" || source === "ask") return "ask";
+    return mode === "full" ? source : mode;
   };
 }
 
-function canonical(path: string) {
-  let parent = path;
-  const suffix: string[] = [];
-  for (;;) {
-    try {
-      return join(realpathSync(parent), ...suffix.reverse());
-    } catch {
-      if (parent === dirname(parent)) return path;
-      suffix.push(basename(parent));
-      parent = dirname(parent);
-    }
-  }
-}
 export function checkProjectTargets(
   store: Store,
   directory: string,
   paths: string[],
 ) {
   if (!paths.length) return;
-  const roots = store
-    .all("project")
-    .filter((project) => project.binding && project.directory)
-    .map((project) => project.directory as string)
-    .sort((left, right) => right.length - left.length);
-  const project = (path: string) =>
-    roots.find((root) => containsPath(root, path));
-  const current = project(directory);
-  if (!roots.length || (roots.length === 1 && current)) return;
+  const project = projectLookup(store);
+  const home = defaultWorkspace(store).directory;
+  const root = (path: string) =>
+    containsPath(home, path) ? home : project(path)?.directory;
+  const current = root(directory);
   for (const path of new Set(paths)) {
-    const owner = project(canonical(path));
+    const owner = root(canonical(path));
     ensure(!owner || owner === current, "请在目标项目的聊天中修改该项目", 403);
   }
 }
@@ -92,7 +88,7 @@ export function verdict(mode: PermissionMode | undefined, effect: Effect) {
   ensure(effect !== "login", "请亲自完成登录", 403);
   if (!mode) return "ask";
   if (effect === "read") return "allow";
-  ensure(mode !== "plan", "Plan 仅允许读取和查询", 403);
+  ensure(mode !== "plan", "当前仅支持读取和查询", 403);
   if (mode === "full" || (mode === "auto" && effect === "change"))
     return "allow";
   return "ask";

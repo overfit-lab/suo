@@ -1,10 +1,16 @@
+import { visibleProjects } from "../permissions/projects.ts";
 import { conversationLists } from "../contracts/behavior.ts";
 import { z } from "zod";
 import { eventNames, learningCapabilities } from "../contracts/policies.ts";
 import type { Life } from "../core/life.ts";
 import { ensure, uid } from "../storage/index.ts";
 import { sanitize } from "../context/index.ts";
-import { ruleGuide, tick } from "../behavior/index.ts";
+import {
+  messageForAgent,
+  taskForAgent,
+  topicForAgent,
+} from "../context/agentView.ts";
+import { ruleGuide, tick, validateTree } from "../behavior/index.ts";
 import { skillSchema } from "../skills/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { type Expose, text, id, obj } from "./index.ts";
@@ -23,7 +29,7 @@ export function conversationTools(
     "history_search",
     "检索本聊天原文",
     { query: text },
-    (a) => s.search(a.query, chat, 10, "assistant"),
+    (a) => s.search(a.query, chat, 10, "assistant").map(messageForAgent),
     { read: true },
   );
   expose(
@@ -33,11 +39,14 @@ export function conversationTools(
     (a) => {
       const msg = s.msg(a.id);
       ensure(msg.chat === chat && !msg.meta.suppressed, "无权读取");
-      return msg;
+      return { ...messageForAgent(msg), reference: chats.reference(msg) };
     },
     { read: true },
   );
+  const taskView = (row: Item) => taskForAgent(row, s.prefs().timezone);
   for (const [kind, name] of Object.entries(conversationLists)) {
+    const view =
+      kind === "task" ? taskView : kind === "topic" ? topicForAgent : undefined;
     expose(
       kind + "_list",
       `当前聊天的${name}列表`,
@@ -46,12 +55,21 @@ export function conversationTools(
         (kind === "rule"
           ? work.tree.visibleRules(chat).slice(0, 40)
           : s.all(kind, chat, 40)
-        ).map(sanitize),
+        ).map((row) => (view ? view(row) : sanitize(row))),
       { read: true },
     );
-    expose(kind + "_get", `查看${name}`, { id }, (a) => own(a.id, kind), {
-      read: true,
-    });
+    expose(
+      kind + "_get",
+      `查看${name}`,
+      { id },
+      (a) => {
+        const row = own(a.id, kind);
+        return view ? view(row) : row;
+      },
+      {
+        read: true,
+      },
+    );
   }
   expose(
     "memory_search",
@@ -105,29 +123,35 @@ export function conversationTools(
       status: "completed",
     }),
   );
-  expose(
-    "project_list",
-    "查看当前工作区",
-    {},
-    () => {
-      const p = s.get(s.need(chat).projectId || "");
-      return p ? [{ id: p.id, title: p.title }] : [];
-    },
-    { read: true },
-  );
+  const projects = () => {
+    const linked = s.need(chat).projectId;
+    return visibleProjects(s, chat).map(
+      ({ id, title, directory, projectChat, binding }) => ({
+        id,
+        title,
+        directory,
+        projectChat: binding ? projectChat : undefined,
+        linked: linked === id,
+        current: !!binding && projectChat === chat,
+      }),
+    );
+  };
+  expose("project_list", "查看已关联的项目和项目对话", {}, projects, {
+    read: true,
+  });
   expose(
     "project_get",
-    "当前项目资料",
+    "查看项目和项目对话",
     { id },
     (a) => {
-      ensure(a.id === s.need(chat).projectId, "无权读取");
-      const p = s.need(a.id);
-      return { title: p.title, id: p.id };
+      const project = projects().find((p) => p.id === a.id);
+      ensure(project, "请选择当前可用的项目", 403);
+      return project;
     },
     { read: true },
   );
   expose("topic_create", "建立话题", { title: text }, (a) =>
-    chats.topic(chat, a.title),
+    topicForAgent(chats.topic(chat, a.title)),
   );
   expose(
     "topic_update",
@@ -140,7 +164,7 @@ export function conversationTools(
     },
     (a) => {
       const old = own(a.id, "topic");
-      return s.patch(
+      const updated = s.patch(
         a.id,
         {
           checkpoint: a.checkpoint,
@@ -154,6 +178,7 @@ export function conversationTools(
         },
         a.expectedRevision,
       );
+      return topicForAgent(updated);
     },
   );
   expose("topic_link", "关联消息和话题", { messageId: id, topicId: id }, (a) =>
@@ -199,7 +224,8 @@ export function conversationTools(
     (a) => {
       const c = related().find((c) => c.id === a.id);
       ensure(c, "没有访问权限");
-      return sanitize(c);
+      const { id, title, type, parentId, archived, projectId } = c;
+      return { id, title, type, parentId, archived, projectId };
     },
     { read: true },
   );
@@ -239,7 +265,7 @@ export function conversationTools(
     expose(name, "向自己创建的聊天发送便笺或请求", { id, text }, (a) => {
       ensure(a.id !== chat && related().some((c) => c.id === a.id), "无权转发");
       return name === "chat_note"
-        ? s.add(a.id, "system", a.text, { from: chat })
+        ? messageForAgent(s.add(a.id, "system", a.text, { from: chat }))
         : chats.send(
             a.id,
             { text: a.text, clientMessageId: uid() },
@@ -247,29 +273,38 @@ export function conversationTools(
           );
     });
   expose("task_update", "更新待办", { id, title: text }, (a) =>
-    s.patch(own(a.id, "task").id, { title: a.title }),
+    taskView(s.patch(own(a.id, "task").id, { title: a.title })),
   );
   expose("task_cancel", "取消任务", { id }, (a) =>
-    work.controlTask(own(a.id, "task").id, "cancel"),
+    taskView(work.controlTask(own(a.id, "task").id, "cancel")),
   );
   expose(
     "agent_list",
-    "已接入后端",
-    {},
-    () => [...work.runtime.installed(), ...work.runtime.configured()],
+    "列出助手节点可选的助手标识，后台执行时传 background=true",
+    { background: z.boolean().optional() },
+    (args) => work.runtime.agents(args.background),
     { read: true },
   );
   expose(
     "agent_spawn",
     "派遣尚未开始的任务",
     { id, relation: z.enum(["new", "sub", "worker"]) },
-    (a) => work.controlTask(own(a.id, "task").id, "start", a),
+    (a) => taskView(work.controlTask(own(a.id, "task").id, "start", a)),
   );
-  expose("agent_status", "查看派遣进度", { id }, (a) => own(a.id, "task"), {
-    read: true,
-  });
-  expose("agent_send", "提供所需补充信息", { id, note: text }, (a) =>
-    work.controlTask(own(a.id, "task").id, "retry", a),
+  expose(
+    "agent_status",
+    "查看派遣进度",
+    { id },
+    (a) => taskView(own(a.id, "task")),
+    {
+      read: true,
+    },
+  );
+  expose(
+    "agent_send",
+    "向排队或执行中的任务追加要求，或答复任务提出的问题",
+    { id, note: text },
+    (a) => taskView(work.controlTask(own(a.id, "task").id, "send", a)),
   );
   expose(
     "tree_get",
@@ -291,6 +326,26 @@ export function conversationTools(
   );
   const learning = learningCapabilities(s.prefs()["learning.mode"]);
   if (learning.author) {
+    if (chat === "main" && learning.execute)
+      expose(
+        "tree_set_agent",
+        "设置所有聊天共用的内置助手节点。id 和根节点 revision 来自 tree_get，agent 取自 agent_list，传 null 恢复跟随。自定义规则使用 tree_evolve。",
+        {
+          id,
+          revision: z.number().int().nonnegative(),
+          agent: z.string().min(1).nullable(),
+        },
+        (args) => {
+          const current = learningCapabilities(s.prefs()["learning.mode"]);
+          ensure(current.author && current.execute, "请开启自动学习");
+          return work.tree.setAgent(args.id, args.agent, args.revision);
+        },
+        {
+          effect: "send",
+          approval: (args) =>
+            `更改所有聊天的助手设置，${args.agent ? `将相关内容交给 ${args.agent}` : "恢复跟随聊天或任务"}`,
+        },
+      );
     expose(
       "tree_evolve",
       "创建或替换行为树规则。definition 结构见 tree_get 返回的 guide；修改前用 rule_simulate 验证，修改已有规则时带上 id、revision 和完整 definition。删除规则用 tree_remove。",
@@ -302,6 +357,13 @@ export function conversationTools(
       },
       (a) =>
         work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
+      {
+        approval: (args) => {
+          const agents = validateTree(args.definition.root, "simulation");
+          if (agents.size)
+            return `允许规则「${args.title}」将相关内容交给 ${[...agents].join("、")}？`;
+        },
+      },
     );
     expose(
       "tree_remove",

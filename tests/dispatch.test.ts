@@ -247,8 +247,12 @@ test("checkpoint recovery resumes isolated reading and holds tasks with side eff
       new AbortController().signal,
       { worker: task },
     );
-    await tools.progress_report.call({
+    const receipt = await tools.progress_report.call({
       progress: "已读资料",
+      next: "生成汇总",
+    });
+    assert.deepEqual(receipt.checkpoint, {
+      completed: "已读资料",
       next: "生成汇总",
     });
     if (write)
@@ -260,13 +264,13 @@ test("checkpoint recovery resumes isolated reading and holds tasks with side eff
   const next = await restart();
   assert.equal(next.s.need(safe).status, "queued");
   assert.equal(next.s.need(review).status, "needs_review");
-  let checkpoint = "";
+  let checkpoint;
   next.runtime.run = async (req) => {
-    checkpoint = req.context.checkpoint!.next!;
+    checkpoint = req.context.checkpoint;
     return "已汇总";
   };
   await idle(next);
-  assert.equal(checkpoint, "生成汇总");
+  assert.deepEqual(checkpoint, { completed: "已读资料", next: "生成汇总" });
   assert.throws(() => next.controlTask(review, "resume"));
   next.controlTask(review, "resume", { confirmed: true });
   assert.equal(next.s.need(review).status, "queued");
@@ -277,7 +281,7 @@ test("a rule passes its requested work to the model and an event stays consumed 
   const { s, tree } = core;
   tree.save("main", "交给助手", {
     on: "message.received",
-    root: { type: "wake", reason: "只列出差异" },
+    root: { type: "agent", reason: "只列出差异" },
   });
   core.runtime.run = async (req) => req.context.instructions!;
   core.chats.send("main", input("比较两个方案"));

@@ -265,7 +265,10 @@ test("ACP applies session modes independently of model configuration", async (ct
   ];
   const controls = await core.runtime.options("fixture");
   assert.equal(controls.model?.options[1].value, "pro");
-  assert.equal(controls.permission?.options[1].value, "read-only");
+  assert.equal(controls.permission?.currentValue, "auto");
+  assert.ok(
+    controls.permission?.options.some((option) => option.value === "plan"),
+  );
   const signal = AbortSignal.timeout(10000);
   const request = {
     runId: uid(),
@@ -283,7 +286,7 @@ test("ACP applies session modes independently of model configuration", async (ct
   assert.equal(
     await core.runtime.run({
       ...request,
-      selection: { model: "pro", permission: "read-only" },
+      selection: { model: "pro", permission: "plan" },
     }),
     "pro low read-only restricted",
   );
@@ -329,6 +332,7 @@ test("ACP negotiates append mode and keeps turn data out of the system prompt", 
         backend,
         runId,
         signal,
+        selection: { permission: "full" },
         tools: registry(core, "main", runId, signal, {
           backend,
           readOnly: true,
@@ -348,6 +352,10 @@ test("ACP negotiates append mode and keeps turn data out of the system prompt", 
       }),
     );
     const prompt = res.prompt[0].text;
+    assert.doesNotMatch(
+      JSON.stringify([res.systemPrompt, prompt]),
+      /当前权限|Full Access|系统审批/,
+    );
     assert.match(prompt, /临时资料784/);
     assert.ok(prompt.endsWith("请求486"));
     if (supported) {

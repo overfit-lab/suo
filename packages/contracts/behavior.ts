@@ -27,8 +27,16 @@ export function parentsFor(phase: Phase): Parent[] {
   ];
 }
 export const branches = ["selector", "sequence", "parallel"];
-export const modifiers = ["retry", "cooldown", "inverter", "force_success"];
-const effects = ["remind", "wake", "skill", "nothing", "stop"];
+export const modifiers = [
+  "retry",
+  "cooldown",
+  "timeout",
+  "inverter",
+  "force_success",
+];
+export type AgentNode = { type: "agent"; agent?: string; reason?: string };
+export const stopTargets = { run: "本次执行", branch: "仅当前分支" } as const;
+const effects = ["remind", "agent", "skill", "nothing", "stop"];
 export const actionsFor: Record<Phase, string[]> = {
   event: effects,
   context: ["inject"],
@@ -97,6 +105,7 @@ export const operationNames: Record<string, string> = {
   skill_run: "运行技能",
   notify_owner: "发送提醒",
   tree_evolve: "更新行为树",
+  tree_set_agent: "设置节点助手",
   tree_remove: "删除行为树规则",
   read: "读取文件",
   write: "写入文件",

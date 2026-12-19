@@ -25,11 +25,15 @@ export const permissions = [
 ] as const;
 export type PermissionMode = (typeof permissions)[number]["value"];
 export const defaultPermission: PermissionMode = "auto";
+export const permissionControl = {
+  currentValue: defaultPermission,
+  options: [...permissions],
+};
 export const permissionValues: readonly string[] = permissions.map(
   ({ value }) => value,
 );
 export function isReadOnly(mode?: string | null) {
-  return mode === "read-only" || mode === "plan";
+  return mode === "plan";
 }
 export function permissionNotice(mode: string) {
   const selected = permissions.find(({ value }) => mode === value);

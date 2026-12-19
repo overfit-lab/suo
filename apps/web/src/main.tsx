@@ -171,7 +171,9 @@ function App() {
     );
   const workspace: Workspace = {
     data,
-    inlineApprovals: data.approvals.filter((row) => row.chat === chat.id),
+    inlineApprovals: data.approvals.filter(
+      (row) => row.chat === chat.id || row.originChat === chat.id,
+    ),
     chat,
     ...nav,
     edit,

@@ -4,6 +4,7 @@ import { readProfile, writeProfile } from "../packages/storage/profile.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture, input } from "./fixture.ts";
+import { action } from "../packages/core/commands.ts";
 import { backend, reply, failure, type Payload } from "./chatStream.ts";
 
 function conversation(ctx: TestContext) {
@@ -40,6 +41,85 @@ function conversation(ctx: TestContext) {
     },
   };
 }
+
+test("approval settings stay outside model messages and preserve the conversation prefix", async (ctx) => {
+  const { core, send } = conversation(ctx);
+  let previous = await send("记下代号青梨");
+  for (const permission of ["ask", "full", "auto"]) {
+    core.chats.change("main", { permission });
+    const next = await send("继续");
+    assert.deepEqual(next.tools, previous.tools);
+    assert.deepEqual(
+      next.messages.slice(0, previous.messages.length),
+      previous.messages,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(next.messages),
+      /当前权限|系统审批|Full Access|\bAsk\b|\bAuto\b/,
+    );
+    previous = next;
+  }
+});
+
+test("model-facing chat, task and history queries expose useful data without execution records", async (ctx) => {
+  const { core, send } = conversation(ctx);
+  core.chats.change("main", { permission: "auto" });
+  await send("请记下代号青橙", reply("确认代号青橙"));
+  const answer = core.s.messages("main").at(-1)!;
+  const task = core.task("main", "整理草稿", {
+    access: { workspace: "write" },
+  });
+  const response = await send(
+    "查询这次任务和代号",
+    reply([
+      {
+        name: "tool_search",
+        args: { query: "chat_get,task_list,message_get" },
+      },
+    ]),
+    reply([
+      { name: "chat_get", args: { id: "main" } },
+      { name: "agent_status", args: { id: task.id } },
+      { name: "task_get", args: { id: task.id } },
+      { name: "task_list" },
+      { name: "history_search", args: { query: "确认代号青橙" } },
+      { name: "message_get", args: { id: answer.id } },
+      { name: "status_get" },
+    ]),
+    reply("查完了"),
+  );
+  const [, ...results] = response.messages
+    .filter((row) => row.role === "tool")
+    .map((row) => JSON.parse(row.content));
+  assert.equal(results[0].id, "main");
+  for (const result of [results[1], results[2], results[3][0]]) {
+    assert.equal(result.id, task.id);
+    assert.equal(result.status, task.status);
+    assert.equal(result.goal, task.goal);
+  }
+  assert.equal(results[4][0].text, answer.text);
+  assert.equal(results[5].text, answer.text);
+  assert.ok(results[6].tools.includes("agent_status"));
+  assert.doesNotMatch(
+    JSON.stringify(results),
+    /"(permission|agentRevision|permissionRevision|runId|binding|backend|meta)":/,
+  );
+});
+
+test("quota updates preserve the full model request prefix and append the new limit", async (ctx) => {
+  const { core, send } = conversation(ctx);
+  const first = await send("整理工作区");
+  await action(core, "main", "config", {
+    values: { "workspace.quotaMB": "23" },
+  });
+  const next = await send("现在的配额是多少？");
+  assert.deepEqual(next.tools, first.tools);
+  assert.deepEqual(
+    next.messages.slice(0, first.messages.length),
+    first.messages,
+  );
+  assert.match(next.messages.at(-1)!.content, /quotaMB\D+23/);
+});
 
 test("ordinary project wording and short follow-ups retain the earlier decision as real conversation turns", async (ctx) => {
   const { core, send } = conversation(ctx);
@@ -177,12 +257,11 @@ test("read-only and limited turns only advertise operations available on this re
     assert.ok(names(interactive).includes(name));
   core.chats.change("main", { permission: "plan" });
   const plan = await send("请帮忙看看");
-  for (const name of [
-    "memory_propose",
-    "task_create",
-    "tree_evolve",
-    "workspace_request",
-  ]) {
+  assert.doesNotMatch(
+    JSON.stringify(plan.messages),
+    /当前权限|\bPlan\b|系统审批/,
+  );
+  for (const name of ["memory_propose", "task_create", "tree_evolve"]) {
     assert.ok(!names(plan).includes(name));
     assert.ok(!plan.messages[0].content.includes(name));
   }
@@ -336,6 +415,7 @@ test("profile edits reach the next request and stale updates protect local Markd
   const before = await send("你好");
   assert.match(before.messages[0].content, /优先校对事实/);
   assert.match(before.messages[0].content, /我在学习陶艺/);
+  assert.doesNotMatch(before.messages[0].content, /当前权限|系统审批/);
   assert.doesNotMatch(
     JSON.stringify(core.snapshot()),
     /优先校对事实|我在学习陶艺/,
