@@ -12,10 +12,12 @@ import {
 } from "./qq-messages.ts";
 import { pendingApproval } from "./qq-approvals.ts";
 import { readQqConfig, saveQqConfig } from "./qq-config.ts";
-import { chunkText, QQ_TEXT_LIMIT } from "./qq-chunk.ts";
+import { QQ_TEXT_LIMIT } from "./qq-chunk.ts";
+import { planQqMessage } from "./qq-markdown.ts";
 import { QqRateLimiter, type QqLimits } from "./qq-limiter.ts";
 import { createSdkTransport } from "./qq-sdk.ts";
 import type {
+  QqFormat,
   QqIncoming,
   QqOutgoing,
   QqStoredConfig,
@@ -311,10 +313,13 @@ export class QqChannel {
     if (!this.transport || this.s.get(key)) return;
     const reply = prepareQqReply(this.s, delivery, this.config(), this.now());
     if (!reply) return;
-    const chunks = chunkText(reply.text, QQ_TEXT_LIMIT);
+    const plan = planQqMessage(reply.text, {
+      markdown: delivery.type === "message.done",
+      limit: QQ_TEXT_LIMIT,
+    });
     let sent = 0;
-    for (const chunk of chunks) {
-      if (await this.sendChunk(reply, delivery, chunk)) sent++;
+    for (const chunk of plan.chunks) {
+      if (await this.sendChunk(reply, delivery, chunk, plan.format)) sent++;
       else break;
     }
     if (!sent) return;
@@ -325,7 +330,7 @@ export class QqChannel {
         delivery,
         replyTo: reply.messageId,
         chunks: sent,
-        partial: sent < chunks.length,
+        partial: sent < plan.chunks.length,
       },
       key,
     );
@@ -335,6 +340,7 @@ export class QqChannel {
     reply: QqReply,
     delivery: QqDelivery,
     text: string,
+    format: QqFormat,
   ): Promise<boolean> {
     for (let guard = 0; guard < 120; guard++) {
       const transport = this.transport;
@@ -363,6 +369,7 @@ export class QqChannel {
       const outgoing: QqOutgoing = {
         openid: reply.openid,
         text,
+        format,
         msgId: plan.passive ? reply.msgId : undefined,
         msgSeq: seq,
         passive: plan.passive,

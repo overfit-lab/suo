@@ -31,6 +31,38 @@ export class QqHttpError extends Error {
   }
 }
 
+const QQ_MARKDOWN_ERROR_CODES = new Set([
+  22006, 304061, 40034008, 40034009, 40034010, 40034011, 40034124, 40034127,
+]);
+
+function errorCode(error: QqHttpError): number {
+  try {
+    return Number((JSON.parse(error.body) as any)?.code) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** QQ 明确拒绝 Markdown 内容时允许把同一条消息改为纯文本重发。 */
+export function isMarkdownRejected(error: unknown): boolean {
+  if (!(error instanceof QqHttpError)) return false;
+  if (error.status !== 400 && error.status !== 403) return false;
+  return (
+    QQ_MARKDOWN_ERROR_CODES.has(errorCode(error)) ||
+    /markdown/i.test(error.body)
+  );
+}
+
+function isMarkdownDisabled(error: unknown): boolean {
+  if (!(error instanceof QqHttpError)) return false;
+  return (
+    errorCode(error) === 40034127 ||
+    /markdown.{0,6}权限|权限.{0,6}markdown|无.*markdown模板权限/i.test(
+      error.body,
+    )
+  );
+}
+
 export class QqRestClient {
   private config: { appId: string; appSecret: string; sandbox: boolean };
   private fetchImpl: typeof fetch;
@@ -40,6 +72,7 @@ export class QqRestClient {
   private timeoutMs: number;
   private tokenValue = "";
   private tokenExpiresAt = 0;
+  private markdownDisabled = false;
 
   constructor(
     options: QqRestOptions | (QqStoredConfig & Partial<QqRestOptions>),
@@ -82,14 +115,29 @@ export class QqRestClient {
   }
 
   async send(message: QqOutgoing): Promise<void> {
-    const body: Record<string, unknown> = {
-      content: message.text,
-      msg_type: 0,
-    };
+    const markdown = message.format === "markdown" && !this.markdownDisabled;
+    try {
+      await this.sendBody(message, markdown);
+    } catch (error) {
+      if (!markdown || !isMarkdownRejected(error)) throw error;
+      if (isMarkdownDisabled(error)) this.markdownDisabled = true;
+      await this.sendBody(message, false);
+    }
+  }
+
+  private body(message: QqOutgoing, markdown: boolean) {
+    const body: Record<string, unknown> = markdown
+      ? { markdown: { content: message.text }, msg_type: 2 }
+      : { content: message.text, msg_type: 0 };
     if (message.passive && message.msgId) {
       body.msg_id = message.msgId;
       body.msg_seq = message.msgSeq;
     }
+    return body;
+  }
+
+  private async sendBody(message: QqOutgoing, markdown: boolean) {
+    const body = this.body(message, markdown);
     const path = `/v2/users/${encodeURIComponent(message.openid)}/messages`;
     try {
       await this.sendOnce(path, body, false);

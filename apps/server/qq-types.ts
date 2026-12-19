@@ -16,10 +16,14 @@ export interface QqIncoming {
   receivedAt: number;
 }
 
+/** Outgoing message format. Markdown falls back to plain text when rejected. */
+export type QqFormat = "text" | "markdown";
+
 /** A passive C2C reply addressed to a QQ user openid. */
 export interface QqOutgoing {
   openid: string;
   text: string;
+  format?: QqFormat;
   msgId?: string;
   msgSeq: number;
   passive: boolean;

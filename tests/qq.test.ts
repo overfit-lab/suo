@@ -180,6 +180,7 @@ test("QQ accounts, Web and CLI share main history and reply only to the originat
       msgId: "same",
       msgSeq: 1,
       passive: true,
+      format: "text",
       text: "回复：手机继续",
     },
     {
@@ -187,6 +188,7 @@ test("QQ accounts, Web and CLI share main history and reply only to the originat
       msgId: "same",
       msgSeq: 1,
       passive: true,
+      format: "text",
       text: "回复：换号追问",
     },
   ]);

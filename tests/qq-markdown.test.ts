@@ -1,0 +1,267 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  chunkMarkdown,
+  hasQqMarkdown,
+  planQqMessage,
+} from "../apps/server/qq-markdown.ts";
+import { QQ_TEXT_LIMIT } from "../apps/server/qq-chunk.ts";
+import {
+  QqHttpError,
+  QqRestClient,
+  QQ_TOKEN_URL,
+} from "../apps/server/qq-rest.ts";
+import { QqChannel } from "../apps/server/qq-channel.ts";
+import { fixture, idle } from "./fixture.ts";
+import { FakeTransport, configureCore, silent, until } from "./qqFixture.ts";
+
+function mockFetch(
+  respond: (body: any, url: string) => Response | Promise<Response>,
+) {
+  const bodies: any[] = [];
+  let tokenCalls = 0;
+  const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === QQ_TOKEN_URL) {
+      tokenCalls++;
+      return new Response(
+        JSON.stringify({ access_token: "token-1", expires_in: 7200 }),
+        { status: 200 },
+      );
+    }
+    const body = JSON.parse(String(init?.body || "{}"));
+    bodies.push(body);
+    return respond(body, url);
+  };
+  return { fetchImpl: fetchImpl as unknown as typeof fetch, bodies, tokenCalls: () => tokenCalls };
+}
+
+function client(fetchImpl: typeof fetch) {
+  return new QqRestClient({
+    appId: "app",
+    appSecret: "secret",
+    sandbox: false,
+    fetchImpl,
+    sleep: async () => {},
+    now: () => 1000,
+    attempts: 1,
+  });
+}
+
+test("QQ markdown plan keeps supported replies and falls back for unsupported structures", () => {
+  assert.equal(hasQqMarkdown("普通回复"), false);
+  assert.equal(hasQqMarkdown("第一行\n第二行"), false);
+  assert.equal(
+    hasQqMarkdown("## 标题\n\n- 第一项\n- 第二项\n\n[文档](https://example.com)"),
+    true,
+  );
+  assert.equal(hasQqMarkdown("看代码：\n\n```js\nlet a = 1;\n```"), false);
+  assert.equal(hasQqMarkdown("| 名称 | 值 |\n| --- | --- |\n| a | 1 |"), false);
+
+  const markdown = planQqMessage("## 标题\n\n- 一项\n- 二项");
+  assert.equal(markdown.format, "markdown");
+  assert.deepEqual(markdown.chunks, ["## 标题\n\n- 一项\n- 二项"]);
+  const plain = planQqMessage("## 标题\n\n- 一项\n- 二项", { markdown: false });
+  assert.equal(plain.format, "text");
+  const code = planQqMessage("```\ncode\n```");
+  assert.equal(code.format, "text");
+});
+
+test("QQ markdown chunking respects limits, boundaries and inline syntax", () => {
+  assert.deepEqual(chunkMarkdown(""), []);
+  assert.deepEqual(chunkMarkdown("短文本"), ["短文本"]);
+  const paragraphs = Array.from(
+    { length: 20 },
+    (_, index) => `## 小节 ${index}\n\n- 第 ${index} 项的说明文字。`,
+  ).join("\n\n");
+  const chunks = chunkMarkdown(paragraphs, 120);
+  assert.ok(chunks.length > 1);
+  assert.equal(chunks.join(""), paragraphs);
+  assert.ok(chunks.every((chunk) => Array.from(chunk).length <= 120));
+  assert.ok(chunks.slice(0, -1).every((chunk) => chunk.endsWith("\n\n")));
+  const link = `第一段说明文字\n查看 [文档](https://example.com/a) 的说明`;
+  const pieces = chunkMarkdown(link, 30);
+  assert.equal(pieces.join(""), link);
+  assert.ok(pieces.some((piece) => piece.includes("[文档](https://example.com/a)")));
+  const inline = "`" + "x".repeat(80) + "` 后续说明";
+  const parts = chunkMarkdown(inline, 40);
+  assert.equal(parts.join(""), inline);
+});
+
+test("QQ REST client sends markdown bodies and falls back to text when rejected", async () => {
+  let rejections = 1;
+  const mock = mockFetch((body) => {
+    if (body.msg_type === 2 && rejections > 0) {
+      rejections--;
+      return new Response(
+        JSON.stringify({ code: 40034011, message: "无效的markdown内容" }),
+        { status: 400 },
+      );
+    }
+    return new Response(JSON.stringify({ id: "ok" }), { status: 200 });
+  });
+  const rest = client(mock.fetchImpl);
+  await rest.send({
+    openid: "user-a",
+    text: "## 标题",
+    format: "markdown",
+    msgId: "m1",
+    msgSeq: 1,
+    passive: true,
+  });
+  assert.equal(mock.bodies.length, 2);
+  assert.deepEqual(mock.bodies[0], {
+    markdown: { content: "## 标题" },
+    msg_type: 2,
+    msg_id: "m1",
+    msg_seq: 1,
+  });
+  assert.equal("content" in mock.bodies[0], false);
+  assert.deepEqual(mock.bodies[1], {
+    content: "## 标题",
+    msg_type: 0,
+    msg_id: "m1",
+    msg_seq: 1,
+  });
+  assert.equal(mock.tokenCalls(), 1);
+});
+
+test("QQ REST client remembers missing markdown permission and keeps other errors", async () => {
+  const permission = mockFetch((body) => {
+    if (body.msg_type === 2)
+      return new Response(
+        JSON.stringify({ code: 40034127, message: "无markdown模板权限" }),
+        { status: 400 },
+      );
+    return new Response(JSON.stringify({ id: "ok" }), { status: 200 });
+  });
+  const rest = client(permission.fetchImpl);
+  await rest.send({
+    openid: "user-a",
+    text: "## 第一次",
+    format: "markdown",
+    msgSeq: 1,
+    passive: false,
+  });
+  await rest.send({
+    openid: "user-a",
+    text: "## 第二次",
+    format: "markdown",
+    msgSeq: 2,
+    passive: false,
+  });
+  assert.deepEqual(
+    permission.bodies.map((body) => body.msg_type),
+    [2, 0, 0],
+  );
+  assert.equal(permission.bodies[2].content, "## 第二次");
+
+  const expired = mockFetch(
+    () =>
+      new Response(
+        JSON.stringify({ code: 40034005, message: "回复消息msg_id已过期" }),
+        { status: 400 },
+      ),
+  );
+  await assert.rejects(
+    () =>
+      client(expired.fetchImpl).send({
+        openid: "user-a",
+        text: "## 标题",
+        format: "markdown",
+        msgId: "old",
+        msgSeq: 1,
+        passive: true,
+      }),
+    (error: unknown) =>
+      error instanceof QqHttpError && error.status === 400,
+  );
+  assert.equal(expired.bodies.length, 1);
+});
+
+test("QQ channel sends assistant replies as markdown and keeps notices as text", async (ctx) => {
+  const { core } = fixture(ctx);
+  core.runtime.run = async (request) => {
+    if (request.input === "排版")
+      return "## 总结\n\n- **第一项**\n- 第二项\n\n查看 [文档](https://example.com)";
+    if (request.input === "代码")
+      return "改动如下：\n\n```js\nconsole.log(1);\n```";
+    if (request.input === "审批")
+      return (await request.permission("标题", {})) ? "通过" : "拒绝";
+    return "完成";
+  };
+  const transport = new FakeTransport();
+  configureCore(core, ["A"]);
+  const qq = new QqChannel(core, {
+    transportFactory: () => transport,
+    sleep: async () => {},
+    logger: silent,
+    limits: { c2cPassive: 20, passiveTtlMs: 60 * 60 * 1000 },
+  });
+  await qq.start();
+
+  const send = async (msgId: string, text: string) => {
+    transport.emit({ openid: "A", msgId, text, receivedAt: Date.now() });
+    await idle(core);
+    await until(() =>
+      transport.sent.some((message) => message.msgId === msgId),
+    );
+  };
+  await send("md", "排版");
+  const markdown = transport.sent.find((message) => message.msgId === "md")!;
+  assert.equal(markdown.format, "markdown");
+  assert.match(markdown.text, /^## 总结/);
+
+  await send("code", "代码");
+  const code = transport.sent.find((message) => message.msgId === "code")!;
+  assert.equal(code.format, "text");
+  assert.match(code.text, /```js/);
+
+  transport.sent.length = 0;
+  transport.emit({ openid: "A", msgId: "ask", text: "审批", receivedAt: Date.now() });
+  await until(() => transport.sent.length === 1);
+  const reminder = transport.sent[0];
+  assert.equal(reminder.format, "text");
+  assert.match(reminder.text, /待审批/);
+  const [approval] = core.s.byStatus("approval", "pending");
+  await core.decide(approval.id, false, approval.hash, approval.revision);
+  await idle(core);
+  await until(() => transport.sent.length === 2);
+  assert.equal(transport.sent[1].format, "text");
+  await qq.stop();
+});
+
+test("QQ channel chunks long markdown replies at safe boundaries", async (ctx) => {
+  const { core } = fixture(ctx);
+  const reply = Array.from(
+    { length: 60 },
+    (_, index) => `## 小节 ${index}\n\n- 第 ${index} 项说明文字，用于填充长度。`,
+  ).join("\n\n");
+  core.runtime.run = async () => reply;
+  const transport = new FakeTransport();
+  configureCore(core, ["A"]);
+  const qq = new QqChannel(core, {
+    transportFactory: () => transport,
+    sleep: async () => {},
+    logger: silent,
+    limits: { c2cPassive: 20, passiveTtlMs: 60 * 60 * 1000 },
+  });
+  await qq.start();
+  transport.emit({ openid: "A", msgId: "long", text: "长回复", receivedAt: Date.now() });
+  await idle(core);
+  await until(() => transport.sent.length > 1);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.ok(transport.sent.length > 1);
+  assert.ok(transport.sent.length <= 4);
+  assert.ok(transport.sent.every((message) => message.format === "markdown"));
+  assert.ok(
+    transport.sent.every(
+      (message) => Array.from(message.text).length <= QQ_TEXT_LIMIT,
+    ),
+  );
+  assert.equal(transport.sent.map((message) => message.text).join(""), reply);
+  const sent = core.s.all("qqSent");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].partial, false);
+  await qq.stop();
+});
