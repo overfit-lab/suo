@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import { qqSettingsFlow } from "./qqSettingsFlow.ts";
 import { personalSkill } from "./personalSkill.ts";
 import { mkdirSync } from "node:fs";
@@ -49,7 +50,7 @@ export async function workspaceFlows({
   await page.keyboard.press("Escape");
   await page.getByRole("listbox").waitFor({ state: "hidden" });
   await qqSettingsFlow({ page, button, checkPageScroll });
-  await button("跟进与额度").click();
+  await button("项目").click();
   const quota = page.getByLabel("空间配额（MB）");
   assert.equal(await quota.inputValue(), "1024");
   await page.getByText("已用 0 MB。", { exact: false }).waitFor();
@@ -57,10 +58,13 @@ export async function workspaceFlows({
   await quota.press("Enter");
   await button("更改位置").click();
   const workspace = join(root, "工作区");
-  await page.getByRole("textbox", { name: "更改工作区位置" }).fill(workspace);
+  await page.getByRole("textbox", { name: "更改默认项目目录" }).fill(workspace);
   await button("保存位置").click();
-  await page.getByText(workspace, { exact: true }).waitFor();
-  assert.equal(core.s.prefs()["workspace.quotaMB"], "64");
+  await page
+    .getByRole("group", { name: "默认项目" })
+    .getByText(workspace, { exact: true })
+    .waitFor();
+  assert.equal(core.s.need(defaultProjectId).quotaMB, 64);
   await button("助手").click();
   await page.getByRole("combobox", { name: "当前聊天" }).waitFor();
   await checkDropdowns();
@@ -256,12 +260,23 @@ export async function workspaceFlows({
   assert.equal(await file.failure(), null);
   await button("打开日程").click();
   await button("下个月").click();
-  await page.locator(".month button:not(.outside)").nth(12).click();
+  const day = (date: number) =>
+    page.getByRole("gridcell", { name: new RegExp(`月${date}日`) });
+  const first = page.getByRole("gridcell", { name: /月1日/ }).first();
+  await first.click();
+  const initialTime = await page.getByLabel("提醒时间").inputValue();
+  await first.press("ArrowLeft");
+  assert.equal(await page.getByLabel("提醒时间").inputValue(), initialTime);
+  await page.keyboard.press("ArrowRight");
+  await day(12).click();
+  assert.match(await page.getByLabel("提醒时间").inputValue(), /-12T09:00$/);
+  await day(12).press("ArrowRight");
+  await page.keyboard.press("Enter");
   assert.match(await page.getByLabel("提醒时间").inputValue(), /-13T09:00$/);
   await page.getByPlaceholder("添加日程").fill("方案评审");
   await button("添加").click();
   await page
-    .locator(".month")
+    .getByRole("grid")
     .getByText(/方案评审/)
     .waitFor();
   await page.mouse.move(0, 0);
@@ -274,7 +289,7 @@ export async function workspaceFlows({
     ["25T10:30", "签订合同"],
   ].map(([date, title]) => core.schedule("main", title, month + "-" + date));
   await page
-    .locator(".month")
+    .getByRole("grid")
     .getByText(/签订合同/)
     .waitFor();
   await page
@@ -292,12 +307,23 @@ export async function workspaceFlows({
   await page.setViewportSize({ width: 1366, height: 900 });
   for (const sample of samples) core.s.del(sample.id);
   await page
-    .locator(".month")
+    .getByRole("grid")
     .getByText(/签订合同/)
     .waitFor({ state: "detached" });
   await button("今天").click();
   await button("查看全部").click();
-  await button("取消提醒").click();
+  await button("周视图").click();
+  await page.locator("[data-suo-slot=week]").waitFor();
+  await button("记录结果").click();
+  await page.getByRole("textbox", { name: "本次结果" }).fill("评审完成");
+  await button("保存").click();
+  await page.getByText("本次结果 · 评审完成", { exact: true }).waitFor();
+  await button("删除日程").click();
+  await page.getByRole("tab", { name: "最近删除" }).click();
+  await button("恢复日程").click();
+  await page.getByRole("tab", { name: "待提醒" }).click();
+  await page.getByText("本次结果 · 评审完成", { exact: true }).waitFor();
+  await button("删除日程").click();
   await page
     .locator(".page-content")
     .getByText("这段时间没有待提醒的日程")
@@ -331,19 +357,32 @@ export async function workspaceFlows({
   {
     const directory = join(root, "project");
     mkdirSync(directory);
-    await button("打开项目").click();
+    await button("打开设置").click();
+    await button("项目").click();
+    const currentProject = page.getByRole("region", { name: "默认项目" });
+    await currentProject.getByText(workspace, { exact: true }).waitFor();
+    assert.equal(await quota.inputValue(), "64");
     await button("添加项目").click();
-    await page.getByPlaceholder("添加项目").fill("读书笔记");
+    await page.getByPlaceholder("项目名称").fill("读书笔记");
     await button("添加").click();
-    await button("待绑定").click();
+    await page.getByText("待绑定", { exact: true }).waitFor();
     await button("绑定目录").click();
     await page.getByRole("textbox", { name: "绑定项目目录" }).fill(directory);
     await button("绑定").click();
-    await button("已绑定").click();
     await button("解除绑定").waitFor();
     await capture("suo-projects");
-    assert.equal(core.s.all("project")[0].directory, directory);
-    await button("返回聊天").click();
+    assert.equal(
+      core.s.all("project").find((p) => p.title === "读书笔记")?.directory,
+      directory,
+    );
+    await page
+      .getByRole("region", { name: "读书笔记" })
+      .getByRole("button", { name: "在此新建聊天" })
+      .click();
+    await button("选择项目 · 读书笔记").waitFor();
+    await message.fill("整理读书笔记");
+    await message.press("Enter");
+    await button("聊天项目 · 读书笔记").waitFor();
     await button("打开任务").click();
     await page.getByPlaceholder("添加任务").fill("核对工作区资料");
     await button("交给助手处理").click();
@@ -362,7 +401,7 @@ export async function workspaceFlows({
       .getByRole("button", { name: "任务详情" })
       .click();
     await page.getByText("联网查阅 · 允许").waitFor();
-    await page.getByText("项目目录 · 只读").waitFor();
+    await page.getByText("读书笔记 · 只读").waitFor();
     await button("返回聊天").click();
     await message.fill("/advanced");
     await message.press("Enter");
@@ -411,11 +450,13 @@ export async function workspaceFlows({
     assert.equal(await page.locator(".skill-code").count(), 0);
     await button("审阅并授权运行").click();
     await button("测试").click();
-    assert.equal(
-      await page.locator(".skill-code .cm-content").innerText(),
-      personalSkill.test,
-    );
     const testEditor = page.getByRole("textbox", { name: "测试代码" });
+    assert.equal(await testEditor.innerText(), personalSkill.test);
+    const samples = ["export", "main", "'./program.mjs'", "data"];
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.locator("html[data-theme=light]").waitFor();
+
+    assert.equal(await testEditor.innerText(), personalSkill.test);
     await testEditor.press("Control+a");
     await page.keyboard.insertText("export function helper(){}");
     await button("保存并授权新版本").click();

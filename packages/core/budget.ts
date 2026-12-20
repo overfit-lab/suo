@@ -1,3 +1,4 @@
+import { charge } from "../tasks/limits.ts";
 import { DateTime } from "luxon";
 import {
   newInputTokens,
@@ -80,7 +81,15 @@ export class Budget {
     cost: 0,
     reported: false,
   };
-  constructor(s: Store, runId: string, chat: string, lane: Lane) {
+  private taskId?: string;
+  constructor(
+    s: Store,
+    runId: string,
+    chat: string,
+    lane: Lane,
+    taskId?: string,
+  ) {
+    this.taskId = taskId;
     this.store = s;
     this.id = "usage_" + runId;
     if (lane !== "interactive" && allowance(s, lane) === 0) {
@@ -105,6 +114,7 @@ export class Budget {
     if (newInputTokens(u) + u.output >= tokens)
       throw new Problem(quotaMessage("tokens", tokens), 429);
     if (u.cost >= cost) throw new Problem(quotaMessage("cost", cost), 429);
+    if (this.taskId) charge(this.store, this.taskId, 1, 0);
     if (kind === "summary") u.summaryRequests++;
     this.store.patch(this.id, {
       requests: ++u.requests,
@@ -120,6 +130,8 @@ export class Budget {
   }) {
     for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const)
       this.usage[key] += usage[key] || 0;
+    if (this.taskId && usage.cost.total)
+      charge(this.store, this.taskId, 0, usage.cost.total);
     this.usage.cost += usage.cost.total || 0;
     this.usage.reported = true;
     this.store.patch(this.id, this.usage);

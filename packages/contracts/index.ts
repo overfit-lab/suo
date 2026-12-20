@@ -55,7 +55,26 @@ export interface Snapshot {
   intentions: Item[];
   inbox: { total: number; unread: number };
   schedules: Item[];
+  occurrences: Item[];
+  timeline: {
+    outcome?: string;
+    id: string;
+    kind: string;
+    chat: string;
+    title: string;
+    at: number;
+    until?: number;
+    status: string;
+  }[];
+  morning?: Item;
+  snapshots: {
+    id: string;
+    projectId: string;
+    created: number;
+    revision: number;
+  }[];
   projects: Item[];
+  norms: { id: string; projectId: string; title: string }[];
   rules: Item[];
   skills: Item[];
   connectors: Item[];
@@ -63,7 +82,6 @@ export interface Snapshot {
   attempts: Item[];
   preferences: Record<string, string>;
   channels?: Record<string, ChannelStatus>;
-  workspaceBinding: string;
   backends: string[];
   workerBackends: string[];
   searchServices: { id: string; local: boolean; environment: boolean }[];
@@ -77,19 +95,17 @@ export const workspaceAccess = z.enum(["read", "write", "shell"]);
 export type WorkspaceAccess = z.infer<typeof workspaceAccess>;
 export const taskAccess = z
   .object({
-    web: z
-      .boolean()
-      .default(false)
-      .describe("Allow web"),
+    web: z.boolean().default(false).describe("Allow web"),
     workspace: workspaceAccess
       .or(z.literal("none"))
       .optional()
       .describe("read, write, shell or none"),
   })
   .strict();
-const idSchema = z.string().regex(/^[\w-]{1,100}$/);
+export const idSchema = z.string().regex(/^[\w-]{1,100}$/);
 export const postMessage = z
   .object({
+    projectId: idSchema.optional(),
     text: z.string().trim().max(65536).default(""),
     clientMessageId: idSchema,
     attachmentIds: z.array(idSchema).max(12).default([]),
@@ -121,7 +137,8 @@ export const createChat = z
     parentId: idSchema.optional(),
     sourceConversationId: idSchema.optional(),
     throughSeq: z.number().int().positive().optional(),
-    projectId: idSchema.optional(),
+    work_in: idSchema.optional(),
+    workspace: z.enum(["new", "share"]).optional(),
     backend: z.string().max(180).optional(),
     prompt: z.string().max(65536).optional(),
   })

@@ -1,3 +1,9 @@
+import {
+  saveEntry,
+  removeEntry,
+  restoreEntry,
+  recordOutcome,
+} from "../../scheduler/entries.ts";
 import { cancelIntention, intend } from "../../autonomy/index.ts";
 import { ensure } from "../../storage/index.ts";
 import { isUserSource } from "../../contracts/index.ts";
@@ -23,13 +29,30 @@ export const taskActions: Record<string, ActionHandler> = {
         chat,
         args.title,
         args.at,
-        Number(args.duration),
+        Number(args.duration ?? 30),
         args.zone,
+        args.note,
+        args.until,
       );
-    return core.schedule(chat, args.title, args.at, args.repeat, args.zone);
+    return saveEntry(core.s, chat, args, "owner");
   },
-  "schedule.cancel": ({ core, need }) =>
-    core.s.patch(need("schedule").id, { status: "cancelled" }),
+  "schedule.update": ({ core, need, args }) => {
+    const row = need("schedule");
+    return saveEntry(core.s, row.chat, args, "owner", row);
+  },
+  "schedule.delete": ({ core, need, chat }) =>
+    removeEntry(core.s, need("schedule"), chat, "owner"),
+  "schedule.restore": ({ core, need }) =>
+    restoreEntry(core.s, need("schedule")),
+  "schedule.outcome": ({ core, need, chat, args }) =>
+    recordOutcome(
+      core.s,
+      need("schedule"),
+      chat,
+      "owner",
+      args.at,
+      args.outcome,
+    ),
   stop: ({ core, chat, id }) => {
     core.stopTurn(chat, id);
     return { ok: true };

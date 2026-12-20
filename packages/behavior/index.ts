@@ -1,3 +1,4 @@
+import { executionChat } from "../context/projectScope.ts";
 import { auditSkills, validateSkills } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { decide } from "./program.ts";
@@ -49,12 +50,10 @@ export class Tree {
     return { ...root, lit, activity: this.activity.snapshot() };
   }
   visible(rule: Item, chat: string) {
-    const { conversationId, workspaceId } = rule.spec.scope;
+    const { conversationId, projectId } = rule.spec.scope;
     if (conversationId && conversationId !== chat) return false;
     return (
-      !workspaceId ||
-      this.store.get(workspaceId)?.ownerChat === chat ||
-      this.store.get(chat)?.projectId === workspaceId
+      !projectId || executionChat(this.store, chat).projectId === projectId
     );
   }
   visibleRules(chat: string) {
@@ -105,10 +104,9 @@ export class Tree {
     if (!byOwner) {
       ensure(learningCapabilities(mode).author, "学习已暂停");
       if (rule) {
-        const { conversationId, workspaceId } = rule.spec.scope;
+        const { conversationId, projectId } = rule.spec.scope;
         ensure(
-          conversationId === origin &&
-            (!workspaceId || this.store.get(workspaceId)?.ownerChat === origin),
+          conversationId === origin && this.visible(rule, origin),
           "助手只能修改当前聊天的规则",
           403,
         );
@@ -173,10 +171,10 @@ export class Tree {
     const spec = ruleSchema.parse(structuredClone(body));
     ensure(typeof title === "string" && title.trim(), "请填写名称");
     if (!byOwner) spec.scope.conversationId ??= origin;
-    if (spec.scope.workspaceId) {
-      const project = this.store.need(spec.scope.workspaceId, "project");
+    if (spec.scope.projectId) {
+      const project = this.store.need(spec.scope.projectId, "project");
       ensure(
-        byOwner || project.ownerChat === origin,
+        byOwner || executionChat(this.store, origin).projectId === project.id,
         "项目不在当前聊天范围",
         403,
       );
@@ -195,9 +193,9 @@ export class Tree {
           ensure(row, "请选择当前范围内已确认的记忆");
           if (row.scope === "chat") spec.scope.conversationId ??= row.chat;
           if (row.scope === "project") {
-            spec.scope.workspaceId ??= row.place;
+            spec.scope.projectId ??= row.project;
             ensure(
-              spec.scope.workspaceId === row.place,
+              spec.scope.projectId === row.project,
               "请选择同一项目的记忆",
             );
           }
@@ -216,7 +214,7 @@ export class Tree {
         ((!chat || chat === origin) &&
           (!old ||
             (old.spec.scope.conversationId === chat &&
-              old.spec.scope.workspaceId === spec.scope.workspaceId))),
+              old.spec.scope.projectId === spec.scope.projectId))),
       "不能跨聊天修改规则或扩大已有规则的范围",
       403,
     );

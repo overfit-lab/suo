@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readProfile, writeProfile } from "../packages/storage/profile.ts";
@@ -109,8 +110,9 @@ test("model-facing chat, task and history queries expose useful data without exe
 test("quota updates stay out of model context without changing the prefix", async (ctx) => {
   const { core, send } = conversation(ctx);
   const first = await send("整理工作区");
-  await action(core, "main", "config", {
-    values: { "workspace.quotaMB": "23" },
+  await action(core, "main", "project.configure", {
+    id: defaultProjectId,
+    quotaMB: 23,
   });
   const next = await send("现在的配额是多少？");
   assert.deepEqual(next.tools, first.tools);

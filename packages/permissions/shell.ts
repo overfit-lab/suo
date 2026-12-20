@@ -122,7 +122,11 @@ function programEffect(program: string, args: string[]): Effect {
 }
 
 type ShellTarget = { effect: Effect; path: string };
-export function shellTargets(command: string, root: string): ShellTarget[] {
+export function shellTargets(
+  command: string,
+  root: string,
+  programs?: Set<string>,
+): ShellTarget[] {
   const targets: ShellTarget[] = [];
   const add = (effect: Effect, path: string) => targets.push({ effect, path });
   function scan(source: string, base: string, depth: number) {
@@ -162,6 +166,7 @@ export function shellTargets(command: string, root: string): ShellTarget[] {
           args.shift();
         program = basename(args.shift() || "");
       }
+      programs?.add(program);
       if (!program || /[$`]/.test(program)) add("irreversible", cwd);
       if (["cd", "pushd"].includes(program)) {
         cwd = path(args.find((arg) => !arg.startsWith("-")) || root);

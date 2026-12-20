@@ -38,5 +38,5 @@ export function isReadOnly(mode?: string | null) {
 export function permissionNotice(mode: string) {
   const selected = permissions.find(({ value }) => mode === value);
   if (!selected || !["auto", "full"].includes(mode)) return;
-  return `从下一轮起，此聊天和它新交办的项目任务将使用 ${selected.name}。${selected.description}${commandWarning}访问新目录仍需你批准。`;
+  return `从下一轮起，此聊天和它新委派的任务将使用 ${selected.name}。${selected.description}${commandWarning}访问新目录仍需你批准。`;
 }

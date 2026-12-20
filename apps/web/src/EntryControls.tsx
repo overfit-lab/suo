@@ -1,0 +1,104 @@
+import { DateTime } from "luxon";
+import { useState } from "react";
+import { action, type Item } from "./api";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Label } from "./components/ui/label";
+import { Textarea } from "./components/ui/textarea";
+import { askValue } from "./components/Decision";
+
+export function EntryControls({ row }: { row: Item }) {
+  const [editing, edit] = useState(false);
+  const format = (at: number) =>
+    DateTime.fromMillis(at, { zone: row.zone }).toFormat("yyyy-MM-dd'T'HH:mm");
+  const args = { id: row.id, expectedRevision: row.revision };
+  if (row.status === "deleted")
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => action(row.chat, "schedule.restore", args)}
+      >
+        恢复日程
+      </Button>
+    );
+  return (
+    <div
+      data-suo-slot="schedule-actions"
+      className="flex w-full flex-wrap gap-2"
+    >
+      <Button size="sm" variant="outline" onClick={() => edit(!editing)}>
+        {editing ? "收起编辑" : "编辑日程"}
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={async () => {
+          const outcome = await askValue("本次结果", row.outcome ?? "", {
+            accept: "保存",
+          });
+          if (outcome?.trim())
+            await action(row.chat, "schedule.outcome", {
+              ...args,
+              at: row.at,
+              outcome,
+            });
+        }}
+      >
+        记录结果
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        data-agent-confirm="删除这项日程及其重复提醒"
+        onClick={() => action(row.chat, "schedule.delete", args)}
+      >
+        删除日程
+      </Button>
+      {editing && (
+        <form
+          className="grid w-full gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const fields = Object.fromEntries(new FormData(e.currentTarget));
+            if (fields.at === format(row.start)) delete fields.at;
+            await action(row.chat, "schedule.update", { ...args, ...fields });
+            edit(false);
+          }}
+        >
+          <Label>
+            日程名称
+            <Input name="title" defaultValue={row.title} required />
+          </Label>
+          <Label>
+            开始时间 · {row.zone}
+            <Input
+              name="at"
+              type="datetime-local"
+              defaultValue={format(row.start)}
+              required
+            />
+          </Label>
+          <Label>
+            结束时间
+            <Input
+              name="until"
+              type="datetime-local"
+              defaultValue={
+                row.until ? format(row.start + row.until - row.at) : ""
+              }
+              required={row.meeting}
+            />
+          </Label>
+          <Label>
+            备注
+            <Textarea name="note" defaultValue={row.note} />
+          </Label>
+          <Button type="submit" size="sm">
+            保存日程
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}

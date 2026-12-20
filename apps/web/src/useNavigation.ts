@@ -1,29 +1,17 @@
 import { confirmChoice } from "./components/Decision";
 import { useEffect, useState, useRef } from "react";
 
-const views = new Map([
-  ["任务", "tasks"],
-  ["日程", "calendar"],
-  ["收件箱", "inbox"],
-  ["行为树", "tree"],
-  ["技能", "skills"],
-  ["项目", "projects"],
-  ["记忆", "memory"],
-  ["设置", "settings"],
-  ["搜索", "search"],
-  ["文件", "files"],
-  ["话题", "topics"],
-  ["已归档", "archive"],
-  ["高级配置", "advanced"],
-]);
+import { destinations } from "./destinations";
+
 const address = () => new URLSearchParams(location.search);
 const page = (route: URLSearchParams) =>
-  [...views].find(([, value]) => value === route.get("view"))?.[0] || "";
+  destinations.find(({ id }) => id === route.get("view"))?.title || "";
 type Entry = {
   index: number;
   depth: number;
   chatBelow?: boolean;
   parent?: string;
+  initialSearch?: string;
 };
 const readEntry = (): Entry => history.state ?? { index: 0, depth: 0 };
 const url = (params: URLSearchParams) =>
@@ -35,7 +23,7 @@ function pageParams(
   provider?: string,
 ) {
   const params = new URLSearchParams(route);
-  const view = views.get(name);
+  const view = destinations.find(({ title }) => title === name)?.id;
   params.delete("item");
   params.delete("filter");
   if (view) params.set("view", view);
@@ -79,7 +67,11 @@ export function useNavigation(reset: () => void) {
     history.replaceState(readEntry(), "", url(params));
     sync();
   }
-  async function push(params: URLSearchParams, child = false) {
+  async function push(
+    params: URLSearchParams,
+    child = false,
+    initialSearch?: string,
+  ) {
     if (unsaved.current && !(await allowDeparture())) return;
     const depth = child && panel ? entry.depth + 1 : 0;
     const chatBelow = child && (!panel || entry.chatBelow);
@@ -88,6 +80,7 @@ export function useNavigation(reset: () => void) {
         index: entry.index + 1,
         depth,
         chatBelow,
+        initialSearch,
         parent: child ? panel : undefined,
       },
       "",
@@ -178,12 +171,21 @@ export function useNavigation(reset: () => void) {
   }, []);
   return {
     route,
+    initialSearch: entry.initialSearch ?? "",
+    searchHistory: (term: string) =>
+      push(pageParams(route, "搜索"), true, term),
     panel,
     show,
     go,
     back,
     backLabel,
     openChild,
+    openProjects: (item?: string) => {
+      const params = pageParams(route, "设置", "projects");
+      if (item) params.set("item", item);
+      return push(params, true);
+    },
+    finishDraft: (id: string) => replace(new URLSearchParams({ chat: id })),
     item: route.get("item"),
     filter: route.get("filter") || "active",
     selectFilter,

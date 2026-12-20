@@ -1,3 +1,4 @@
+import type { GitView } from "../host/sandbox.ts";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import {
@@ -26,7 +27,13 @@ export type Directory = {
 export type Workspace = Directory & {
   binding?: string;
   projectId?: string;
-  isDefault?: true;
+  copy?: {
+    source: Workspace;
+    ownerId: string;
+    worktree: boolean;
+    git?: GitView;
+  };
+  isolated?: boolean;
   ssh?: SshTarget;
 };
 

@@ -10,8 +10,8 @@ export async function openWorkspaceHost(
   workspace: Workspace,
   chat: string,
 ): Promise<{ host: Host; root: string }> {
+  const root = verifyWorkspace(store, chat, workspace);
   if (!workspace.ssh) {
-    const root = verifyWorkspace(store, chat, workspace);
     return { host: localHost, root };
   }
   const host = await sshHosts(store).host(workspace.ssh, chat);

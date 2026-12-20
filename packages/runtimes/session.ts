@@ -1,11 +1,12 @@
+import { executionChat } from "../context/projectScope.ts";
 import { join } from "node:path";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { digest, uid, type Store } from "../storage/index.ts";
-import { defaultWorkspace } from "../permissions/defaultWorkspace.ts";
 import type { historyFor } from "../context/recap.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import type { Tools } from "../tools/index.ts";
+import { sameMount } from "../tools/guidance.ts";
 
 export interface SessionBinding {
   directory: string;
@@ -56,16 +57,19 @@ export function conversationSession(
   timeline: ReturnType<typeof historyFor>["timeline"],
 ) {
   const key = "native_" + digest([chat.id, backend, timeline.scope]);
-  const project = chat.projectId && store.get(chat.projectId);
+  const workspaceUnchanged = sameMount(tools);
+  const project = store.get(chat.projectId);
   const policy = digest([
     adapter,
     chat.model,
     chat.historyRevision,
     chat.compactThrough,
     project?.id,
-    project?.binding ?? (context.workspace && defaultWorkspace(store).binding),
+    project?.binding,
     context.workspace?.directory,
     context.workspace?.ssh,
+    context.userInstructions,
+    context.workspace?.guide,
     fields,
     context.identity,
     context.memory,
@@ -120,10 +124,11 @@ export function conversationSession(
   return {
     binding,
     commit(through: number, runId: string) {
-      const current = store.need(chat.id, "chat");
+      const current = executionChat(store, chat.id);
       if (
         !handle ||
         !context.history ||
+        !workspaceUnchanged() ||
         current.archived ||
         current.projectId !== chat.projectId
       )

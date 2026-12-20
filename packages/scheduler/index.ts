@@ -1,26 +1,13 @@
+import { morning } from "./timeline.ts";
+import { queueDue } from "./entries.ts";
+import { blackboard } from "../autonomy/index.ts";
 import type { Life } from "../core/life.ts";
 import { DateTime } from "luxon";
-import { digest } from "../storage/index.ts";
+
 import { expireApproval } from "../permissions/expire.ts";
 import { deliver } from "../events/index.ts";
 import { canQueueWake } from "../core/budget.ts";
 import { quiet } from "../autonomy/index.ts";
-function nextTime(
-  millis: number,
-  repeat: string,
-  zone: string,
-  now: number,
-) {
-  let date = DateTime.fromMillis(millis, { zone });
-  if (repeat === "once") return null;
-  do {
-    date = date.plus({ days: repeat === "weekly" ? 7 : 1 });
-  } while (
-    date.toMillis() <= now ||
-    (repeat === "weekdays" && date.weekday > 5)
-  );
-  return date.toMillis();
-}
 export async function poll(this: Life, now = Date.now()) {
   if (this.busy || this.closed) return;
   this.busy = true;
@@ -40,7 +27,11 @@ export async function poll(this: Life, now = Date.now()) {
         ...this.s.byStatus("intention", "active", undefined, now),
         ...this.s.byStatus("intention", "due"),
       ]) {
-        if (this.s.need(r.chat, "chat").archived) continue;
+        if (
+          this.s.need(r.chat, "chat").archived ||
+          !blackboard(this.s, r.chat, now, false).projectCanFollow
+        )
+          continue;
         if (!["active", "due"].includes(this.s.get(r.id)?.status)) continue;
         if (!canQueueWake(this.s, now)) break;
         await this.post(r.chat, {
@@ -57,27 +48,7 @@ export async function poll(this: Life, now = Date.now()) {
     }
     await this.meetings(now);
     for (const row of this.s.byStatus("schedule", "active", undefined, now))
-      if (row.status === "active" && row.at <= now) {
-        const next = nextTime(row.at, row.repeat, row.zone, now);
-        this.s.tx(() => {
-          this.s.put(
-            "occurrence",
-            {
-              chat: row.chat,
-              status: "queued",
-              scheduleId: row.id,
-              at: row.at,
-              title: row.title,
-            },
-            "due_" + digest([row.id, row.at, row.revision]),
-          );
-          this.s.patch(row.id, {
-            at: next || row.at,
-            status: next ? "active" : "done",
-            last: now,
-          });
-        });
-      }
+      queueDue(this.s, row, now);
     for (const row of this.s.byStatus("occurrence", "queued")) {
       await this.post(row.chat, {
         id: row.id,
@@ -86,15 +57,24 @@ export async function poll(this: Life, now = Date.now()) {
         source: "schedule",
         title: row.title,
         scheduleId: row.scheduleId,
+        dueAt: row.at,
+        note: row.note,
         notice: {
           title: row.title,
           schedule: row.scheduleId,
           body: now - row.at > 60000 ? "已错过的提醒" : "到时间了",
-          message: `提醒 · ${row.title}`,
+          message: [`提醒 · ${row.title}`, row.note].filter(Boolean).join("\n"),
         },
       });
-      this.s.del(row.id);
+      if (this.s.get(row.id)?.status === "queued")
+        this.s.patch(row.id, { status: "delivered", deliveredAt: now });
     }
+    this.watcher.sync(this, now);
+    if (
+      !quiet(this.s, now) &&
+      DateTime.fromMillis(now, { zone: this.s.prefs().timezone }).hour >= 6
+    )
+      morning(this.s, now);
   } finally {
     this.busy = false;
   }

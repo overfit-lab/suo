@@ -79,6 +79,15 @@ export function queueReport(
     !canQueueWake(store)
   )
     return;
+  const source = store.get(results[0].id)?.source;
+  const parent = source && store.findMessage(source);
+  const selection =
+    parent?.chat === chat && parent.meta.projectId
+      ? {
+          projectId: parent.meta.projectId,
+          projectBinding: parent.meta.projectBinding,
+        }
+      : {};
   store.once(
     key,
     { chat, report },
@@ -89,6 +98,7 @@ export function queueReport(
         text,
         {
           taskReport: report,
+          ...selection,
           agent,
           topic: results[0].topic ?? null,
           separate: true,

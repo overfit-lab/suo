@@ -5,8 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
-export const KEY_ONE = Buffer.from("suo-fake-ssh-host-key-one").toString("base64");
-export const KEY_TWO = Buffer.from("suo-fake-ssh-host-key-two").toString("base64");
+export const KEY_ONE = Buffer.from("suo-fake-ssh-host-key-one").toString(
+  "base64",
+);
+export const KEY_TWO = Buffer.from("suo-fake-ssh-host-key-two").toString(
+  "base64",
+);
 
 export function fakeSsh(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "suo-ssh-bin-"));
@@ -94,5 +98,8 @@ export async function bindRemote(
     id: project.id,
     confirmed: true,
   });
-  return { project: bound, projectChat: bound.projectChat as string };
+  return {
+    project: bound,
+    projectChat: core.chats.new({ work_in: bound.id }).id as string,
+  };
 }

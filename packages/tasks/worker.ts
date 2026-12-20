@@ -1,10 +1,11 @@
+import { capabilities } from "../runtimes/capabilities.ts";
 import { withChatRun } from "../core/agent.ts";
 import { externalProgress } from "../runtimes/progress.ts";
 import { clock } from "../context/assembly.ts";
 import { checkpointForAgent } from "../context/agentView.ts";
 import { Budget } from "../core/budget.ts";
 import { registry } from "../tools/index.ts";
-import { taskWorkspace, workspaceContext } from "../permissions/projects.ts";
+import { turnWorkspace } from "../tools/guidance.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import type { Life } from "../core/life.ts";
 
@@ -28,7 +29,7 @@ export function workerReply(
     branch,
     async (run) => {
       const callId = run.id;
-      const budget = new Budget(s, callId, target, "background");
+      const budget = new Budget(s, callId, target, "background", task.id);
       let outcome: {
         submission?: { summary: string; files?: string[] };
         question?: string;
@@ -41,11 +42,12 @@ export function workerReply(
         worker: task,
         budget,
       });
-      const workspace = taskWorkspace(s, task);
+      if (!capabilities(backend).audited) budget.request();
       const out = await work.runtime.run({
         runId: callId,
         budget,
         backend,
+        selection: task.model ? { model: task.model } : undefined,
         allowWeb: task.access.web,
         input: message.text,
         progress: externalProgress(s, run),
@@ -56,7 +58,7 @@ export function workerReply(
         permission: async () => false,
         context: {
           source: "worker",
-          workspace: workspace && workspaceContext(s, workspace),
+          ...(await turnWorkspace(s, tools, signal)),
           ...clock(s),
           title: task.title,
           files: task.files.map((id: string) => ({

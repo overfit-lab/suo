@@ -1,3 +1,4 @@
+import { executionChat } from "../context/projectScope.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { z } from "zod";
 import { Store, digest, ensure, uid } from "../storage/index.ts";
@@ -29,10 +30,7 @@ export const queryInput = {
     .max(500)
     .default("")
     .describe("Keywords; empty lists index"),
-  includeArchive: z
-    .boolean()
-    .default(true)
-    .describe("Include archived"),
+  includeArchive: z.boolean().default(true).describe("Include archived"),
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(100).default(20),
 };
@@ -46,32 +44,32 @@ export class Memory {
     this.files = new Files(store.home);
   }
   private location(chat: string, scope: Head["scope"]) {
-    const place = this.store.need(chat, "chat").projectId;
+    const project = executionChat(this.store, chat).projectId;
     ensure(
       scope !== "project" ||
-        (place && this.store.get(place)?.kind === "project"),
+        (project && this.store.get(project)?.kind === "project"),
       "请先关联项目",
     );
     return {
       scope,
-      place: scope === "project" ? place : undefined,
+      project: scope === "project" ? project : undefined,
       chat: scope === "chat" ? chat : undefined,
     };
   }
   private visible(
     chat: string,
     r: Entry,
-    current = this.store.need(chat, "chat"),
+    current = executionChat(this.store, chat),
   ) {
     if (current.shared && !r.outline && r.visibility === "private")
       return false;
     return r.scope === "project"
-      ? r.place === current.projectId
+      ? r.project === current.projectId
       : r.scope !== "chat" || r.chat === chat;
   }
   private rows(chat?: string, includeArchive = false, owner = false) {
     this.files.refresh();
-    const current = chat ? this.store.need(chat, "chat") : undefined;
+    const current = chat ? executionChat(this.store, chat) : undefined;
     return [...this.files.entries.values()]
       .filter(
         (r) =>
@@ -92,7 +90,7 @@ export class Memory {
       name: r.generated_key ? undefined : r.key,
       address: r.address,
       scope: r.scope,
-      place: r.place,
+      project: r.project,
       chat: r.chat || "",
       status: this.status(r),
       revision: r.revision,
@@ -107,9 +105,11 @@ export class Memory {
       provenance: r.provenance,
     };
   }
-  owner(chat?: string) {
+  owner(chat?: string, includeArchive = true) {
     const shared = !!(chat && this.store.need(chat, "chat").shared);
-    return this.rows(chat, true, true).map((r) => this.view(r, true, shared));
+    return this.rows(chat, includeArchive, true).map((r) =>
+      this.view(r, true, shared),
+    );
   }
   page(chat: string, query: unknown) {
     const {
@@ -302,15 +302,19 @@ export class Memory {
       op === "confirm",
     );
   }
+  pressure(chat: string, changes: string[]) {
+    const rows = this.rows(chat);
+    const changed = new Set(changes);
+    const current = this.store.need(chat, "chat");
+    return {
+      count: rows.filter((r) => changed.has(r.id)).length,
+      pressure: hotView(this.files, rows, !!current.shared).pressure,
+    };
+  }
   hot(chat: string, refs: string[] = []) {
     const rows = this.rows(chat, true);
     const current = this.store.need(chat, "chat");
-    const { kept, memoryIndex } = hotView(
-      this.files,
-      rows,
-      !!current.projectId,
-      !!current.shared,
-    );
+    const { kept, memoryIndex } = hotView(this.files, rows, !!current.shared);
     for (const id of kept.keys())
       this.usage(this.files.entries.get(id)!, "hot");
     const unavailable: string[] = [];

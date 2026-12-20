@@ -1,3 +1,4 @@
+import type { Track } from "../permissions/snapshots.ts";
 import { z } from "zod";
 import { ensure, uid, type Store } from "../storage/index.ts";
 import type { Workspace } from "../permissions/directories.ts";
@@ -5,19 +6,8 @@ import { assertWritable } from "../permissions/projects.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
 
-const command = z
-  .string()
-  .trim()
-  .min(1)
-  .max(16000)
-  ;
-const timeout = z
-  .number()
-  .int()
-  .min(1)
-  .max(300)
-  .default(60)
-  ;
+const command = z.string().trim().min(1).max(16000);
+const timeout = z.number().int().min(1).max(300).default(60);
 
 function report(id: string, job: HostJob) {
   const output = job.state.output;
@@ -35,8 +25,9 @@ export function processTools(
   store: Store,
   chat: string,
   signal: AbortSignal,
-  project: Workspace,
+  workspace: Workspace,
   open: () => Promise<{ host: Host; root: string }>,
+  track: Track,
   readOnly: boolean,
 ) {
   const jobs = new Map<string, HostJob>();
@@ -46,16 +37,15 @@ export function processTools(
   };
   const revoke = ({ ref }: { ref: string }) => {
     if (
-      ref !== project.projectId &&
+      ref !== workspace.projectId &&
       ref !== chat &&
-      ref !== "preferences" &&
       store.get(ref)?.kind !== "project"
     )
       return;
     void (async () => {
       try {
         await open();
-        if (!readOnly) assertWritable(store, chat, project);
+        if (!readOnly) assertWritable(store, chat, workspace);
         return;
       } catch {
         // The chat lost its directory grant while a process was running.
@@ -71,14 +61,11 @@ export function processTools(
     {
       command,
       timeout,
-      background: z
-        .boolean()
-        .default(false)
-        ,
+      background: z.boolean().default(false),
     },
-    async (a, active) => {
+    async (a, active, grant) => {
       const { host, root } = await open();
-      if (!readOnly) assertWritable(store, chat, project);
+      if (!readOnly) assertWritable(store, chat, workspace);
       ensure(
         [...jobs.values()].filter((job) => job.state.status === "running")
           .length < 4,
@@ -93,20 +80,23 @@ export function processTools(
         );
       }
       const id = uid("process");
+      const finish = grant.effect === "read" ? undefined : track();
       const job = host.exec(
         root,
         a.command,
         a.timeout,
         a.background ? signal : AbortSignal.any([signal, active]),
+        workspace.copy?.git ?? workspace.isolated,
       );
+      if (finish) job.done = job.done.finally(finish);
       jobs.set(id, job);
       if (!a.background) await job.done;
       return report(id, job);
     },
     {
       approval: "请求运行命令",
-      directory: project.directory,
-      namespace: project.namespace,
+      directory: workspace.directory,
+      namespace: workspace.namespace,
       shell: readOnly ? "read" : true,
     },
   );
@@ -117,10 +107,7 @@ export function processTools(
       action: z
         .enum(["list", "status", "wait", "stop"])
         .describe("list; status, wait or stop by id"),
-      id: z
-        .string()
-        .optional()
-        .describe("Process ID for status, wait or stop"),
+      id: z.string().optional().describe("Process ID for status, wait or stop"),
       seconds: z
         .number()
         .int()

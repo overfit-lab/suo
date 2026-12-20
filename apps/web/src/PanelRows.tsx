@@ -1,3 +1,4 @@
+import { EntryControls } from "./EntryControls";
 import { TaskProgress } from "./TaskProgress";
 import { useLayoutEffect, useRef } from "react";
 import {
@@ -6,17 +7,14 @@ import {
   CollapsibleContent,
 } from "./components/ui/collapsible";
 import { askValue, confirmAction, confirmChoice } from "./components/Decision";
-import { Download, Folder, Server } from "lucide-react";
+import { Download } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { action, download, type Item, type Snapshot } from "./api";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
 import { Reply } from "./Reply";
 import { Values } from "./Values";
 import { panelFields } from "./panelFields";
-import {
-  sshLabel,
-  workspaceLevels,
-} from "../../../packages/contracts/workspace.ts";
+import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 
 function taskDirectory(data: Snapshot, task: Item) {
@@ -25,15 +23,13 @@ function taskDirectory(data: Snapshot, task: Item) {
   if (task.temporaryWorkspace)
     return `项目目录 · 仅本次 · ${access} · ${task.temporaryWorkspace.directory}`;
   if (task.access.workspace === "none") return `工作区 · ${access}`;
-  if (task.binding === data.workspaceBinding) return `默认工作区 · ${access}`;
-  return data.projects.some(
+  const project = data.projects.find(
     (project) =>
       project.id === task.projectId &&
       project.binding &&
       project.binding === task.binding,
-  )
-    ? `项目目录 · ${access}`
-    : "工作区 · 授权已失效";
+  );
+  return project ? `${project.title} · ${access}` : "工作区 · 授权已失效";
 }
 
 export function PanelRows({
@@ -52,9 +48,6 @@ export function PanelRows({
   workers,
 }: PanelState) {
   const target = useRef<HTMLElement>(null);
-  const inProject = data.projects.some(
-    (p) => p.binding && p.projectChat === chat.id,
-  );
   useLayoutEffect(() => {
     target.current?.scrollIntoView({ block: "center" });
   }, [work.item]);
@@ -70,28 +63,30 @@ export function PanelRows({
           });
         return (
           <section
-            key={row.id}
+            key={row.id + String(row.at ?? "")}
             aria-label={row.title}
             ref={work.item === row.id ? target : undefined}
             data-selected={work.item === row.id}
           >
-            {panel === "项目" && (
-              <header>
-                {row.workspaceKind === "ssh" ? <Server /> : <Folder />}
-                <small>
-                  {row.workspaceKind === "ssh" ? "SSH 主机" : "本地目录"} ·{" "}
-                  {row.directory ? "已绑定" : "待绑定"}
-                </small>
-                {chat.projectId === row.id && <span>当前聊天</span>}
-              </header>
-            )}
             <div className="row">
               <strong>{row.title}</strong>
-              <small>{stateLabels[row.status] || ""}</small>
+              <small>
+                {panel === "日程"
+                  ? (
+                      {
+                        deleted: "已删除",
+                        active: "待提醒",
+                        done: "已结束",
+                      } as Record<string, string>
+                    )[row.status]
+                  : stateLabels[row.status] || ""}
+              </small>
             </div>
             <small>
               {row.chat && title(row.chat) + " · "}
-              {time(row.at || row.created)}{" "}
+              {time(row.at || row.created)}
+              {row.until ? ` – ${time(row.until)}` : ""}{" "}
+              {panel === "日程" && (row.by === "owner" ? " · 我" : " · 助手")}{" "}
               {row.backend && labelOf(row.backend)}{" "}
               {row.repeat &&
                 (
@@ -102,6 +97,8 @@ export function PanelRows({
                   } as Record<string, string>
                 )[row.repeat]}
             </small>
+            {row.note && <p>{row.note}</p>}
+            {row.outcome && <p>本次结果 · {row.outcome}</p>}
             {panelFields(panel, row).map(({ key, value, markdown }) =>
               markdown ? (
                 <Reply key={key} text={String(value)} />
@@ -119,7 +116,23 @@ export function PanelRows({
                   <TaskProgress task={row} data={data} />
                   <Reply text={row.goal} />
                   <p>联网查阅 · {row.access.web ? "允许" : "未授权"}</p>
-                  <p>{taskDirectory(data, row)}</p>
+                  <p>
+                    {taskDirectory(data, row)}
+                    {row.copy ? " · 隔离副本" : ""}
+                  </p>
+                  {row.copy && <p>{row.copy.directory}</p>}
+                  {row.spent && (
+                    <p>
+                      模型调用 · {row.spent.calls}
+                      {row.budget?.calls ? ` / ${row.budget.calls}` : ""} 次
+                    </p>
+                  )}
+                  {row.parentTask && (
+                    <p>
+                      父任务 ·{" "}
+                      {data.tasks.find((t) => t.id === row.parentTask)?.title}
+                    </p>
+                  )}
                   {[...row.files, ...(row.artifacts || [])].map(
                     (file: string) => (
                       <a
@@ -206,7 +219,6 @@ export function PanelRows({
                       variant="outline"
                       onClick={async () => {
                         const backend =
-                          row.relation !== "project" &&
                           row.chat === chat.id &&
                           workers.includes(agent) &&
                           row.backend !== agent &&
@@ -266,104 +278,12 @@ export function PanelRows({
                       size="sm"
                       onClick={() => go(row.targetChat)}
                     >
-                      {row.relation === "project" ? "打开项目对话" : "查看执行"}
+                      查看执行
                     </Button>
                   )}
                 </>
               )}
-              {panel === "项目" && (
-                <>
-                  {row.workspaceKind === "ssh" && (
-                    <p>
-                      SSH 主机 ·{" "}
-                      <bdi>
-                        {sshLabel({
-                          target: row.target,
-                          port: row.port,
-                          ...(row.user ? { user: row.user } : {}),
-                          folder: row.folder,
-                        })}
-                      </bdi>
-                    </p>
-                  )}
-                  {row.binding && row.projectChat && (
-                    <Button size="sm" onClick={() => go(row.projectChat)}>
-                      打开项目对话
-                    </Button>
-                  )}
-                  {!inProject && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        edit({
-                          projectId: chat.projectId === row.id ? null : row.id,
-                        })
-                      }
-                    >
-                      {chat.projectId === row.id ? "解除关联" : "关联当前聊天"}
-                    </Button>
-                  )}
-                  {!row.directory && row.workspaceKind === "ssh" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        action(chat.id, "project.bind", {
-                          ...args,
-                          confirmed: true,
-                        })
-                      }
-                    >
-                      绑定 SSH 工作区
-                    </Button>
-                  )}
-                  {!row.directory && row.workspaceKind !== "ssh" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        const directory = await askValue("绑定项目目录", "", {
-                          message:
-                            "输入本机绝对路径。主对话和关联聊天可查阅项目，修改由项目对话处理。",
-                          accept: "绑定",
-                        });
-                        if (directory)
-                          await action(chat.id, "project.bind", {
-                            ...args,
-                            directory,
-                            confirmed: true,
-                          });
-                      }}
-                    >
-                      绑定目录
-                    </Button>
-                  )}
-                  {row.directory && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        confirmAction("解除绑定并撤销项目目录授权？", () =>
-                          action(chat.id, "project.unbind", args),
-                        )
-                      }
-                    >
-                      解除绑定
-                    </Button>
-                  )}
-                </>
-              )}
-
-              {panel === "日程" && !done && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => action(row.chat, "schedule.cancel", args)}
-                >
-                  取消提醒
-                </Button>
-              )}
+              {panel === "日程" && <EntryControls row={row} />}
               {panel === "已归档" && (
                 <Button
                   size="sm"

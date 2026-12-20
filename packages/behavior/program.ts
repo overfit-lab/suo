@@ -1,3 +1,4 @@
+import { executionChat } from "../context/projectScope.ts";
 import { countSkill } from "./skillNodes.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Problem } from "../storage/index.ts";
@@ -14,8 +15,8 @@ export function program(
   facts: Facts,
   track = true,
 ) {
-  const conversation = tree.store.need(chat, "chat");
-  const workspace = facts.event?.workspaceId ?? conversation.projectId;
+  const conversation = executionChat(tree.store, chat);
+  const projectId = facts.event?.projectId ?? conversation.projectId;
   const clarify = on === "message.received" && !!facts.event?.ambiguous?.length;
   const paths = new Map<Node, string>();
   const entries = new Map<string, Entry>();
@@ -33,7 +34,7 @@ export function program(
         !facts.readOnly &&
         spec.on === on &&
         (!spec.scope.conversationId || spec.scope.conversationId === chat) &&
-        (!spec.scope.workspaceId || spec.scope.workspaceId === workspace)
+        (!spec.scope.projectId || spec.scope.projectId === projectId)
       );
     if (phase === "approval") return entry.id === on;
     if (entry.id === "clarify") return clarify;

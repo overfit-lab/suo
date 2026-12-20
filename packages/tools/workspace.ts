@@ -1,13 +1,14 @@
+import { fileTracker, type Track } from "../permissions/snapshots.ts";
 import { textPage } from "./pages.ts";
 import { assertWritable } from "../permissions/projects.ts";
 import type { Workspace } from "../permissions/directories.ts";
-import { checkWorkspaceGrowth } from "../permissions/defaultWorkspace.ts";
+import { checkWorkspaceGrowth } from "../permissions/defaultProject.ts";
 import type { WorkspaceAccess } from "../contracts/index.ts";
 import { sensitivePath } from "../contracts/workspace.ts";
 import { checkProjectTargets } from "../permissions/mode.ts";
 import { processTools } from "./process.ts";
 import { openWorkspaceHost } from "../host/open.ts";
-import { joined, relativeParts } from "../host/paths.ts";
+import { locate } from "../host/paths.ts";
 import type { Host, HostFile } from "../host/types.ts";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
@@ -21,40 +22,13 @@ const hash = z
   .describe("Hash from read; needed to overwrite or edit");
 const folder = file.default(".");
 
-async function locate(
-  host: Host,
-  root: string,
-  path: string,
-  create = false,
-) {
-  const parts = relativeParts(path);
-  let current = "";
-  for (const [i, part] of parts.entries()) {
-    ensure(
-      part && !sensitivePath.test(part) && !/[. ]$/.test(part),
-      "禁止访问隐藏路径或凭据",
-      403,
-    );
-    current = current ? current + "/" + part : part;
-    const stat = await host.lstat(root, current);
-    if (!stat.exists && create && i === parts.length - 1) break;
-    ensure(
-      stat.exists &&
-        !stat.symlink &&
-        (stat.directory || (stat.file && stat.nlink === 1)),
-      "路径不存在或类型不允许",
-      403,
-    );
-  }
-  return joined(root, current || ".");
-}
-
 async function save(
   store: Store,
   workspace: Workspace,
   host: Host,
   root: string,
   path: string,
+  track: Track,
   content: string,
   prior?: HostFile,
 ) {
@@ -64,7 +38,10 @@ async function save(
     "文件过大或包含二进制数据",
   );
   checkWorkspaceGrowth(store, workspace, bytes - (prior?.bytes ?? 0));
-  return host.writeText(root, path, content, prior);
+  const finish = track(path);
+  const result = await host.writeText(root, path, content, prior);
+  finish?.();
+  return result;
 }
 
 async function* entries(
@@ -99,12 +76,14 @@ export function workspaceTools(
   chat: string,
   signal: AbortSignal,
   access: WorkspaceAccess,
-  project: Workspace,
+  workspace: Workspace,
+  source: string | undefined,
   inspectCommands = false,
 ) {
+  const track = fileTracker(store, chat, source, workspace);
   async function open() {
     signal.throwIfAborted();
-    return openWorkspaceHost(store, project, chat);
+    return openWorkspaceHost(store, workspace, chat);
   }
   const page = {
     path: folder.describe("Directory path"),
@@ -166,7 +145,10 @@ export function workspaceTools(
               });
               if (items.length === 32) break;
             }
-          } else if (name === "ls" || entry.path.split("/").at(-1)!.includes(a.query)) {
+          } else if (
+            name === "ls" ||
+            entry.path.split("/").at(-1)!.includes(a.query)
+          ) {
             if (offset > 0) {
               offset--;
               continue;
@@ -189,12 +171,7 @@ export function workspaceTools(
     "Read a workspace UTF-8 file; returns hash and next offset.",
     {
       path: file,
-      offset: z
-        .number()
-        .int()
-        .nonnegative()
-        .default(0)
-        .describe("Read offset"),
+      offset: z.number().int().nonnegative().default(0).describe("Read offset"),
     },
     async (a) => {
       const { host, root } = await open();
@@ -210,23 +187,24 @@ export function workspaceTools(
       store,
       chat,
       signal,
-      project,
+      workspace,
       open,
+      track,
       inspectCommands,
     );
   if (access === "read") return;
   async function writablePath(path: string, create = false) {
     const { host, root } = await open();
-    assertWritable(store, chat, project);
+    assertWritable(store, chat, workspace);
     const target = await locate(host, root, path, create);
-    checkProjectTargets(store, root, [target], project.namespace);
+    checkProjectTargets(store, root, [target], workspace.namespace);
     return { host, root };
   }
   const writeApproval = {
     effect: "change" as const,
     approval: "修改工作区中的文件",
-    directory: project.directory,
-    namespace: project.namespace,
+    directory: workspace.directory,
+    namespace: workspace.namespace,
   };
   expose(
     "write",
@@ -243,11 +221,20 @@ export function workspaceTools(
           !(await host.lstat(root, a.path)).exists,
           "文件已存在，先读取并提供 hash",
         );
-        return save(store, project, host, root, a.path, a.content);
+        return save(store, workspace, host, root, a.path, track, a.content);
       }
       const prior = await host.readText(root, a.path);
       ensure(a.hash === prior.hash, "文件已变更，请重新读取", 409);
-      return save(store, project, host, root, a.path, a.content, prior);
+      return save(
+        store,
+        workspace,
+        host,
+        root,
+        a.path,
+        track,
+        a.content,
+        prior,
+      );
     },
     writeApproval,
   );
@@ -275,10 +262,11 @@ export function workspaceTools(
       );
       return save(
         store,
-        project,
+        workspace,
         host,
         root,
         a.path,
+        track,
         prior.content.slice(0, pos) +
           a.newText +
           prior.content.slice(pos + a.oldText.length),

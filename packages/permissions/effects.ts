@@ -19,7 +19,7 @@ export function strongest(effects: Effect[]): Effect {
 }
 export const effectTitles: Record<Effect, string> = {
   read: "查看文件或信息",
-  change: "运行命令",
+  change: "修改文件或运行命令",
   delete: "删除文件或数据",
   send: "对外发送或推送",
   publish: "发布内容",

@@ -1,3 +1,4 @@
+import { invocation } from "./sandbox.ts";
 import {
   closeSync,
   constants,
@@ -7,6 +8,7 @@ import {
   openSync,
   opendirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -16,6 +18,7 @@ import {
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { digest, ensure, Problem, uid } from "../storage/index.ts";
+import { locate } from "./paths.ts";
 import type { Host, HostEntry, HostJob, HostStat } from "./types.ts";
 
 function killTree(child: ChildProcess) {
@@ -32,7 +35,7 @@ function killTree(child: ChildProcess) {
   }
 }
 
-function read(path: string) {
+function read(path: string, limit?: number) {
   const fd = openSync(
     path,
     constants.O_RDONLY |
@@ -45,13 +48,16 @@ function read(path: string) {
       stat.isFile() && stat.nlink === 1 && stat.size <= 2_000_000,
       "只支持 2 MB 以内的普通文本文件",
     );
-    const bytes = readFileSync(fd);
+    const buffer = limit && stat.size > limit ? Buffer.alloc(limit) : undefined;
+    const bytes = buffer
+      ? buffer.subarray(0, readSync(fd, buffer))
+      : readFileSync(fd);
     ensure(!bytes.includes(0), "不支持二进制文件");
     return {
       content: new TextDecoder("utf-8", {
         fatal: true,
         ignoreBOM: true,
-      }).decode(bytes),
+      }).decode(bytes, { stream: !!buffer }),
       hash: digest(bytes),
       bytes: bytes.length,
       mode: stat.mode & 0o777,
@@ -59,6 +65,16 @@ function read(path: string) {
   } finally {
     closeSync(fd);
   }
+}
+
+// Only these two read operations can enter the workspace's hidden skill tree.
+function skillRoot(root: string) {
+  for (const name of [".agents", "skills"]) {
+    root = join(root, name);
+    const stat = lstatSync(root, { throwIfNoEntry: false });
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) return;
+  }
+  return root;
 }
 
 export const localHost: Host = {
@@ -86,10 +102,30 @@ export const localHost: Host = {
           symlink: stat.isSymbolicLink(),
           nlink: stat.nlink,
         }
-      : { exists: false, directory: false, file: false, symlink: false, nlink: 0 };
+      : {
+          exists: false,
+          directory: false,
+          file: false,
+          symlink: false,
+          nlink: 0,
+        };
   },
   async readText(root, rel) {
     return read(rel === "." ? root : join(root, rel));
+  },
+  async skillFolders(root) {
+    const dir = skillRoot(root);
+    if (!dir) return [];
+    return (await this.readdir(dir, "."))
+      .filter((item) => item.folder)
+      .map((item) => item.name);
+  },
+  async readSkill(root, rel, limit) {
+    const dir = skillRoot(root);
+    ensure(dir, "工作区技能目录不可用", 403);
+    const path = await locate(this, dir, rel);
+    ensure(skillRoot(root) === dir, "工作区技能目录已变化", 403);
+    return read(path, limit).content;
   },
   async writeText(root, rel, content, prior) {
     const bytes = Buffer.byteLength(content);
@@ -126,8 +162,9 @@ export const localHost: Host = {
     }
     return items;
   },
-  exec(root, command, seconds, signal): HostJob {
-    const child = spawn("bash", ["--noprofile", "--norc", "-c", command], {
+  exec(root, command, seconds, signal, isolated = false): HostJob {
+    const [program, ...args] = invocation(root, command, isolated);
+    const child = spawn(program, args, {
       cwd: root,
       detached: process.platform !== "win32",
       windowsHide: true,

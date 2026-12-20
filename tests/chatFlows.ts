@@ -286,7 +286,6 @@ export async function chatFlows({
     "日程",
     "收件箱",
     "行为树",
-    "项目",
     "记忆",
     "设置",
     "搜索",

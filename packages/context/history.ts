@@ -1,3 +1,4 @@
+import { rewindFiles } from "../permissions/snapshots.ts";
 import type { Chats } from "./index.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import {
@@ -48,8 +49,21 @@ export function rewind(this: Chats, id: string, input: unknown) {
       );
     const through = anchor.seq - (keepAnswer ? 0 : 1);
     ensure(through < chat.lastSeq, "已在聊天末尾");
+    ensure(
+      !s
+        .all("task", id)
+        .some(
+          (t) =>
+            t.source &&
+            ["queued", "running"].includes(t.status) &&
+            s.msg(t.source).chat === id &&
+            s.msg(t.source).seq > through,
+        ),
+      "请先处理将回退的消息所委派的任务",
+      409,
+    );
     const historyRevision = (chat.historyRevision || 0) + 1;
-    this.trimHistory(chat, through, anchor, historyRevision);
+    const removed = this.trimHistory(chat, through, anchor, historyRevision);
     // Enqueue inside the same transaction. An invalid edit must leave the original turn intact.
     const replacement =
       body.mode === "rewind"
@@ -58,12 +72,14 @@ export function rewind(this: Chats, id: string, input: unknown) {
             clientMessageId: uid(),
             text: body.mode === "edit" ? body.text : anchor.text,
             attachmentIds: anchor.meta.files,
+            projectId: anchor.meta.projectId,
             replyTo: anchor.meta.replyTo,
             topicHint:
               body.mode === "retry" && s.get(anchor.meta.topic || "")
                 ? anchor.meta.topic
                 : undefined,
           });
+    rewindFiles(s, id, removed);
     return { historyRevision, through, messageId: replacement?.messageId };
   });
 }
@@ -141,4 +157,5 @@ export function trimHistory(
       : {}),
   });
   s.emit("message.rewound", id, anchor.id);
+  return removed;
 }

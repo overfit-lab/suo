@@ -1,3 +1,4 @@
+import { actionScope, allowed, sign } from "./norms.ts";
 import { effectTitles } from "./effects.ts";
 import { directoryPermission } from "../contracts/workspace.ts";
 import {
@@ -34,14 +35,9 @@ export function approval(
   details: any,
 ) {
   checkApproval(this, chat, type, details);
-  const task = details.taskId && this.s.get(details.taskId);
-  const originChat =
-    task?.relation === "project" && task.targetChat === chat
-      ? task.chat
-      : undefined;
   const row = this.s.put("approval", {
     chat,
-    originChat,
+
     title,
     type,
     details,
@@ -51,7 +47,7 @@ export function approval(
       Date.now() +
       (type === "native" || details.source === "code_mode" ? 120000 : 86400000),
   });
-  if (originChat) this.s.emit("approval.forwarded", originChat, row.id);
+
   return row;
 }
 export async function checkAction(
@@ -76,13 +72,19 @@ export async function checkAction(
   const effect = evaluateEffect();
   ensure(
     policy.shell !== "read" || effect === "read",
-    policy.mode === "plan"
-      ? "当前仅支持读取和查询"
-      : "请将修改交给对应的项目对话",
+    policy.mode === "plan" ? "当前仅支持读取和查询" : "当前工作区仅支持查阅",
     403,
+  );
+  const scope = actionScope(
+    this.s,
+    chat,
+    { ...details, name },
+    effect,
+    !!policy.shell,
   );
   const action = {
     ...details,
+    ...scope,
     ...(policy.shell ? { shell: true } : {}),
     ...(effect ? { effect } : {}),
     name,
@@ -126,9 +128,20 @@ export async function checkAction(
   );
   if (policy.approval || policy.external) {
     const decision = verdict(policy.mode, effect ?? "irreversible");
-    if (!required && decision === "allow") {
+    const norm =
+      scope.persistent &&
+      effect &&
+      allowed(this.s, this.s.need(scope.projectId), effect);
+    const trusted = scope.authority !== "other";
+    if (
+      !required &&
+      scope.program !== "ask" &&
+      trusted &&
+      (decision === "allow" ||
+        (policy.mode && (norm || scope.program === "allow")))
+    ) {
       checkApproval(this, chat, policy.external ? "mcp" : "native", action);
-      return { external: policy.external };
+      return { effect, external: policy.external, scope };
     }
   }
   if (!policy.external && (policy.approval || required)) {
@@ -143,6 +156,20 @@ export async function checkAction(
     );
     signal.throwIfAborted();
     ensure(row.status === "approved", "未获得操作授权", 403);
+    const current = actionScope(
+      this.s,
+      chat,
+      { ...details, name },
+      effect,
+      !!policy.shell,
+    );
+    ensure(
+      current.authority === scope.authority &&
+        current.binding === scope.binding &&
+        current.projectId === scope.projectId,
+      "项目授权已更新，请重新确认",
+      409,
+    );
     this.tree.evaluate("before_action", name, chat, { action });
     if (policy.shell)
       ensure(
@@ -151,7 +178,11 @@ export async function checkAction(
         409,
       );
   }
-  return { workspace: plan && "grant" in plan ? plan.grant : undefined };
+  return {
+    effect,
+    workspace: plan && "grant" in plan ? plan.grant : undefined,
+    scope,
+  };
 }
 export async function nativeApproval(
   this: Life,
@@ -268,6 +299,13 @@ export async function decide(
       allow && a.type === "native" && d.workspace
         ? approveWorkspace(this, a, choice)
         : undefined;
+    if (allow && d.projectId && d.binding && (choice.persist || a.type === "mcp"))
+      ensure(
+        this.s.get(d.projectId)?.binding === d.binding,
+        "项目授权已变化",
+        409,
+      );
+    if (allow && choice.persist) sign(this.s, a);
     if (allow && d.hostKey) trustHostKey(this.s, d.hostKey);
     this.s.patch(
       id,

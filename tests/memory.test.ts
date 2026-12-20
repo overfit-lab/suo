@@ -8,18 +8,15 @@ import { ledger } from "../packages/memory/ledger.ts";
 test("memory recall follows scope, precedence, confirmation and archive visibility", (ctx) => {
   const { core } = fixture(ctx);
   const { s, memory } = core;
-  const project = s.put("project", { title: "demo", ownerChat: "main" });
+  const project = s.put("project", { title: "demo", binding: "connected" });
   s.patch("main", { projectId: project.id });
-  const same = core.chats.new({ projectId: project.id });
+  const same = core.chats.new({ work_in: project.id });
   const other = core.chats.new({});
   for (const scope of ["chat", "private", "project", "scoped"]) {
     memory.add("main", { scope, key: "语言", title: scope });
     assert.equal(memory.get("main", "语言").title, scope);
   }
-  assert.equal(
-    memory.get(same.id, `project:${project.id}:语言`).title,
-    "project",
-  );
+  assert.equal(memory.get(same.id, `project:${project.id}:语言`).title, "project");
   assert.throws(() => memory.get(other.id, `project:${project.id}:语言`));
   assert.throws(() => memory.get(same.id, "chat:main:语言"));
   const mounted = memory.get("main", "scoped:语言");
@@ -48,7 +45,7 @@ test("long term entries stay searchable when global and project context budgets 
   const { core } = fixture(ctx);
   const { s, memory } = core;
   s.patch("main", {
-    projectId: s.put("project", { title: "p", ownerChat: "main" }).id,
+    projectId: s.put("project", { title: "p", binding: "connected" }).id,
   });
   for (const scope of ["project", "private"])
     for (const key of ["a", "b", "c"])
@@ -181,13 +178,9 @@ sealed_payload: "密封内容"
 
 test("project memory lends unused context space and archived items remain discoverable by search", (ctx) => {
   const { core } = fixture(ctx);
-  const { memory, s } = core;
+  const { memory } = core;
   for (const key of ["a", "b", "c"])
     memory.add("main", { key, title: key.repeat(1800) + " 约定" });
-  assert.equal(memory.hot("main").memory.length, 1);
-  s.patch("main", {
-    projectId: s.put("project", { title: "本地", ownerChat: "main" }).id,
-  });
   assert.equal(memory.hot("main").memory.length, 2);
   const row = memory.get("main", "c");
   memory.change("main", "archive", row);
@@ -241,7 +234,7 @@ source_message_id: "example:1"
 approved_by: "owner"
 approved_at: 1234
 visibility: "private"
-place: "workspace"
+project: "workspace"
 ---
 第一行
 第二行
@@ -254,7 +247,7 @@ place: "workspace"
     title: entry.title + "\n第三行",
   });
   const edited = readFileSync(path, "utf8");
-  assert.match(edited, /place: "workspace"/);
+  assert.match(edited, /project: "workspace"/);
   assert.match(edited, /source_message_id: "example:1"/);
   assert.match(edited, /第一行\n第二行\n第三行\n$/);
 });

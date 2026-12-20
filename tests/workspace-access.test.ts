@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import test, { type TestContext } from "node:test";
@@ -20,6 +21,9 @@ import { uid } from "../packages/storage/index.ts";
 import { fixture, input, idle } from "./fixture.ts";
 import { setup } from "./server.ts";
 
+function addedProjects(core: Suo) {
+  return core.s.all("project").filter((p) => p.id !== defaultProjectId);
+}
 function folder(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "suo-project-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -52,7 +56,7 @@ test("a one-time folder approval waits in the worker while the owner continues c
   core.runtime.run = async ({ tools, input }) => {
     if (input === "下一轮") {
       await assert.rejects(tools.read.call({ path: "example.ts" }));
-      return "默认工作区";
+      return "默认项目";
     }
     if (tools.task_create) {
       await tools.task_create.call({
@@ -82,14 +86,14 @@ test("a one-time folder approval waits in the worker while the owner continues c
   const followup = core.submit("main", input("下一轮"), "cli");
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(core.s.msg(followup.messageId).status, "done");
-  assert.equal(core.s.messages("main").at(-1)!.text, "默认工作区");
+  assert.equal(core.s.messages("main").at(-1)!.text, "默认项目");
   await consent(core);
   await idle(core);
   assert.match(core.s.messages("main").at(-1)!.text, /take notes/);
-  assert.equal(core.s.all("project").length, 0);
+  assert.equal(addedProjects(core).length, 0);
   core.submit("main", input("下一轮"), "web");
   await idle(core);
-  assert.equal(core.s.messages("main").at(-1)!.text, "默认工作区");
+  assert.equal(core.s.messages("main").at(-1)!.text, "默认项目");
 });
 
 test("a workspace task can receive a directory from the owner, with shell commands gated separately", async (t) => {
@@ -128,7 +132,7 @@ test("a workspace task can receive a directory from the owner, with shell comman
   await consent(core);
   await run;
   assert.match(core.s.need(task.id).result, /take notes/);
-  assert.equal(core.s.all("project").length, 0);
+  assert.equal(addedProjects(core).length, 0);
   assert.throws(
     () => core.controlTask(task.id, "resume", { confirmed: true }),
     /授权已失效/,
@@ -137,7 +141,7 @@ test("a workspace task can receive a directory from the owner, with shell comman
 
 test("binding through a pending task persists the directory, reuses the project and isolates other chats", async (t) => {
   const { core, tools, directory, restart } = session(t);
-  const project = await action(core, "main", "project.add", { title: "测试" });
+
   const task = tools.task_create.call({
     title: "扫描",
     goal: "查阅项目文件",
@@ -146,7 +150,8 @@ test("binding through a pending task persists the directory, reuses the project 
   });
   await consent(core, true, { bind: true });
   assert.equal((await task).access.workspace, "read");
-  assert.equal(core.s.need(project.id).directory, directory);
+  const [project] = addedProjects(core);
+  assert.equal(project.directory, directory);
   const next = await restart();
   const signal = AbortSignal.timeout(5000);
   const chat = next.chats.new({ title: "独立聊天" });
@@ -167,8 +172,8 @@ test("binding through a pending task persists the directory, reuses the project 
   });
   await consent(next, true, { bind: true });
   await request;
-  assert.equal(next.s.all("project").length, 1);
-  assert.equal(next.s.need(chat.id).projectId, project.id);
+  assert.equal(addedProjects(next).length, 1);
+  assert.equal(next.s.need(chat.id).projectId, defaultProjectId);
   await action(next, "main", "project.unbind", { id: project.id });
   for (const tools of [main, other])
     await assert.rejects(tools.read.call({ path: "example.ts" }), /授权/);
@@ -201,7 +206,7 @@ test("owner denial, cancellation and timeout never create a task or bind a direc
   await assert.rejects(
     core.decide(a.id, true, a.hash, a.revision, { bind: true }),
   );
-  assert.equal(core.s.all("project").length, 0);
+  assert.equal(addedProjects(core).length, 0);
   assert.equal(core.s.byStatus("approval", "pending").length, 0);
 });
 
@@ -241,7 +246,7 @@ test("approval is tied to the real directory, preview and current permissions", 
   await assert.rejects(consent(core, true, { bind: true }), /授权已改变/);
   await consent(core, false);
   await another;
-  assert.equal(core.s.all("project").length, 0);
+  assert.equal(addedProjects(core).length, 0);
 });
 
 test("the tree can stop direct and delegated access and restricted runs cannot elevate themselves", async (t) => {
@@ -311,7 +316,7 @@ test("Web decisions consume a single request even when submitted twice", async (
   assert.equal((await decide()).status, 200);
   assert.equal((await decide()).status, 409);
   assert.equal((await response).bound, true);
-  assert.equal(core.s.all("project").length, 1);
+  assert.equal(addedProjects(core).length, 1);
 });
 
 test("restarting discards a one-time grant before a queued task can run", async (t) => {
@@ -397,7 +402,10 @@ test("replacing a bound folder requires renewed consent and keeps older tasks re
   const initial = tools.workspace_request.call(args);
   await consent(core, true, { bind: true });
   await initial;
-  const task = core.task("main", "查阅项目", { access: { workspace: "read" } });
+  const task = core.task("main", "查阅项目", {
+    projectId: addedProjects(core)[0].id,
+    access: { workspace: "read" },
+  });
   renameSync(directory, join(folder(t), "old"));
   mkdirSync(directory);
   writeFileSync(join(directory, "example.ts"), "new contents");
@@ -409,7 +417,7 @@ test("replacing a bound folder requires renewed consent and keeps older tasks re
     (await tools.read.call({ path: "example.ts" })).text,
     "new contents",
   );
-  assert.equal(core.s.all("project").length, 1);
+  assert.equal(addedProjects(core).length, 1);
   assert.equal(
     registry(core, "main", uid(), ctrl.signal, { worker: task }).read,
     undefined,

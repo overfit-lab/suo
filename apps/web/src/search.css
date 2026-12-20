@@ -1,0 +1,63 @@
+.search-bar {
+  display: flex;
+  position: relative;
+  align-items: center;
+}
+.search-bar > svg {
+  position: absolute;
+  left: 18px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.search-bar input {
+  height: 54px;
+  padding-inline: 48px;
+  font-size: 16px;
+  border-radius: 15px;
+}
+.search-bar button {
+  position: absolute;
+  right: 9px;
+}
+.search-status {
+  color: var(--muted);
+  margin: 24px 0 10px;
+  font-size: 13px;
+}
+.search-results button {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  border-radius: 10px;
+  padding: 15px 12px;
+  line-height: 1.7;
+}
+.search-results h2 {
+  margin-top: 26px;
+  margin-bottom: 7px;
+}
+.search-results button:hover {
+  background: var(--hover);
+}
+.search-results button:focus-visible {
+  background: var(--selected);
+}
+.search-results small {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.search-results mark {
+  color: var(--ink);
+  background: var(--selected);
+  font-weight: 650;
+}
+.search-results svg {
+  color: var(--muted);
+}
+.search-results svg:last-child {
+  margin-left: auto;
+}

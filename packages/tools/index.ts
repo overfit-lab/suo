@@ -1,3 +1,7 @@
+import { executionChat, bindProjectCall } from "../context/projectScope.ts";
+import { runAuthority } from "../permissions/authority.ts";
+import { reportTools } from "./reports.ts";
+import { delegateTools } from "./delegate.ts";
 import { verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { subjectOf } from "../runtimes/progress.ts";
@@ -5,7 +9,8 @@ import { toolNames } from "../contracts/toolNames.ts";
 import { textPage } from "./pages.ts";
 import { clock } from "../context/assembly.ts";
 import { actionReceipt } from "../context/actions.ts";
-import { applicationEffect, type Effect } from "../permissions/effects.ts";
+import { applicationTools } from "./applications.ts";
+import { type Effect } from "../permissions/effects.ts";
 import { invokeMcp } from "../permissions/actions.ts";
 import { finishAction } from "../events/outcomes.ts";
 import type { Budget } from "../core/budget.ts";
@@ -20,7 +25,6 @@ import {
   type ActionPolicy,
 } from "../permissions/mode.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
-import { checkpointForAgent } from "../context/agentView.ts";
 import { webFetch, webPolicy } from "./web.ts";
 import { browserTool } from "./browser.ts";
 import { z } from "zod";
@@ -50,6 +54,7 @@ export type Expose = (
     approval?: string | ((args: any) => string | undefined);
     directory?: string;
     namespace?: string;
+    connector?: string;
     jsonSchema?: unknown;
   },
 ) => void;
@@ -57,7 +62,6 @@ export type ToolScope = {
   skillExecution?: string;
   budget?: Budget;
   worker?: Pick<Item, "id">;
-  assignedFiles?: string[];
   outcome?: (result: {
     submission?: { summary: string; files?: string[] };
     question?: string;
@@ -87,7 +91,11 @@ const primary = new Set([
   "artifact_get",
   "artifact_create",
   "task_create",
+  "delegate",
+  "note_parent",
   "workspace_request",
+  "workspace_guide",
+  "workspace_skill",
   "project_list",
   "history_search",
   "memory_search",
@@ -110,19 +118,19 @@ export function registry(
   const { s, chats } = work;
   const { limited = false } = scope;
   const worker = scope.worker && s.need(scope.worker.id, "task");
-  if (worker)
-    ensure(
-      (worker.relation === "project" ? worker.targetChat : worker.chat) ===
-        chat,
-      "任务与当前聊天不匹配",
-      403,
-    );
-  const conversation = s.need(chat, "chat");
+  if (worker) ensure(worker.chat === chat, "任务与当前聊天不匹配", 403);
+  const conversation = executionChat(s, chat);
+  const project = s.get(conversation.projectId);
+  const authority = runAuthority(s, chat, runId, worker?.id);
   const readOnly =
-    scope.readOnly ?? (!worker && isReadOnly(conversation.permission));
+    authority === "other" ||
+    (scope.readOnly ?? (!worker && isReadOnly(conversation.permission)));
   const backend = scope.skillExecution
     ? ""
-    : scope.backend || worker?.backend || conversation.backend || s.prefs()["agent.default"];
+    : scope.backend ||
+      worker?.backend ||
+      conversation.backend ||
+      s.prefs()["agent.default"];
   const pi = capabilities(backend).localTools;
   const names = toolNames(pi);
   const permission = runPermission(s, conversation, backend, worker);
@@ -133,7 +141,9 @@ export function registry(
   const own = (id: string, kind: string) => {
     const row = s.need(id, kind);
     ensure(
-      kind === "rule" ? work.tree.visible(row, chat) : kind === "skill" || row.chat === chat,
+      kind === "rule"
+        ? work.tree.visible(row, chat)
+        : kind === "skill" || row.chat === chat,
       "不在当前聊天范围",
       403,
     );
@@ -148,16 +158,21 @@ export function registry(
       listed: !policy.external && primary.has(name),
       external: policy.external,
       description:
-        policy.shell === "read" ? `Read and query only. ${description}` : description,
+        policy.shell === "read"
+          ? `Read and query only. ${description}`
+          : description,
       get parameters() {
         if (parameters) return parameters;
         if (policy.jsonSchema)
           return (parameters = policy.jsonSchema as Tool["parameters"]);
-        const generated = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
+        const generated = z.toJSONSchema(schema, {
+          target: "draft-7",
+          io: "input",
+        });
         delete (generated as Record<string, unknown>).$schema;
         return (parameters = generated as Tool["parameters"]);
       },
-      call: async (input, cell) => {
+      call: bindProjectCall<Tool["call"]>(async (input, cell) => {
         const active = cell ? AbortSignal.any([signal, cell]) : signal;
         active.throwIfAborted();
         const args: any = policy.jsonSchema ? input : schema.parse(input);
@@ -167,6 +182,7 @@ export function registry(
           runId,
           taskId: worker?.id,
           directory: policy.directory,
+          connector: policy.connector,
           ...(policy.namespace ? { namespace: policy.namespace } : {}),
           skillId: scope.skillExecution,
           source: scope.skillExecution
@@ -208,20 +224,27 @@ export function registry(
             external: policy.external,
             effect,
             shell: policy.shell,
-            mode: scope.skillExecution && !policy.external
-              ? "full"
-              : planning
-                ? "plan"
-                : !limited && !readOnly
-                  ? permission()
-                  : undefined,
+            mode:
+              scope.skillExecution && !policy.external
+                ? "full"
+                : planning
+                  ? "plan"
+                  : !limited && !readOnly
+                    ? permission()
+                    : undefined,
             approval,
           });
           active.throwIfAborted();
-          if (worker?.relation === "project") verifyTask(s, worker);
+          if (worker) verifyTask(s, worker);
           const output = await fn(args, active, grant);
           if (policy.external) {
-            const request = { ...details, ...output, name, effect };
+            const request = {
+              ...details,
+              ...grant.scope,
+              ...output,
+              name,
+              effect,
+            };
             if (!grant.external) return work.requestMcp(op, request, cell);
             return JSON.parse(await invokeMcp(work, op, request));
           }
@@ -245,7 +268,7 @@ export function registry(
             );
           throw e;
         }
-      },
+      }),
     };
   };
   expose(
@@ -284,6 +307,8 @@ export function registry(
     },
     { read: true },
   );
+  if (!limited && !readOnly && !scope.skillExecution)
+    delegateTools(work, chat, runId, expose, worker);
   if (!limited && !worker && !readOnly)
     taskTool(work, chat, runId, expose, capabilities(backend).background);
   if (!limited) {
@@ -297,18 +322,23 @@ export function registry(
         { read: true },
       );
     }
-    workspaceAccessTools(
-      work,
-      chat,
-      signal,
-      tools,
-      expose,
-      names.exposed,
-      readOnly,
-      worker,
-      planning,
-      !!scope.skillExecution,
-    );
+    if (
+      authority !== "other" &&
+      !(authority === "own" && project?.proactive === "off")
+    )
+      workspaceAccessTools(
+        work,
+        chat,
+        signal,
+        tools,
+        expose,
+        names.exposed,
+        worker?.source ?? s.get(runId)?.messageId,
+        readOnly,
+        worker,
+        planning,
+        !!scope.skillExecution,
+      );
     const web = () => webPolicy(s.prefs(), backend, worker?.access.web);
     if (web().search === "suo")
       expose(
@@ -348,12 +378,18 @@ export function registry(
         },
         { read: true },
       );
-    if (web().browser === "suo")
+    if (
+      web().browser === "suo" &&
+      (project?.projectKind !== "browser" || project.binding)
+    )
       browserTool(
         expose,
         signal,
         !readOnly && !worker,
-        () => web().browser === "suo",
+        () =>
+          web().browser === "suo" &&
+          (project?.projectKind !== "browser" ||
+            s.get(project.id)?.binding === project.binding),
       );
   }
   expose("time_get", "Current time and timezone", {}, () => clock(s), {
@@ -386,18 +422,11 @@ export function registry(
     "Read a text attachment by offset.",
     {
       id,
-      offset: z
-        .number()
-        .int()
-        .nonnegative()
-        .default(0)
-        .describe("Read offset"),
+      offset: z.number().int().nonnegative().default(0).describe("Read offset"),
     },
     (a) => {
       ensure(
-        !worker ||
-          (scope.assignedFiles ?? worker.files).includes(a.id) ||
-          s.get(a.id)?.runId === runId,
+        !worker || worker.files.includes(a.id) || s.get(a.id)?.runId === runId,
         "不在任务范围",
       );
       const data = chats.readFile(a.id, chat);
@@ -406,72 +435,12 @@ export function registry(
     },
     { read: true },
   );
-  if (worker) {
-    expose(
-      "progress_report",
-      "Report task progress.",
-      { progress: text.describe("Progress"), next: text.optional().describe("Next step to resume") },
-      (a) => {
-        const task = work.controlTask(worker.id, "progress", a);
-        return { checkpoint: checkpointForAgent(task.checkpoint) };
-      },
-    );
-    expose(
-      "result_submit",
-      "Submit the completed task result and evidence.",
-      {
-        summary: text.trim().min(1).describe("Result and evidence"),
-        files: z.array(id).optional().describe("Generated files to deliver"),
-      },
-      (a) => {
-        for (const file of a.files || []) {
-          const target = s.need(file, "file");
-          ensure(
-            target.chat === chat && target.runId === runId && target.generated,
-            "请选择本次任务生成的文件",
-          );
-        }
-        if (scope.outcome) scope.outcome({ submission: a });
-        else s.patch(worker.id, { submission: a, question: null });
-        return { submitted: true, files: a.files };
-      },
-    );
-    expose("input_request", "Request missing information.", {
-      question: text.trim().min(1).describe("Question for the user"),
-    }, (a) => {
-      if (scope.outcome) scope.outcome({ question: a.question });
-      else s.patch(worker.id, { question: a.question, submission: null });
-      return { requested: true };
-    });
-    return tools;
-  }
-  conversationTools(work, chat, runId, expose, own, limited);
-  if (limited) return tools;
-  for (const conn of s.all("connector").filter((c) => c.enabled))
-    for (const tool of conn.tools.filter((t: any) =>
-      conn.allowed.includes(t.name),
-    )) {
-      expose(
-        tool.name,
-        String(tool.description).slice(0, 512),
-        {},
-        (a) => {
-          const current = s.need(conn.id, "connector");
-          ensure(
-            current.enabled &&
-              current.allowed.includes(tool.name) &&
-              current.tools.some(
-                (entry: any) =>
-                  entry.name === tool.name && entry.hash === tool.hash,
-              ),
-            "外部工具授权已变化",
-            403,
-          );
-          work.mcp.validate(tool.schema, a);
-          return { connector: conn.id, hash: tool.hash };
-        },
-        { external: true, jsonSchema: tool.schema, effect: (a) => applicationEffect(tool, a) },
-      );
-    }
+  if (
+    !limited &&
+    (!worker || (worker.projectId === project?.id && project?.connector))
+  )
+    applicationTools(work, project, expose);
+  if (worker) reportTools(work, chat, runId, worker, scope, expose);
+  else conversationTools(work, chat, runId, expose, own, limited);
   return tools;
 }

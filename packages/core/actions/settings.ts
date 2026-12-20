@@ -2,11 +2,6 @@ import { IANAZone } from "luxon";
 import { quietPattern } from "../../autonomy/index.ts";
 import { quotaFields, type QuotaKey } from "../../contracts/policies.ts";
 import { ensure } from "../../storage/index.ts";
-import { workspaceSettings } from "../../contracts/workspace.ts";
-import {
-  configureWorkspace,
-  validateWorkspaceQuota,
-} from "../../permissions/defaultWorkspace.ts";
 import { validateQuota } from "../budget.ts";
 import { backend } from "./backend.ts";
 import type { ActionContext } from "./types.ts";
@@ -25,8 +20,6 @@ const generalFields = [
 
 function validateSetting(context: ActionContext, key: string, value: unknown) {
   const { core } = context;
-  if (key === workspaceSettings.directory) return;
-  if (key === workspaceSettings.quota) return validateWorkspaceQuota(value);
   if (Object.hasOwn(quotaFields, key)) {
     validateQuota(key as QuotaKey, value);
     return;
@@ -83,10 +76,5 @@ export function configAction(context: ActionContext) {
   for (const [key, value] of Object.entries(changes))
     validateSetting(context, key, value);
   const values = { ...core.s.prefs(), ...changes };
-  return core.s.patch(
-    "preferences",
-    Object.hasOwn(changes, workspaceSettings.directory)
-      ? configureWorkspace(core.s, values)
-      : { values },
-  );
+  return core.s.patch("preferences", { values });
 }

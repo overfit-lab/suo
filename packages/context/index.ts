@@ -1,6 +1,9 @@
-import { projectConversation } from "../permissions/projects.ts";
+import { messageProject } from "../context/projectScope.ts";
+import { canChooseProject, defaultProjectId } from "../contracts/project.ts";
 import { resolveTopic } from "./topics.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
+import { createCopy } from "../tasks/copy.ts";
+import { chatWorkspace } from "../permissions/projects.ts";
 import { permissionValues } from "../contracts/permissions.ts";
 import type { Memory } from "../memory/index.ts";
 import { reference, context, short } from "./assembly.ts";
@@ -18,6 +21,7 @@ import { z } from "zod";
 
 export function sanitize(row: Item): Item {
   const {
+    savedCopies,
     snapshot,
     program,
     test,
@@ -30,7 +34,9 @@ export function sanitize(row: Item): Item {
   return {
     ...publicFields,
     ...(row.kind === "skill"
-      ? { executionGranted: !!sharedToolsGrant && sharedToolsGrant === row.hash }
+      ? {
+          executionGranted: !!sharedToolsGrant && sharedToolsGrant === row.hash,
+        }
       : {}),
   };
 }
@@ -43,7 +49,7 @@ const chatChanges = z
     model: z.string().min(1).max(300).nullable(),
     effort: z.string().min(1).max(100).nullable(),
     permission: z.string().min(1).max(180).nullable(),
-    projectId: z.string().nullable(),
+
     fixed: z.boolean(),
     focus: z.string().nullable(),
     expectedRevision: z.number(),
@@ -67,28 +73,29 @@ export class Chats {
       parentId,
       sourceConversationId,
       throughSeq,
-      projectId,
       backend,
     } = opts;
     ensure(!!parentId === (relation === "sub"), "请指定正确的父聊天");
-    if (parentId) {
-      const parent = this.s.need(parentId, "chat");
+    const parent = parentId ? this.s.need(parentId, "chat") : undefined;
+    if (parent) {
       ensure(
         !parent.archived && !parent.parentId,
         "只能在可用的顶层聊天开子窗口",
       );
     }
-    if (projectId) this.s.need(projectId, "project");
+    let projectId = opts.work_in ?? parent?.projectId ?? defaultProjectId;
     let snapshot: Message[] = [];
     if (mode === "fork") {
       ensure(sourceConversationId && throughSeq, "请选择分支起点");
       const source = this.s.need(sourceConversationId, "chat");
+      projectId = opts.work_in ?? source.projectId;
       ensure(throughSeq <= source.lastSeq, "分支起点无效");
       snapshot = this.s
         .messages(source.id, throughSeq + 1, 24)
         .filter((row) => row.status === "done" && !row.meta.suppressed)
         .map((m) => ({ ...m, text: short(m.text), meta: {} }));
     } else ensure(!sourceConversationId && !throughSeq, "空白聊天不带历史记录");
+    ensure(this.s.need(projectId, "project").binding, "请选择已连接的项目");
     return this.s.tx(() => {
       const chat = this.s.put("chat", {
         title: title || "新聊天",
@@ -104,6 +111,8 @@ export class Chats {
         focusRevision: 0,
         by,
       });
+      if (opts.workspace === "new")
+        createCopy(this.s, chat, chatWorkspace(this.s, chat.id));
       if (opts.prompt)
         this.send(
           chat.id,
@@ -111,6 +120,41 @@ export class Chats {
           by === "owner" ? "web" : "delegate",
         );
       return this.s.need(chat.id);
+    });
+  }
+  chooseProject(id: string, input: unknown) {
+    const { projectId, workspace, expectedRevision } = z
+      .strictObject({
+        projectId: z.string().min(1),
+        workspace: z.enum(["new", "share"]),
+        expectedRevision: z.number().int().optional(),
+      })
+      .parse(input);
+    return this.s.tx(() => {
+      const chat = this.s.need(id, "chat");
+      ensure(canChooseProject(chat), "请在新聊天中选择项目", 409);
+      const project = this.s.need(projectId, "project");
+      ensure(project.binding, "请先连接项目", 409);
+      ensure(
+        workspace === "share" || project.projectKind === "folder",
+        "请选择本机目录来创建隔离副本",
+      );
+      const copies = { ...chat.savedCopies };
+      if (chat.copy) copies[chat.copy.source.binding] = chat.copy;
+      const copy = workspace === "new" ? copies[project.binding] : undefined;
+      if (copy) delete copies[project.binding];
+      const updated = this.s.patch(
+        id,
+        {
+          projectId,
+          copy,
+          savedCopies: Object.keys(copies).length ? copies : undefined,
+        },
+        expectedRevision,
+      );
+      if (workspace === "new" && !copy)
+        return createCopy(this.s, updated, chatWorkspace(this.s, id));
+      return updated;
     });
   }
   change(id: string, patch: unknown) {
@@ -142,12 +186,6 @@ export class Chats {
     if ("model" in changes && changes.model !== chat.model)
       changes.effort ??= null;
     ensure(!(id === "main" && changes.archived), "主对话不可归档");
-    if (
-      changes.archived ||
-      ("projectId" in changes && changes.projectId !== chat.projectId)
-    )
-      ensure(!projectConversation(this.s, id), "请先解除项目目录绑定", 409);
-    if (changes.projectId) this.s.need(changes.projectId, "project");
     if (changes.focus)
       ensure(
         this.s.need(changes.focus, "topic").chat === id,
@@ -167,14 +205,13 @@ export class Chats {
       },
       expectedRevision,
     );
-    if (updated.projectId !== chat.projectId || updated.archived)
-      invalidateSessions(this.s, id);
+    if (updated.archived) invalidateSessions(this.s, id);
     return updated;
   }
   remove(id: string, rev?: number) {
     const c = this.s.need(id, "chat");
     ensure(id !== "main", "此聊天不可删除", 409);
-    ensure(!projectConversation(this.s, id), "请先解除项目目录绑定", 409);
+
     ensure(!rev || rev === c.revision, "记录已变化", 409);
     ensure(
       !this.s
@@ -349,6 +386,7 @@ export class Chats {
         "聊天已回退，请核对上下文后再发送",
         409,
       );
+      const selection = messageProject(this.s, chat, source, body.projectId);
       const quote = body.replyTo ? this.s.msg(body.replyTo) : null;
       ensure(!quote || quote.chat === id, "引用不属于此聊天");
       for (const file of body.attachmentIds)
@@ -382,6 +420,7 @@ export class Chats {
           replyTo: body.replyTo,
           clientMessageId: body.clientMessageId,
           waitForTurn: body.mode === "queue",
+          ...selection,
           ...origin,
           focusBefore: chat.focus ?? null,
           focusRevision: chat.focusRevision,

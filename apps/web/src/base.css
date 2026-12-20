@@ -27,6 +27,9 @@
 :root {
   color-scheme: light;
   --radius: 0.625rem;
+  --on-brand: #fff;
+  --selected: var(--mint);
+  --bar-height: 64px;
   --popover: var(--paper);
   --popover-foreground: var(--ink);
   --border: var(--line);
@@ -173,7 +176,6 @@ h1 {
   padding: 24px;
   overflow-wrap: anywhere;
 }
-.sidebar,
 .details {
   width: 248px;
   flex: none;
@@ -184,15 +186,15 @@ h1 {
   padding: 0 14px;
   overflow: auto;
 }
-.brand,
-.brand button,
-.account,
-.new,
-.navrow,
-.navrow button,
-nav button,
-.caption,
-.topbar,
+main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  container-type: size;
+}
 .connection,
 .toolbar,
 .shortcuts,
@@ -206,154 +208,18 @@ header,
   display: flex;
   align-items: center;
 }
-.brand {
-  min-height: 68px;
-  justify-content: space-between;
-  padding: 0 3px 0 9px;
-}
-.brand button:first-child {
-  font-size: 22px;
-  font-weight: 640;
-  gap: 10px;
-}
-.brand span {
-  color: var(--muted);
-  font-size: 16px;
-  font-weight: 500;
-  margin-left: -4px;
-}
-button[data-variant="ghost"]:hover,
-nav button:hover,
-.navrow:hover,
-.account:hover,
-.menu [data-highlighted],
 .line:hover,
-.record:hover {
+.record:hover,
+.menu [data-highlighted] {
   background: var(--hover);
 }
 .red {
-  color: #c65849;
+  color: #bc4e40;
 }
-.new,
-.shortcuts button {
+kbd {
+  font: 12px var(--ui-font-sans);
   background: var(--paper);
-  border: 1px solid var(--line);
-}
-.new,
-.account,
-.navrow button:first-child,
-nav button {
-  padding: 0 14px;
-  gap: 13px;
-  min-height: 40px;
-  width: 100%;
-  border-radius: 10px;
-  text-align: left;
-}
-.new {
-  min-height: 43px;
-  box-shadow: 0 2px 3px #13392a05;
-  color: var(--accent);
-  font-weight: 550;
-}
-.new:hover,
-.shortcuts button:hover {
-  border-color: var(--accent);
-  background: var(--side);
-}
-nav {
-  padding: 13px 0 19px;
-  border-bottom: 1px solid var(--line);
-}
-nav button {
-  justify-content: flex-start;
-  min-height: 41px;
-}
-nav svg,
-.brand [data-variant="ghost"],
-.toolbar,
-.topbar > [data-variant="ghost"]:not([data-state]),
-.account svg {
-  color: color-mix(in srgb, var(--ink) 70%, var(--muted));
-}
-kbd,
-.caption {
-  font-size: 12px;
-  color: var(--muted);
-}
-kbd {
-  margin-left: auto;
-}
-kbd {
-  font-family: inherit;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 5px;
-  padding: 0 5px;
-}
-.caption {
-  padding: 12px 5px 5px 14px;
-  justify-content: space-between;
-}
-.caption svg {
-  width: 16px;
-}
-.chatlist {
-  flex: auto;
-  overflow: auto;
-  min-height: 68px;
-  overflow-wrap: anywhere;
-}
-.navrow {
-  border-radius: 10px;
-  padding-right: 6px;
-  margin: 2px 0;
-}
-.navrow button:first-child {
-  justify-content: flex-start;
-  min-width: 0;
-  padding-right: 4px;
-}
-.navrow [data-variant="ghost"] {
-  opacity: 0;
-}
-.navrow:hover [data-variant="ghost"],
-.navrow.current [data-variant="ghost"],
-.navrow:focus-within [data-variant="ghost"] {
-  opacity: 1;
-}
-.navrow.current {
-  color: var(--accent);
-  background: var(--mint);
-  font-weight: 550;
-}
-.navrow.sub {
-  margin-left: 18px;
-}
-.account {
-  padding: 10px 9px;
-  margin: 12px 0;
-  overflow-wrap: anywhere;
-}
-.account span[aria-hidden] {
-  width: 32px;
-  height: 32px;
-  background: #dce9e1;
-  color: #27614e;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-}
-.account svg {
-  margin-right: 3px;
-}
-main {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-main {
-  position: relative;
-  min-height: 0;
-  container-type: size;
+  padding: 1px 5px;
 }

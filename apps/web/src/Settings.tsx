@@ -1,8 +1,10 @@
+import { ProjectSettings } from "./ProjectSettings";
 import { ProfileSettings } from "./ProfileSettings";
 import { MemoryCount } from "./MemoryList";
 import { ScrollArea } from "./components/ui/scroll-area";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  FolderOpen,
   Bot,
   Globe,
   Boxes,
@@ -42,6 +44,7 @@ const sections = [
   { value: "models", label: "模型服务", icon: Boxes },
   { value: "qq", label: "QQ 机器人", icon: MessageCircle },
   { value: "web", label: "联网", icon: Globe },
+  { value: "projects", label: "项目", icon: FolderOpen },
   { value: "runs", label: "跟进与额度", icon: Timer },
   { value: "learning", label: "记忆与学习", icon: Brain },
   { value: "connections", label: "应用连接", icon: Cable },
@@ -324,9 +327,9 @@ export function Settings(work: Workspace) {
           </div>
         </aside>
         <div className="settings-pane" key={current.value}>
-          {!["models", "qq", "connections"].includes(
-            current.value,
-          ) && <h2>{current.label}</h2>}
+          {!["models", "qq", "connections"].includes(current.value) && (
+            <h2>{current.label}</h2>
+          )}
           {current.value === "general" && <General work={work} save={save} />}
           {current.value === "profile" && (
             <ProfileSettings
@@ -343,6 +346,7 @@ export function Settings(work: Workspace) {
           {current.value === "qq" && (
             <QqSettings data={data} title={current.label} />
           )}
+          {current.value === "projects" && <ProjectSettings work={work} />}
           {current.value === "runs" && <RunSettings data={data} save={save} />}
           {current.value === "learning" && (
             <>

@@ -187,7 +187,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
       model.contextWindow,
       write,
     );
-    const current = renderTurn(data, req.input);
+    const current = renderTurn(data, req.input, model.contextWindow);
     const guard = requestGuard(req, current, model.contextWindow, write);
     const client = provider(models, key, req, delta, guard);
     const storage = path

@@ -54,6 +54,8 @@ export function recover(this: Life) {
   const s = this.s;
   pruneSessions(s);
   s.tx(() => {
+    for (const row of s.byStatus("check", "running"))
+      s.patch(row.id, { status: "interrupted", outcome: "上次检查中断" });
     for (const msg of s.queue("steering"))
       s.updateMessage(msg.id, "queued", { steerRun: null });
     for (const msg of s.queue("running")) {

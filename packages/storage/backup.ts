@@ -1,5 +1,7 @@
+import { defaultProjectSettings } from "../contracts/project.ts";
+import { migrateProjects } from "./migrate.ts";
 import { profileFiles } from "../contracts/profile.ts";
-import { workspaceSettings } from "../contracts/workspace.ts";
+import { userInstructionFiles } from "../contracts/workspace.ts";
 import { canonical, containsPath } from "../permissions/directories.ts";
 import {
   createCipheriv,
@@ -32,6 +34,10 @@ import { createGzip, createGunzip } from "node:zlib";
 import { backup, DatabaseSync } from "node:sqlite";
 import { Store, ensure, uid } from "./index.ts";
 const magic = Buffer.from("SUOBKP01");
+const homeDocuments = new Set<string>([
+  ...Object.values(profileFiles),
+  ...userInstructionFiles,
+]);
 function keyFor(pass: string, salt: Buffer) {
   ensure(
     pass.length >= 12,
@@ -41,7 +47,7 @@ function keyFor(pass: string, salt: Buffer) {
 }
 function workspaceRecord(name: string) {
   return (
-    name.startsWith(workspaceSettings.folder + "/") &&
+    name.startsWith(defaultProjectSettings.folder + "/") &&
     name
       .split("/")
       .every(
@@ -61,11 +67,14 @@ function* paths(folder: string): Generator<string> {
 async function* records(home: string, snapshot: string) {
   for (const file of [
     snapshot,
-    ...Object.values(profileFiles)
+    ...[...homeDocuments]
       .map((name) => join(home, name))
-      .filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile()),
+      .filter((file) => {
+        const stat = lstatSync(file, { throwIfNoEntry: false });
+        return stat?.isFile() && stat.nlink === 1;
+      }),
     ...paths(join(home, "artifacts")),
-    ...paths(join(home, workspaceSettings.folder)),
+    ...paths(join(home, defaultProjectSettings.folder)),
     ...paths(join(home, "tree")),
     ...[...paths(join(home, "memory"))].filter((p) => p.endsWith(".md")),
   ]) {
@@ -73,7 +82,7 @@ async function* records(home: string, snapshot: string) {
       file === snapshot
         ? "suo.sqlite"
         : relative(home, file).replaceAll(sep, "/");
-    if (name.startsWith(workspaceSettings.folder + "/")) {
+    if (name.startsWith(defaultProjectSettings.folder + "/")) {
       if (lstatSync(file).nlink !== 1) continue;
       ensure(workspaceRecord(name), `请检查工作区文件名 ${name}`);
     }
@@ -91,7 +100,7 @@ export async function exportHome(home: string, dest: string, pass: string) {
   ensure(!existsSync(dest), "备份文件已存在");
   ensure(
     !containsPath(
-      canonical(join(resolve(home), workspaceSettings.folder)),
+      canonical(join(resolve(home), defaultProjectSettings.folder)),
       canonical(resolve(dest)),
     ),
     "请选择内置工作区以外的备份位置",
@@ -149,7 +158,7 @@ async function extract(path: string, home: string) {
       const [name, size] = JSON.parse(read(length).toString());
       ensure(
         typeof name === "string" &&
-          (Object.values<string>(profileFiles).includes(name) ||
+          (homeDocuments.has(name) ||
             workspaceRecord(name) ||
             /^(suo\.sqlite|(artifacts|tree)\/[\w./-]+|memory\/(archive\/)?[\p{L}\p{N}_-]+\.md)$/u.test(
               name,
@@ -217,8 +226,11 @@ export async function restoreHome(src: string, dest: string, pass: string) {
         store.db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
         "数据库校验失败",
       );
+      migrateProjects(store);
       store.tx(() => {
-        store.db.prepare("DELETE FROM items WHERE kind='nativeSession'").run();
+        store.db
+          .prepare("DELETE FROM items WHERE kind IN ('nativeSession','norm')")
+          .run();
         for (const type of [
           "project",
           "skill",
@@ -237,6 +249,9 @@ export async function restoreHome(src: string, dest: string, pass: string) {
                 directory: null,
                 binding: null,
                 identity: null,
+                check: "",
+                proactive: "off",
+                programs: [],
               });
             if (type === "chat")
               store.patch(row.id, {
@@ -262,16 +277,14 @@ export async function restoreHome(src: string, dest: string, pass: string) {
               store.patch(row.id, { status: "expired" });
             if (type === "intention" || type === "delivery")
               store.patch(row.id, { status: "paused" });
-            if (type === "occurrence") store.del(row.id);
+            if (type === "occurrence" && row.status === "queued")
+              store.patch(row.id, { status: "paused" });
           }
         for (const msg of [...store.queue(), ...store.queue("steering")])
           store.updateMessage(msg.id, "interrupted");
         store.patch("preferences", {
-          workspaceBinding: null,
-          workspaceIdentity: null,
           values: {
             ...store.prefs(),
-            [workspaceSettings.directory]: "",
             "agent.default": "",
             "learning.mode": "frozen",
             "qq.enabled": "off",

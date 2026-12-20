@@ -1,0 +1,199 @@
+.calendar {
+  grid-column: 1;
+  grid-row: 1/4;
+  position: sticky;
+  top: 12px;
+  display: block;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: var(--surface);
+}
+.calendar-nav,
+.agenda-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.calendar-nav h2,
+.agenda-title h2 {
+  margin-right: auto;
+}
+.calendar-nav [data-slot^="calendar-"]:is(button) {
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.calendar-nav button:hover {
+  background: var(--hover);
+}
+.calendar-nav button::before {
+  content: none;
+}
+.month {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 1px;
+  background: var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.month [data-slot="calendar-weekday"] {
+  height: 38px;
+  background: var(--side);
+  font-size: 12px;
+  font-weight: 550;
+}
+.month [data-slot="calendar-day"] {
+  height: auto;
+  width: auto;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: 0;
+  text-decoration: none;
+  outline-offset: -3px;
+  cursor: pointer;
+  vertical-align: top;
+}
+.date-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  height: clamp(95px, 12dvh, 132px);
+  gap: 3px;
+  padding: 6px;
+  overflow: hidden;
+}
+.month [data-outside] {
+  color: var(--muted);
+  background: var(--side);
+}
+.month [data-slot="calendar-day"]:hover {
+  background: var(--hover);
+}
+.month [data-slot="calendar-day"][data-selected] {
+  color: var(--ink);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+}
+.date-cell span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  font-size: 13px;
+}
+.month [data-today] span {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.date-cell em {
+  width: 100%;
+  font-style: normal;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-left: 2px solid var(--muted);
+  border-radius: 3px;
+  text-align: left;
+  background: var(--hover);
+  color: var(--ink);
+}
+@container (max-width:1000px) {
+  .calendar {
+    position: static;
+    margin-bottom: 26px;
+  }
+  .date-cell {
+    height: 90px;
+  }
+}
+@container (max-width:760px) {
+  .month [data-slot="calendar-weekday"] {
+    height: 30px;
+    font-size: 11px;
+  }
+  .date-cell {
+    align-items: center;
+    padding: 5px 0 0;
+    height: 46px;
+  }
+  .month em,
+  .month small {
+    display: none;
+  }
+  .date-cell:has(em)::after {
+    content: "";
+    height: 5px;
+    width: 5px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+}
+@media (max-height: 600px) {
+  .calendar {
+    position: static;
+  }
+}
+[data-suo-slot="brief"] {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: var(--side);
+  border-radius: 12px;
+  font-size: 13px;
+}
+[data-suo-slot="brief"] summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+[data-suo-slot="brief"] p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+}
+[data-suo-slot="week-day"] {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding: 10px 4px;
+  min-height: 68px;
+}
+[data-suo-slot="week-day"][data-selected="true"] {
+  background: var(--side);
+  border-radius: 10px;
+}
+[data-suo-slot="week-day"] small {
+  color: var(--muted);
+  line-height: 32px;
+}
+[data-suo-slot="week-entry"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  border-inline-start: 3px solid var(--muted);
+  margin: 6px 0;
+  padding-inline-start: 10px;
+}
+[data-suo-slot="week-entry"][data-kind="schedule"] {
+  border-color: var(--ink);
+}
+[data-suo-slot="week-entry"] time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+[data-suo-slot="week-entry"][data-kind="sleep"] {
+  border-inline-start-style: dotted;
+  color: var(--muted);
+}

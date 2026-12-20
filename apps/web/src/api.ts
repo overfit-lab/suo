@@ -64,11 +64,11 @@ export async function api<T = any>(
   return data;
 }
 export function ruleScope(data: Snapshot, rule: Item) {
-  const { conversationId, workspaceId: workspace } = rule.spec.scope;
+  const { conversationId, projectId } = rule.spec.scope;
   return (
     [
-      workspace
-        ? data.projects.find((project) => project.id === workspace)?.title ||
+      projectId
+        ? data.projects.find((project) => project.id === projectId)?.title ||
           "指定项目"
         : null,
       conversationId

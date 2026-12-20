@@ -1,3 +1,5 @@
+import { executionChat } from "../context/projectScope.ts";
+import { defaultProjectId } from "../contracts/project.ts";
 import { z } from "zod";
 import {
   taskAccess,
@@ -9,7 +11,6 @@ import {
 import type { Life } from "../core/life.ts";
 import {
   currentWorkspace,
-  foreignProject,
   assertWritable,
   taskWorkspace,
   verifyWorkspace,
@@ -21,6 +22,7 @@ import { ensure } from "../storage/index.ts";
 import { type Expose, type Tools, text, id } from "./index.ts";
 import { planTask } from "../tasks/index.ts";
 import { workspaceTools } from "./workspace.ts";
+import { mountGuide, withGuide } from "./guidance.ts";
 
 function requestedAccess({
   access,
@@ -44,21 +46,13 @@ export function workspaceAccessTools(
   tools: Tools,
   expose: Expose,
   exposedName: (id: string) => string,
+  source: string | undefined,
   readOnly: boolean,
   worker?: Item,
   planning = false,
   localSkill = false,
 ) {
   const s = work.s;
-  if (worker) {
-    const grant = taskWorkspace(s, worker);
-    if (grant) {
-      if (worker.access.workspace !== "read") assertWritable(s, chat, grant);
-      workspaceTools(expose, s, chat, signal, worker.access.workspace, grant);
-    }
-    return;
-  }
-
   // Each tool closes over its approved root. Replacing a mount also revokes
   // outstanding tool references and commands from the previous root.
   const mounted = new Set<string>();
@@ -68,49 +62,62 @@ export function workspaceAccessTools(
       ensure(!grant.ssh, "SSH 工作区不能运行本地技能程序", 403);
       assertWritable(s, chat, grant);
     }
-    const project = foreignProject(s, chat, grant);
-    const foreign = !!project;
-    if (foreign || readOnly) access = "read";
+    if (readOnly) access = "read";
     controller?.abort();
     for (const name of mounted) delete tools[name];
     mounted.clear();
     controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    const register: Expose = (name, ...args) => {
+      expose(name, ...args);
+      mounted.add(name);
+    };
+    const guide = localSkill
+      ? undefined
+      : mountGuide(tools, s, chat, grant, active, register);
     workspaceTools(
-      (name, ...args) => {
-        expose(name, ...args);
-        mounted.add(name);
-      },
+      guide?.scoped ?? register,
       s,
       chat,
-      AbortSignal.any([signal, controller.signal]),
+      active,
       access,
       grant,
-      !!grant.binding && (planning || (foreign && !readOnly)),
+      source,
+      !worker && !!grant.binding && planning,
     );
     return {
+      guide,
       directory: grant.directory,
       access,
       tools: [...mounted].map(exposedName),
       bound: !!grant.projectId,
-      projectId: grant.projectId ?? project?.id,
-      projectChat: project?.projectChat,
-      guidance:
-        foreign && !planning
-          ? "Read-only here. Delegate changes or tests to the project conversation with projectId."
-          : undefined,
+      projectId: grant.projectId,
     };
   }
+  if (worker) {
+    const grant = taskWorkspace(s, worker);
+    if (grant) {
+      if (worker.access.workspace !== "read") assertWritable(s, chat, grant);
+      mount({ ...grant, isolated: true }, worker.access.workspace);
+    }
+    return;
+  }
+  const conversation = executionChat(s, chat);
+  if (!s.get(conversation.projectId)?.directory) return;
   mount(currentWorkspace(s, chat), requestedAccess({}));
+  if (
+    conversation.projectId !== defaultProjectId ||
+    conversation.copy ||
+    conversation.delegatedTask
+  )
+    return;
   if (readOnly && !planning) return;
   expose(
     "workspace_request",
     "Switch workspace. projectId picks a connected project, directory another folder, null asks the user. A specified directory or project is read-only by default; omit both to restore this chat's workspace and permissions.",
     {
       directory: workspaceDirectory.nullish(),
-      projectId: id
-        .min(1)
-        .optional()
-        .describe("Connected project ID"),
+      projectId: id.min(1).optional().describe("Connected project ID"),
       reason: z
         .string()
         .trim()
@@ -120,12 +127,15 @@ export function workspaceAccessTools(
       access: (planning
         ? z.literal("read").default("read")
         : workspaceAccess.optional()
-      ).describe("Access level; read-only by default when directory or project is set"),
+      ).describe(
+        "Access level; read-only by default when directory or project is set",
+      ),
     },
-    (args, _signal, { workspace: grant }) => {
+    async (args, _signal, { workspace: grant }) => {
       ensure(grant, "请先申请目录访问权限", 403);
       verifyWorkspace(s, chat, grant);
-      return mount(grant, requestedAccess(args));
+      const { guide, ...result } = mount(grant, requestedAccess(args));
+      return guide ? withGuide(result, await guide.guide()) : result;
     },
     {
       read: planning,
@@ -165,18 +175,14 @@ export function taskTool(
     {
       title: text,
       goal: text.describe("Goal, constraints and acceptance criteria"),
-      auto: z
-        .boolean()
-        .optional()
-        .describe("false records the task only"),
+      auto: z.boolean().optional().describe("false records the task only"),
       access: taskAccess.optional(),
       directory: workspaceDirectory
         .nullish()
-        .describe("Defaults to bound project or default workspace; null asks the user"),
-      projectId: id
-        .min(1)
-        .optional()
-        .describe("Project conversation to handle the task"),
+        .describe(
+          "Defaults to bound project or default project; null asks the user",
+        ),
+      projectId: id.min(1).optional().describe("Project for this task"),
       files: z.array(id).optional().describe("Attached file IDs"),
       relation: z
         .enum(["new", "sub", "worker"])
@@ -185,7 +191,9 @@ export function taskTool(
       notify: z
         .enum(["on_done", "on_all_done", "note", "none"])
         .optional()
-        .describe("on_done per item, on_all_done merged, note record only, none silent"),
+        .describe(
+          "on_done per item, on_all_done merged, note record only, none silent",
+        ),
     },
     (a, _signal, { workspace: grant }) => {
       const source = s.get(runId)?.messageId;

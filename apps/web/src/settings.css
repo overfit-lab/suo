@@ -1,8 +1,8 @@
 .settings-layout.page-content {
-  width: min(92%, 960px);
+  width: min(90%, 1040px);
   display: grid;
-  grid-template-columns: 198px minmax(0, 1fr);
-  gap: clamp(38px, 6cqw, 78px);
+  grid-template-columns: 219px minmax(0, 1fr);
+  gap: clamp(34px, 5cqw, 74px);
   align-items: start;
 }
 .settings-side {
@@ -12,8 +12,8 @@
   overflow: auto;
 }
 .settings-side h1 {
-  font-size: 25px;
-  margin: 0 12px 22px;
+  font-size: 28px;
+  margin: 0 0 24px;
   line-height: 36px;
 }
 .settings-side nav {
@@ -22,7 +22,13 @@
   display: grid;
   gap: 3px;
 }
+.settings-side nav input {
+  font-size: 13px;
+  height: 36px;
+  margin-bottom: 11px;
+}
 .settings-side nav button {
+  width: 100%;
   font-weight: 450;
   gap: 12px;
   min-height: 41px;
@@ -31,7 +37,7 @@
   border-radius: 9px;
 }
 .settings-side nav button[aria-current="page"] {
-  background: var(--mint);
+  background: var(--selected);
   color: var(--accent);
   font-weight: 600;
 }
@@ -49,7 +55,7 @@
   display: flex;
   align-items: center;
   gap: 11px;
-  font-size: 22px;
+  font-size: 25px;
   line-height: 36px;
   margin: 0;
 }
@@ -67,7 +73,7 @@
   justify-content: space-between;
 }
 .settings-pane .settings-group {
-  margin-top: 30px;
+  margin-top: 34px;
   min-width: 0;
 }
 .settings-group h3 {
@@ -124,6 +130,10 @@
 .setting-control textarea {
   font-weight: 400;
   border-radius: 8px;
+}
+[data-suo-slot="learning-date"] {
+  color: var(--muted);
+  font-size: 12px;
 }
 .settings-card .setting-link {
   width: 100%;
@@ -184,6 +194,7 @@
   padding-top: 14px;
 }
 .themes {
+  display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
@@ -201,7 +212,7 @@
 .theme-choice:hover .theme-preview {
   border-color: var(--accent);
 }
-.theme-choice:has([data-state="checked"]) .theme-preview {
+.theme-choice:has([data-checked]) .theme-preview {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
@@ -213,11 +224,11 @@
   gap: 7px;
   justify-content: center;
 }
-.theme-caption [data-suo-slot="radio-group-item"] {
+.theme-caption [data-slot="radio"] {
   height: 14px;
   width: 14px;
 }
-.theme-caption [data-state="checked"] {
+.theme-caption [data-checked] {
   border-color: var(--accent);
 }
 .theme-caption svg {
@@ -229,19 +240,19 @@
   width: 50%;
   overflow: hidden;
   background: var(--canvas);
-  --canvas: #e9edef;
+  --canvas: #eee;
   --window: white;
-  --nav: #f6f7f8;
-  --stroke: #d9dfe1;
-  --bubble: #d4ebed;
+  --nav: #fafafa;
+  --stroke: #dcdcdc;
+  --bubble: #e5e5e5;
 }
 .dark .theme-half,
 .system .theme-half:last-child {
-  --canvas: #25282b;
-  --window: #363b40;
-  --nav: #2f3236;
-  --stroke: #626a71;
-  --bubble: #41656b;
+  --canvas: #252525;
+  --window: #363636;
+  --nav: #303030;
+  --stroke: #666;
+  --bubble: #505050;
 }
 .theme-half:first-child {
   border-radius: 8px 0 0 8px;
@@ -256,7 +267,7 @@
   width: 162%;
   height: 95%;
   background: var(--window);
-  box-shadow: 0 1px 9px #19253812;
+  box-shadow: 0 1px 9px #00000012;
   display: flex;
   border-radius: 7px;
   overflow: hidden;
@@ -366,7 +377,7 @@
   }
 }
 @container (max-width:480px) {
-  .setting-row:has([role="combobox"], [data-suo-slot="input"]) {
+  .setting-row:has([role="combobox"], [data-suo-slot="input"], [data-suo-slot="learning-date"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 9px;

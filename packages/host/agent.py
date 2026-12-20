@@ -1,4 +1,4 @@
-import sys, os, json, hashlib, stat, re, errno, signal, subprocess, threading, time
+import sys, os, json, hashlib, stat, re, errno, signal, subprocess, threading, time, codecs
 
 SENSITIVE = re.compile(
     r'^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$',
@@ -30,8 +30,7 @@ def check_rel(rel):
             fail("禁止访问隐藏路径或凭据", 403)
     return parts
 
-def resolve(root, rel, create=False):
-    parts = check_rel(rel)
+def walk(root, parts, create=False):
     current = root
     for index, part in enumerate(parts):
         current = os.path.join(current, part)
@@ -49,7 +48,23 @@ def resolve(root, rel, create=False):
             fail("路径不存在或类型不允许", 403)
     return current
 
-def read_file(root, rel):
+def resolve(root, rel, create=False):
+    return walk(root, check_rel(rel), create)
+
+def skill_root(root):
+    folder = walk(root, [".agents", "skills"])
+    if not stat.S_ISDIR(os.lstat(folder).st_mode):
+        fail("工作区技能目录不可用", 403)
+    return folder
+
+def skill_folders(root):
+    try:
+        folder = skill_root(root)
+    except Failure:
+        return []
+    return [entry["name"] for entry in readdir_path(folder, ".") if entry["folder"]]
+
+def read_file(root, rel, limit=None):
     path = resolve(root, rel)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -61,16 +76,20 @@ def read_file(root, rel):
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 2_000_000:
             fail("只支持 2 MB 以内的普通文本文件")
         chunks = []
-        while True:
-            chunk = os.read(fd, 262144)
+        remaining = limit if limit is not None else 2_000_001
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 262144))
             if not chunk:
                 break
             chunks.append(chunk)
+            remaining -= len(chunk)
         data = b"".join(chunks)
+        if len(data) > 2_000_000:
+            fail("只支持 2 MB 以内的普通文本文件")
         if b"\0" in data:
             fail("不支持二进制文件")
         try:
-            content = data.decode("utf-8")
+            content = codecs.getincrementaldecoder("utf-8")().decode(data, final=len(data) >= st.st_size)
         except UnicodeDecodeError:
             fail("不支持二进制文件")
         return {
@@ -206,8 +225,9 @@ def exec_command(params):
         "HOME": root,
     }
     try:
+        argv = params.get('argv') or ["bash", "--noprofile", "--norc", "-c", command]
         proc = subprocess.Popen(
-            ["bash", "--noprofile", "--norc", "-c", command],
+            argv,
             cwd=root,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -290,6 +310,8 @@ HANDLERS = {
     "inspect": lambda p: inspect(p.get("folder")),
     "lstat": lambda p: lstat_path(p.get("root"), p.get("rel")),
     "read": lambda p: read_file(p.get("root"), p.get("rel")),
+    "skill_folders": lambda p: skill_folders(p.get("root")),
+    "read_skill": lambda p: read_file(skill_root(p["root"]), p["rel"], p.get("limit"))["content"],
     "write": lambda p: write_file(p.get("root"), p.get("rel"), p.get("content"), p.get("prior")),
     "readdir": lambda p: readdir_path(p.get("root"), p.get("rel")),
     "cancel": cancel,

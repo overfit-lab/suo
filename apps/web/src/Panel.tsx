@@ -1,12 +1,12 @@
 import { Library } from "./Library";
 import { ScrollArea } from "./components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
-import { Input } from "./components/ui/input";
+import { SearchPage } from "./SearchPage";
 import { lazy, Suspense } from "react";
 import { Skeleton } from "./components/ui/skeleton";
 import { Empty, EmptyDescription } from "./components/ui/empty";
 import { Calendar } from "./Calendar";
-import { ArrowUpRight } from "lucide-react";
+import { destinations } from "./destinations";
 import { Button } from "./components/ui/button";
 
 import type { Workspace } from "./main";
@@ -46,12 +46,7 @@ function Page(work: Workspace) {
   const state = usePanel(work);
   const {
     chat,
-    go,
     panel,
-    edit,
-    value,
-    set,
-    search,
     done,
     archive,
     date,
@@ -59,15 +54,8 @@ function Page(work: Workspace) {
     allDays,
     setAllDays,
     calendar,
-    matchingChats,
-    hits,
-    isFetching,
-    isError,
     group,
     split,
-    rows,
-    title,
-    time,
   } = state;
   return (
     <ScrollArea
@@ -80,7 +68,7 @@ function Page(work: Workspace) {
       }}
     >
       <div className="page-content" data-page={panel}>
-        {panel === "记忆" || panel === "项目" ? (
+        {panel === "记忆" ? (
           <Library key={panel + chat.id} {...state} />
         ) : (
           <>
@@ -97,10 +85,11 @@ function Page(work: Workspace) {
               {calendar && (
                 <Calendar
                   selected={date}
-                  schedules={group.日程}
+                  data={work.data}
                   select={(day) => {
                     selectDate(day);
                     setAllDays(false);
+                    state.setDeleted(false);
                     archive(false);
                   }}
                 />
@@ -117,65 +106,26 @@ function Page(work: Workspace) {
                   </Button>
                 </div>
               )}
-              {panel === "搜索" && (
-                <>
-                  <Input
-                    placeholder="搜索聊天和历史消息"
-                    autoFocus
-                    value={value}
-                    onChange={(event) => set(event.target.value)}
-                  />
-                  {search &&
-                    (isFetching ||
-                      isError ||
-                      (!matchingChats.length && !hits?.length)) && (
-                      <p role="status">
-                        {isFetching
-                          ? "正在搜索…"
-                          : isError
-                            ? "搜索失败，请重试。"
-                            : "没有找到匹配的聊天或消息。"}
-                      </p>
-                    )}
-                  {matchingChats.map((row) => (
-                    <Button
-                      variant="plain"
-                      size="plain"
-                      className="line"
-                      key={row.id}
-                      onClick={() => go(row.id)}
-                    >
-                      {row.title}
-                      {row.archived ? " · 已归档" : ""}
-                      <ArrowUpRight />
-                    </Button>
-                  ))}
-                  {hits?.map((msg) => (
-                    <Button
-                      variant="plain"
-                      size="plain"
-                      className="record"
-                      key={msg.id}
-                      onClick={() => go(msg.chat, msg.id)}
-                    >
-                      <small>
-                        {title(msg.chat)} · {time(msg.created)}
-                      </small>
-                      <p>{msg.text.slice(0, 220)}</p>
-                    </Button>
-                  ))}
-                </>
-              )}
+              {panel === "搜索" && <SearchPage {...work} />}
               {panel === "收件箱" && <Inbox {...work} />}
               {panel === "技能" && <Configuration {...work} kind="skill" />}
-              <PanelForm {...state} />
+              {state.submit[panel] && <PanelForm {...state} />}
 
               {group[panel] && (
                 <div className="page-list">
-                  {["任务", "日程"].includes(panel) && (
+                  {(panel === "任务" || calendar) && (
                     <Tabs
-                      value={done ? "past" : "active"}
-                      onValueChange={(v) => archive(v === "past")}
+                      value={
+                        calendar && state.deleted
+                          ? "deleted"
+                          : done
+                            ? "past"
+                            : "active"
+                      }
+                      onValueChange={(next) => {
+                        state.setDeleted(next === "deleted");
+                        archive(next === "past");
+                      }}
                     >
                       <TabsList
                         className="tabs"
@@ -186,33 +136,13 @@ function Page(work: Workspace) {
                           {calendar ? "待提醒" : "待处理"}
                         </TabsTrigger>
                         <TabsTrigger value="past">已结束</TabsTrigger>
+                        {calendar && (
+                          <TabsTrigger value="deleted">最近删除</TabsTrigger>
+                        )}
                       </TabsList>
                     </Tabs>
                   )}
-                  {panel === "话题" && (
-                    <Button
-                      variant="outline"
-                      onClick={() => edit({ fixed: false, focus: null })}
-                    >
-                      自动识别话题{!chat.fixed ? " ✓" : ""}
-                    </Button>
-                  )}
-                  {!rows.length && (
-                    <Empty className="empty">
-                      <EmptyDescription>
-                        {calendar
-                          ? done
-                            ? "这里还没有已结束的日程"
-                            : "这段时间没有待提醒的日程"
-                          : panel === "已归档"
-                            ? "归档的聊天会放在这里"
-                            : panel === "文件"
-                              ? "在聊天中上传或生成的文件会放在这里"
-                              : `暂无${done ? "已结束的" : ""}${panel}`}
-                      </EmptyDescription>
-                    </Empty>
-                  )}
-                  <PanelRows {...state} />
+                  <PageRows state={state} />
                 </div>
               )}
               {panel === "高级配置" && <AdvancedConfiguration {...work} />}
@@ -221,5 +151,41 @@ function Page(work: Workspace) {
         )}
       </div>
     </ScrollArea>
+  );
+}
+
+function PageRows({ state }: { state: ReturnType<typeof usePanel> }) {
+  const { panel, edit, chat, rows, calendar, done } = state;
+  const Icon = destinations.find((item) => item.title === panel)?.icon;
+  return (
+    <>
+      {panel === "话题" && (
+        <Button
+          variant="outline"
+          onClick={() => edit({ fixed: false, focus: null })}
+        >
+          自动识别话题{!chat.fixed ? " ✓" : ""}
+        </Button>
+      )}
+      {!rows.length && (
+        <Empty className="empty">
+          {Icon && <Icon aria-hidden="true" />}
+          <EmptyDescription>
+            {calendar
+              ? state.deleted
+                ? "最近删除的日程会保留 50 条"
+                : done
+                  ? "这里还没有已结束的日程"
+                  : "这段时间没有待提醒的日程"
+              : panel === "已归档"
+                ? "归档的聊天会放在这里"
+                : panel === "文件"
+                  ? "在聊天中上传或生成的文件会放在这里"
+                  : `暂无${done ? "已结束的" : ""}${panel}`}
+          </EmptyDescription>
+        </Empty>
+      )}
+      <PanelRows {...state} />
+    </>
   );
 }

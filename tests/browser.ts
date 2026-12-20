@@ -1,3 +1,4 @@
+import { projectFlows } from "./projectFlows.ts";
 import { managementFlows } from "./managementFlows.ts";
 import { approvalFlows } from "./approvalFlows.ts";
 import { chatFlows, receiptFlow } from "./chatFlows.ts";
@@ -151,6 +152,7 @@ try {
   await approvalFlows(browserFixture);
   await receiptFlow(browserFixture);
   await managementFlows(browserFixture);
+  await projectFlows(browserFixture);
 } catch (error) {
   await capture("suo-error");
   console.error((await page.locator("body").innerText()).slice(-750));

@@ -2,16 +2,6 @@
   .calendar-layout {
     display: block;
   }
-  .calendar {
-    position: static;
-    margin-bottom: 24px;
-  }
-  .month {
-    grid-template-rows: 30px repeat(var(--weeks), minmax(66px, auto));
-  }
-  .month > small {
-    line-height: 30px;
-  }
   .page-split {
     column-gap: 24px;
     grid-template-columns: minmax(0, 1fr) 280px;
@@ -33,7 +23,7 @@
   .page-split .create-item {
     margin-bottom: 24px;
     padding: 0;
-    background: none;
+    border: 0;
   }
   .page-split .create-item h2 {
     display: none;
@@ -44,39 +34,8 @@
   .page-content :is(input, select, textarea) {
     font-size: 16px;
   }
-  .page-mode .switcher {
-    max-width: calc(100% - 160px);
-  }
-
-  .page-mode .back-chat {
-    padding-inline: 10px;
-  }
-  .month {
-    grid-template-rows: 30px repeat(var(--weeks), 46px);
-  }
-  .month button {
-    align-items: center;
-    padding: 5px 0 0;
-  }
-  .month em,
-  .month button small {
-    display: none;
-  }
-  .month button:has(em)::after {
-    content: "";
-    height: 5px;
-    width: 5px;
-    border-radius: 50%;
-    background: var(--accent);
-  }
 }
 @container (max-width:360px) {
-  .page-mode .switcher .opener {
-    display: none;
-  }
-  .page-mode .switcher {
-    max-width: none;
-  }
   .calendar-layout .create-item input[type="datetime-local"] {
     flex-basis: 100%;
   }
@@ -91,41 +50,9 @@
     width: 100%;
   }
 }
-@media (hover: none) {
-  .navrow [data-variant="ghost"] {
-    opacity: 1;
-  }
-}
-@media (max-width: 760px) {
-  .sidebar {
-    display: none;
-  }
-  .navigation-sheet {
-    width: min(296px, 87vw);
-    padding: 0;
-  }
-  .navigation-sheet .sidebar {
-    display: flex;
-    height: 100%;
-    width: 100%;
-  }
-  .topbar {
-    padding: 6px 10px;
-    gap: 7px;
-  }
-  .switcher .opener {
-    display: flex;
-  }
-  .switcher {
-    max-width: calc(100% - 120px);
-  }
-
-  .tools-bar button:not(:last-child),
+@container (max-width: 760px) {
   .timeline {
     display: none;
-  }
-  .tools-bar {
-    padding: 3px;
   }
   .toolbar {
     gap: 2px;
@@ -157,33 +84,9 @@
   .column {
     width: calc(100% - 28px);
   }
-  .welcome {
-    padding-bottom: 9vh;
-  }
-  .greeting {
-    margin-bottom: 25px;
-  }
-  .greeting h1 {
-    font-size: 27px;
-  }
-  .greeting p {
-    font-size: 14px;
-  }
-  .landscape {
-    width: min(60vw, 260px);
-    margin-bottom: 12px;
-  }
   .composer {
     padding: 13px 11px 10px;
     border-radius: 18px;
-  }
-  .shortcuts {
-    display: grid;
-    grid-template-columns: repeat(2, auto);
-    margin-top: 18px;
-  }
-  .shortcuts button {
-    padding: 8px 16px;
   }
   .compose-area {
     padding-bottom: max(14px, env(safe-area-inset-bottom));
@@ -204,28 +107,6 @@
   }
 }
 @media (max-height: 600px) {
-  .sidebar > * {
-    flex: none;
-  }
-  .sidebar .chatlist {
-    overflow: visible;
-    min-height: auto;
-  }
-  .calendar {
-    position: static;
-  }
-  .landscape {
-    display: none;
-  }
-  .welcome {
-    padding: 10px 0;
-  }
-  .greeting {
-    margin-bottom: 14px;
-  }
-  .greeting p {
-    display: none;
-  }
   .welcome textarea {
     min-height: 30px;
   }

@@ -34,11 +34,12 @@ function setup(t: TestContext) {
     );
   async function bind() {
     const { id } = await action(core, "main", "project.add", { title: "文档" });
-    const { projectChat } = await action(core, "main", "project.bind", {
+    await action(core, "main", "project.bind", {
       id,
       confirmed: true,
       directory: project,
     });
+    const projectChat = core.chats.new({ work_in: id }).id;
     chat = projectChat;
     return id;
   }
@@ -130,7 +131,7 @@ test("After interrupting a cell, a long sequence of nested tools can finish in t
 test("Read-only, delegated and worker capabilities are intersected with role, workspace and web routing", async (t) => {
   const { core, tools, bind, project } = setup(t);
   assert.ok(tools().bash);
-  await bind();
+  const projectId = await bind();
   const read = tools({ readOnly: true });
   assert.ok(read.read && read.grep && read.web_fetch);
   assert.equal(read.artifact_create, undefined);
@@ -150,6 +151,7 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   assert.equal(assigned.read, undefined);
   assert.equal(assigned.web_fetch, undefined);
   const task = core.task("main", "查阅项目", {
+    projectId,
     access: { web: true, workspace: "read" },
   });
   const scoped = tools({ worker: task });
@@ -232,7 +234,10 @@ test("Bound paths, recursive matching, user decisions, stale edits and binding r
   await decide(true, "write");
   await stale;
   assert.equal(readFileSync(file, "utf8"), "edited");
-  const task = core.task("main", "scoped", { access: { workspace: "read" } });
+  const task = core.task("main", "scoped", {
+    projectId: id,
+    access: { workspace: "read" },
+  });
   const revoked = assert.rejects(
     r.write.call({ path: "future.txt", content: "bad" }),
     /授权/,
@@ -336,9 +341,10 @@ test("A revoked project stops active processes, and a cancelled code cell expire
 });
 test("A delegated Pi run reads only its assigned directory and delivers the computed file", async (t) => {
   const { core, bind, project } = setup(t);
-  await bind();
+  const projectId = await bind();
   writeFileSync(join(project, "amounts.txt"), "12\n15\n");
   const task = core.task("main", "汇总", {
+    projectId,
     backend: "pi/fixture",
     auto: true,
     access: { workspace: "read" },

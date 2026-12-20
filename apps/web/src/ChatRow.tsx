@@ -1,10 +1,11 @@
+import { Avatar } from "./Avatar";
+import { rewindNotice } from "../../../packages/contracts/workspace";
 import { TaskProgress } from "./TaskProgress";
 import { Progress, Usage } from "./Activity";
 import {
   Message as ChatMessage,
   MessageContent,
   MessageFooter,
-  MessageAvatar,
 } from "./components/ui/message";
 import { Bubble, BubbleContent } from "./components/ui/bubble";
 import { Textarea } from "./components/ui/textarea";
@@ -13,7 +14,6 @@ import {
   Pencil,
   RotateCcw,
   Undo2,
-  CircleAlert,
   CircleCheckBig,
   ChevronDown,
   Copy,
@@ -28,18 +28,6 @@ import { Button } from "./components/ui/button";
 import { askValue, confirmChoice } from "./components/Decision";
 import { stateLabels } from "../../../packages/contracts/labels.ts";
 import type { ChatState } from "./useChat";
-export function Avatar({ error = false }: { error?: boolean }) {
-  return (
-    <MessageAvatar className={"suo-avatar" + (error ? " warning" : "")}>
-      {error ? (
-        <CircleAlert aria-label="回复失败" />
-      ) : (
-        <img src="/mark.svg" alt="" width={20} />
-      )}
-    </MessageAvatar>
-  );
-}
-
 export function renderMessage(
   state: ChatState,
   row: Message,
@@ -198,7 +186,7 @@ export function renderMessage(
                   <small>
                     {editing.tail !== tail?.id
                       ? "聊天有新消息，请取消修改并核对后重试。"
-                      : `重发会移除后续 ${tail!.seq - row.seq} 条消息。已执行的操作和已保存的记忆会保留。`}
+                      : `重发会移除后续 ${tail!.seq - row.seq} 条消息。${rewindNotice}`}
                   </small>
                   <div className="edit-buttons">
                     <Button
@@ -381,6 +369,8 @@ export function renderMessage(
                 title={timestamp(row.created, data.preferences.timezone)}
                 dateTime={new Date(row.created).toISOString()}
               >
+                {row.meta.projectId &&
+                  `${data.projects.find((p) => p.id === row.meta.projectId)?.title ?? "项目"} · `}
                 {clock.format(row.created)}
               </time>
               <Usage usage={row.activity?.usage} />

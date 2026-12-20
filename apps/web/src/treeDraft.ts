@@ -22,7 +22,7 @@ export type Draft = {
     root: Node;
     parent: Parent;
     order: number;
-    scope?: { conversationId?: string; workspaceId?: string };
+    scope?: { conversationId?: string; projectId?: string };
     dedupeBy?: string[];
   };
 };

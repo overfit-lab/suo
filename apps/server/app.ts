@@ -1,3 +1,4 @@
+import { registerStartChat } from "./startChat.ts";
 import { SkillModuleError } from "../../packages/skills/modules.ts";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
@@ -72,7 +73,9 @@ export async function createServer(home: string, dev = false) {
   app.setErrorHandler((error: any, req, res) => {
     const status = error instanceof z.ZodError ? 422 : error.statusCode || 500;
     res.code(status).send({
-      ...(error instanceof SkillModuleError ? { diagnostic: error.diagnostic } : {}),
+      ...(error instanceof SkillModuleError
+        ? { diagnostic: error.diagnostic }
+        : {}),
       code:
         (
           {
@@ -176,6 +179,7 @@ export async function createServer(home: string, dev = false) {
       s.events.off("delta", delta);
     });
   });
+  registerStartChat(app, prefix, core);
   app.post(prefix + "/artifacts", async (req, res) => {
     const chat = String((req.query as any).chat || "main");
     s.need(chat, "chat");

@@ -35,7 +35,7 @@ const schema = z
     messageId: z.string().optional(),
     taskReport: reportSchema.optional(),
     ambiguous: z.array(z.string()).optional(),
-    workspaceId: z.string().optional(),
+    projectId: z.string().optional(),
     action: z.object({ name: z.string(), status: z.string() }).optional(),
     title: z.string().optional(),
   })
@@ -161,8 +161,8 @@ export function replay(s: Store, chat: string, definition: unknown) {
     }
     if (
       (spec.scope.conversationId && spec.scope.conversationId !== chat) ||
-      (spec.scope.workspaceId &&
-        spec.scope.workspaceId !== (event.workspaceId ?? facts.chat.projectId))
+      (spec.scope.projectId &&
+        spec.scope.projectId !== (event.projectId ?? facts.chat.projectId))
     )
       continue;
     total++;

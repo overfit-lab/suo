@@ -26,11 +26,12 @@ test("shared skills follow the calling project, including discovery, receipts an
   const project = await action(core, "main", "project.add", {
     title: "工作目录",
   });
-  const { projectChat: chat } = await action(core, "main", "project.bind", {
+  await action(core, "main", "project.bind", {
     id: project.id,
     confirmed: true,
     directory: folder,
   });
+  const chat = core.chats.new({ work_in: project.id }).id;
   const origin = core.chats.new({});
   const skill = core.skills.learn(origin.id, draft);
   core.s.patch(origin.id, { archived: true });

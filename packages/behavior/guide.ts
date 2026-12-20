@@ -13,7 +13,7 @@ export const ruleGuide = {
     on: "事件名（见 events）；context 阶段固定为 message；before_action 为工具名",
     scope: {
       conversationId: "限定到某个聊天",
-      workspaceId: "限定到某个项目",
+      projectId: "限定到某个项目",
     },
     order: "数字，越小越先",
     dedupeBy: ["用于去重的事实字段路径"],

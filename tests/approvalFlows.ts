@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -54,7 +55,7 @@ export async function approvalFlows({
     await page
       .getByText("检查项目的结果为请列出资料来源", { exact: true })
       .waitFor();
-    assert.ok(!core.s.need(chat.id).projectId);
+    assert.equal(core.s.need(chat.id).projectId, defaultProjectId);
     await page.setViewportSize({ width: 390, height: 844 });
     await send("检查指定目录");
     assert.ok(await button("允许并绑定项目").isDisabled());
@@ -71,9 +72,15 @@ export async function approvalFlows({
       .getByText("检查指定目录的结果为请列出资料来源", { exact: true })
       .waitFor();
     assert.equal(
-      core.s.need(core.s.need(chat.id).projectId).directory,
+      core.s.all("project").find((p) => p.directory === directory)?.directory,
       directory,
     );
+    const project = core.s
+      .all("project")
+      .find((p) => p.directory === directory)!;
+    assert.equal(core.s.need(chat.id).projectId, defaultProjectId);
+    const current = core.chats.new({ work_in: project.id, backend: testModel });
+    await page.goto(url + "/?chat=" + current.id);
     core.runtime.run = async ({ tools, input, context }) => {
       if (context.reports) return context.reports[0].result;
       if (tools.task_create) {
@@ -134,16 +141,25 @@ export async function approvalFlows({
     await setPermission("Full Access");
     await page.reload();
     await button("权限模式").filter({ hasText: "Full Access" }).waitFor();
-    const project = core.s.need(core.s.need(chat.id).projectId);
-    await button("打开项目").click();
+
+    await button("打开设置").click();
+    await button("项目").click();
     await page
       .getByRole("region", { name: project.title, exact: true })
-      .getByRole("button", { name: "打开项目对话" })
+      .getByRole("button", { name: "在此新建聊天" })
       .click();
-    await page.getByText("清理文件完成", { exact: true }).waitFor();
+    core.runtime.run = async () => "已就绪";
+    await button("选择项目 · " + project.title).waitFor();
+    await ask("新聊天");
+    await page.waitForURL(
+      (location) =>
+        location.searchParams.has("chat") &&
+        location.searchParams.get("chat") !== "new" &&
+        location.searchParams.get("chat") !== current.id,
+    );
     assert.equal(
-      new URL(page.url()).searchParams.get("chat"),
-      project.projectChat,
+      core.s.need(new URL(page.url()).searchParams.get("chat")!).projectId,
+      project.id,
     );
     assert.deepEqual(errors, []);
   } finally {

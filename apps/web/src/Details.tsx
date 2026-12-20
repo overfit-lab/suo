@@ -9,13 +9,17 @@ export function Details({
   chat,
   show,
   openChild,
+  openProjects,
+  draft,
   data,
   go,
 }: Workspace & { close: () => void }) {
   const current = (item: Item) => item.chat === chat.id;
   const tasks = data.tasks.filter((t) => current(t) && !ended(t));
   const files = data.files.filter(current);
-  const project = data.projects.find((p) => p.id === chat.projectId);
+  const project = data.projects.find(
+    (p) => p.id === (chat.id === "main" ? draft.mainProject : chat.projectId),
+  );
   const focus = data.topics.find((t) => t.id === chat.focus);
   return (
     <aside className="details">
@@ -32,12 +36,13 @@ export function Details({
           className="line"
           variant="plain"
           size="plain"
-          onClick={() => openChild("项目", project.id)}
+          onClick={() => openProjects(project.id)}
         >
           项目 · {project.title}
           <ArrowUpRight />
         </Button>
       )}
+      {chat.copy && <p>隔离副本 · {chat.copy.directory}</p>}
       {data.commitments
         .filter((row: Item) => row.chat === chat.id && row.status === "active")
         .map((row: Item) => (

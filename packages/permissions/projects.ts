@@ -1,13 +1,9 @@
+import { executionChat } from "../context/projectScope.ts";
 import { invalidateProjectSessions } from "../runtimes/session.ts";
-import type { Chats } from "../context/index.ts";
 import { basename } from "node:path";
 import { ensure, type Store, uid } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
-import {
-  sshNamespace,
-  sshLabel,
-  workspaceSettings,
-} from "../contracts/workspace.ts";
+import { sshNamespace, sshLabel } from "../contracts/workspace.ts";
 import {
   checkDirectory,
   containsPath,
@@ -18,17 +14,19 @@ import {
   type Directory,
   type Workspace,
 } from "./directories.ts";
+import { defaultProject } from "./defaultProject.ts";
 import {
-  defaultWorkspace,
-  verifyDefaultWorkspace,
-} from "./defaultWorkspace.ts";
+  defaultProjectId,
+  projectDefaults,
+  type ProjectKind,
+} from "../contracts/project.ts";
 
 export function directoryTarget(store: Store, input: string): Directory {
   const target = inspectDirectory(directoryPath(input));
   checkDirectory(store, target.directory);
   ensure(
-    !overlaps(target.directory, defaultWorkspace(store).directory),
-    "请选择与默认工作区相互独立的项目目录",
+    !overlaps(target.directory, defaultProject(store).directory),
+    "请选择与默认项目相互独立的项目目录",
     403,
   );
   return target;
@@ -41,8 +39,14 @@ export function verifyDirectory(s: Store, target: Directory) {
 }
 
 export function projectWorkspace(project?: Item): Workspace | undefined {
-  if (!project?.directory || !project.binding || !project.identity) return;
-  if (project.workspaceKind === "ssh") {
+  if (
+    project?.kind !== "project" ||
+    !project.directory ||
+    !project.binding ||
+    !project.identity
+  )
+    return;
+  if (project.projectKind === "ssh") {
     const ssh = {
       target: project.target,
       port: project.port ?? 22,
@@ -67,8 +71,12 @@ export function projectWorkspace(project?: Item): Workspace | undefined {
   };
 }
 
-export function boundProject(s: Store, chat: string) {
-  return projectWorkspace(s.get(s.need(chat, "chat").projectId || ""));
+export function chatWorkspace(s: Store, chat: string) {
+  const row = executionChat(s, chat);
+  if (row.copy) return copyMount(row);
+  const task = row.delegatedTask && s.get(row.delegatedTask);
+  if (task?.copy || task?.inheritedCopy) return taskWorkspace(s, task);
+  return projectWorkspace(s.get(row.projectId));
 }
 
 export function visibleProjects(s: Store, chat: string) {
@@ -93,152 +101,123 @@ export function projectLookup(s: Store, namespace?: string) {
     projects.find((p) => containsPath(p.directory, path));
 }
 
-export function projectConversation(s: Store, chat: string) {
-  const project = s.get(s.need(chat, "chat").projectId || "");
-  return project?.binding && project.projectChat === chat ? project : undefined;
-}
-
 export function currentWorkspace(store: Store, chat: string) {
-  return (
-    (chat === "main" ? undefined : boundProject(store, chat)) ??
-    defaultWorkspace(store)
-  );
+  const grant = chatWorkspace(store, chat);
+  ensure(grant, "请先连接项目目录", 403);
+  return grant;
 }
 
 export function workspaceContext(store: Store, workspace: Workspace) {
-  if (workspace.isDefault)
-    return {
-      title: "默认工作区",
-      directory: workspace.directory,
-      quotaMB: Number(store.prefs()[workspaceSettings.quota]),
-    };
-  if (workspace.ssh)
-    return {
-      title: sshLabel(workspace.ssh),
-      directory: workspace.directory,
-      projectId: workspace.projectId,
-      ssh: true,
-    };
+  const project = workspace.projectId
+    ? store.need(workspace.projectId, "project")
+    : undefined;
   return {
-    title: workspace.projectId
-      ? store.need(workspace.projectId).title
-      : "临时授权目录",
+    title: workspace.ssh
+      ? sshLabel(workspace.ssh)
+      : (project?.title ?? "临时授权目录"),
     directory: workspace.directory,
     projectId: workspace.projectId,
+    ...(workspace.ssh ? { ssh: true } : {}),
+    ...(project?.quotaMB && !workspace.copy
+      ? { quotaMB: project.quotaMB }
+      : {}),
   };
 }
 
+function copyMount(owner: Item): Workspace {
+  const { directory, identity, source } = owner.copy;
+  return {
+    directory,
+    identity,
+    binding: source.binding,
+    projectId: source.projectId,
+    copy: owner.copy,
+    isolated: true,
+  };
+}
 export function taskWorkspace(store: Store, task: Item): Workspace | undefined {
   if (task.access.workspace === "none" || task.workspaceRequest) return;
+  if (task.copy) return copyMount(task);
+  if (task.inheritedCopy) return task.inheritedCopy;
   if (task.temporaryWorkspace) return task.temporaryWorkspace;
-  const workspace = defaultWorkspace(store);
-  if (task.binding === workspace.binding) return workspace;
   const project = projectWorkspace(store.get(task.projectId || ""));
   if (project && task.binding === project.binding) return project;
 }
 
 export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
-  if (grant.isDefault) return verifyDefaultWorkspace(s, grant);
-  if (grant.ssh) {
-    ensure(grant.binding && grant.projectId, "工作区授权已改变", 403);
-    const project = projectWorkspace(
-      visibleProjects(s, chat).find((p) => p.id === grant.projectId),
-    );
+  if (grant.copy) {
+    verifyWorkspace(s, chat, grant.copy.source);
+    const owner = s.need(grant.copy.ownerId);
     ensure(
-      project?.binding === grant.binding &&
-        project.projectId === grant.projectId &&
-        sameDirectory(project, grant) &&
-        project.namespace === grant.namespace,
-      "工作区授权已改变",
-      403,
+      owner.copy &&
+        sameDirectory(owner.copy, grant) &&
+        sameDirectory(inspectDirectory(grant.directory), grant),
+      "隔离副本已变化",
+      409,
     );
     return grant.directory;
   }
-  if (grant.binding) {
-    const project = projectWorkspace(
-      visibleProjects(s, chat).find((p) => p.id === grant.projectId),
-    );
+  if (grant.binding || grant.ssh || grant.projectId) {
+    const current = projectWorkspace(s.get(grant.projectId ?? ""));
     ensure(
-      project?.binding === grant.binding &&
-        project.projectId === grant.projectId &&
-        sameDirectory(project, grant),
-      "工作区授权已改变",
+      current &&
+        current.binding === grant.binding &&
+        sameDirectory(current, grant) &&
+        current.namespace === grant.namespace,
+      "工作区授权已改变，请重新确认项目目录",
       403,
     );
+    if (grant.ssh) return grant.directory;
+    if (grant.projectId === defaultProjectId) {
+      ensure(
+        sameDirectory(inspectDirectory(grant.directory), grant),
+        "默认项目目录已变化，请重新确认",
+        409,
+      );
+      return grant.directory;
+    }
   }
   return verifyDirectory(s, grant);
 }
 
-export function foreignProject(s: Store, chat: string, grant: Workspace) {
-  if (grant.isDefault) return;
-  const project = projectLookup(s, grant.namespace)(grant.directory);
-  if (
-    project &&
-    (project.projectChat !== chat || project.binding !== grant.binding)
-  )
-    return project;
-}
-
 export function assertWritable(s: Store, chat: string, grant: Workspace) {
-  ensure(!foreignProject(s, chat, grant), "请将修改交给对应的项目对话", 403);
+  verifyWorkspace(s, chat, grant);
+  const owner = projectLookup(s, grant.namespace)(grant.directory);
+  ensure(!owner || owner.binding === grant.binding, "请在对应项目中操作", 403);
 }
-
-export function createProject(s: Store, chat: string, title: string) {
-  ensure(title?.trim(), "请输入项目名称");
-  const project = s.put("project", {
-    title,
-    ownerChat: chat,
-    workspaceKind: "local",
-  });
-  if (!projectConversation(s, chat)) s.patch(chat, { projectId: project.id });
-  return project;
-}
-
-function ensureConversation(chats: Chats, project: Item, origin: string) {
-  const { s } = chats;
-  const existing = s.get(project.projectChat || "");
-  if (
-    existing?.kind === "chat" &&
-    existing.projectId === project.id &&
-    !existing.archived &&
-    existing.id !== "main"
-  )
-    return existing.id;
-  const source = s.get(origin) ?? s.need("main", "chat");
-  const target = chats.new({
-    title: project.title.slice(0, 120),
-    projectId: project.id,
-    backend: source.backend || undefined,
-  });
-  return s.patch(target.id, {
-    permission: source.permission,
-    model: source.model,
-    effort: source.effort,
-  }).id;
-}
-
-export function ensureProjectConversations(chats: Chats) {
-  for (const project of chats.s.all("project")) {
-    if (!project.binding) continue;
-    chats.s.tx(() => {
-      const projectChat = ensureConversation(
-        chats,
-        project,
-        project.ownerChat || "main",
-      );
-      if (projectChat !== project.projectChat)
-        chats.s.patch(project.id, { projectChat });
-    });
-  }
-}
-
-export function bindProject(
-  chats: Chats,
-  chat: string,
-  project: Item,
-  target: Directory,
+export function createProject(
+  s: Store,
+  title: string,
+  projectKind: ProjectKind,
 ) {
-  const s = chats.s;
+  ensure(title?.trim(), "请输入项目名称");
+  return s.put("project", {
+    title: title.trim(),
+    ...projectDefaults(projectKind),
+  });
+}
+
+export function clearProjectAccess(s: Store, id: string) {
+  invalidateProjectSessions(s, id);
+  for (const norm of s.all("norm")) if (norm.projectId === id) s.del(norm.id);
+  return { check: "", programs: [] };
+}
+
+export function unbindProject(s: Store, id: string) {
+  ensure(id !== defaultProjectId, "请通过默认项目设置更改目录");
+  return s.tx(() =>
+    s.patch(id, {
+      ...clearProjectAccess(s, id),
+      directory: null,
+      identity: null,
+      binding: null,
+      namespace: null,
+      proactive: "off",
+    }),
+  );
+}
+
+export function bindProject(s: Store, project: Item, target: Directory) {
   return s.tx(() => {
     ensure(
       !s
@@ -250,44 +229,40 @@ export function bindProject(
             p.directory === target.directory &&
             (p.namespace || undefined) === (target.namespace || undefined),
         ),
-      "该目录已绑定项目，请打开对应的项目对话",
+      "该目录已连接，请选择已有项目",
+      409,
+    );
+    ensure(
+      s.need(project.id, "project").revision === project.revision,
+      "项目已更新，请重新确认",
       409,
     );
     const same = project.binding && sameDirectory(project, target);
+    ensure(!project.binding || same, "请先解除当前授权", 409);
     if (!same) invalidateProjectSessions(s, project.id);
-    const projectChat = ensureConversation(chats, project, chat);
     return s.patch(project.id, {
       ...target,
       namespace: target.namespace ?? null,
       binding: same ? project.binding : uid("binding"),
-      projectChat,
     });
   });
 }
 
-export function linkDirectory(
-  chats: Chats,
-  chat: string,
-  target: Directory,
-): Workspace {
-  const s = chats.s;
-  const current = s.get(s.need(chat, "chat").projectId || "");
-  const matching = s
-    .all("project")
-    .find((p) => p.binding && sameDirectory(p, target));
-  if (matching) {
-    ensure(
-      !projectConversation(s, chat) || current?.id === matching.id,
-      "请在主对话中关联其他项目",
-    );
-    s.patch(chat, { projectId: matching.id });
-  } else {
-    ensure(!projectConversation(s, chat), "请在主对话中绑定其他项目");
-    const project =
-      current && (!current.directory || current.directory === target.directory)
-        ? current
-        : createProject(s, chat, basename(target.directory));
-    bindProject(chats, chat, project, target);
-  }
-  return boundProject(s, chat)!;
+export function linkDirectory(s: Store, target: Directory): Workspace {
+  return s.tx(() => {
+    const existing = s
+      .all("project")
+      .find(
+        (p) =>
+          p.projectKind === "folder" &&
+          p.binding &&
+          p.directory === target.directory,
+      );
+    if (existing && sameDirectory(existing, target))
+      return projectWorkspace(existing)!;
+    const project = existing
+      ? unbindProject(s, existing.id)
+      : createProject(s, basename(target.directory), "folder");
+    return projectWorkspace(bindProject(s, project, target))!;
+  });
 }

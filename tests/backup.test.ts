@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import { readProfile, writeProfile } from "../packages/storage/profile.ts";
 import { test } from "node:test";
 import { join } from "node:path";
@@ -22,13 +23,13 @@ test("authenticated backup round trip preserves history while disabling automati
     archive = join(base, "data.suo");
   const pass = uid();
   const core = new Suo(home);
+  writeFileSync(join(home, "AGENTS.md"), "按项目要求运行测试");
   writeFileSync(join(home, "workspace", "工作 记录.md"), "草稿");
   const customDirectory = join(base, "custom");
-  await action(core, "main", "config", {
-    values: {
-      "workspace.directory": customDirectory,
-      "workspace.quotaMB": "23",
-    },
+  await action(core, "main", "project.configure", {
+    id: defaultProjectId,
+    directory: customDirectory,
+    quotaMB: 23,
   });
   writeFileSync(join(customDirectory, "external.txt"), "外部资料");
   const token = uid("private_key");
@@ -41,6 +42,12 @@ test("authenticated backup round trip preserves history while disabling automati
       models: ["demo"],
     },
     key: token,
+  });
+  const schedule = core.schedule("main", "复盘", Date.now() + 60000);
+  await action(core, "main", "schedule.outcome", {
+    id: schedule.id,
+    at: schedule.start,
+    outcome: "已记录",
   });
   const file = core.chats.file("main", "quote.csv", Buffer.from("amount\n12"));
   const rule = core.tree.save("main", "rule", {
@@ -66,14 +73,19 @@ test("authenticated backup round trip preserves history while disabling automati
   await assert.rejects(restoreHome(archive, dest, uid()));
   assert.ok(!existsSync(dest));
   await restoreHome(archive, dest, pass);
+  assert.equal(
+    readFileSync(join(dest, "AGENTS.md"), "utf8"),
+    "按项目要求运行测试",
+  );
   assert.ok(existsSync(join(home, "credentials.json")));
   assert.ok(!existsSync(join(dest, "credentials.json")));
   assert.ok(!readFileSync(join(dest, "suo.sqlite")).includes(token));
   const next = new Suo(dest);
   try {
-    const restored = next.s.prefs()["workspace.directory"];
+    assert.equal(next.s.all("occurrence")[0].outcome, "已记录");
+    const restored = next.s.need(defaultProjectId).directory;
     assert.equal(restored, join(dest, "workspace"));
-    assert.equal(next.s.prefs()["workspace.quotaMB"], "23");
+    assert.equal(next.s.need(defaultProjectId).quotaMB, 23);
     assert.equal(readFileSync(join(restored, "工作 记录.md"), "utf8"), "草稿");
     assert.equal(existsSync(join(restored, "external.txt")), false);
     for (const key of ["soul", "user"])

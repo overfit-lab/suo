@@ -1,3 +1,6 @@
+import { ProjectPicker } from "./ProjectPicker";
+import { canChooseProject } from "../../../packages/contracts/project";
+import { useChatDraft } from "./useChatDraft";
 import { useNavigation } from "./useNavigation";
 import { useEvents } from "./useEvents";
 import { Sheet, SheetContent, SheetTitle } from "./components/ui/sheet";
@@ -8,12 +11,10 @@ import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  ChevronRight,
+  PanelLeftOpen,
   ChevronDown,
   Ellipsis,
-  Inbox,
   PanelRight,
-  Plus,
   SquarePen,
 } from "lucide-react";
 import { Dropdown, IconButton } from "./components/Actions";
@@ -33,6 +34,7 @@ export interface Workspace extends Omit<
   ReturnType<typeof useNavigation>,
   "route"
 > {
+  draft: ReturnType<typeof useChatDraft>;
   data: Snapshot;
   inlineApprovals: Item[];
   chat: Item;
@@ -65,16 +67,22 @@ function App() {
     details(false);
   });
   const { panel, go, show, back, backLabel } = nav;
-  const chat = route.has("chat")
-    ? data?.chats.find((row) => row.id === route.get("chat"))
-    : data?.chats[0];
+  const draft = useChatDraft(data, go, nav.finishDraft);
+  const chat =
+    route.get("chat") === "new"
+      ? draft.chat
+      : route.has("chat")
+        ? data?.chats.find((row) => row.id === route.get("chat"))
+        : data?.chats[0];
   async function create(opts: any = {}) {
+    if (opts.mode !== "fork" && !opts.prompt) return draft.open(opts);
     const row = await api("conversations", opts);
     await refetch();
     go(row.id);
   }
   async function edit(changes: any, row = chat) {
     if (!row) return;
+    if (row.id === "new") return draft.edit(changes);
     await api(
       "conversations/" + row.id,
       "backend" in changes &&
@@ -156,7 +164,7 @@ function App() {
   if (!data || !chat)
     return (
       <div className="app-status">
-        <img src="/mark.svg" width={46} />
+        <img src="/mark.svg" alt="" width={46} />
         <h1>梭 · Suo</h1>
         {error ? (
           <>
@@ -170,10 +178,9 @@ function App() {
       </div>
     );
   const workspace: Workspace = {
+    draft,
     data,
-    inlineApprovals: data.approvals.filter(
-      (row) => row.chat === chat.id || row.originChat === chat.id,
-    ),
+    inlineApprovals: data.approvals.filter((row) => row.chat === chat.id),
     chat,
     ...nav,
     edit,
@@ -189,11 +196,14 @@ function App() {
       setSide(localStorage.side);
     }
   }
-  const { sidebar, pageMenu, menu, activeTasks, unread, approvals } =
-    navigation(workspace, toggle, drawer);
-  const otherApprovals = approvals - workspace.inlineApprovals.length;
+  const { sidebar, pageMenu, menu } = navigation(workspace, toggle);
+  const otherApprovals =
+    data.approvals.length - workspace.inlineApprovals.length;
   return (
-    <div className={`shell ${collapsed ? "closed" : ""}`}>
+    <div
+      className={`shell ${collapsed ? "closed" : ""}`}
+      data-view={panel || "聊天"}
+    >
       {mobile ? (
         <Sheet open onOpenChange={drawer}>
           <SheetContent
@@ -221,7 +231,7 @@ function App() {
               className="opener"
               onClick={toggle}
             >
-              <img src="/mark.svg" width={23} alt="" />梭<ChevronRight />
+              <PanelLeftOpen />
             </Button>
             {panel ? (
               <Dropdown items={pageMenu} align="start">
@@ -234,55 +244,54 @@ function App() {
                   <ChevronDown />
                 </Button>
               </Dropdown>
+            ) : chat.id === "new" ? (
+              <span className="chat-title">{chat.title}</span>
             ) : (
               <Dropdown items={menu(chat)} align="start">
-                <Button variant="ghost" className="chat-title">
+                <Button
+                  variant="ghost"
+                  className="chat-title"
+                  aria-label={`当前聊天选项 · ${chat.title}`}
+                >
                   <span className="truncate">{chat.title}</span>
                   <ChevronDown />
                 </Button>
               </Dropdown>
             )}
           </div>
+          {!panel && chat.id !== "main" && !canChooseProject(chat) && (
+            <ProjectPicker work={workspace} position="header" />
+          )}
           {panel ? (
-            <Button variant="ghost" className="island back-chat" onClick={back}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="back-chat"
+              onClick={back}
+            >
               <ArrowLeft />
               {backLabel}
             </Button>
           ) : (
             <>
               <div className="island tools-bar">
-                {collapsed && activeTasks.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="task-count"
-                    onClick={() => show("任务")}
-                  >
-                    任务 {activeTasks.length}
-                  </Button>
-                )}
-                {collapsed && (
-                  <IconButton label="新建聊天" onClick={() => create()}>
-                    <Plus />
-                  </IconButton>
-                )}
-                {collapsed && !!(unread || approvals) && (
-                  <IconButton
-                    label="收件箱"
-                    className="relative"
-                    onClick={() => show("收件箱")}
-                  >
-                    <Inbox />
-                    <i />
-                  </IconButton>
-                )}
                 <IconButton
-                  label="聊天详情"
-                  aria-pressed={info}
-                  onClick={() => details(!info)}
+                  label="新建聊天"
+                  className="quick-chat"
+                  onClick={() => create()}
                 >
-                  <PanelRight />
+                  <SquarePen />
                 </IconButton>
+                {chat.id !== "new" && (
+                  <IconButton
+                    className="details-trigger"
+                    label="聊天详情"
+                    aria-pressed={info}
+                    onClick={() => details(!info)}
+                  >
+                    <PanelRight />
+                  </IconButton>
+                )}
                 <Dropdown
                   items={
                     collapsed || compact
@@ -293,16 +302,17 @@ function App() {
                             onClick: () => create(),
                           },
                           ...pageMenu,
-
-                          {
-                            label: "聊天详情",
-                            icon: <PanelRight />,
-                            onClick: () => details(!info),
-                          },
+                          ...(chat.id === "new"
+                            ? []
+                            : [
+                                {
+                                  label: "聊天详情",
+                                  icon: <PanelRight />,
+                                  onClick: () => details(!info),
+                                },
+                              ]),
                         ]
-                      : pageMenu.filter((item) =>
-                          ["文件", "话题", "已归档"].includes(item.label),
-                        )
+                      : pageMenu.filter((item) => item.group === "chat")
                   }
                 >
                   <Button
@@ -342,7 +352,16 @@ function App() {
               </div>
             }
           >
-            <Panel {...workspace} key={chat.id + ":" + panel} />
+            <Panel
+              {...workspace}
+              chat={
+                chat.id === "new" &&
+                !(panel === "设置" && workspace.section === "assistants")
+                  ? data.chats.find((c) => c.id === "main")!
+                  : chat
+              }
+              key={chat.id + ":" + panel}
+            />
           </Suspense>
         )}
       </main>

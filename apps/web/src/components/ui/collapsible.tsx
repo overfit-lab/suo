@@ -1,33 +1,18 @@
-"use client";
+import {
+  Collapsible as Root,
+  CollapsibleTrigger as Trigger,
+  CollapsiblePanel,
+} from "@ui-sdk/react/collapsible";
+import type { ComponentProps } from "react";
 
-import { Collapsible as CollapsiblePrimitive } from "radix-ui";
-
-function Collapsible({
-  ...props
-}: React.ComponentProps<typeof CollapsiblePrimitive.Root>) {
-  return <CollapsiblePrimitive.Root data-suo-slot="collapsible" {...props} />;
+export function Collapsible(props: ComponentProps<typeof Root>) {
+  return <Root data-suo-slot="collapsible" {...props} />;
 }
-
-function CollapsibleTrigger({
-  ...props
-}: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleTrigger>) {
-  return (
-    <CollapsiblePrimitive.CollapsibleTrigger
-      data-suo-slot="collapsible-trigger"
-      {...props}
-    />
-  );
+export function CollapsibleTrigger(props: ComponentProps<typeof Trigger>) {
+  return <Trigger data-suo-slot="collapsible-trigger" {...props} />;
 }
-
-function CollapsibleContent({
-  ...props
-}: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleContent>) {
-  return (
-    <CollapsiblePrimitive.CollapsibleContent
-      data-suo-slot="collapsible-content"
-      {...props}
-    />
-  );
+export function CollapsibleContent(
+  props: ComponentProps<typeof CollapsiblePanel>,
+) {
+  return <CollapsiblePanel data-suo-slot="collapsible-content" {...props} />;
 }
-
-export { Collapsible, CollapsibleTrigger, CollapsibleContent };

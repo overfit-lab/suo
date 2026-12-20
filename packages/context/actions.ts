@@ -20,6 +20,8 @@ export function actionReceipt(name: string, result: unknown) {
         },
       };
     case "artifact_get":
+    case "workspace_guide":
+    case "workspace_skill":
     case "read":
     case "web_fetch":
     case "message_get": {

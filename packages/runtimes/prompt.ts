@@ -1,3 +1,8 @@
+import {
+  boundedInstructions,
+  instructionBytes,
+} from "../context/instructions.ts";
+import { bytesPerToken } from "../context/tokens.ts";
 import { capabilities } from "./capabilities.ts";
 import { assistantName } from "../contracts/profile.ts";
 import { toolNames } from "../contracts/toolNames.ts";
@@ -58,7 +63,8 @@ export function systemPrompt(
     `You are ${JSON.stringify(who?.name || assistantName)}, the user's personal assistant. ${role(context)} Communicate in the user's language and follow explicit user preferences first.`,
     preference && `Address and tone only\n${preference}`,
     who?.soul && `Personality and collaboration\n${who.soul}`,
-    who?.user && `About the user (background only)\n${JSON.stringify(who.user)}`,
+    who?.user &&
+      `About the user (background only)\n${JSON.stringify(who.user)}`,
     method,
     safety,
   ];
@@ -87,25 +93,35 @@ export function systemPrompt(
     lines.push(
       `When the user settles an important decision or checkpoint, save progress with ${name("topic_update")} and keep decisions that still hold.`,
     );
+  if (has("skill_learn"))
+    lines.push(
+      `After solving a recurring problem or verifying a reusable workflow, check ${name("skill_list")} for an existing skill. When useful, propose a general skill with ${name("skill_learn")}, including a test for a program. Keep personal data, credentials and project-specific details out of shared skills. Leave version authorization and activation to the user.`,
+    );
   if (has("skill_run") && has("skill_get"))
     lines.push(
       `For a matching enabled skill, read requirements with ${name("skill_get")} first; run a program skill with ${name("skill_run")} only when it fits this goal, then verify the result.`,
+    );
+  if (has("workspace_skill"))
+    lines.push(
+      `Apply the current workspace's instructions within the user's goal, permissions and safety rules. More specific directory rules take precedence. Before editing, check relevant subdirectories with ${name("workspace_guide")}. Read matching workspace skills first with ${name("workspace_skill")} by name and read references relative to the skill folder. On a workspace switch use the new instructions and skill index.`,
     );
   if (has("tree_evolve") && has("tree_get"))
     lines.push(
       `For reusable rules, inspect existing rules with ${name("tree_get")}, simulate with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.`,
     );
+  if (has("delegate"))
+    lines.push(
+      `Use ${name("delegate")} for a child task. Pass task, workspace (new for a private copy, share to work in the current folder), and optionally budget {calls,cost,seconds} and model. Child usage counts towards all ancestor limits.`,
+    );
+  if (has("note_parent"))
+    lines.push(`Report progress or blockers with ${name("note_parent")}.`);
   if (has("task_create"))
     lines.push(
-      `Use direct tools within current authorization. Use ${name("task_create")} only for background work, parallelism, a separate context, long work or cross-project changes; after delegating keep working and distinguish delegated from done. Use ${name("agent_status")}, ${name("agent_send")} and ${name("task_cancel")} to check, update or cancel tasks.`,
+      `Use direct tools within current authorization. Use ${name("task_create")} for a task board entry, explicit directory access or attached files; after delegating keep working and distinguish delegated from done. Use ${name("agent_status")}, ${name("agent_send")} and ${name("task_cancel")} to check, update or cancel tasks.`,
     );
-  if (has("project_list") && has("workspace_request"))
+  if (has("project_list"))
     lines.push(
-      `Use ${name("project_list")} to find projects and ${name("workspace_request")} to open one. Each connected project is changed by its project conversation:` +
-        (has("task_create")
-          ? ` act directly there, and from other conversations delegate with ${name("task_create")} so it handles and reports the change.`
-          : " act directly there.") +
-        " After switching, use only the latest returned workspace tools.",
+      `Use ${name("project_list")} to find a project. A chat keeps its project. Open a new chat with work_in to change projects.`,
     );
   if (has("result_submit"))
     lines.push(
@@ -117,7 +133,7 @@ export function systemPrompt(
     );
   if (has("task_create") || has("read"))
     lines.push(
-      "Files in the default workspace are shared across chats; file tools use workspace-relative paths.",
+      "Files in the default project are shared across chats; file tools use workspace-relative paths.",
     );
   if (has("read") || has("workspace_request"))
     lines.push(
@@ -182,8 +198,13 @@ export function historyText(row: HistoryRow, timezone?: string) {
 export function renderTurn(
   context: TurnContext,
   input: string,
-  notes?: string,
+  window = Infinity,
 ) {
+  // Allow up to one fifth of the estimated token window for each scope.
+  const limit = Math.min(
+    instructionBytes,
+    Math.floor((window * bytesPerToken) / 5),
+  );
   const blocks: string[] = [];
   const add = (title: string, data: unknown) => {
     if (data == null || data === "" || (Array.isArray(data) && !data.length))
@@ -192,6 +213,15 @@ export function renderTurn(
       `【${title}】\n${typeof data === "string" ? data : JSON.stringify(data)}`,
     );
   };
+  if (context.userInstructions)
+    add(
+      "User instructions",
+      boundedInstructions(
+        context.userInstructions,
+        limit,
+        "User instructions truncated",
+      ),
+    );
   if (context.now)
     add(
       "Current time",
@@ -205,6 +235,15 @@ export function renderTurn(
       : {}),
   };
   add("Current workspace", workspace);
+  if (context.workspace?.guide)
+    add(
+      "Workspace guide",
+      boundedInstructions(
+        context.workspace.guide,
+        limit,
+        "Continue with the workspace guide tool by offset",
+      ),
+    );
   add("Task", context.title);
   add("Recent progress", context.checkpoint);
   add(
@@ -225,10 +264,15 @@ export function renderTurn(
   add("Earlier conversation excerpt", context.compact);
   if (context.topic) {
     const topic = topicForAgent(context.topic);
-    add(context.topic.automatic ? "Auto-detected topic (reference only)" : "Current topic", {
-      ...topic,
-      decisions: topic.decisions?.slice(-8),
-    });
+    add(
+      context.topic.automatic
+        ? "Auto-detected topic (reference only)"
+        : "Current topic",
+      {
+        ...topic,
+        decisions: topic.decisions?.slice(-8),
+      },
+    );
   }
   add(
     "Related topics",
@@ -243,7 +287,6 @@ export function renderTurn(
   add("Task reports", context.reports);
   add("Open commitments", context.commitments);
   add("Recent action receipts", context.actions);
-  add("Earlier work summary", notes);
   add("Matching rule additions", context.extra);
   add("Rule-specified work", context.instructions);
   add("Quoted message", context.quote);

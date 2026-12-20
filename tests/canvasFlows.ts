@@ -124,7 +124,7 @@ export async function canvasFlows({
   const content = await page
     .getByLabel("分享内容", { exact: true })
     .inputValue();
-  assert.doesNotMatch(content, /conversationId|workspaceId|leafId/);
+  assert.doesNotMatch(content, /conversationId|projectId|leafId/);
   await button("导入").click();
   await page.getByLabel("粘贴分享内容").fill(content);
   await button("预览导入").click();

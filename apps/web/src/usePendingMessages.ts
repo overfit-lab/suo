@@ -123,6 +123,7 @@ export function usePendingMessages({
     const nextId = crypto.randomUUID();
     const draft: MessageDraft = {
       text: pending.text,
+      projectId: pending.request.projectId,
       attachments: pending.attachments,
       replyTo: pending.replyTo,
       mode: pending.mode,

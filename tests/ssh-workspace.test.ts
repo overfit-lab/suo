@@ -54,7 +54,7 @@ test("SSH projects require host key confirmation and share pooled remote tools",
     user: "dev",
     folder,
   });
-  assert.equal(project.workspaceKind, "ssh");
+  assert.equal(project.projectKind, "ssh");
   assert.equal(project.target, "host.example");
   assert.equal(project.port, 2222);
   assert.equal(project.user, "dev");

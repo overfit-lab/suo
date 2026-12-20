@@ -1,6 +1,7 @@
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { ensure, Problem } from "../storage/index.ts";
 import type { Tools } from "./index.ts";
+import { withGuide } from "./guidance.ts";
 
 export class CodeMode {
   private state: unknown = {};
@@ -17,6 +18,7 @@ export class CodeMode {
     const names = () =>
       Object.keys(tools).filter((name) => name !== "code_mode");
     const controller = new AbortController();
+    const guides: string[] = [];
     let pending = 0;
     let remaining = timeout;
     let start = performance.now();
@@ -42,6 +44,13 @@ export class CodeMode {
             }
             try {
               const data = await tools[name].call(args, active.signal);
+              // A cell often returns only a computed value. Keep newly discovered
+              // directory instructions visible to the model alongside that value.
+              if (tools.workspace_guide && !tools[name]?.external) {
+                if (name === "workspace_request") guides.length = 0;
+                if (typeof data?.workspaceGuide === "string")
+                  guides.push(data.workspaceGuide);
+              }
               const reply = {
                 data,
                 names: name === "workspace_request" ? names() : undefined,
@@ -102,7 +111,10 @@ export class CodeMode {
         "程序结果和状态合计过大",
       );
       this.state = state;
-      return result.value ?? null;
+      const value = result.value ?? null;
+      return guides.length
+        ? withGuide({ result: value }, guides.join("\n\n"))
+        : value;
     } finally {
       clearTimeout(timer);
       controller.abort();

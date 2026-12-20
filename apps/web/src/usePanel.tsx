@@ -1,12 +1,12 @@
-import { useState, useDeferredValue } from "react";
+import { entriesBetween } from "../../../packages/contracts/calendar";
+import { useState } from "react";
 import { DateTime } from "luxon";
-import { useQuery } from "@tanstack/react-query";
-import { ended, api, timestamp, type Item, type Message } from "./api";
+
+import { ended, timestamp, type Item } from "./api";
 import type { Workspace } from "./main";
 export function usePanel(work: Workspace) {
   const { chat, data, go, panel, edit, show } = work;
-  const [value, set] = useState(""),
-    search = useDeferredValue(value.trim());
+  const [value, set] = useState("");
   const selected = (
     panel === "任务" ? data.tasks : panel === "日程" ? data.schedules : []
   ).find((r) => r.id === work.item);
@@ -19,46 +19,61 @@ export function usePanel(work: Workspace) {
   );
   const [allDays, setAllDays] = useState(false);
   const calendar = panel === "日程";
-  const matchingChats =
-    panel === "搜索"
-      ? data.chats.filter((row) =>
-          row.title.toLowerCase().includes(search.toLowerCase()),
-        )
-      : [];
-  const {
-    data: hits,
-    isFetching,
-    isError,
-  } = useQuery({
-    queryKey: ["search", search, data.cursor],
-    queryFn: () => api<Message[]>("search?q=" + encodeURIComponent(search)),
-    enabled: !!search && panel === "搜索",
-  });
+  const [deleted, setDeleted] = useState(selected?.status === "deleted");
+  const from = date.startOf("day");
+  const schedules = calendar
+    ? deleted
+      ? data.schedules
+          .filter((r) => r.status === "deleted")
+          .sort((a, b) => b.removedOrder - a.removedOrder)
+      : allDays
+        ? data.schedules
+            .filter((r) => r.status !== "deleted")
+            .map(
+              (r) =>
+                ({
+                  ...r,
+                  until: r.until ? r.at + r.until - r.start : undefined,
+                  outcome: data.occurrences.find(
+                    (o) => o.at === r.at && o.scheduleId === r.id,
+                  )?.outcome,
+                }) as Item,
+            )
+        : entriesBetween(
+            data.schedules,
+            +from,
+            +from.plus({ days: 1 }),
+            data.occurrences,
+          ).map(
+            (r) =>
+              ({
+                ...r,
+                status: r.at <= r.doneThrough ? "done" : "active",
+              }) as Item,
+          )
+    : [];
   const submit: Record<string, string> = {
     任务: "task.add",
     日程: "remind",
     记忆: "memory.add",
     话题: "topic.new",
-    项目: "project.add",
   };
   const group: Record<string, Item[]> = {
     任务: data.tasks,
     日程: data.schedules.slice().sort((left, right) => left.at - right.at),
     文件: data.files,
-    项目: data.projects,
     已归档: data.chats.filter((row) => row.archived),
     话题: data.topics,
   };
   const split = !!submit[panel] && !calendar;
-  const rows = (group[panel] || [])
+  const rows = (calendar ? schedules : group[panel] || [])
+    .filter((row) => !["话题", "文件"].includes(panel) || row.chat === chat.id)
     .filter(
       (row) =>
-        !calendar ||
-        allDays ||
-        DateTime.fromMillis(row.at, { zone }).hasSame(date, "day"),
-    )
-    .filter((row) => !["话题", "文件"].includes(panel) || row.chat === chat.id)
-    .filter((row) => !["任务", "日程"].includes(panel) || done === ended(row));
+        !["任务", "日程"].includes(panel) ||
+        (calendar && deleted) ||
+        done === ended(row),
+    );
   const title = (id: string) =>
     data.chats.find((row) => row.id === id)?.title || "聊天已删除";
   const time = (ms: number) => timestamp(ms, data.preferences.timezone);
@@ -78,19 +93,16 @@ export function usePanel(work: Workspace) {
     show,
     value,
     set,
-    search,
     done,
     archive,
     zone,
     date,
     selectDate,
+    deleted,
+    setDeleted,
     allDays,
     setAllDays,
     calendar,
-    matchingChats,
-    hits,
-    isFetching,
-    isError,
     submit,
     group,
     split,

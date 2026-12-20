@@ -1,3 +1,4 @@
+import type { GitView } from "./sandbox.ts";
 export type HostFile = {
   content: string;
   hash: string;
@@ -16,7 +17,13 @@ export type HostStat = {
 export type HostEntry = { name: string; folder: boolean };
 
 export type HostExecState = {
-  status: "running" | "completed" | "failed" | "timeout" | "cancelled" | "output_limit";
+  status:
+    | "running"
+    | "completed"
+    | "failed"
+    | "timeout"
+    | "cancelled"
+    | "output_limit";
   exitCode: number | null;
   output: string;
   truncated: boolean;
@@ -33,6 +40,8 @@ export interface Host {
   inspect(folder: string): Promise<{ directory: string; identity: string }>;
   lstat(root: string, rel: string): Promise<HostStat>;
   readText(root: string, rel: string): Promise<HostFile>;
+  skillFolders(root: string): Promise<string[]>;
+  readSkill(root: string, rel: string, limit?: number): Promise<string>;
   writeText(
     root: string,
     rel: string,
@@ -45,5 +54,6 @@ export interface Host {
     command: string,
     seconds: number,
     signal: AbortSignal,
+    isolated?: boolean | GitView,
   ): HostJob;
 }

@@ -1,3 +1,4 @@
+import { defaultProject } from "../permissions/defaultProject.ts";
 import {
   permissions,
   permissionValues,
@@ -153,7 +154,7 @@ export async function slash(
     return list(
       kind === "memory"
         ? core.memory.owner(chat)
-        : s.all(kind, ["topic", "task"].includes(kind) ? chat : undefined),
+        : s.all(kind, kind === "topic" ? chat : undefined),
     );
   }
   const resolveId = (type: string, key: string) => {
@@ -224,6 +225,39 @@ export async function slash(
         into: resolveId("topic", rest[0]).id,
       }),
     );
+  if (cmd === "/project default") {
+    let project = defaultProject(s);
+    if (first) {
+      ensure(
+        (first === "directory" && rest.length > 0) ||
+          (first === "quota" && rest.length === 1),
+        "请使用 directory 指定目录，或使用 quota 指定空间配额（MB）",
+      );
+      const directory = rest.join(" ");
+      if (first === "directory" && !confirmed)
+        return {
+          confirm: true,
+          text: `将默认项目目录更改为${directory || "默认位置"}？原文件保留在原处，原目录的授权、程序权限和检查命令将被清除。`,
+        };
+      project = await action(core, chat, "project.configure", {
+        id: project.id,
+        ...(first === "directory"
+          ? { directory }
+          : { quotaMB: Number(rest[0]) }),
+      });
+    }
+    return result(
+      `${project.title} · ${project.directory} · ${project.quotaMB} MB`,
+    );
+  }
+  if (cmd === "/project open") {
+    const project = resolveId("project", first);
+    const row = core.chats.new({
+      work_in: project.id,
+      title: rest.join(" ") || project.title.slice(0, 120),
+    });
+    return result("已创建聊天", row.id);
+  }
   if (cmd === "/project add")
     return result(await action(core, chat, "project.add", { title: value }));
   if (cmd === "/mcp add")

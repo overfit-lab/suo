@@ -18,12 +18,13 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
   const task = taskId && data.tasks.find((t) => t.id === taskId);
   const needsPath = workspace && !directory;
   const chat = data.chats.find((c) => c.id === row.chat);
-  async function decide(allow: boolean, bind = false) {
+  async function decide(allow: boolean, bind = false, persist = false) {
     if (busy) return;
     setBusy(true);
     try {
       await api(`approvals/${row.id}/decision`, {
         allow,
+        persist,
         hash: row.hash,
         expectedRevision: row.revision,
         ...(bind ? { bind } : {}),
@@ -51,10 +52,15 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
       {hostKey && (
         <>
           <p>
-            SSH 主机 · <bdi>{hostKey.user ? hostKey.user + "@" : ""}{hostKey.target}:{hostKey.port}</bdi>
+            SSH 主机 ·{" "}
+            <bdi>
+              {hostKey.user ? hostKey.user + "@" : ""}
+              {hostKey.target}:{hostKey.port}
+            </bdi>
           </p>
           <div>
-            主机密钥指纹 · <bdi className="font-mono text-sm">{hostKey.fingerprint}</bdi>
+            主机密钥指纹 ·{" "}
+            <bdi className="font-mono text-sm">{hostKey.fingerprint}</bdi>
           </div>
           <small>确认后信任此主机密钥指纹，之后指纹变化会拒绝连接。</small>
         </>
@@ -82,7 +88,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
             <Input
               aria-label="项目目录"
               value={path}
-              onChange={(e) => setPath(e.target.value)}
+              onChange={(event) => setPath(event.target.value)}
               placeholder="填写绝对路径或以 ~/ 开头的目录"
               autoComplete="off"
             />
@@ -119,6 +125,19 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
         <Button size="sm" disabled={disabled} onClick={() => decide(true)}>
           {hostKey ? "信任此指纹" : workspace ? labels.once : "批准一次"}
         </Button>
+        {row.details.persistent && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            data-agent-confirm="在此项目持续允许这类操作"
+            onClick={() => decide(true, false, true)}
+          >
+            始终允许在
+            {data.projects.find((p) => p.id === row.details.projectId)?.title}中
+            {row.details.effectTitle}
+          </Button>
+        )}
         {workspace && (
           <Button
             size="sm"

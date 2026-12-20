@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../contracts/project.ts";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
 import { join } from "node:path";
@@ -43,6 +44,7 @@ export class Store {
     this.events.setMaxListeners(0);
     this.db
       .exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=4000;
+ CREATE TABLE IF NOT EXISTS clock(id INTEGER PRIMARY KEY,value INTEGER);
  CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,kind TEXT NOT NULL,chat TEXT NOT NULL,updated INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload)));
  CREATE INDEX IF NOT EXISTS item_kind ON items(kind,updated DESC);CREATE INDEX IF NOT EXISTS item_chat ON items(kind,chat,updated DESC);
  CREATE INDEX IF NOT EXISTS item_status ON items(kind,json_extract(payload,'$.status'),chat);
@@ -63,7 +65,12 @@ export class Store {
     if (!this.get("main"))
       this.put(
         "chat",
-        { title: "主对话", type: "main", focusRevision: 0 },
+        {
+          title: "主对话",
+          type: "main",
+          projectId: defaultProjectId,
+          focusRevision: 0,
+        },
         "main",
       );
     if (!this.get("preferences"))

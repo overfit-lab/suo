@@ -1,3 +1,5 @@
+import type { GitView } from "./sandbox.ts";
+import { invocation } from "./sandbox.ts";
 import type { ChildProcess } from "node:child_process";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import { sshConnectionError } from "./errors.ts";
@@ -27,8 +29,12 @@ export class RemoteConnection {
     proc.stderr!.on("data", (chunk: Buffer) => {
       this.stderr = (this.stderr + chunk.toString("utf8")).slice(-4000);
     });
-    proc.stdout!.on("data", (chunk: Buffer) => this.receive(chunk));
-    proc.once("error", (error) => this.fail(new Problem(`SSH 连接失败：${error.message}`)));
+    proc
+      .stdout!.setEncoding("utf8")
+      .on("data", (chunk: string) => this.receive(chunk));
+    proc.once("error", (error) =>
+      this.fail(new Problem(`SSH 连接失败：${error.message}`)),
+    );
     proc.once("close", (code) => {
       const error = sshConnectionError(this.stderr, code);
       this.alive = false;
@@ -38,8 +44,8 @@ export class RemoteConnection {
     proc.stdin!.on("error", () => {});
   }
 
-  private receive(chunk: Buffer) {
-    this.buffer += chunk.toString("utf8");
+  private receive(chunk: string) {
+    this.buffer += chunk;
     for (;;) {
       const index = this.buffer.indexOf("\n");
       if (index < 0) return;
@@ -92,9 +98,7 @@ export class RemoteConnection {
         }, timeoutMs);
       this.pending.set(id, entry);
       try {
-        this.proc.stdin!.write(
-          JSON.stringify({ id, op, params }) + "\n",
-        );
+        this.proc.stdin!.write(JSON.stringify({ id, op, params }) + "\n");
       } catch (error) {
         this.pending.delete(id);
         reject(new Problem(`SSH 连接失败：${(error as Error).message}`));
@@ -148,6 +152,14 @@ export class RemoteHost implements Host {
     return this.connection.request("read", { root, rel });
   }
 
+  async skillFolders(root: string): Promise<string[]> {
+    return this.connection.request("skill_folders", { root }, 10000);
+  }
+
+  async readSkill(root: string, rel: string, limit?: number): Promise<string> {
+    return this.connection.request("read_skill", { root, rel, limit }, 10000);
+  }
+
   async writeText(
     root: string,
     rel: string,
@@ -173,6 +185,7 @@ export class RemoteHost implements Host {
     command: string,
     seconds: number,
     signal: AbortSignal,
+    isolated: boolean | GitView = false,
   ): HostJob {
     const token = uid("exec");
     const state: HostJob["state"] = {
@@ -192,13 +205,17 @@ export class RemoteHost implements Host {
     const cancel = () => {
       if (state.status !== "running") return;
       state.status = "cancelled";
-      void this.connection
-        .request("cancel", { token })
-        .catch(() => {});
+      void this.connection.request("cancel", { token }).catch(() => {});
     };
     signal.addEventListener("abort", cancel, { once: true });
     this.connection
-      .request("exec", { root, command, timeout: seconds, token })
+      .request("exec", {
+        root,
+        command,
+        timeout: seconds,
+        token,
+        argv: isolated ? invocation(root, command, true, true) : undefined,
+      })
       .then((result) => {
         state.status = result.status;
         state.exitCode = result.exitCode;

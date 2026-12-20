@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -203,7 +204,7 @@ test(
     assert.match(log, /仅本次允许/);
     assert.match(output, /完整的测试结果/);
     assert.equal(
-      core.s.need(core.s.need("main").projectId).directory,
+      core.s.all("project").find((p) => p.id !== defaultProjectId)?.directory,
       directory,
     );
   },

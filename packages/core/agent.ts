@@ -1,3 +1,4 @@
+import { executionChat } from "../context/projectScope.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
 import { conversationSession } from "../runtimes/session.ts";
@@ -8,7 +9,7 @@ import type { AgentEvent } from "../events/index.ts";
 import { err } from "./problem.ts";
 import type { Life } from "./life.ts";
 import { registry } from "../tools/index.ts";
-import { currentWorkspace, workspaceContext } from "../permissions/projects.ts";
+import { turnWorkspace } from "../tools/guidance.ts";
 import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 export function canQueueAgent(work: Life, chat: string, agent?: string) {
@@ -23,7 +24,7 @@ export function canQueueAgent(work: Life, chat: string, agent?: string) {
   return work.tree.hasEventOverride(chat, "agent.requested");
 }
 export function replyScope(work: Life, message: Message) {
-  const chat = work.s.need(message.chat, "chat");
+  const chat = executionChat(work.s, message.chat);
   return {
     chat,
     backend: chat.backend || work.s.prefs()["agent.default"],
@@ -41,7 +42,6 @@ export async function agentReply(
   backend: string,
   instructions?: string,
   isolated = false,
-  assignment?: Item,
 ) {
   const s = this.s;
   const { interactive, readOnly } = scope;
@@ -64,13 +64,13 @@ export async function agentReply(
   const selection = {
     model: chat.model,
     effort: chat.effort,
-    permission: interactive || assignment || readOnly ? chat.permission : null,
+    permission: interactive || readOnly ? chat.permission : null,
   };
   const budget = new Budget(
     s,
     run.id,
     chat.id,
-    assignment ? "background" : interactive ? "interactive" : "autonomous",
+    interactive ? "interactive" : "autonomous",
   );
   const decision = this.tree.decide("context", "message", m.chat, {
     ...blackboard(s, m.chat, Date.now(), true),
@@ -95,9 +95,7 @@ export async function agentReply(
   );
   const tools = registry(this, chat.id, run.id, signal, {
     backend,
-    limited: !interactive && !assignment,
-    worker: assignment,
-    assignedFiles: assignment ? m.meta.files : undefined,
+    limited: !interactive,
     budget,
     readOnly,
   });
@@ -115,17 +113,10 @@ export async function agentReply(
       : undefined;
   const context = {
     ...ctx,
-    ...(assignment && {
-      title: assignment.title,
-      previousResult: assignment.previousResult,
-    }),
     extra,
     instructions,
     skills,
-    workspace:
-      tools.read && !tools.read.external
-        ? workspaceContext(s, currentWorkspace(s, chat.id))
-        : undefined,
+    ...(await turnWorkspace(s, tools, signal)),
   };
   s.patch(run.id, {
     backend,
@@ -164,12 +155,12 @@ export async function agentReply(
       budget,
       saveHistory,
       onSteer:
-        assignment || (interactive && !isolated)
-          ? (handler) => this.steering.set(assignment?.runId ?? run.id, handler)
+        interactive && !isolated
+          ? (handler) => this.steering.set(run.id, handler)
           : undefined,
       backend,
       selection,
-      allowWeb: assignment?.access.web ?? interactive,
+      allowWeb: interactive,
       input: m.text || "请查看附件",
       context,
       tools,
@@ -187,8 +178,7 @@ export async function agentReply(
       delta: (delta) => {
         if (signal.aborted) return;
         stream.text += delta;
-        if (!assignment)
-          this.s.events.emit("delta", { chat: chat.id, id: run.id, delta });
+        this.s.events.emit("delta", { chat: chat.id, id: run.id, delta });
       },
     });
     signal.throwIfAborted();
@@ -208,7 +198,6 @@ export async function agentReply(
           topic: m.meta.topic,
           backend,
           files,
-          task: assignment?.id,
         },
         backend,
       );
@@ -233,7 +222,6 @@ export async function branchReply(
   instructions?: string,
   parentRun?: string,
   branch?: string,
-  assignment?: Item,
 ) {
   return withChatRun(
     work,
@@ -253,7 +241,6 @@ export async function branchReply(
         backend,
         instructions,
         true,
-        assignment,
       ),
   );
 }

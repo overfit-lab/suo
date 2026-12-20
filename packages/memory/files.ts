@@ -38,12 +38,12 @@ const header = z
     source: z.string().nullish(),
     generated_key: z.boolean().optional(),
     source_message_id: z.string().optional(),
-    source_place: z.string().optional(),
+    source_project: z.string().optional(),
     recorded_at: z.number().optional(),
     updated: z.number().optional(),
     status: z.enum(["proposed", "confirmed"]).default("confirmed"),
     chat: z.string().optional(),
-    place: z.string().optional(),
+    project: z.string().optional(),
     visibility: z.enum(["private", "shared"]).default("shared"),
     provenance: z.enum(["own", "peer", "owner_verified"]).optional(),
     approved_at: z.number().optional(),
@@ -59,13 +59,13 @@ const header = z
       .optional(),
   })
   .refine((h) =>
-    h.scope === "project" ? !!h.place : h.scope !== "chat" || !!h.chat,
+    h.scope === "project" ? !!h.project : h.scope !== "chat" || !!h.chat,
   );
 export type Head = z.infer<typeof header>;
-export function address(h: Pick<Head, "scope" | "key" | "chat" | "place">) {
+export function address(h: Pick<Head, "scope" | "key" | "chat" | "project">) {
   const prefix = {
     private: "global",
-    project: `project:${h.place}`,
+    project: `project:${h.project}`,
     chat: `chat:${h.chat}`,
     scoped: "scoped",
   };
@@ -77,13 +77,13 @@ function filename(h: Head) {
     .replace(/^-+|-+$/g, "")
     .toLowerCase();
   const target =
-    h.scope === "chat" ? h.chat : h.scope === "project" ? h.place : "";
+    h.scope === "chat" ? h.chat : h.scope === "project" ? h.project : "";
   const seed = h.scope === "private" ? h.key : `${h.scope}:${target}:${h.key}`;
   // The Harness hashes the canonical JSON string, including its quotes.
   const suffix = digest(JSON.stringify(seed)).slice(0, 8);
   return `${Array.from(slug).slice(0, 48).join("") || "entry"}-${suffix}.md`;
 }
-function atomic(path: string, content: string) {
+export function writeMemoryFile(path: string, content: string) {
   const temp = path + "." + uid() + ".tmp";
   try {
     writeFileSync(temp, content, { flag: "wx", mode: 0o600, flush: true });
@@ -92,13 +92,9 @@ function atomic(path: string, content: string) {
     rmSync(temp, { force: true });
   }
 }
-function parse(data: string) {
-  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
-    data.replaceAll("\r\n", "\n"),
-  );
-  ensure(match, "请检查记忆文件格式");
+export function memoryMetadata(text: string) {
   const meta: Record<string, unknown> = {};
-  for (const line of match[1].split("\n")) {
+  for (const line of text.split("\n")) {
     const colon = line.indexOf(":");
     if (colon < 1) continue;
     const raw = line.slice(colon + 1).trim();
@@ -109,6 +105,17 @@ function parse(data: string) {
       meta[key] = raw;
     }
   }
+  return meta;
+}
+export function memoryId(address: string) {
+  return "memory_" + digest(address).slice(0, 20);
+}
+function parse(data: string) {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
+    data.replaceAll("\r\n", "\n"),
+  );
+  ensure(match, "请检查记忆文件格式");
+  const meta = memoryMetadata(match[1]);
   return { head: header.parse(meta), body: bodySchema.parse(match[2]) };
 }
 export type Entry = Head & {
@@ -203,7 +210,7 @@ export class Files {
                 ? cached.revision + 1
                 : head.revision,
             updated: head.updated ?? Number(stat.mtimeMs) / 1000,
-            id: head.id || "memory_" + digest(address(head)).slice(0, 20),
+            id: head.id || memoryId(address(head)),
             address: address(head),
             file,
             archived: !!prefix,
@@ -248,7 +255,7 @@ export class Files {
       errors,
     });
     this.indexDigest = digest(data);
-    atomic(path, data);
+    writeMemoryFile(path, data);
   }
   private indexDigest = "";
   read(row: Entry) {
@@ -276,7 +283,11 @@ export class Files {
   write(meta: Head, text: string, prior?: Entry) {
     const head = header.parse(meta);
     const body = bodySchema.parse(text);
-    const file = (head.archived_at ? "archive/" : "") + filename(head);
+    const file =
+      (head.archived_at ? "archive/" : "") +
+      (prior && address(prior) === address(head)
+        ? prior.file.split("/").at(-1)!
+        : filename(head));
     const path = join(this.dir, file);
     ensure(prior?.file === file || !existsSync(path), "同名记忆已存在", 409);
     const data =
@@ -289,11 +300,11 @@ export class Files {
       body +
       "\n";
     if (prior && prior.file !== file)
-      atomic(
+      writeMemoryFile(
         join(this.dir, ".move.json"),
         JSON.stringify({ from: prior.file, to: file, hash: digest(data) }),
       );
-    atomic(path, data);
+    writeMemoryFile(path, data);
     this.finishMove();
     this.refresh();
     return this.byAddress.get(address(head))!;

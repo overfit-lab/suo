@@ -58,12 +58,7 @@ export function approvalReminder(s: Store, approval: Item) {
   const task = taskId ? s.get(taskId) : undefined;
   let messageId: string | undefined;
   if (taskId) {
-    if (
-      task?.kind !== "task" ||
-      task.chat !== (approval.originChat ?? approval.chat)
-    )
-      return;
-    if (approval.originChat && task.targetChat !== approval.chat) return;
+    if (task?.kind !== "task" || task.chat !== approval.chat) return;
     messageId = task.source;
   } else if (run?.kind === "run" && run.chat === approval.chat) {
     messageId = run.messageId;

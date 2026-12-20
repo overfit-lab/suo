@@ -7,16 +7,16 @@ export function expireApproval(store: Store, approval: Item) {
     if (store.get(approval.id)?.status !== "pending") return;
     store.patch(approval.id, { status: "expired" });
     const op =
-      approval.type === "mcp" && approval.details.operationId
-        ? store.get(approval.details.operationId)
+      approval.type === "mcp" && approval.details?.operationId
+        ? store.get(approval.details?.operationId)
         : undefined;
     if (op?.approval === approval.id && op.status === "waiting_approval")
       store.patch(op.id, { status: "expired" });
-    enqueue(store, approval.chat, {
+    enqueue(store, approval.chat || "main", {
       kind: "approval.expired",
       id: approval.id,
       source: "approval",
-      correlationId: approval.details.runId,
+      correlationId: approval.details?.runId,
     });
   });
 }

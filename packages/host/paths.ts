@@ -1,3 +1,4 @@
+import type { Host } from "./types.ts";
 import { isAbsolute } from "node:path";
 import { ensure } from "../storage/index.ts";
 import {
@@ -42,4 +43,27 @@ export function checkSshFolder(folder: string) {
 export function joined(root: string, rel: string) {
   if (rel === ".") return root;
   return root.replace(/\/+$/, "") + "/" + rel;
+}
+
+export async function locate(
+  host: Host,
+  root: string,
+  path: string,
+  create = false,
+) {
+  const parts = checkRelative(path);
+  let current = "";
+  for (const [i, part] of parts.entries()) {
+    current = current ? current + "/" + part : part;
+    const stat = await host.lstat(root, current);
+    if (!stat.exists && create && i === parts.length - 1) break;
+    ensure(
+      stat.exists &&
+        !stat.symlink &&
+        (stat.directory || (stat.file && stat.nlink === 1)),
+      "路径不存在或类型不允许",
+      403,
+    );
+  }
+  return joined(root, current || ".");
 }

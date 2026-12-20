@@ -149,6 +149,7 @@ export async function treeFlows({
   await page.getByPlaceholder("选填，方便以后查找").fill("每周整理");
   await page.locator(".create-item select").selectOption("scoped");
   await button("添加").click();
+  await button("添加记忆").waitFor();
   await page.getByText("每周整理笔记", { exact: true }).waitFor();
   await page.getByLabel("查找记忆").fill("整理");
   await page.getByText("共 1 条").waitFor();

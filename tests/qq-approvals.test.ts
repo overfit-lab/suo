@@ -91,14 +91,15 @@ test("a project approval is forwarded once to the QQ account that delegated the 
   const directory = mkdtempSync(join(tmpdir(), "suo-qq-project-"));
   ctx.after(() => rmSync(directory, { recursive: true, force: true }));
   const { id } = await action(core, "main", "project.add", { title: "项目" });
-  const { projectChat } = await action(core, "main", "project.bind", {
+  await action(core, "main", "project.bind", {
     id,
     directory,
     confirmed: true,
   });
-  core.chats.change(projectChat, { permission: "ask" });
+
+  core.chats.change("main", { permission: "ask" });
   core.runtime.run = async ({ context, tools }) => {
-    if (context.chat === projectChat) {
+    if (context.source === "worker") {
       await tools.write.call({ path: "note.txt", content: "private" });
       return "完成";
     }
@@ -114,7 +115,7 @@ test("a project approval is forwarded once to the QQ account that delegated the 
   emit("B", "delegate", "交给项目");
   await until(() => pending().length === 1 && sent.length >= 2);
   const [approval] = pending();
-  assert.equal(approval.originChat, "main");
+  assert.equal(approval.chat, "main");
   const reminder = sent.find((m) => m.text.includes("待审批"))!;
   emit("B", "decision", "n", "quote-" + (sent.indexOf(reminder) + 1));
   assert.equal(core.s.need(approval.id).status, "denied");

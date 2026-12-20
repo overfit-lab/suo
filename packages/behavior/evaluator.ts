@@ -45,7 +45,7 @@ export const ruleSchema = z
     parent: z.enum(Object.keys(branchNames) as Parent[]).optional(),
     scope: z
       .object({
-        workspaceId: z.string().min(1).optional(),
+        projectId: z.string().min(1).optional(),
         conversationId: z.string().min(1).optional(),
       })
       .strict()

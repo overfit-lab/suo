@@ -1,3 +1,7 @@
+import {
+  projectWorkspace,
+  verifyWorkspace,
+} from "../../packages/permissions/projects.ts";
 import { validateSkills } from "../../packages/behavior/skillNodes.ts";
 import {
   activityFor,
@@ -5,10 +9,9 @@ import {
   taskActivity,
 } from "../../packages/core/activity.ts";
 import {
-  defaultWorkspace,
-  verifyDefaultWorkspace,
+  defaultProject,
   workspaceUsage,
-} from "../../packages/permissions/defaultWorkspace.ts";
+} from "../../packages/permissions/defaultProject.ts";
 import { treeCommits, treeDiff } from "../../packages/behavior/versions.ts";
 import { program } from "../../packages/behavior/program.ts";
 import {
@@ -109,8 +112,10 @@ export function registerRoutes({
     });
   }
   const pending = new Set<string>();
-  route("GET", "/workspace/usage", () => ({
-    bytes: workspaceUsage(verifyDefaultWorkspace(s, defaultWorkspace(s))),
+  route("GET", "/projects/default/usage", () => ({
+    bytes: workspaceUsage(
+      verifyWorkspace(s, "main", projectWorkspace(defaultProject(s))!),
+    ),
   }));
   route("GET", "/profile/:id", (id) => readProfile(s, id));
   route("PATCH", "/profile/:id", (id, body) => writeProfile(s, id, body));
@@ -162,6 +167,13 @@ export function registerRoutes({
     return { id: c.id, conversationId: c.id, revision: c.revision };
   });
   route("GET", "/conversations/:id", (id) => s.need(id, "chat"));
+  route("POST", "/conversations/:id/project", (id, args) =>
+    sanitize(core.chats.chooseProject(id, args)),
+  );
+  route("GET", "/conversations/new/options", (_id, _body, q) => {
+    if (!q.backend) return {};
+    return core.runtime.options(backend(core, q.backend), q.model || undefined);
+  });
   route("GET", "/conversations/:id/options", (id) => {
     const chat = s.need(id, "chat");
     const name = chat.backend || s.prefs()["agent.default"];
@@ -297,7 +309,7 @@ export function registerRoutes({
       .parse(args);
     return branches.map(({ title, spec }) => {
       validateTree(spec.root as Node, spec.phase);
-      validateSkills(s,spec.root as Node);
+      validateSkills(s, spec.root as Node);
       const { scope, ...portable } = spec;
       return { title, spec: portable };
     });
@@ -360,6 +372,7 @@ export function registerRoutes({
         hash: z.string(),
         expectedRevision: z.number().int(),
         bind: z.boolean().optional(),
+        persist: z.boolean().optional(),
         directory: workspaceDirectory.optional(),
       })
       .strict()

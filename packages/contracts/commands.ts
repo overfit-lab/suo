@@ -56,6 +56,12 @@ const groups: Group[] = [
     title: "项目和话题",
     entries: [
       ["/project list", "", "列出项目"],
+      [
+        "/project default",
+        "[directory <目录> | quota <MB>]",
+        "查看默认项目或更改目录和空间配额",
+      ],
+      ["/project open", "<项目> [聊天名称]", "在项目中新建聊天"],
       ["/project add", "<名称>", "新建项目"],
       ["/project bind", "<项目> <目录>", "授权项目访问本机目录"],
       ["/topic list", "", "列出当前聊天的话题"],

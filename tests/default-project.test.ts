@@ -1,3 +1,4 @@
+import { defaultProjectId } from "../packages/contracts/project.ts";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -12,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { action } from "../packages/core/commands.ts";
+import { action, slash } from "../packages/core/commands.ts";
 import type { Suo } from "../packages/core/index.ts";
 import { registry, type ToolScope } from "../packages/tools/index.ts";
 import { uid } from "../packages/storage/index.ts";
@@ -28,14 +29,21 @@ function tools(core: Suo, scope?: ToolScope, chat = "main") {
   return registry(core, chat, uid(), AbortSignal.timeout(8000), scope);
 }
 
-function configure(core: Suo, values: Record<string, string>) {
-  return action(core, "main", "config", { values });
+function configure(core: Suo, values: Record<string, unknown>) {
+  return action(core, "main", "project.configure", {
+    id: defaultProjectId,
+    ...values,
+  });
 }
 
 test("chats share a persistent file workspace while tasks receive only their requested access", async (ctx) => {
   const { core, home, restart } = fixture(ctx);
-  assert.equal(core.s.prefs()["workspace.directory"], join(home, "workspace"));
-  assert.equal(core.s.prefs()["workspace.quotaMB"], "1024");
+  assert.equal(
+    core.s.need(defaultProjectId).directory,
+    join(home, "workspace"),
+  );
+  assert.equal(core.s.need(defaultProjectId).quotaMB, 1024);
+  assert.equal(core.s.need("main").projectId, defaultProjectId);
   const direct = tools(core);
   assert.equal(
     (await direct.bash.call({ command: "pwd" })).output.trim(),
@@ -56,10 +64,14 @@ test("chats share a persistent file workspace while tasks receive only their req
   assert.equal(tools(core, { worker: isolated }).read, undefined);
   const reader = core.task("main", "检查", { access: { workspace: "read" } });
   assert.equal(tools(core, { worker: reader }).write, undefined);
-  assert.equal(core.s.all("project").length, 0);
+  assert.deepEqual(
+    core.s.all("project").map((p) => p.id),
+    [defaultProjectId],
+  );
   assert.equal(core.s.all("approval").length, 0);
   const next = await restart();
   const chat = next.chats.new({ title: "第二个聊天" });
+  assert.equal(chat.projectId, defaultProjectId);
   const other = tools(next, {}, chat.id);
   assert.equal((await other.read.call({ path })).text, "第一版");
   await assert.rejects(other.read.call({ path: "../suo.sqlite" }));
@@ -78,7 +90,7 @@ test("shared quota counts UTF-8 growth, nested and hidden files, and permits shr
   const direct = tools(core);
   const path = "note.txt";
   const initial = await direct.write.call({ path, content: "梭" });
-  await configure(core, { "workspace.quotaMB": "1" });
+  await configure(core, { quotaMB: 1 });
   const full = await direct.edit.call({
     path,
     hash: initial.hash,
@@ -129,8 +141,8 @@ test("changing location keeps old files and revokes outstanding grants even afte
   const worker = core.task("main", "起草", { access: { workspace: "write" } });
   const path = "draft.txt";
   await original.write.call({ path, content: "旧目录" });
-  await configure(core, { "workspace.directory": directory });
-  await assert.rejects(original.read.call({ path }), /工作区已变化/);
+  await configure(core, { directory: directory });
+  await assert.rejects(original.read.call({ path }), /授权已改变/);
   assert.equal(tools(core, { worker }).write, undefined);
   assert.equal(existsSync(join(directory, path)), false);
   await tools(core).write.call({ path, content: "新目录" });
@@ -140,10 +152,13 @@ test("changing location keeps old files and revokes outstanding grants even afte
   mkdirSync(directory);
   await assert.rejects(
     tools(next).write.call({ path, content: "替换" }),
-    /工作区已变化/,
+    /目录已变化/,
   );
-  await configure(next, { "workspace.directory": "" });
-  assert.equal(next.s.prefs()["workspace.directory"], join(home, "workspace"));
+  await configure(next, { directory: "" });
+  assert.equal(
+    next.s.need(defaultProjectId).directory,
+    join(home, "workspace"),
+  );
   assert.equal((await tools(next).read.call({ path })).text, "旧目录");
   assert.throws(() => next.controlTask(worker.id, "start"), /授权已失效/);
 });
@@ -156,11 +171,19 @@ test("settings reject invalid quotas and conflicting directories before changing
   const custom = join(base, "custom");
   mkdirSync(directory);
   symlinkSync(directory, alias, "dir");
-  for (const quota of ["", "0", "-1", "1.5", "NaN", "9007199254740991"]) {
+  for (const quota of [
+    "",
+    "1",
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.MAX_SAFE_INTEGER,
+  ]) {
     await assert.rejects(
       configure(core, {
-        "workspace.quotaMB": quota,
-        "workspace.directory": custom,
+        quotaMB: quota,
+        directory: custom,
       }),
       /空间配额/,
     );
@@ -173,7 +196,8 @@ test("settings reject invalid quotas and conflicting directories before changing
       confirmed: true,
       directory: path,
     });
-  const { projectChat } = await bind(directory);
+  await bind(directory);
+  const projectChat = core.chats.new({ work_in: id }).id;
   for (const path of [
     home,
     join(home, "memory"),
@@ -183,14 +207,108 @@ test("settings reject invalid quotas and conflicting directories before changing
     base,
     join(directory, "sub"),
   ])
-    await assert.rejects(configure(core, { "workspace.directory": path }));
-  assert.equal(core.s.prefs()["workspace.directory"], join(home, "workspace"));
-  await configure(core, { "workspace.directory": custom });
-  await assert.rejects(bind(custom), /默认工作区/);
+    await assert.rejects(configure(core, { directory: path }));
+  assert.equal(
+    core.s.need(defaultProjectId).directory,
+    join(home, "workspace"),
+  );
+  await configure(core, { directory: custom });
+  await assert.rejects(bind(custom), /默认项目/);
   const path = "draft.txt";
   await tools(core, {}, projectChat).write.call({ path, content: "项目" });
   assert.equal(readFileSync(join(directory, path), "utf8"), "项目");
   await action(core, "main", "project.unbind", { id });
   await tools(core).write.call({ path, content: "默认" });
   assert.equal(readFileSync(join(custom, path), "utf8"), "默认");
+});
+
+test("the default project shares its memory only with its own chats and isolates file copies", async (ctx) => {
+  const { core, home } = fixture(ctx);
+  const sibling = core.chats.new({});
+  const other = await action(core, "main", "project.add", {
+    title: "其他项目",
+    directory: outside(ctx),
+    confirmed: true,
+  });
+  const separate = core.chats.new({ work_in: other.id });
+  const memory = core.memory.add("main", {
+    scope: "project",
+    title: "先核对日期",
+    key: "约定",
+  });
+  assert.equal(core.memory.get(sibling.id, memory.id).title, "先核对日期");
+  assert.throws(() => core.memory.get(separate.id, memory.id));
+  const current = await tools(core).project_get.call({ id: defaultProjectId });
+  assert.equal(current.current, true);
+  assert.equal(current.title, "默认项目");
+  assert.equal(current.directory, join(home, "workspace"));
+  const copy = core.chats.new({ workspace: "new" });
+  assert.equal(core.memory.get(copy.id, memory.id).title, "先核对日期");
+  const isolated = tools(core, {}, copy.id);
+  assert.equal(isolated.workspace_request, undefined);
+  await isolated.write.call({ path: "private.txt", content: "draft" });
+  assert.equal(existsSync(join(home, "workspace", "private.txt")), false);
+  const child = core.chats.new({ relation: "sub", parentId: separate.id });
+  assert.equal(child.projectId, other.id);
+  const start = core.s.add(separate.id, "assistant", "开始");
+  const fork = core.chats.new({
+    mode: "fork",
+    sourceConversationId: separate.id,
+    throughSeq: start.seq,
+  });
+  assert.equal(fork.projectId, other.id);
+});
+
+test("moving the default project retires old snapshots, checks, program rules and persistent permissions", async (ctx) => {
+  const { core } = fixture(ctx);
+  const id = defaultProjectId;
+  await assert.rejects(action(core, "main", "project.unbind", { id }));
+  await configure(core, {
+    check: "test -f data",
+    programs: [{ glob: "cat", level: "ask" }],
+  });
+  core.chats.change("main", { permission: "ask" });
+  const write = tools(core).write.call({ path: "data", content: "draft" });
+  const [approval] = core.s.byStatus("approval", "pending");
+  await core.decide(approval.id, true, approval.hash, approval.revision, {
+    persist: true,
+  });
+  await write;
+  const snap = await action(core, "main", "project.snapshot", { id });
+  assert.equal(core.snapshot().norms.length, 1);
+  assert.equal(core.snapshot().snapshots[0].id, snap.id);
+  await configure(core, { quotaMB: 100 });
+  assert.equal(core.snapshot().norms.length, 1);
+  await configure(core, { directory: outside(ctx) });
+  const current = core.snapshot();
+  assert.deepEqual(current.norms, []);
+  assert.deepEqual(current.snapshots, []);
+  assert.equal(current.projects[0].check, "");
+  assert.deepEqual(current.projects[0].programs, []);
+  await assert.rejects(
+    action(core, "main", "snapshot.restore", { id: snap.id, confirmed: true }),
+    /授权已改变/,
+  );
+  assert.equal(core.s.need("main").projectId, id);
+});
+
+test("project commands show and configure the same default project as the Web settings", async (ctx) => {
+  const { core, home } = fixture(ctx);
+  const directory = join(outside(ctx), "文档 资料");
+  const command = `/project default directory "${directory}"`;
+  assert.match((await slash(core, "main", "/project list")).text, /默认项目/);
+  const preview = await slash(core, "main", command);
+  assert.ok("confirm" in preview && preview.confirm);
+  assert.equal(
+    core.s.need(defaultProjectId).directory,
+    join(home, "workspace"),
+  );
+  await slash(core, "main", command, true);
+  await slash(core, "main", "/project default quota 20");
+  const current = await slash(core, "main", "/project default");
+  assert.ok(current.text.includes(directory));
+  assert.match(current.text, /20 MB/);
+  const opened = await slash(core, "main", "/project open 默认项目");
+  assert.ok("open" in opened && opened.open);
+  assert.equal(core.s.need(opened.open).projectId, defaultProjectId);
 });

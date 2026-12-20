@@ -13,8 +13,8 @@ import { fire, post, step } from "../behavior/execute.ts";
 import { recover } from "./recovery.ts";
 import { Search } from "../tools/web.ts";
 import { Store } from "../storage/index.ts";
-import { ensureProjectConversations } from "../permissions/projects.ts";
-import { initializeWorkspace } from "../permissions/defaultWorkspace.ts";
+import { migrateProjects } from "../storage/migrate.ts";
+import { initializeDefaultProject } from "../permissions/defaultProject.ts";
 import { Memory } from "../memory/index.ts";
 import { Chats } from "../context/index.ts";
 import { Tree } from "../behavior/index.ts";
@@ -22,7 +22,9 @@ import { Skills } from "../skills/index.ts";
 import { Runtimes } from "../runtimes/index.ts";
 import { Connectors } from "../tools/mcp.ts";
 export { err } from "./problem.ts";
+import { ProjectWatcher } from "../scheduler/watch.ts";
 export class Life {
+  watcher = new ProjectWatcher();
   s: Store;
   memory: Memory;
   chats: Chats;
@@ -42,10 +44,11 @@ export class Life {
   closed = false;
   constructor(home: string) {
     this.s = new Store(home);
-    initializeWorkspace(this.s);
+    migrateProjects(this.s);
+    initializeDefaultProject(this.s);
     this.memory = new Memory(this.s);
     this.chats = new Chats(this.s, this.memory);
-    ensureProjectConversations(this.chats);
+
     this.skills = new Skills(this);
     this.runtime = new Runtimes(home, this.s);
     this.tree = new Tree(this.s, this.memory, (name, background) =>

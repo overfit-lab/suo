@@ -6,12 +6,16 @@ import { ensure, type Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { strongest, type Effect } from "./effects.ts";
 import { shellTargets } from "./shell.ts";
-import { canonical, containsPath, type Workspace } from "./directories.ts";
+import { canonical, type Workspace } from "./directories.ts";
 import { projectLookup } from "./projects.ts";
-import { defaultWorkspace } from "./defaultWorkspace.ts";
 import type { WorkspacePlan } from "./workspace.ts";
 
-export type ActionGrant = { workspace?: Workspace; external?: boolean };
+export type ActionGrant = {
+  effect?: Effect;
+  workspace?: Workspace;
+  external?: boolean;
+  scope?: Record<string, unknown>;
+};
 export type ActionPolicy = {
   approval?: string;
   workspace?: WorkspacePlan;
@@ -28,16 +32,12 @@ export function runPermission(
   worker?: Item,
 ) {
   const revision = chat.agentRevision ?? 0;
-  const project = worker?.relation === "project";
   const selected =
     !!backend &&
-    (!worker ||
-      (project ? worker.targetRevision : worker.permissionRevision) ===
-        revision) &&
+    (!worker || worker.permissionRevision === revision) &&
     (chat.backend || store.prefs()["agent.default"]) === backend;
   return (): PermissionMode | undefined => {
     const current = store.need(chat.id, "chat");
-    const origin = project ? store.need(worker.chat, "chat") : undefined;
     if (
       !selected ||
       (current.agentRevision ?? 0) !== revision ||
@@ -45,11 +45,7 @@ export function runPermission(
     )
       return;
     const mode: PermissionMode = chat.permission || defaultPermission;
-    if (!origin) return mode;
-    const source: PermissionMode = origin.permission || defaultPermission;
-    if (mode === "plan" || source === "plan") return "plan";
-    if (mode === "ask" || source === "ask") return "ask";
-    return mode === "full" ? source : mode;
+    return mode;
   };
 }
 
@@ -61,9 +57,7 @@ export function checkProjectTargets(
 ) {
   if (!paths.length) return;
   const project = projectLookup(store, namespace);
-  const home = defaultWorkspace(store).directory;
-  const root = (path: string) =>
-    !namespace && containsPath(home, path) ? home : project(path)?.directory;
+  const root = (path: string) => project(path)?.directory;
   const current = root(directory);
   for (const path of new Set(paths)) {
     const owner = root(canonical(path));

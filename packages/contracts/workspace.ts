@@ -8,13 +8,10 @@ export const workspaceDirectory = z
   .max(4096)
   .describe("Absolute or ~/ path");
 
-export const workspaceSettings = {
-  directory: "workspace.directory",
-  quota: "workspace.quotaMB",
-  folder: "workspace",
-  defaultQuotaMB: 1024,
-  bytesPerMB: 1024 * 1024,
-} as const;
+export const userInstructionFiles = [
+  "AGENTS.override.md",
+  "AGENTS.md",
+] as const;
 
 export const workspaceLevels: Record<string, string> = {
   none: "不共享",
@@ -32,7 +29,7 @@ export const directoryPermission = {
     "助手会读取相关文本。" +
     (access === "read" ? "" : "修改文件和运行命令遵循当前聊天的权限模式。") +
     (access === "shell" ? commandWarning : ""),
-  binding: "绑定后，主对话和关联聊天可持续查阅该目录，项目对话负责修改。",
+  binding: "连接后，可以在这个项目新建聊天。",
 };
 
 export function directoryFields({
@@ -80,10 +77,26 @@ export function sshNamespace(ssh: Pick<SshTarget, "target" | "port" | "user">) {
   return `ssh:${ssh.user || ""}@${ssh.target}:${ssh.port}`;
 }
 
-export function sshLabel(ssh: Pick<SshTarget, "target" | "port" | "user" | "folder">) {
+export function sshLabel(
+  ssh: Pick<SshTarget, "target" | "port" | "user" | "folder">,
+) {
   return `${ssh.user ? ssh.user + "@" : ""}${ssh.target}:${ssh.folder}`;
 }
 
 export const sensitivePath =
   /^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$/i;
-export const invalidPathCharacters = /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
+export const invalidPathCharacters =
+  /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
+
+export const rewindNotice =
+  "已记录的本机文件修改会一并回退，外部操作和已保存的记忆会保留。";
+export const ignoredFolders = [
+  ".git",
+  "node_modules",
+  "__pycache__",
+  "dist",
+  "target",
+  ".venv",
+  ".cache",
+  "coverage",
+];

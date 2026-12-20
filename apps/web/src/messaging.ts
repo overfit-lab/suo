@@ -16,6 +16,7 @@ export interface Feed {
 }
 
 interface MessageRequest {
+  projectId?: string;
   mode: DeliveryMode;
   text: string;
   attachmentIds: string[];
@@ -52,6 +53,7 @@ export interface PendingMessage {
 }
 
 export interface MessageDraft {
+  projectId?: string;
   text: string;
   attachments: Item[];
   replyTo?: Message;
@@ -70,6 +72,7 @@ export function createRequest(
 ): MessageRequest {
   return {
     mode: draft.mode,
+    ...(draft.projectId ? { projectId: draft.projectId } : {}),
     text: draft.text,
     attachmentIds: draft.attachments.map((item) => item.id),
     replyTo: draft.replyTo?.id,
@@ -91,6 +94,7 @@ export function pendingRow(pending: PendingMessage, chat: string): Message {
     status: pending.state,
     meta: {
       pending: true,
+      projectId: pending.request.projectId,
       clientMessageId: pending.clientMessageId,
       files: pending.attachments.map((item) => item.id),
       replyTo: pending.replyTo?.id,
@@ -138,3 +142,15 @@ export function applyDelta(
     live: { ...previous, text: previous.text + delta.delta },
   };
 }
+
+export const slashPages = new Map([
+  ["/task list", "任务"],
+  ["/schedule list", "日程"],
+  ["/search", "搜索"],
+  ["/files", "文件"],
+  ["/topic list", "话题"],
+  ["/memory list", "记忆"],
+  ["/rule list", "行为树"],
+  ["/project list", "项目"],
+  ["/settings", "设置"],
+]);

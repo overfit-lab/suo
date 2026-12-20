@@ -1,7 +1,11 @@
+import {
+  checkMessageProject,
+  withMessageProject,
+} from "../context/projectScope.ts";
+import { snapshotList } from "../permissions/snapshots.ts";
+import { visibleNorms } from "../permissions/norms.ts";
+import { timeline, heartbeat } from "../scheduler/timeline.ts";
 import { inboxCounts } from "./inbox.ts";
-import { defaultWorkspace } from "../permissions/defaultWorkspace.ts";
-import { projectBusy } from "../tasks/project.ts";
-import { projectConversation } from "../permissions/projects.ts";
 import { background } from "../tasks/background.ts";
 import { reportsFor } from "../tasks/reports.ts";
 import { agentReply, branchReply, replyScope } from "./agent.ts";
@@ -27,7 +31,9 @@ export class Suo extends Life {
   drainScheduled = false;
   start() {
     this.recover();
+    heartbeat(this.s, Date.now());
     this.timer = setInterval(() => {
+      heartbeat(this.s, Date.now());
       this.drain();
       void this.poll().catch((e) => console.error(err(e)));
     }, 1000);
@@ -43,6 +49,7 @@ export class Suo extends Life {
       await Promise.resolve(channel.stop()).catch((e) => console.error(err(e)));
     for (const ctrl of this.active.values()) ctrl.abort();
     for (const id of this.mcp.pool.keys()) await this.mcp.close(id);
+    await this.watcher.close();
     closeSshHosts(this.s);
     while (this.active.size || this.busy)
       await new Promise((r) => setTimeout(r, 20));
@@ -60,6 +67,9 @@ export class Suo extends Life {
           Number(!!b.pinned) - Number(!!a.pinned) ||
           (b.activity || b.created) - (a.activity || a.created),
       );
+    const checks = new Map<string, (typeof chats)[number]>();
+    for (const row of s.all("check", undefined, 300))
+      if (!checks.has(row.binding)) checks.set(row.binding, row);
     return {
       chats,
       tasks: s.all("task"),
@@ -68,7 +78,15 @@ export class Suo extends Life {
       memoryErrors: this.memory.files.errors.length,
       inbox: inboxCounts(s),
       schedules: s.all("schedule"),
-      projects: s.all("project"),
+      occurrences: s.all("occurrence"),
+      timeline: timeline(s),
+      morning: s.get("morning"),
+      snapshots: snapshotList(s),
+      norms: visibleNorms(s),
+      projects: s.all("project").map((p) => ({
+        ...p,
+        latestCheck: p.binding ? checks.get(p.binding) : undefined,
+      })),
       rules: s.all("rule"),
       skills: s.all("skill").map(sanitize),
       connectors: s.all("connector").map(sanitize),
@@ -83,7 +101,6 @@ export class Suo extends Life {
           channel.status(),
         ]),
       ),
-      workspaceBinding: defaultWorkspace(s).binding,
       searchServices: this.search.services(),
       backends: this.runtime.installed(),
       workerBackends: this.runtime.workerBackends(),
@@ -116,8 +133,6 @@ export class Suo extends Life {
       );
     for (const msg of queued) {
       if (foreground >= concurrency.foreground) break;
-      if (projectConversation(this.s, msg.chat) && projectBusy(this, msg.chat))
-        continue;
       if (!msg.meta.waitForTurn || !this.live.has(msg.chat)) {
         if (
           msg.meta.taskReport &&
@@ -136,15 +151,16 @@ export class Suo extends Life {
       if (active >= concurrency.background) break;
       if (task.batchId && this.s.get(task.batchId)?.status === "running")
         continue;
-      if (task.relation === "project" && projectBusy(this, task.targetChat))
-        continue;
       if (!this.active.has(task.id)) {
         active++;
         void this.background(task).catch((e) => console.error(err(e)));
       }
     }
   }
-  async turn(m: Message) {
+  turn(m: Message) {
+    return withMessageProject(this.s, m, () => this.runTurn(m));
+  }
+  private async runTurn(m: Message) {
     const s = this.s;
     const scope = replyScope(this, m);
     const { chat, backend, interactive, readOnly } = scope;
@@ -156,6 +172,7 @@ export class Suo extends Life {
         title: m.text.slice(0, 70),
         chat: chat.id,
         messageId: m.id,
+        projectId: chat.projectId,
         backend,
         status: "running",
       });
@@ -166,6 +183,7 @@ export class Suo extends Life {
     this.turns.set(run.id, { ctrl, stream });
     try {
       ensure(!chat.archived, "聊天已归档");
+      checkMessageProject(s, m);
       const inbound: Inbound = {
         readOnly,
         signal: ctrl.signal,
@@ -202,6 +220,7 @@ export class Suo extends Life {
         {
           id: m.id,
           kind: interactive ? "message.received" : "agent.requested",
+          projectId: chat.projectId,
           cause: m.meta.cause,
           correlationId: m.meta.correlationId,
           occurredAt: m.created,
@@ -284,67 +303,77 @@ export class Suo extends Life {
       ensure(this.live.get(chat)?.id === runId, "本次回复已经结束", 409);
     const ack = this.chats.send(chat, body, source);
     const m = this.s.msg(ack.messageId);
-    if (
-      steer &&
-      m.status === "queued" &&
-      !m.meta.steerRun &&
-      !body.replyTo &&
-      m.meta.topic === this.s.msg(this.live.get(chat)!.messageId).meta.topic
-    ) {
-      const facts = eventFacts(this, chat, {
-        id: m.id,
-        kind: "message.received",
-        source: m.source,
-        text: m.text,
-        topic: m.meta.topic,
-        files: m.meta.files,
-        messageId: m.id,
-        occurredAt: m.created,
-      });
-      const decision = this.tree.decide("event", facts.event.kind, chat, facts);
+    return withMessageProject(this.s, m, () => {
       if (
-        !decision.selected.length &&
-        decision.route === "agent" &&
-        this.s.need(target).backend ===
-          (decision.agent ?? replyScope(this, m).backend) &&
-        !m.meta.candidates?.length &&
-        !this.s
-          .byStatus("approval", "pending", chat)
-          .some((row) => row.details?.runId === target) &&
-        !this.tree
-          .visibleRules(chat)
-          .some(
-            (rule) =>
-              rule.enabled &&
-              rule.spec.phase === "before_action" &&
-              rule.spec.on === "agent_run",
-          )
+        steer &&
+        m.status === "queued" &&
+        !m.meta.steerRun &&
+        !body.replyTo &&
+        (m.meta.projectId ?? this.s.need(chat).projectId) ===
+          this.s.need(target).projectId &&
+        m.meta.topic === this.s.msg(this.live.get(chat)!.messageId).meta.topic
       ) {
-        this.s.updateMessage(m.id, "steering", { steerRun: target });
-        const files = body.attachmentIds.map((id) => ({
-          id,
-          title: this.s.need(id, "file").title,
-        }));
-        steer(
-          files.length
-            ? `${m.text}\n【本次附件】\n${JSON.stringify(files)}`
-            : m.text,
-          () => {
-            if (this.s.findMessage(m.id)?.status === "steering")
-              this.s.tx(() => {
-                this.s.updateMessage(m.id, "done", { runId: target });
-                record(this, chat, facts, "agent", []);
-              });
-          },
+        const facts = eventFacts(this, chat, {
+          id: m.id,
+          kind: "message.received",
+          projectId: m.meta.projectId,
+          source: m.source,
+          text: m.text,
+          topic: m.meta.topic,
+          files: m.meta.files,
+          messageId: m.id,
+          occurredAt: m.created,
+        });
+        const decision = this.tree.decide(
+          "event",
+          facts.event.kind,
+          chat,
+          facts,
         );
+        if (
+          !decision.selected.length &&
+          decision.route === "agent" &&
+          this.s.need(target).backend ===
+            (decision.agent ?? replyScope(this, m).backend) &&
+          !m.meta.candidates?.length &&
+          !this.s
+            .byStatus("approval", "pending", chat)
+            .some((row) => row.details?.runId === target) &&
+          !this.tree
+            .visibleRules(chat)
+            .some(
+              (rule) =>
+                rule.enabled &&
+                rule.spec.phase === "before_action" &&
+                rule.spec.on === "agent_run",
+            )
+        ) {
+          this.s.updateMessage(m.id, "steering", { steerRun: target });
+          const files = body.attachmentIds.map((id) => ({
+            id,
+            title: this.s.need(id, "file").title,
+          }));
+          steer(
+            files.length
+              ? `${m.text}\n【本次附件】\n${JSON.stringify(files)}`
+              : m.text,
+            () => {
+              if (this.s.findMessage(m.id)?.status === "steering")
+                this.s.tx(() => {
+                  this.s.updateMessage(m.id, "done", { runId: target });
+                  record(this, chat, facts, "agent", []);
+                });
+            },
+          );
+        }
       }
-    }
-    this.scheduleDrain();
-    const row = this.s.msg(m.id);
-    return {
-      ...ack,
-      delivery: row.meta.steerRun ? "steering" : "queued",
-      message: { ...row, reference: this.chats.reference(row) },
-    };
+      this.scheduleDrain();
+      const row = this.s.msg(m.id);
+      return {
+        ...ack,
+        delivery: row.meta.steerRun ? "steering" : "queued",
+        message: { ...row, reference: this.chats.reference(row) },
+      };
+    });
   }
 }

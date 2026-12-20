@@ -34,6 +34,7 @@ export const eventNames: Record<string, string> = {
   "message.received": "收到消息",
   "calendar.meeting_soon": "会议开始前 10 分钟",
   "schedule.due": "提醒到期",
+  "project.changed": "项目目录发生变化",
   "agent.requested": "收到自动化请求",
   "task.dispatched": "开始后台任务",
   "task.completed": "后台任务完成",

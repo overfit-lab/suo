@@ -1,5 +1,5 @@
 import type { Life } from "../core/life.ts";
-import { DateTime, IANAZone } from "luxon";
+import { saveEntry } from "./entries.ts";
 import { ensure } from "../storage/index.ts";
 const minute = 60_000;
 const maxMinutes = 1440;
@@ -12,24 +12,7 @@ export function schedule(
   repeat = "once",
   zone = this.s.prefs().timezone,
 ) {
-  ensure(
-    title.trim() && ["once", "daily", "weekly", "weekdays"].includes(repeat),
-    "标题或重复周期无效",
-  );
-  ensure(IANAZone.isValidZone(zone) || zone === "UTC", "时区无效");
-  const at =
-    typeof when === "number"
-      ? when
-      : DateTime.fromISO(when, { zone }).toMillis();
-  ensure(Number.isFinite(at) && at > Date.now() - 1000, "请选择未来的时间");
-  return this.s.put("schedule", {
-    chat,
-    title,
-    at,
-    zone,
-    repeat,
-    status: "active",
-  });
+  return saveEntry(this.s, chat, { title, at: when, repeat, zone }, "owner");
 }
 export function meeting(
   this: Life,
@@ -38,15 +21,25 @@ export function meeting(
   when: string | number,
   duration = 30,
   zone = this.s.prefs().timezone,
+  note = "",
+  until?: string | number,
 ) {
   ensure(
     Number.isInteger(duration) && duration > 0 && duration <= maxMinutes,
     `会议时长应为 1 到 ${maxMinutes} 分钟`,
   );
   return this.s.tx(() => {
-    const row = this.schedule(chat, title, when, "once", zone);
+    const row = saveEntry(
+      this.s,
+      chat,
+      { title, at: when, zone, note, until },
+      "owner",
+    );
+    if (row.until) duration = (row.until - row.start) / minute;
+    ensure(duration >= 1 && duration <= maxMinutes, "会议时长应在一天内");
     return this.s.patch(row.id, {
       meeting: true,
+      until: row.start + duration * minute,
       duration,
       soon: row.at - lead,
     });

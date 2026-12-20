@@ -1,3 +1,4 @@
+import { executionChat } from "./projectScope.ts";
 import { assistantName } from "../contracts/profile.ts";
 import { reportsFor } from "../tasks/reports.ts";
 import { readProfile } from "../storage/profile.ts";
@@ -63,7 +64,7 @@ export function context(
   const include = (field: string) => !fields || fields.includes(field);
   const now = Date.now();
   const timezone = resolveTimezone(this.s.prefs().timezone);
-  const chat = this.s.need(m.chat, "chat");
+  const chat = executionChat(this.s, m.chat);
   const topic = m.meta.topic;
   const scope = historyScope(this.s, chat, m);
   const info = (row: Message) => {
@@ -176,12 +177,14 @@ export type TurnContext = Partial<
   instructions?: string;
   title?: string;
   checkpoint?: AgentCheckpoint;
+  userInstructions?: string;
   workspace?: {
     title: string;
     directory: string;
     quotaMB?: number;
     projectId?: string;
     ssh?: boolean;
+    guide?: string;
   };
   skills?: { id: string; title: string; description: string }[];
 };

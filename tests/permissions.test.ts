@@ -25,11 +25,12 @@ async function setup(t: TestContext) {
     rmSync(directory, { recursive: true, force: true });
   });
   const { id } = await action(core, "main", "project.add", { title: "示例" });
-  const { projectChat } = await action(core, "main", "project.bind", {
+  await action(core, "main", "project.bind", {
     id,
     confirmed: true,
     directory,
   });
+  const projectChat = core.chats.new({ work_in: id }).id;
   const tools = (scope?: ToolScope) =>
     registry(
       core,
@@ -123,11 +124,7 @@ test("Ask allows inspections and asks separately for each change", async (t) => 
   const write = first.write.call({ path: "unauthorized", content: "test" });
   await decide(false);
   await assert.rejects(write);
-  await first.workspace_request.call({
-    directory,
-    access: "shell",
-    reason: "重新打开",
-  });
+  assert.equal(first.workspace_request, undefined);
   for (const next of [first, tools()]) {
     const pending = next.bash.call({ command: "touch unauthorized" });
     await decide(false);
@@ -247,7 +244,12 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   await assert.rejects(r.bash.call({ command: "npm login" }), /亲自完成登录/);
   const other = mkdtempSync(join(tmpdir(), "suo-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
-  const folder = r.workspace_request.call({
+  const folder = registry(
+    core,
+    "main",
+    uid(),
+    AbortSignal.timeout(4000),
+  ).workspace_request.call({
     directory: other,
     reason: "申请访问",
     access: "shell",

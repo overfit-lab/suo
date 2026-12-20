@@ -1,3 +1,6 @@
+import { useChatFiles } from "./useChatFiles";
+import { slashPages } from "./messaging";
+import { rewindNotice } from "../../../packages/contracts/workspace";
 import { assistantName } from "../../../packages/contracts/profile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -13,20 +16,10 @@ import {
 import { usePendingMessages } from "./usePendingMessages";
 import type { Workspace } from "./main";
 
-const slashPages = new Map([
-  ["/task list", "任务"],
-  ["/schedule list", "日程"],
-  ["/search", "搜索"],
-  ["/files", "文件"],
-  ["/topic list", "话题"],
-  ["/memory list", "记忆"],
-  ["/rule list", "行为树"],
-  ["/settings", "设置"],
-]);
-
 type Revision = "edit" | "retry" | "rewind";
 
 export function useChat({
+  draft: chatDraft,
   data,
   inlineApprovals,
   panel,
@@ -38,11 +31,13 @@ export function useChat({
   create,
   target,
 }: Workspace) {
+  const starting = chat.id === "new";
   const base = `conversations/${chat.id}`;
   const key = "draft:" + chat.id;
   const { data: feed, error } = useQuery({
     queryKey: ["messages", chat.id],
     queryFn: () => api<Feed>(base + "/messages"),
+    enabled: !starting,
   });
   const [past, history] =
     useState<Pick<Feed, "historyRevision" | "messages">>();
@@ -53,7 +48,10 @@ export function useChat({
   }>();
   const [away, setAway] = useState(false);
   const [text, write] = useState<string>(localStorage.getItem(key) || "");
-  const [files, attach] = useState<Item[]>([]);
+  const [uploaded, setUploaded] = useState<Item[]>([]);
+  const [files, attach] = starting
+    ? ([chatDraft.uploads, chatDraft.attach] as const)
+    : ([uploaded, setUploaded] as const);
   const [reply, quote] = useState<Message>();
   const [busy, lock] = useState(false);
   const [result, output] = useState("");
@@ -89,11 +87,12 @@ export function useChat({
     ...pending.map((item) => pendingRow(item, chat.id)),
   ];
   const empty =
-    feed &&
-    !messages.length &&
-    !pending.length &&
-    !inlineApprovals.length &&
-    chat.mode !== "fork";
+    starting ||
+    (feed &&
+      !messages.length &&
+      !pending.length &&
+      !inlineApprovals.length &&
+      chat.mode !== "fork");
   const suggestions =
     !panel && hint && text.startsWith("/")
       ? [...slashPages].filter(
@@ -244,6 +243,11 @@ export function useChat({
     if (files.length) return flash("命令不能携带附件");
     const trimmed = text.trim();
     const page = slashPages.get(trimmed);
+    if (page === "项目" || trimmed === "/project") {
+      change("");
+      show("设置", "projects");
+      return;
+    }
     if (page) {
       change("");
       show(page);
@@ -254,6 +258,7 @@ export function useChat({
       show("高级配置");
       return;
     }
+    if (starting) return flash("请先发送首条消息，再运行聊天命令");
     lock(true);
     try {
       const command = (confirmation?: { hash: string; revision: number }) =>
@@ -290,7 +295,19 @@ export function useChat({
       await runCommand();
       return;
     }
+    if (starting) {
+      lock(true);
+      try {
+        await chatDraft.start(text.trim());
+      } catch {
+      } finally {
+        lock(false);
+      }
+      return;
+    }
     const draft: MessageDraft = {
+      projectId:
+        chat.id === "main" && !chat.shared ? chatDraft.mainProject : undefined,
       text: text.trim(),
       attachments: files,
       replyTo: reply,
@@ -318,6 +335,7 @@ export function useChat({
     if (text || files.length || reply)
       return flash("请先发送或清空输入框中的内容");
     pendingApi.discard(clientMessageId);
+    if (item.request.projectId) chatDraft.selectMain(item.request.projectId);
     change(item.text);
     attach(item.attachments);
     quote(item.replyTo);
@@ -342,7 +360,7 @@ export function useChat({
             (restore && (text || files.length || reply)
               ? "这会替换当前草稿。"
               : "") +
-            "已执行的操作和已保存的记忆会保留。",
+            rewindNotice,
           {
             title: retry ? "重新生成回复？" : "回退到这里？",
             accept: retry ? "重新生成" : "确认回退",
@@ -368,6 +386,7 @@ export function useChat({
       });
       pendingApi.clear();
       if (restore) {
+        if (row.meta.projectId) chatDraft.selectMain(row.meta.projectId);
         change(row.text);
         attach(
           (row.meta.files || []).map(
@@ -397,29 +416,16 @@ export function useChat({
     }
   }
 
-  async function add(list: FileList | null) {
-    setDrag(false);
-    if (!list || busy) return;
-    if (files.length + list.length > 12) return flash("一次最多添加 12 个附件");
-    lock(true);
-    try {
-      for (const file of Array.from(list)) {
-        if (file.size > 20971520) {
-          flash("单个文件不能超过 20 MB");
-          continue;
-        }
-        const body = new FormData();
-        body.append("file", file);
-        const row = await api("artifacts?chat=" + chat.id, body);
-        attach((current) => [...current, row]);
-      }
-    } catch {
-    } finally {
-      lock(false);
-      if (upload.current) upload.current.value = "";
-    }
-  }
-
+  const add = useChatFiles({
+    starting,
+    busy,
+    files,
+    attach,
+    lock,
+    setDrag,
+    upload,
+    chat,
+  });
   const shortcuts = [
     ["查看日程", CalendarDays, "今天有什么安排？"],
     ["添加待办", ListChecks, "待办 "],

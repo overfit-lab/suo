@@ -95,6 +95,27 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { configOptions: configOptions() } });
   }
   if (method === "session/prompt") {
+    if (process.argv.includes("--review")) {
+      if (connection || config.access !== "read-only")
+        throw new Error("Expected isolated read-only review");
+      const text = JSON.stringify({
+        skills: [
+          { title: "整理测试结果", description: "区分通过、失败和跳过的用例" },
+        ],
+      });
+      send({
+        method: "session/update",
+        params: {
+          sessionId: "demo",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text },
+          },
+        },
+      });
+      send({ id, result: { stopReason: "end_turn" } });
+      continue;
+    }
     if (process.argv.includes("--progress")) {
       const update = (update) =>
         send({

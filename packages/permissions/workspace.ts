@@ -2,7 +2,7 @@ import type { Item, WorkspaceAccess } from "../contracts/index.ts";
 import type { Life } from "../core/life.ts";
 import { ensure, type Store } from "../storage/index.ts";
 import {
-  boundProject,
+  chatWorkspace,
   directoryTarget,
   linkDirectory,
   projectWorkspace,
@@ -17,7 +17,6 @@ import {
   type Directory,
   type Workspace,
 } from "./directories.ts";
-import { defaultWorkspace } from "./defaultWorkspace.ts";
 
 type WorkspaceRequest = {
   reason: string;
@@ -31,7 +30,11 @@ type WorkspaceRequest = {
 };
 export type WorkspacePlan =
   { grant: Workspace } | { request: WorkspaceRequest };
-export type WorkspaceChoice = { bind?: boolean; directory?: string };
+export type WorkspaceChoice = {
+  persist?: boolean;
+  bind?: boolean;
+  directory?: string;
+};
 
 export function planWorkspace(
   s: Store,
@@ -43,28 +46,40 @@ export function planWorkspace(
   projectId?: string,
 ): WorkspacePlan {
   const current = s.need(chat, "chat");
-  const project = boundProject(s, chat);
-  const workspace = defaultWorkspace(s);
+  const workspace = chatWorkspace(s, chat);
   const accept = (grant: Workspace) => {
     verifyWorkspace(s, chat, grant);
     return { grant };
   };
   if (projectId !== undefined) {
     ensure(path === undefined, "请单独指定项目或目录");
+    if (workspace && projectId === workspace.projectId)
+      return accept(workspace);
     const grant = projectWorkspace(
       visibleProjects(s, chat).find((p) => p.id === projectId),
     );
     ensure(grant, "请选择已连接的项目", 403);
     return accept(grant);
   }
-  if (path === undefined)
-    return accept(task && project ? project : currentWorkspace(s, chat));
-  if (path && directoryPath(path) === workspace.directory)
+  if (path === undefined) return accept(currentWorkspace(s, chat));
+  if (path && workspace && directoryPath(path) === workspace.directory)
     return accept(workspace);
+  if (
+    current.copy ||
+    (current.delegatedTask && s.get(current.delegatedTask)?.copy)
+  )
+    ensure(
+      !path || path === workspace?.directory,
+      "请在新聊天中使用其他目录",
+      403,
+    );
   const target = path ? directoryTarget(s, path) : undefined;
   const registered =
     target &&
-    visibleProjects(s, chat).find((p) => p.binding && sameDirectory(p, target));
+    visibleProjects(s, chat).find(
+      (p) =>
+        p.projectKind === "folder" && p.binding && sameDirectory(p, target),
+    );
   if (registered) return accept(projectWorkspace(registered)!);
   return {
     request: {
@@ -74,7 +89,7 @@ export function planWorkspace(
       path: path ?? undefined,
       target,
       projectId: current.projectId,
-      binding: project?.binding,
+      binding: workspace?.binding,
       agentRevision: current.agentRevision,
     },
   };
@@ -104,7 +119,7 @@ export function approveWorkspace(
     work.waiting.has(approval.id) &&
       !current.archived &&
       current.projectId === request.projectId &&
-      boundProject(s, chat)?.binding === request.binding &&
+      chatWorkspace(s, chat)?.binding === request.binding &&
       current.agentRevision === request.agentRevision,
     "聊天或项目授权已改变，请重新申请",
     409,
@@ -129,5 +144,5 @@ export function approveWorkspace(
   };
   work.tree.evaluate("before_action", details.name, chat, { action });
   if (request.task) checkWorkspaceRules(work, chat, action);
-  return choice.bind ? linkDirectory(work.chats, chat, target) : target;
+  return choice.bind ? linkDirectory(s, target) : target;
 }

@@ -1,127 +1,377 @@
-.topbar {
-  position: relative;
-  margin: 0;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--line);
+.workspace-nav {
+  display: flex;
   flex: none;
-  z-index: 6;
-  gap: 9px;
-  pointer-events: none;
-  justify-content: flex-start;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
 }
-.island {
-  height: 40px;
+.rail,
+.rail-links,
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   flex: none;
+}
+.rail {
+  align-items: center;
+  width: 76px;
+  border-right: 1px solid var(--line);
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.home-link,
+.brand {
+  height: var(--bar-height);
+  flex: none;
+}
+.home-link {
+  display: grid;
+  place-items: center;
+  width: 100%;
+}
+.home-link img {
+  width: 31px;
+}
+.rail-links {
+  width: 100%;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  padding: 8px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.rail-link {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: clamp(48px, 6.6dvh, 58px);
+  width: 56px;
+  border-radius: 13px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.rail-link svg {
+  width: 20px;
+  height: 20px;
+}
+.rail-link:hover,
+.navrow:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.rail-link[aria-current] {
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 550;
+}
+.rail-link[data-separate] {
+  margin-top: 16px;
+}
+.rail-link[data-separate]::before {
+  content: "";
+  position: absolute;
+  width: 30px;
+  height: 1px;
+  background: var(--line);
+  top: -10px;
+}
+.rail-count {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  padding: 0 4px;
+  min-width: 17px;
+  border-radius: 12px;
+  font-size: 10px;
+  line-height: 17px;
+  font-weight: 650;
+  text-align: center;
+  background: var(--brand);
+  color: var(--on-brand);
+  outline: 2px solid var(--surface);
+}
+.rail-link[aria-current] .rail-count {
+  background: var(--surface);
+  color: var(--ink);
+  outline-color: var(--brand);
+}
+.preferences {
+  margin-top: 7px;
+}
+.sidebar {
+  width: clamp(216px, 17vw, 270px);
+  padding: 0 14px;
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+.brand {
+  padding-left: 7px;
+}
+.brand strong {
+  font-size: 22px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+}
+.brand span {
+  font-size: 18px;
+  font-weight: 570;
+}
+.brand button,
+.navrow svg,
+.archive-link {
+  color: var(--muted);
+}
+.sidebar .new-chat {
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 8px 0 12px;
+  border-radius: 10px;
+}
+.chat-filter {
+  position: relative;
   display: flex;
   align-items: center;
-  padding: 3px 6px;
-  gap: 1px;
-  border-radius: 10px;
-  pointer-events: auto;
-  font-size: 13px;
 }
-.island svg {
-  width: 17px;
-  height: 17px;
+.chat-filter > svg {
+  position: absolute;
+  left: 12px;
+  color: var(--muted);
+  height: 16px;
+  width: 16px;
+}
+.chat-filter input {
+  height: 37px;
+  padding-inline: 36px 30px;
+  border-color: var(--line);
+  font-size: 13px;
+  border-radius: 9px;
+}
+.chat-filter button {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+}
+.chat-caption {
+  padding: 24px 10px 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.chatlist {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+.navrow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 9px;
+  padding-right: 5px;
+  margin: 2px 0;
+}
+.navrow > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 6px 0 6px 10px;
+  border-radius: inherit;
+  text-align: left;
+  font-size: 13.5px;
+  font-weight: inherit;
+}
+.navrow svg {
+  width: 16px;
+  height: 16px;
+}
+.navrow [data-variant="ghost"] {
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+}
+.navrow:is(:hover, :has([aria-current]), :focus-within) [data-variant="ghost"],
+.navrow [data-state="open"] {
+  opacity: 1;
+}
+.navrow:has([aria-current]) {
+  background: var(--selected);
+  font-weight: 570;
+}
+.navrow:has([aria-current]) svg {
+  color: var(--ink);
+}
+.navrow.sub {
+  margin-left: 15px;
+}
+.navrow i {
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  flex: none;
+}
+.sidebar .archive-link,
+.search-history {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.sidebar .archive-link {
+  margin: 12px 0 max(14px, env(safe-area-inset-bottom));
+}
+.search-history {
+  width: 100%;
+  margin-top: 12px;
+}
+.search-history svg:last-child {
+  margin-left: auto;
+}
+.shell:is(.closed, :not([data-view="聊天"])) .sidebar {
+  display: none;
+}
+.topbar {
+  position: relative;
+  height: var(--bar-height);
+  flex: none;
+  padding: 0 22px;
+  gap: 12px;
+  z-index: 6;
+  background: var(--surface);
+}
+.page-mode .topbar {
+  border-bottom: 1px solid var(--line);
+}
+.island {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .island button {
-  border-radius: 8px;
+  border-radius: 9px;
   color: var(--muted);
 }
 .island button:hover,
 .island button[data-state="open"],
 .island button[aria-pressed="true"] {
   color: var(--ink);
-  background: var(--hover);
+  background: var(--selected);
 }
 .switcher {
   min-width: 0;
-  flex-shrink: 1;
-  max-width: 60%;
-  padding-inline: 5px;
-  overflow: hidden;
 }
-.switcher .opener {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 5px 4px 7px;
-  white-space: nowrap;
-}
-.closed .sidebar {
+.opener {
   display: none;
 }
-.closed .opener {
-  display: flex;
-}
-.switcher button svg {
-  width: 13px;
-  height: 13px;
-  color: var(--muted);
+.closed main:not(.page-mode) .opener {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
 }
 .switcher .chat-title {
-  flex-shrink: 1;
   min-width: 0;
-  max-width: 230px;
-  padding-inline: 6px;
+  flex-shrink: 1;
+  max-width: 48cqw;
+  height: 36px;
+  padding-inline: 9px;
   font-size: 15px;
-  height: 34px;
-  gap: 6px;
-  font-weight: 550;
+  font-weight: 590;
   color: var(--ink);
 }
-
-.tools-bar {
+.switcher .chat-title svg {
+  width: 14px;
+  color: var(--muted);
+}
+.tools-bar,
+.back-chat {
   margin-left: auto;
-  gap: 4px;
-  padding-inline: 0;
 }
-i {
-  display: inline-block;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #51b39a;
+.tools-bar .quick-chat {
+  display: none;
 }
-
-.tools-bar i {
-  position: absolute;
-  bottom: 6px;
-  right: 5px;
-  outline: 2px solid var(--paper);
+.closed .quick-chat {
+  display: inline-flex;
 }
-
 .pending {
   align-self: center;
   margin: 0 10px 6px;
   max-width: calc(100% - 20px);
   flex: none;
   z-index: 4;
-  padding: 6px 15px;
-  background: var(--mint);
-  color: var(--accent);
+  padding: 7px 15px;
+  background: var(--selected);
   border-radius: 20px;
   font-size: 13px;
 }
-
-@container (max-width:760px) {
-  .tools-bar button:not(:last-child),
-  .timeline {
-    display: none;
-  }
-  .switcher {
-    max-width: calc(100% - 120px);
-  }
-  .column {
-    width: calc(100% - 32px);
+@media (hover: none) {
+  .navrow [data-variant="ghost"] {
+    opacity: 1;
   }
 }
-
-.topbar .back-chat {
-  margin-left: auto;
-  gap: 7px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  color: var(--ink);
+@media (max-width: 760px) {
+  :root {
+    --bar-height: 54px;
+  }
+  .shell > .workspace-nav {
+    display: none;
+  }
+  .navigation-sheet {
+    width: min(352px, 94vw);
+    padding: 0;
+  }
+  .navigation-sheet .sidebar {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+  .rail {
+    width: 68px;
+  }
+  .brand strong {
+    font-size: 20px;
+  }
+  .topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .switcher .opener {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: none;
+  }
+  .island {
+    gap: 1px;
+  }
+  .island .chat-title {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .tools-bar .details-trigger {
+    display: none;
+  }
+  .tools-bar .quick-chat {
+    display: inline-flex;
+  }
+  .chat-filter input {
+    font-size: 16px;
+  }
+  .back-chat {
+    padding-inline: 6px;
+  }
 }

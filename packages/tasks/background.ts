@@ -1,5 +1,8 @@
-import { runTaskChat, projectBusy } from "./project.ts";
-import { taskDestination, verifyTask } from "../permissions/task.ts";
+import { withProject } from "../context/projectScope.ts";
+import { prepareCopy } from "./copy.ts";
+import { beginBudget } from "./limits.ts";
+import { runTaskChat } from "./delegation.ts";
+import { verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { finishTask } from "../events/outcomes.ts";
 import type { Suo } from "../core/index.ts";
@@ -23,14 +26,7 @@ async function prepareTask(work: Suo, task: Item, signal: AbortSignal) {
   );
   signal.throwIfAborted();
   ensure(workspace, "请先授权项目目录", 403);
-  const route = taskDestination(
-    work.s,
-    task.chat,
-    task.access.workspace,
-    workspace,
-  );
   return work.s.patch(task.id, {
-    ...route,
     projectId: workspace.projectId,
     workspaceRequest: null,
     binding: workspace.binding,
@@ -38,11 +34,15 @@ async function prepareTask(work: Suo, task: Item, signal: AbortSignal) {
   });
 }
 
-export async function background(this: Suo, task: Item) {
+export function background(this: Suo, task: Item) {
+  const current = this.s.need(task.id, "task");
+  return withProject(this.s, current.chat, current.projectId, () =>
+    runBackground.call(this, current),
+  );
+}
+async function runBackground(this: Suo, task: Item) {
   const s = this.s;
-  task = s.need(task.id, "task");
   if (this.active.has(task.id) || task.status !== "queued") return;
-  if (task.relation === "project" && projectBusy(this, task.targetChat)) return;
   const ctrl = new AbortController();
   this.active.set(task.id, ctrl);
   const runId = uid("run");
@@ -72,22 +72,13 @@ export async function background(this: Suo, task: Item) {
   });
   let target = task.chat;
   try {
+    beginBudget(s, task, ctrl);
     if (task.workspaceRequest) {
       task = await prepareTask(this, task, ctrl.signal);
       ctrl.signal.throwIfAborted();
-      if (
-        task.relation === "project" &&
-        projectBusy(this, task.targetChat, task.id)
-      ) {
-        s.patch(runId, { status: "completed" });
-        s.patch(task.id, { status: "queued", progress: "等待项目对话" });
-        return;
-      }
     }
     verifyTask(s, task);
-    const project = task.relation === "project";
-    if (project) target = task.targetChat;
-
+    task = prepareCopy(s, task);
     const outputs: {
       text: string;
       files: string[];
@@ -98,6 +89,7 @@ export async function background(this: Suo, task: Item) {
       target,
       {
         kind: "task.dispatched",
+        projectId: task.projectId,
         source: "task",
         id: runId,
         taskId: task.id,
@@ -116,7 +108,7 @@ export async function background(this: Suo, task: Item) {
           );
           signal.throwIfAborted();
           task = s.need(task.id, "task");
-          if (!project && target === task.chat) {
+          if (target === task.chat) {
             target =
               task.targetChat && s.get(task.targetChat)
                 ? task.targetChat
@@ -126,16 +118,27 @@ export async function background(this: Suo, task: Item) {
                       relation:
                         task.relation === "worker" ? "new" : task.relation,
                       parentId: task.relation === "sub" ? task.chat : undefined,
+                      work_in:
+                        task.projectId ?? s.need(task.chat, "chat").projectId,
                       backend,
                     },
                     "agent",
                   ).id;
-            s.patch(target, { origin: task.chat });
+            s.patch(target, {
+              origin: task.chat,
+              parentId:
+                task.relation === "new"
+                  ? undefined
+                  : task.parentTask
+                    ? s.need(task.parentTask).targetChat
+                    : task.chat,
+              delegatedTask: task.id,
+            });
           }
           task = s.patch(task.id, {
             targetChat: target,
             receivedLength: task.goal.length,
-            progress: project ? "项目对话正在处理" : "执行中",
+            progress: "执行中",
           });
           const result = await runTaskChat(
             this,
@@ -214,7 +217,7 @@ export async function background(this: Suo, task: Item) {
             : undefined;
         if (task.notify !== "none")
           s.add(
-            task.chat,
+            task.parentTask ? s.need(task.parentTask).targetChat : task.chat,
             "system",
             batchResult ? body : `${task.title}\n${body}`,
             {

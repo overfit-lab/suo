@@ -1,7 +1,10 @@
+import { executionChat } from "../context/projectScope.ts";
+import { sourceAuthority } from "../permissions/authority.ts";
+import { limits, selectModel } from "./limits.ts";
 import { taskWorkspace, verifyWorkspace } from "../permissions/projects.ts";
 import type { Workspace } from "../permissions/directories.ts";
 import { finishTask } from "../events/outcomes.ts";
-import { taskDestination } from "../permissions/task.ts";
+
 import { planWorkspace } from "../permissions/workspace.ts";
 import type { Life } from "../core/life.ts";
 import { taskAccess, type Item } from "../contracts/index.ts";
@@ -47,24 +50,41 @@ export function task(
   opts: Record<string, any> = {},
   authorized?: Workspace,
   permissionRevision?: number,
+  parent?: Item,
 ) {
   ensure(title.trim(), "请填写任务");
-  const row = this.s.need(chat, "chat");
-  const backend =
-    opts.backend || row.backend || this.s.prefs()["agent.default"];
+  const row = executionChat(this.s, chat);
+  ensure(
+    !parent ||
+      (parent.chat === chat && parent.status === "running" && parent.depth < 8),
+    "请检查父任务状态和委派深度",
+  );
+  ensure(
+    !opts.workspace || ["new", "share"].includes(opts.workspace),
+    "请选择有效的工作区",
+  );
+  const model = opts.model || parent?.model;
+  const backend = selectModel(
+    opts.backend || row.backend || this.s.prefs()["agent.default"],
+    model,
+  );
   const access = requestedTaskAccess(opts);
   const plan = authorized
     ? { grant: authorized }
     : planTask(this.s, chat, { ...opts, title });
   const workspace = plan && "grant" in plan ? plan.grant : undefined;
   const workspaceRequest = plan && "request" in plan ? plan.request : undefined;
-  const route = taskDestination(this.s, chat, access.workspace, workspace);
+  if (workspace?.ssh)
+    ensure(opts.workspace !== "new", "SSH 目录请使用共享工作区");
+  if (parent)
+    ensure(
+      access.workspace === "none" || !!workspace,
+      "请先确认父任务的工作区",
+      403,
+    );
   const status = opts.auto ? "queued" : "pending_dispatch";
-  const relation = route?.relation ?? opts.relation ?? "worker";
-  ensure(
-    route || ["sub", "new", "worker"].includes(relation),
-    "请选择有效的任务类型",
-  );
+  const relation = opts.relation ?? "worker";
+  ensure(["sub", "new", "worker"].includes(relation), "请选择有效的任务类型");
   const notify =
     opts.notify ??
     (relation === "sub"
@@ -81,25 +101,35 @@ export function task(
     backend,
     status,
     goal: opts.goal || title,
+    model,
+    workspace: opts.workspace ?? "share",
+    ...limits(opts.budget, parent),
+    inheritedCopy: workspace?.copy ? workspace : undefined,
     access,
     workspaceRequest,
     permissionRevision:
       workspace || workspaceRequest
         ? (permissionRevision ?? row.agentRevision ?? 0)
         : undefined,
-    projectId: workspace?.projectId,
-    binding: workspace?.binding,
+    projectId:
+      workspace?.projectId ?? (opts.delegated ? row.projectId : undefined),
+    binding:
+      workspace?.binding ??
+      (opts.delegated && row.projectId
+        ? this.s.need(row.projectId, "project").binding
+        : undefined),
     temporaryWorkspace: workspace && !workspace.binding ? workspace : undefined,
     files,
     progress: "",
     attempt: 0,
     relation,
-    ...route,
+
     due: opts.due || null,
     notify,
     batchId: notify === "on_all_done" ? opts.batchId : undefined,
     topic: Object.hasOwn(opts, "topic") ? opts.topic : row.focus,
-    source: opts.source,
+    source: parent?.source ?? opts.source,
+    authority: parent?.authority ?? sourceAuthority(this.s, chat, opts.source),
   });
 }
 export function controlTask(
@@ -174,6 +204,14 @@ export function controlTask(
       !["completed", "cancelled", "needs_review"].includes(old.status),
       "当前状态无法直接取消",
     );
+    for (const child of this.s.all("task", old.chat))
+      if (
+        child.parentTask === id &&
+        ["queued", "running", "waiting_input", "pending_dispatch"].includes(
+          child.status,
+        )
+      )
+        this.controlTask(child.id, "cancel");
     this.active.get(id)?.abort();
     changes.status = "cancelled";
   } else if (op === "complete") {
@@ -201,8 +239,7 @@ export function controlTask(
     );
     changes.status = "queued";
     changes.error = "";
-    if (patch.backend && old.relation !== "project")
-      changes.backend = patch.backend;
+    if (patch.backend) changes.backend = patch.backend;
     if (patch.files) {
       ensure(
         Array.isArray(patch.files) && patch.files.length <= 12,
@@ -212,7 +249,7 @@ export function controlTask(
         ensure(this.s.need(file, "file").chat === old.chat, "附件不属于此任务");
       changes.files = patch.files;
     }
-    if (patch.relation && old.relation !== "project") {
+    if (patch.relation) {
       ensure(
         ["worker", "new", "sub"].includes(patch.relation),
         "请选择有效的任务类型",

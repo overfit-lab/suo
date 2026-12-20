@@ -35,7 +35,13 @@ export function ComposerOptions({
   const builtin = backend?.startsWith("pi/");
   const options = useQuery({
     queryKey: ["options", chat.id, backend, chat.model],
-    queryFn: () => api<Controls>(`conversations/${chat.id}/options`),
+    queryFn: () =>
+      api<Controls>(
+        `conversations/${chat.id}/options` +
+          (chat.id === "new"
+            ? "?" + new URLSearchParams({ backend, model: chat.model ?? "" })
+            : ""),
+      ),
     enabled: !!backend && !panel,
     staleTime: 300000,
     refetchOnWindowFocus: false,
