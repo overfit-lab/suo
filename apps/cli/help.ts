@@ -1,14 +1,15 @@
 import { slashHelp } from "../../packages/contracts/commands.ts";
 
+export const startCommand = "start";
+export const stopCommand = "stop";
+export const statusCommand = "status";
 export const webCommand = "web";
-export const stopCommand = "server stop";
-export const statusCommand = "server status";
 const flags = ["--help", "-h"];
 
 const helpForms = new Set([
   "/help",
   ...flags,
-  ...[webCommand, "server", stopCommand, statusCommand].flatMap((command) =>
+  ...[startCommand, stopCommand, statusCommand, webCommand].flatMap((command) =>
     flags.map((flag) => `${command} ${flag}`),
   ),
 ]);
@@ -23,23 +24,23 @@ function cliHelp() {
   return `梭 · Suo 命令行帮助
 
 用法
-  npm run suo                    进入主对话的交互模式
-  npm run suo -- "<消息>"        发送一条消息
-  npm run suo -- "<斜杠命令>"    执行一次命令
-  npm run suo -- ${flags[0]}          查看本地帮助
-  npm run suo -- ${flags[1]}              查看本地帮助（简写）
+  suo                      进入主对话的交互模式
+  suo "<消息>"             发送一条消息
+  suo "<斜杠命令>"         执行一次命令
+  suo ${flags[0]}               查看本地帮助
+  suo ${flags[1]}                   查看本地帮助（简写）
 
-服务管理（在终端执行）
-  npm start                      启动服务，按 Ctrl+C 停止
-  npm run suo -- ${webCommand}             查看 Web 地址
-  npm run suo -- ${statusCommand}   检查服务状态
-  npm stop                       停止空闲服务
-  npm run suo -- ${stopCommand}     停止空闲服务，等同于 npm stop
+服务管理
+  suo ${startCommand}                后台启动服务并显示 Web 地址
+  suo ${startCommand} -f             前台启动服务，按 Ctrl+C 停止
+  suo ${statusCommand}               检查服务状态
+  suo ${webCommand}                  查看 Web 地址
+  suo ${stopCommand}                 停止后台服务
 
 示例
-  npm run suo -- "今天有哪些任务？"
-  npm run suo -- /task list
-  npm run suo -- /config get timezone
+  suo "今天有哪些任务？"
+  suo /task list
+  suo /config get timezone
 
 交互模式可直接输入下列命令。需要确认的操作请在交互模式执行。
 <参数> 必填，[参数] 可选。输入 //help 可把 /help 作为普通消息发送。

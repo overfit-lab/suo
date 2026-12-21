@@ -9,7 +9,13 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { showHelp, statusCommand, stopCommand, webCommand } from "./help.ts";
+import {
+  showHelp,
+  startCommand,
+  statusCommand,
+  stopCommand,
+  webCommand,
+} from "./help.ts";
 
 const home = resolve(process.env.SUO_HOME || join(homedir(), ".suo"));
 let info: { url: string; token: string };
@@ -40,12 +46,29 @@ async function run() {
   if (showHelp(one)) return;
   const available = await connected();
   if (one === statusCommand) {
-    console.log(available ? `服务运行中 ${info.url}/` : "服务未连接");
+    console.log(available ? `服务运行中 ${info.url}/` : "服务未运行");
     return;
   }
   if (one === stopCommand) {
     if (available) await request("shutdown", {});
     console.log(available ? "正在停止梭" : "服务已停止");
+    return;
+  }
+  if (one === `${startCommand} -f` || one === `${startCommand} --foreground`) {
+    if (available) {
+      console.log(`服务已在运行 ${info.url}/`);
+      return;
+    }
+    const serverEntry = fileURLToPath(
+      new URL("../server/index.ts", import.meta.url),
+    );
+    const child = spawn(process.execPath, [serverEntry], { stdio: "inherit" });
+    await new Promise<void>((res) => {
+      child.once("exit", (code) => {
+        if (code) process.exitCode = code;
+        res();
+      });
+    });
     return;
   }
   if (!available) {
@@ -60,14 +83,18 @@ async function run() {
       if (await connected()) break;
     }
     if (!(await connected())) {
-      console.error("服务未启动，请运行 npm start 查看详情");
+      console.error("服务启动失败，请运行 suo start -f 查看详情");
       process.exitCode = 3;
       return;
     }
   }
+  if (one === startCommand) {
+    console.log(`梭运行中 ${info.url}/`);
+    return;
+  }
   if (one === webCommand) {
     if (!(await request("health")).web)
-      throw new Error("请运行 npm stop 后用 npm start 构建并启动 Web");
+      throw new Error("Web 尚未构建，请在项目目录运行 npm run build 后重启服务");
     console.log(`${info.url}/`);
     return;
   }

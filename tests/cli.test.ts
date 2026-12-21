@@ -29,7 +29,7 @@ test("help explains service controls and arguments while the service stays offli
   const help = await cli(home, "--help");
   assert.match(help, /npm start.*Ctrl\+C/);
   assert.match(help, /npm stop.*停止空闲服务/);
-  assert.match(help, /npm run suo -- server stop/);
+  assert.match(help, /suo stop/);
   assert.match(help, /npm run suo -- web/);
   assert.match(help, /\/task show <任务>/);
   assert.match(help, /\/stop.*回复/);

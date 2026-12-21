@@ -41,18 +41,27 @@
 环境要求：**Node.js 24+**、npm、Git（推荐 Linux、macOS 或 WSL2）。
 
 ```bash
-npm ci
-npm start
+npm install -g github:overfit-lab/suo
+suo start
 ```
 
 打开 [http://127.0.0.1:4317/](http://127.0.0.1:4317/) 即可使用。首次进入可在「设置 → 助手 / 模型服务」中选择本机 ACP Harness 或配置模型服务密钥。
 
+源码安装（本地开发）：
+
 ```bash
-npm run suo                              # 启动终端交互模式（共享主对话）
-npm run suo -- '明早 9 点提醒我看报价'    # 发送单条消息
-npm run suo -- /task list                # 查看任务
-npm run suo -- --help                    # 查看完整命令帮助
-npm stop                                 # 停止后台服务
+git clone https://github.com/overfit-lab/suo.git && cd suo
+npm ci && npm run build && npm link
+suo start
+```
+
+```bash
+suo                              # 进入终端交互模式（共享主对话）
+suo '明早 9 点提醒我看报价'       # 发送单条消息
+suo /task list                   # 查看任务
+suo status                       # 查看服务状态
+suo stop                         # 停止后台服务
+suo --help                       # 查看完整命令帮助
 ```
 
 ---
