@@ -106,7 +106,7 @@ export function recover(this: Life) {
           s.inbox(item.chat, "Run interrupted; review it", item.title, { ref: item.id });
       }
     for (const a of s.byStatus("approval", "pending"))
-      if (a.type === "native" || a.details?.source === "code_mode") {
+      if (a.type === "native") {
         expireApproval(s, a);
       }
   });

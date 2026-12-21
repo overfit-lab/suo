@@ -162,6 +162,7 @@ export async function agentReply(
       backend,
       selection,
       allowWeb: interactive,
+      codemode: interactive,
       input: m.text || "Please check the attachment",
       context,
       tools,

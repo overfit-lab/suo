@@ -1,53 +1,25 @@
-import { fileTracker, type Track } from "../permissions/snapshots.ts";
-import { textPage } from "./pages.ts";
+import { fileTracker } from "../permissions/snapshots.ts";
 import { assertWritable } from "../permissions/projects.ts";
 import { containsPath, type Workspace } from "../permissions/directories.ts";
-import { checkWorkspaceGrowth } from "../permissions/defaultProject.ts";
 import type { WorkspaceAccess } from "../contracts/index.ts";
 import { sensitivePath } from "../contracts/workspace.ts";
 import { checkProjectTargets } from "../permissions/mode.ts";
 import { credentialPath } from "../permissions/effects.ts";
 import { processTools } from "./process.ts";
+import { createWorkspaceEnv } from "../host/env.ts";
 import { openWorkspaceHost } from "../host/open.ts";
 import { locate, resolveLocalPath } from "../host/paths.ts";
-import type { Host, HostFile } from "../host/types.ts";
-import { isAbsolute, join } from "node:path";
+import type { Host } from "../host/types.ts";
+import { isAbsolute, join, relative } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { ensure, type Store } from "../storage/index.ts";
 import type { Expose } from "./index.ts";
-import { fileHash, filePath, readOffset } from "./fields.ts";
+import { filePath, readOffset } from "./fields.ts";
+import { runPiEdit, runPiRead, runPiWrite } from "./piCoding.ts";
 
 const file = filePath;
-const hash = fileHash;
 const folder = file.default(".");
-
-async function save(
-  store: Store,
-  workspace: Workspace,
-  host: Host,
-  root: string,
-  path: string,
-  track: Track,
-  content: string,
-  prior?: HostFile,
-) {
-  const bytes = Buffer.byteLength(content);
-  ensure(
-    bytes <= 2_000_000 && !content.includes("\0"),
-    "File is too large or contains binary data",
-  );
-  checkWorkspaceGrowth(store, workspace, bytes - (prior?.bytes ?? 0));
-  const finish = track(path);
-  let completed = false;
-  try {
-    const result = await host.writeText(root, path, content, prior);
-    completed = true;
-    return result;
-  } finally {
-    finish?.(completed);
-  }
-}
 
 async function* entries(
   host: Host,
@@ -196,17 +168,27 @@ export function workspaceTools(
   }
   expose(
     "read",
-    "Read a workspace UTF-8 file; returns hash and next offset.",
+    "Read a text file or image (jpg, png, gif, webp, bmp). Text is paged by line offset and limit.",
     {
       path: file,
-      offset: readOffset(),
+      offset: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe("Line number to start reading from (1-indexed)"),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe("Maximum number of lines to read"),
     },
-    async (a) => {
+    async (a, active) => {
       const { host, root } = await open();
       if (host.kind === "local") resolveLocalPath(root, a.path);
-      else await locate(host, root, a.path);
-      const { content, hash } = await host.readText(root, a.path);
-      return { hash, ...textPage(content, a.offset, 12000, { hash }) };
+      const env = createWorkspaceEnv(store, chat, workspace, host, root);
+      return runPiRead(a, env, active);
     },
     {
       read: true,
@@ -236,17 +218,27 @@ export function workspaceTools(
       inspectCommands,
     );
   if (access === "read") return;
-  async function writablePath(path: string, create = false) {
+  async function withWritableEnv<T>(
+    path: string,
+    fn: (env: ReturnType<typeof createWorkspaceEnv>) => Promise<T>,
+  ): Promise<T> {
     const { host, root } = await open();
     assertWritable(store, chat, workspace);
+    let trackPath: string | undefined;
     if (host.kind === "local") {
       const target = resolveLocalPath(root, path);
       checkProjectTargets(store, root, [target], workspace.namespace);
-    } else {
-      const target = await locate(host, root, path, create);
-      checkProjectTargets(store, root, [target], workspace.namespace);
+      if (containsPath(root, target)) trackPath = relative(root, target) || undefined;
     }
-    return { host, root };
+    const finish = trackPath ? track(trackPath) : undefined;
+    let completed = false;
+    try {
+      const result = await fn(createWorkspaceEnv(store, chat, workspace, host, root));
+      completed = true;
+      return result;
+    } finally {
+      finish?.(completed);
+    }
   }
   const writeApproval = {
     effect: (a: { path?: string }) => {
@@ -263,71 +255,37 @@ export function workspaceTools(
   };
   expose(
     "write",
-    "Create or overwrite a workspace file.",
+    "Create or overwrite a workspace file. Automatically creates parent directories.",
     {
       path: file,
-      content: z.string().max(200000),
-      hash: hash.optional(),
+      content: z.string(),
     },
-    async (a) => {
-      const { host, root } = await writablePath(a.path, true);
-      if (!a.hash) {
-        ensure(
-          !(await host.lstat(root, a.path)).exists,
-          "File already exists; read it and provide hash first",
-        );
-        return save(store, workspace, host, root, a.path, track, a.content);
-      }
-      const prior = await host.readText(root, a.path);
-      ensure(a.hash === prior.hash, "File changed; read it again", 409);
-      return save(
-        store,
-        workspace,
-        host,
-        root,
-        a.path,
-        track,
-        a.content,
-        prior,
-      );
-    },
+    (a, active) =>
+      withWritableEnv(a.path, (env) => runPiWrite(a, env, active)),
     writeApproval,
   );
   expose(
     "edit",
-    "Replace the single matching occurrence in a workspace file.",
+    "Edit a single file using exact non-overlapping replacements against the original file.",
     {
       path: file,
-      hash,
-      oldText: z
-        .string()
+      edits: z
+        .array(
+          z
+            .object({
+              oldText: z
+                .string()
+                .min(1)
+                .describe("Exact text for one targeted replacement; must be unique in the original file"),
+              newText: z.string().describe("Replacement text"),
+            })
+            .strict(),
+        )
         .min(1)
-        .max(64000)
-        .describe("Exact text; must match once"),
-      newText: z.string().max(64000),
+        .describe("One or more non-overlapping targeted replacements"),
     },
-    async (a) => {
-      const { host, root } = await writablePath(a.path);
-      const prior = await host.readText(root, a.path);
-      ensure(prior.hash === a.hash, "File changed; read it again", 409);
-      const pos = prior.content.indexOf(a.oldText);
-      ensure(
-        pos !== -1 && prior.content.lastIndexOf(a.oldText) === pos,
-        "oldText must match exactly once",
-      );
-      return save(
-        store,
-        workspace,
-        host,
-        root,
-        a.path,
-        track,
-        prior.content.slice(0, pos) +
-          a.newText +
-          prior.content.slice(pos + a.oldText.length),
-        prior,
-      );
-    },
+    (a, active) =>
+      withWritableEnv(a.path, (env) => runPiEdit(a, env, active)),
     writeApproval,
   );
 }

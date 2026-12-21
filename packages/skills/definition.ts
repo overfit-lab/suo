@@ -2,11 +2,9 @@ import { z } from "zod";
 import type { Item } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 
-export const skillGuide = `Skills are shared across chats. Each execution binds to the calling chat's workspace and permissions and uses independent state.
-For a program skill, supply JavaScript strings program and test. Export main(input) in program returning {status:"ok",data} or {status:"escalate"|"needs_input"|"failed",reason}. Export main() in test returning true or {ok:true} after assertions. Optional check exports main({input,result}) returning true when the result passes. Optional examples are [{input, expected}].
-Program, test and check may export named helper functions, including async functions and functions defined with const. Test and check can import named exports from "./program.mjs", including main under an alias. Keep await inside functions. Node.js, fetch, external modules and dynamic imports are unavailable.
-A program can query and call authorized tools from the full tool registry with await tools.tool_search({query:"read,web_fetch"}) and then await tools.read({path}); delegation tools (delegate, review, wait_agents, send_agent, cancel_agent) and code_mode are unavailable inside skills.
-Saving validates syntax and imports/exports for every file and reports errors with file, line and column before creating a version. Each program version requires user review before execution, including tests.`;
+export const skillGuide = `Skills are shared across chats. Each execution runs as an isolated Node.js ESM subprocess in the calling chat's workspace directory (local workspaces only).
+For a program skill, supply JavaScript ESM strings program and test. Export main(input) in program returning {status:"ok",data} or {status:"escalate"|"needs_input"|"failed",reason}. Export main() in test returning true or {ok:true} after assertions. Optional check exports main({input,result}) returning true when the result passes. Optional examples are [{input, expected}].
+Program, test and check are saved as program.mjs, test.mjs and check.mjs in a temporary directory and run with standard Node.js APIs and fetch available. Test and check can import named exports from "./program.mjs", including main under an alias. Agent tools and MCP calls are handled outside skills by the conversation or behavior tree. Each program version requires user review before execution, including tests.`;
 
 export const skillSchema = z.object({
   title: z.string().min(1).max(100).describe("Skill name"),

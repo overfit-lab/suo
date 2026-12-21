@@ -89,34 +89,29 @@ test("shared quota counts UTF-8 growth, nested and hidden files, and permits shr
   symlinkSync(home, join(directory, "alias"), "dir");
   const direct = tools(core);
   const path = "note.txt";
-  const initial = await direct.write.call({ path, content: "梭" });
+  await direct.write.call({ path, content: "梭" });
   await configure(core, { quotaMB: 1 });
-  const full = await direct.edit.call({
+  await direct.edit.call({
     path,
-    hash: initial.hash,
-    oldText: "梭",
-    newText: "梭!",
+    edits: [{ oldText: "梭", newText: "梭!" }],
   });
   await assert.rejects(
     direct.edit.call({
       path,
-      hash: full.hash,
-      oldText: "!",
-      newText: "!!",
+      edits: [{ oldText: "!", newText: "!!" }],
     }),
     /space quota/i,
   );
   await assert.rejects(
     direct.write.call({
       path,
-      hash: full.hash,
       content: "梭梭",
     }),
     /space quota/i,
   );
   assert.equal(readFileSync(join(directory, path), "utf8"), "梭!");
   writeFileSync(filler, Buffer.alloc(1024 * 1024));
-  await direct.write.call({ path, hash: full.hash, content: "a" });
+  await direct.write.call({ path, content: "a" });
   await assert.rejects(
     direct.write.call({ path: "over", content: "x" }),
     /space quota/i,

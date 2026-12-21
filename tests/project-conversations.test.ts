@@ -83,9 +83,7 @@ test("a delegated task gets a fresh child, reports to its parent and uses a priv
     assert.equal(file.text, "draft");
     await req.tools.edit.call({
       path: "note",
-      hash: file.hash,
-      oldText: "draft",
-      newText: "ready",
+      edits: [{ oldText: "draft", newText: "ready" }],
     });
     const status = await req.tools.bash.call({
       command: "git status --porcelain",
@@ -228,8 +226,8 @@ test("manual snapshots and chat rewind restore file changes, preserving subseque
   });
   assert.equal(readFileSync(file, "utf8"), "initial");
   core.runtime.run = async ({ tools }) => {
-    const { hash } = await tools.read.call({ path: "note" });
-    await tools.write.call({ path: "note", hash, content: "changed" });
+    await tools.read.call({ path: "note" });
+    await tools.write.call({ path: "note", content: "changed" });
     await tools.write.call({ path: "new", content: "added" });
     return "ok";
   };

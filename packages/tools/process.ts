@@ -1,10 +1,13 @@
+import { ExecutionError } from "@earendil-works/pi-durable/env";
 import type { Track } from "../permissions/snapshots.ts";
 import { z } from "zod";
 import { ensure, uid, type Store } from "../storage/index.ts";
 import type { Workspace } from "../permissions/directories.ts";
 import { assertWritable } from "../permissions/projects.ts";
+import { createWorkspaceEnv } from "../host/env.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
+import { runPiBash } from "./piCoding.ts";
 
 const command = z.string().trim().min(1).max(16000);
 const timeout = z.number().int().min(1).max(300).default(60);
@@ -31,9 +34,13 @@ export function processTools(
   readOnly: boolean,
 ) {
   const jobs = new Map<string, HostJob>();
+  const foreground = new Set<AbortController>();
+  let listening = false;
+
   const stopAll = () => {
     for (const job of jobs.values())
       if (job.state.status === "running") job.cancel();
+    for (const ctrl of foreground) ctrl.abort();
   };
   const revoke = ({ ref }: { ref: string }) => {
     if (
@@ -52,7 +59,21 @@ export function processTools(
       }
       stopAll();
       store.events.off("event", revoke);
+      listening = false;
     })();
+  };
+  const ensureRevokeListener = () => {
+    if (listening) return;
+    listening = true;
+    store.events.on("event", revoke);
+    signal.addEventListener(
+      "abort",
+      () => {
+        store.events.off("event", revoke);
+        listening = false;
+      },
+      { once: true },
+    );
   };
 
   expose(
@@ -68,26 +89,58 @@ export function processTools(
       if (!readOnly) assertWritable(store, chat, workspace);
       ensure(
         [...jobs.values()].filter((job) => job.state.status === "running")
-          .length < 4,
+          .length + foreground.size < 4,
         "At most four processes can run at once",
       );
-      if (!jobs.size) {
-        store.events.on("event", revoke);
-        signal.addEventListener(
-          "abort",
-          () => store.events.off("event", revoke),
-          { once: true },
-        );
-      }
-      const id = uid("process");
+      ensureRevokeListener();
       const finish = grant.effect === "read" ? undefined : track();
+
+      if (!a.background) {
+        const callAbort = new AbortController();
+        const onAbort = () => callAbort.abort();
+        signal.addEventListener("abort", onAbort, { once: true });
+        active.addEventListener("abort", onAbort, { once: true });
+        if (signal.aborted || active.aborted) callAbort.abort();
+        foreground.add(callAbort);
+        let completed = false;
+        try {
+          const env = createWorkspaceEnv(store, chat, workspace, host, root);
+          const result = await runPiBash(
+            { command: a.command, timeout: a.timeout },
+            env,
+            callAbort.signal,
+          );
+          completed = true;
+          return result;
+        } catch (error) {
+          const isAbort =
+            (error instanceof ExecutionError && error.code === "aborted") ||
+            callAbort.signal.aborted;
+          if (isAbort && !signal.aborted && active.aborted) {
+            return {
+              status: "cancelled" as const,
+              exitCode: null,
+              output: "",
+              truncated: false,
+            };
+          }
+          throw error;
+        } finally {
+          foreground.delete(callAbort);
+          signal.removeEventListener("abort", onAbort);
+          active.removeEventListener("abort", onAbort);
+          finish?.(completed);
+        }
+      }
+
+      const id = uid("process");
       let job: HostJob;
       try {
         job = host.exec(
           root,
           a.command,
           a.timeout,
-          a.background ? signal : AbortSignal.any([signal, active]),
+          signal,
           workspace.copy?.git ?? workspace.isolated,
         );
       } catch (error) {
@@ -96,7 +149,6 @@ export function processTools(
       }
       if (finish) job.done = job.done.finally(finish);
       jobs.set(id, job);
-      if (!a.background) await job.done;
       return report(id, job);
     },
     {

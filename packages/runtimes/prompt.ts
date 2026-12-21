@@ -139,10 +139,6 @@ export function systemPrompt(
         ? "File tools use workspace-relative paths. Check existing code first, keep user changes, and verify after edits."
         : "File tools accept workspace-relative, absolute, or ~/ paths. Check existing code first, keep user changes, and verify after edits.",
     );
-  if (has("code_mode"))
-    lines.push(
-      `Use ${name("code_mode")} to batch or filter tool calls in place and return only what is needed.`,
-    );
   if (web?.search === "off") lines.push("Web search is disabled this turn.");
   if (web?.browser === "off") lines.push("Browser is disabled this turn.");
   if (

@@ -15,8 +15,3 @@ export const filePath = z
   .min(1)
   .max(1000)
   .describe("File path (relative to workspace, absolute, or ~/...)");
-
-export const fileHash = z
-  .string()
-  .regex(/^[a-f0-9]{64}$/)
-  .describe("Hash from read; needed to overwrite or edit");

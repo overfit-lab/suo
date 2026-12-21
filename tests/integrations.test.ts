@@ -280,9 +280,9 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
     const request = JSON.parse(String(init?.body));
     efforts.push(request.reasoning?.effort);
     const names = request.tools.map((t: { name: string }) => t.name);
-    assert.ok(names.includes("tool_search") && names.includes("code_mode"));
+    assert.ok(names.includes("tool_search") && names.includes("codemode"));
     assert.equal(names.includes("commitment_set"), requests > 0);
-    assert.equal(names.includes("skill_list"), requests >= 3);
+    assert.equal(names.includes("skill_list"), requests >= 1);
     if (requests === 3)
       assert.match(JSON.stringify(request.input), /code-confirmed/);
     requests++;
@@ -300,14 +300,16 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
     };
     if (requests === 1) {
       call.name = "tool_search";
-      call.arguments = JSON.stringify({ query: "commitment_set,tree_evolve" });
+      call.arguments = JSON.stringify({
+        query: "commitment_set,tree_evolve,skill_list",
+      });
     }
     if (requests === 2) {
       call.name = "commitment_set";
       call.arguments = JSON.stringify({ title: "discovered" });
     }
     if (requests === 3) {
-      call.name = "code_mode";
+      call.name = "codemode";
       call.arguments = JSON.stringify({
         code: "await tools.tool_search({query:'skill_list'});return (await tools.status_get()).chat === 'main' ? 'code-confirmed' : false",
       });
@@ -371,7 +373,7 @@ test(
         names.includes("suo_browser") && names.includes("suo_web_fetch"),
       );
       assert.equal(names.includes("suo_web_search"), backend === "codex");
-      assert.equal(names.includes("suo_code_mode"), false);
+      assert.equal(names.includes("suo_codemode"), false);
       if (backend === "codex") assert.equal(config.web_search, "disabled");
       else assert.deepEqual(disabledTools, ["WebSearch", "WebFetch"]);
     }

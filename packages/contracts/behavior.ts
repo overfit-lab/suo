@@ -132,7 +132,7 @@ export const operationIds = [
   "ls",
   "find",
   "grep",
-  "code_mode",
+  "codemode",
   "bash",
   "process",
   "tool_search",

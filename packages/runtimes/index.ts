@@ -41,6 +41,7 @@ export interface Request {
   onSteer?: (steer: (text: string, consumed: () => void) => void) => void;
   selection?: Selection;
   allowWeb?: boolean;
+  codemode?: boolean;
   runId: string;
   backend: string;
   input: string;

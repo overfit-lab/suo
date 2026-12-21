@@ -1,18 +1,16 @@
+import { executionChat } from "../context/projectScope.ts";
+import { projectWorkspace } from "../permissions/projects.ts";
 import { recentEvidence } from "./evidence.ts";
 import { referencesSkill } from "../behavior/skillReferences.ts";
-import { compileSkill, type Entry } from "./modules.ts";
-import { runProgram } from "./program.ts";
+import { runProgram, type Entry } from "./program.ts";
 import type { Life } from "../core/life.ts";
-import { registry } from "../tools/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { isDeepStrictEqual } from "node:util";
 import { readyProgram, requireSkillGrant, skillSchema } from "./definition.ts";
 import { ensure, Store, uid, digest } from "../storage/index.ts";
-import { AsyncLocalStorage } from "node:async_hooks";
 
 export class Skills {
-  private calls = new AsyncLocalStorage<string[]>();
   private work: Life;
   store: Store;
   constructor(work: Life) {
@@ -87,7 +85,6 @@ export class Skills {
     const draft = skillSchema.parse(input);
     const mode = this.store.prefs()["learning.mode"];
     ensure(learningCapabilities(mode).author, "Learning is paused");
-    compileSkill(draft);
     const previous = priorId ? this.store.need(priorId, "skill") : undefined;
     const skillId = previous?.skillId || uid("package");
     const version =
@@ -124,9 +121,17 @@ export class Skills {
       digest(skillSchema.parse(skill)) === skill.hash,
       "Program version digest mismatch; execution stopped",
     );
-    const chain = this.calls.getStore() ?? [];
-    ensure(!chain.includes(id), "Skill call cycle detected");
     ensure(skill.kindName === "program", "Select a program skill");
+    const conversation = executionChat(this.store, chat);
+    const project = conversation.projectId
+      ? this.store.get(conversation.projectId)
+      : undefined;
+    ensure(
+      !projectWorkspace(project)?.ssh,
+      "Skill programs cannot run in an SSH workspace",
+      403,
+    );
+    const cwd = project?.directory || this.store.home;
     const controller = new AbortController();
     const active = signal
       ? AbortSignal.any([signal, controller.signal])
@@ -155,12 +160,7 @@ export class Skills {
     try {
       checkExecution();
       this.store.events.on("event", changed);
-      const tools = registry(this.work, chat, uid("skill"), active, {
-        skillExecution: id,
-      });
-      return await this.calls.run([...chain, id], () =>
-        runProgram(skill, entry, value, tools, active),
-      );
+      return await runProgram(skill, entry, value, cwd, active);
     } finally {
       this.store.events.off("event", changed);
       controller.abort();

@@ -62,73 +62,6 @@ function setup(t: TestContext) {
   });
   return { root, core, ctrl, project, tools, bind, decide };
 }
-test("Code Mode runs isolated JS, composes approved calls and keeps only run-scoped JSON", async (t) => {
-  const { core, tools } = setup(t);
-  const r = tools();
-  const first = await r.code_mode.call({
-    code: `
-  const [now,session]=await Promise.all([tools.time_get(),tools.status_get()]);
-  state.example = session.chat; return [typeof require,typeof process,typeof fetch, typeof WebAssembly,typeof tools.code_mode, !!now.now];`,
-  });
-  assert.deepEqual(first, [
-    "undefined",
-    "undefined",
-    "undefined",
-    "undefined",
-    "undefined",
-    true,
-  ]);
-  assert.equal(
-    await r.code_mode.call({ code: "return state.example" }),
-    "main",
-  );
-  assert.equal(
-    await tools().code_mode.call({ code: "return state.example" }),
-    null,
-  );
-  await assert.rejects(
-    r.code_mode.call({ code: `state.example='wrong';throw Error('stop')` }),
-    /stop/,
-  );
-  assert.equal(
-    await r.code_mode.call({ code: "return state.example" }),
-    "main",
-  );
-  assert.equal(
-    core.s.all("operation").filter((r) => r.source === "code_mode").length,
-    2,
-  );
-  core.tree.save("main", "禁止写入", {
-    phase: "before_action",
-    on: "artifact_create",
-    root: { type: "stop" },
-  });
-  await assert.rejects(
-    r.code_mode.call({
-      code: `return tools.artifact_create({title:'bad',content:'no'})`,
-    }),
-    /阻止/,
-  );
-  assert.equal(core.s.all("file").length, 0);
-  assert.equal(
-    (await r.tool_search.call({ query: "artifact_get" })).items[0].name,
-    "artifact_get",
-  );
-});
-test("After interrupting a cell, a long sequence of nested tools can finish in the same turn", async (t) => {
-  const { tools } = setup(t);
-  const r = tools();
-  await assert.rejects(
-    r.code_mode.call({ code: "while(true){}" }),
-    /interrupted|timed out/,
-  );
-  const result = await r.code_mode.call({
-    code: `const results = []; for (let i=0;i<40;i++) results.push((await tools.time_get()).now); return results`,
-  });
-  assert.equal(result.length, 40);
-  assert.ok(result.every(Boolean));
-  assert.ok(await r.time_get.call({}));
-});
 test("Read-only, delegated and worker capabilities are intersected with role, workspace and web routing", async (t) => {
   const { core, tools, bind, project } = setup(t);
   assert.ok(tools().bash);
@@ -137,18 +70,12 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   assert.ok(read.read && read.grep && read.web_fetch);
   assert.equal(read.artifact_create, undefined);
   assert.equal(read.bash, undefined);
-  assert.deepEqual(
-    await read.code_mode.call({
-      code: "return [typeof tools.write, typeof tools.task_create]",
-    }),
-    ["undefined", "undefined"],
-  );
+  assert.equal(read.write, undefined);
+  assert.equal(read.task_create, undefined);
   const limited = tools({ limited: true });
   assert.equal(limited.web_search, undefined);
-  assert.equal(limited.code_mode, undefined);
   const worker = core.task("main", "附件");
   const assigned = tools({ worker });
-  assert.ok(assigned.code_mode);
   assert.equal(assigned.read, undefined);
   assert.equal(assigned.web_fetch, undefined);
   const task = core.task("main", "查阅项目", {
@@ -163,7 +90,6 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   assert.equal((await scoped.read.call({ path: "x" })).text, "ok");
   const other = tools({ backend: "codex" });
   assert.equal(other.web_search, undefined);
-  assert.equal(other.code_mode, undefined);
   const found = await other.tool_search.call({ query: "suo_schedule_get" });
   assert.equal(found.items[0].name, "suo_schedule_get");
   core.runtime.adapters.fixture = [process.execPath];
@@ -214,26 +140,25 @@ test("Bound paths, recursive matching, user decisions, stale edits and binding r
   await decide(false, "write");
   await rejected;
   assert.ok(!existsSync(file));
-  const write = r.code_mode.call({
-    code: `return tools.write({path:'out.txt',content:'original'})`,
-  });
+  const write = r.write.call({ path: "out.txt", content: "original" });
   await decide(true, "write");
-  const { hash } = await write;
+  await write;
   const pending = r.edit.call({
     path,
-    hash,
-    oldText: "original",
-    newText: "edited",
+    edits: [{ oldText: "original", newText: "edited" }],
   });
   await decide(true, "edit");
   await pending;
   assert.equal(readFileSync(file, "utf8"), "edited");
-  const stale = assert.rejects(
-    r.write.call({ path, hash, content: "stale" }),
-    /changed/,
+  const missing = assert.rejects(
+    r.edit.call({
+      path,
+      edits: [{ oldText: "nonexistent", newText: "stale" }],
+    }),
+    /Could not find/,
   );
-  await decide(true, "write");
-  await stale;
+  await decide(true, "edit");
+  await missing;
   assert.equal(readFileSync(file, "utf8"), "edited");
   const task = core.task("main", "scoped", {
     projectId: id,
@@ -291,7 +216,7 @@ test("Commands require approval, return real exit codes and clean up process gro
   assert.ok(!existsSync(join(project, "runaway")));
 });
 test("Code Mode awaits the one approved external MCP call and receives its result", async (t) => {
-  const { core, tools, decide } = setup(t);
+  const { core, tools, decide, ctrl } = setup(t);
   const row = core.mcp.add("sample", {
     transport: "stdio",
     command: process.execPath,
@@ -301,11 +226,9 @@ test("Code Mode awaits the one approved external MCP call and receives its resul
     tools: [{ name }],
   } = await core.mcp.discover(row.id);
   await action(core, "main", "mcp.authorize", { id: row.id, allowed: [name] });
-  const result = tools().code_mode.call({
-    code: `const rows=await tools.${name}({value:'approved'});return rows[0].text`,
-  });
+  const result = tools()[name].call({ value: "approved" }, ctrl.signal);
   await decide(true, name);
-  assert.equal(await result, "approved");
+  assert.equal((await result)[0].text, "approved");
   assert.equal(
     core.s.all("operation").filter((o) => o.title === name).length,
     1,
@@ -322,9 +245,7 @@ test("A revoked project stops active processes, and a cancelled code cell expire
   await decide(true, "bash");
   await running;
   const cell = assert.rejects(
-    r.code_mode.call({
-      code: `return tools.write({path:'blocked',content:'x'})`,
-    }),
+    r.write.call({ path: "blocked", content: "x" }),
   );
   for (let i = 0; i < 500 && !core.waiting.size; i++) await sleep(10);
   const consent = core.s.all("approval").find((a) => a.status === "pending");
@@ -355,13 +276,16 @@ test("A delegated Pi run reads only its assigned directory and delivers the comp
     assert.equal(req.tools.web_search, undefined);
     assert.equal(req.tools.write, undefined);
     assert.equal(req.tools.history_search, undefined);
-    await req.tools.code_mode.call({
-      code: `
-      const {text}=await tools.read({path:'amounts.txt'});
-      const sum=text.trim().split('\\n').reduce((a,b)=>a+Number(b),0);
-      const {id}=await tools.artifact_create({title:'sum.txt',content:String(sum)});
-      await tools.result_submit({summary:'已计算',files:[id]});`,
+    const { text } = await req.tools.read.call({ path: "amounts.txt" });
+    const sum = text
+      .trim()
+      .split("\n")
+      .reduce((a: number, b: string) => a + Number(b), 0);
+    const { id } = await req.tools.artifact_create.call({
+      title: "sum.txt",
+      content: String(sum),
     });
+    await req.tools.result_submit.call({ summary: "已计算", files: [id] });
     return "已提交";
   };
   await core.background(task);
@@ -370,15 +294,3 @@ test("A delegated Pi run reads only its assigned directory and delivers the comp
   assert.equal(done.result, "已计算");
   assert.equal(core.chats.readFile(done.artifacts[0], "main"), "27");
 });
-test(
-  "An infinite microtask loop cannot starve the code execution deadline",
-  { timeout: 15000 },
-  async (t) => {
-    const r = setup(t).tools();
-    await assert.rejects(
-      r.code_mode.call({ code: `while (true) await Promise.resolve()` }),
-      /interrupted|timed out/,
-    );
-    assert.equal(await r.code_mode.call({ code: `return 42` }), 42);
-  },
-);

@@ -116,9 +116,7 @@ test("Ask allows inspections and asks separately for each change", async (t) => 
   await decide(true);
   assert.equal((await once).exitCode, 0);
   assert.equal(
-    await first.code_mode.call({
-      code: `return (await tools.bash({command:'cat approved'})).output`,
-    }),
+    (await first.bash.call({ command: "cat approved" })).output,
     "once\n",
   );
   const write = first.write.call({ path: "unauthorized", content: "test" });
@@ -283,7 +281,7 @@ test("A subdirectory follows its parent until it is bound separately", async (co
   const parent = tools();
   const nested = mkdtempSync(join(directory, "module-"));
   const path = join(nested.slice(directory.length + 1), "report.txt");
-  const { hash } = await parent.write.call({ path, content: "original" });
+  await parent.write.call({ path, content: "original" });
   const chat = core.chats.new({ title: "独立模块", backend: testModel });
   const { id } = await action(core, chat.id, "project.add", { title: "模块" });
   await action(core, chat.id, "project.bind", {
@@ -292,11 +290,14 @@ test("A subdirectory follows its parent until it is bound separately", async (co
     confirmed: true,
   });
   await assert.rejects(
-    parent.edit.call({ path, hash, oldText: "original", newText: "edited" }),
+    parent.edit.call({
+      path,
+      edits: [{ oldText: "original", newText: "edited" }],
+    }),
     /target project/i,
   );
   await assert.rejects(
-    parent.write.call({ path, hash, content: "changed" }),
+    parent.write.call({ path, content: "changed" }),
     /target project/i,
   );
   await assert.rejects(

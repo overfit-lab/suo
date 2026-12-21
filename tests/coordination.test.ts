@@ -65,7 +65,7 @@ test(
         "bash",
         "workspace_request",
         "web_search",
-        "code_mode",
+        "codemode",
       ])
         assert.ok(tools.includes(name));
       assert.ok(

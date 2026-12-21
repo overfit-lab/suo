@@ -1,11 +1,8 @@
-import { authorizeSkill } from "./fixture.ts";
+import { authorizeSkill, fixture } from "./fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "./fixture.ts";
-import { setup } from "./server.ts";
 import { registry } from "../packages/tools/index.ts";
 import { uid } from "../packages/storage/index.ts";
-import { SkillModuleError } from "../packages/skills/modules.ts";
 
 const draft = {
   title: "论文筛选",
@@ -58,96 +55,47 @@ test("program helpers share one instance across imports, with isolated entry cal
   );
 });
 
-test("module failures precede version creation and leave prior versions intact", async (t) => {
+test("native ESM supports top-level await and Node built-ins", async (t) => {
   const { core } = fixture(t);
-  const tools = registry(core, "main", uid(), AbortSignal.timeout(20000));
-  const prior = core.skills.learn("main", draft);
-  const invalid = [
-    ["program", "export function helper(){}", "MISSING_MAIN"],
-    ["program", "export const main=42", "EXPORT_TYPE"],
-    ["program", "export default function main(){}", "EXPORT_FORM"],
-    ["program", "export * from './tool.mjs'", "EXPORT_FORM"],
-    ["program", "export { main } from './tool.mjs'", "RE_EXPORT"],
-    [
-      "program",
-      "export function main(){return import('node:fs')}",
-      "MODULE_ACCESS",
-    ],
-    ["program", "export function main(){return import.meta}", "MODULE_ACCESS"],
-    ["program", "await foo();export function main(){}", "TOP_LEVEL_AWAIT"],
-    [
-      "program",
-      "import {main as run} from './program.mjs'; export function main(){}",
-      "IMPORT_SOURCE",
-    ],
-    [
-      "test",
-      "import {x} from 'node:fs';export function main(){}",
-      "IMPORT_SOURCE",
-    ],
-    [
-      "test",
-      "import * as all from './program.mjs';export function main(){}",
-      "IMPORT_FORM",
-    ],
-    [
-      "test",
-      "import run from './program.mjs';export function main(){}",
-      "IMPORT_FORM",
-    ],
-    [
-      "test",
-      "import {selectPapers} from './program.mjs';export function main(){}",
-      "UNKNOWN_EXPORT",
-    ],
-    ["check", "export function main( {}", "SYNTAX"],
-    [
-      "check",
-      "import {toString} from './program.mjs';export function main(){}",
-      "UNKNOWN_EXPORT",
-    ],
-  ];
-  for (const [entry, source, code] of invalid) {
-    await assert.rejects(
-      tools.skill_learn.call({ ...draft, priorId: prior.id, [entry]: source }),
-      (error) => {
-        assert.ok(error instanceof SkillModuleError);
-        assert.equal(error.diagnostic.file, entry + ".mjs");
-        assert.equal(error.diagnostic.code, code);
-        return true;
-      },
-    );
-  }
-  assert.equal(core.s.all("skill").length, 1);
-  const stored = core.s.need(prior.id);
-  assert.equal(stored.revision, prior.revision);
-  assert.equal(stored.hash, prior.hash);
-  const next = core.skills.learn("main", draft, prior.id);
-  assert.equal(next.version, 2);
+  const skill = core.skills.learn("main", {
+    title: "原生模块",
+    description: "测试顶层 await 和 node:path",
+    program: `import { join } from "node:path";
+const ready = await Promise.resolve("ok");
+export function main() {
+  return { status: ready, data: join("a", "b") };
+}`,
+    test: `export function main(){return true}`,
+  });
+  await authorizeSkill(core, skill.id);
+  const result = await core.skills.run("main", skill.id, "program", {});
+  assert.equal(result.status, "ok");
+  assert.match(result.data, /a[\\/]b/);
 });
 
-test("Web reports one-based source coordinates without executing or saving invalid drafts", async (t) => {
-  const { url, core } = await setup(t);
-  const skill = {
-    ...draft,
-    program:
-      "throw new Error('should never execute'); export function main(){}",
-    test: "\nimport { missing } from './program.mjs';\nexport function main(){}",
-  };
-  const res = await fetch(url + "/actions", {
-    method: "POST",
-    headers: { "x-suo": "1", "content-type": "application/json" },
-    body: JSON.stringify({ op: "skill.add", args: { skill } }),
+test("syntax errors and missing main fail cleanly during execution", async (t) => {
+  const { core } = fixture(t);
+  const missingMain = core.skills.learn("main", {
+    title: "缺少入口",
+    description: "没有 main",
+    program: `export function helper() { return 1 }`,
+    test: `export function main(){return true}`,
   });
-  assert.equal(res.status, 422);
-  const reply = (await res.json()) as any;
-  assert.match(reply.message, /test.mjs:2:10.*missing/);
-  assert.deepEqual(reply.diagnostic, {
-    code: "UNKNOWN_EXPORT",
-    file: "test.mjs",
-    line: 2,
-    column: 10,
-    message: reply.diagnostic.message,
+  await authorizeSkill(core, missingMain.id);
+  await assert.rejects(
+    core.skills.run("main", missingMain.id, "program", {}),
+    /main function/,
+  );
+
+  const badSyntax = core.skills.learn("main", {
+    title: "语法错误",
+    description: "语法无效",
+    program: `export function main( {`,
+    test: `export function main(){return true}`,
   });
-  assert.equal(core.s.all("skill").length, 0);
+  await authorizeSkill(core, badSyntax.id);
+  await assert.rejects(
+    core.skills.run("main", badSyntax.id, "program", {}),
+    /SyntaxError/,
+  );
 });

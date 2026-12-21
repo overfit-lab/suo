@@ -38,9 +38,7 @@ export function approval(
     details,
     status: "pending",
     hash: digest(details),
-    expires:
-      Date.now() +
-      (type === "native" || details.source === "code_mode" ? 120000 : 86400000),
+    expires: Date.now() + (type === "native" ? 120000 : 86400000),
   });
   enqueue(this.s, chat, {
     kind: "approval.created",

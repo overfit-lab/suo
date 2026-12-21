@@ -18,7 +18,6 @@ import { finishAction } from "../events/outcomes.ts";
 import type { Budget } from "../core/budget.ts";
 import { conversationTools } from "./conversation.ts";
 import { repetition } from "../core/repetition.ts";
-import { CodeMode } from "./code.ts";
 import { workspaceAccessTools, taskTool } from "./access.ts";
 import type { Workspace } from "../permissions/directories.ts";
 import {
@@ -64,7 +63,6 @@ export type Expose = (
 ) => void;
 export type ToolScope = {
   children?: ChildTurns;
-  skillExecution?: string;
   budget?: Budget;
   worker?: Pick<Item, "id">;
   outcome?: (result: {
@@ -79,7 +77,6 @@ export type ToolScope = {
 // next model request without recreating the agent or losing the transcript.
 const primary = new Set([
   "tool_search",
-  "code_mode",
   "web_search",
   "web_fetch",
   "browser",
@@ -142,19 +139,17 @@ export function registry(
   const readOnly =
     authority === "other" ||
     (scope.readOnly ?? (!worker && isReadOnly(conversation.permission)));
-  const backend = scope.skillExecution
-    ? ""
-    : scope.backend ||
-      worker?.backend ||
-      conversation.backend ||
-      s.prefs()["agent.default"];
+  const backend =
+    scope.backend ||
+    worker?.backend ||
+    conversation.backend ||
+    s.prefs()["agent.default"];
   const pi = capabilities(backend).localTools;
   const names = toolNames(pi);
   const permission = runPermission(s, conversation, backend, worker);
   const planning = readOnly && permission() === "plan";
   const tools: Tools = Object.create(null);
-  const direct = repetition(),
-    nested = repetition();
+  const direct = repetition();
   const own = (id: string, kind: string) => {
     const row = s.need(id, kind);
     ensure(
@@ -201,14 +196,7 @@ export function registry(
           directory: policy.directory,
           connector: policy.connector,
           ...(policy.namespace ? { namespace: policy.namespace } : {}),
-          skillId: scope.skillExecution,
-          source: scope.skillExecution
-            ? "skill"
-            : cell
-              ? "code_mode"
-              : pi
-                ? "pi"
-                : "acp",
+          source: pi ? "pi" : "acp",
         };
         const op = s.put("operation", {
           chat,
@@ -217,13 +205,7 @@ export function registry(
           runId,
           status: "running",
           source: details.source,
-          repeated: (cell ? nested : direct)({
-            name,
-            args:
-              name === "code_mode" && typeof args.code === "string"
-                ? args.code.trim()
-                : args,
-          }),
+          repeated: direct({ name, args }),
           readOnly: !!policy.read,
           publish: !readOnly && !limited,
         });
@@ -241,14 +223,11 @@ export function registry(
             external: policy.external,
             effect,
             shell: policy.shell,
-            mode:
-              scope.skillExecution && !policy.external
-                ? "full"
-                : planning
-                  ? "plan"
-                  : !limited && !readOnly
-                    ? permission()
-                    : undefined,
+            mode: planning
+              ? "plan"
+              : !limited && !readOnly
+                ? permission()
+                : undefined,
             approval,
           });
           active.throwIfAborted();
@@ -329,25 +308,15 @@ export function registry(
     },
     { read: true },
   );
-  if (!limited && !readOnly && !scope.skillExecution && (pi || !!worker))
+  if (!limited && !readOnly && (pi || !!worker))
     delegateTools(work, chat, runId, expose, worker, scope.children);
   if (!limited && !worker && !readOnly)
     taskTool(work, chat, runId, expose, capabilities(backend).background);
-  if (!limited && !worker && !scope.skillExecution) {
+  if (!limited && !worker) {
     feedTools(work, expose);
     emailTools(work, expose);
   }
   if (!limited) {
-    if (pi && !scope.skillExecution) {
-      const code = new CodeMode();
-      expose(
-        "code_mode",
-        "Run an async JS function body with tools and state. Call await tools.<name>(args) with local names; return JSON. state keeps JSON across calls this turn.",
-        { code: z.string().min(1).max(64000) },
-        (a, active) => code.run(a.code, tools, active),
-        { read: true },
-      );
-    }
     if (
       authority !== "other" &&
       !(authority === "own" && project?.proactive === "off")
@@ -363,7 +332,6 @@ export function registry(
         readOnly,
         worker,
         planning,
-        !!scope.skillExecution,
         pi,
       );
     const web = () => webPolicy(s.prefs(), backend, worker?.access.web);
@@ -389,7 +357,7 @@ export function registry(
     if (web().fetch)
       expose(
         "web_fetch",
-        "Fetch the text and links of a public HTTP(S) page.",
+        "Fetch a public HTTP(S) page as Markdown with links.",
         {
           url: z.string().max(4096),
           offset: readOffset(),

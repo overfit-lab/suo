@@ -11,7 +11,7 @@ import { uid } from "../packages/storage/index.ts";
 const draft = {
   title: "读取项目",
   description: "读取项目名称",
-  program: `export async function main(){const file=await tools.read({path:"name.txt"});return {status:"ok",data:file.text}}`,
+  program: `import { readFileSync } from "node:fs"; export async function main(){const text=readFileSync("name.txt","utf8");return {status:"ok",data:text}}`,
   test: "export function main(){return true}",
 };
 const spec = (id: string) => ({

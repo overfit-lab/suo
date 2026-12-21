@@ -14,7 +14,6 @@ import {
 } from "../permissions/projects.ts";
 import type { Workspace } from "../permissions/directories.ts";
 import { taskForAgent } from "../context/agentView.ts";
-import { ensure } from "../storage/index.ts";
 import { type Expose, type Tools, text, id } from "./index.ts";
 import { planTask } from "../tasks/index.ts";
 import { workspaceTools } from "./workspace.ts";
@@ -31,7 +30,6 @@ export function workspaceAccessTools(
   readOnly: boolean,
   worker?: Item,
   planning = false,
-  localSkill = false,
   localTools = true,
 ) {
   const s = work.s;
@@ -40,10 +38,6 @@ export function workspaceAccessTools(
   const mounted = new Set<string>();
   let controller: AbortController | undefined;
   function mount(grant: Workspace, access: WorkspaceAccess) {
-    if (localSkill) {
-      ensure(!grant.ssh, "Skill programs cannot run in an SSH workspace", 403);
-      assertWritable(s, chat, grant);
-    }
     if (readOnly) access = "read";
     controller?.abort();
     for (const name of mounted) delete tools[name];
@@ -55,12 +49,10 @@ export function workspaceAccessTools(
       mounted.add(name);
     };
     const localAcp = !localTools && !grant.ssh;
-    const guide = localSkill
-      ? undefined
-      : mountGuide(tools, s, chat, grant, active, localAcp);
-    if (!localAcp || localSkill) {
+    const guide = mountGuide(tools, s, chat, grant, active, localAcp);
+    if (!localAcp) {
       workspaceTools(
-        guide ? guide.wrap(register) : register,
+        guide.wrap(register),
         s,
         chat,
         active,

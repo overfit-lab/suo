@@ -213,7 +213,7 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
       },
       "program",
       {},
-      {},
+      core.s.home,
       new AbortController().signal,
       150,
     ),

@@ -1,5 +1,4 @@
 import { TaskLimit } from "../tasks/limits.ts";
-import { SkillModuleError } from "../skills/modules.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -8,6 +7,12 @@ import {
   isContextOverflow,
   type Models,
 } from "@earendil-works/pi-ai";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import {
+  CODEMODE_TOOL_NAME,
+  createCodemodeExtension,
+} from "@earendil-works/pi-durable/codemode";
+import { unknown } from "@earendil-works/pi-schema";
 import { handoff, requestGuard } from "./window.ts";
 import { summarizer } from "./summary.ts";
 import {
@@ -133,12 +138,35 @@ function toolsFor(req: Request) {
         name,
         description: tool.description,
         parameters: tool.parameters,
+        structuredOutputSchema: unknown(),
         execute: async (args) => {
           try {
             const active = req.tools[name];
             ensure(active, "This tool is currently unavailable; use the latest available tools list", 403);
             const data = await active.call(args);
             sync();
+            if (
+              data &&
+              typeof data === "object" &&
+              !Array.isArray(data) &&
+              data.type === "image" &&
+              typeof data.data === "string" &&
+              typeof data.mimeType === "string"
+            ) {
+              const output: Array<
+                | { type: "image"; data: string; mimeType: string }
+                | { type: "text"; text: string }
+              > = [{ type: "image", data: data.data, mimeType: data.mimeType }];
+              const extra = [data.note, data.workspaceGuide]
+                .filter((v): v is string => typeof v === "string" && v.length > 0)
+                .join("\n\n");
+              if (extra) output.push({ type: "text", text: extra });
+              return {
+                output,
+                structuredOutput: data,
+                control: { addTools: listed().map((item) => item.name) },
+              };
+            }
             const json = JSON.stringify(data) ?? "null";
             const text =
               json.length <= resultLimit
@@ -150,21 +178,17 @@ function toolsFor(req: Request) {
                   });
             return {
               output: [{ type: "text", text }],
+              structuredOutput: data,
               control: { addTools: listed().map((item) => item.name) },
             };
           } catch (error) {
+            const message =
+              error instanceof Error ? error.message : "Operation failed";
             return {
               isError: true,
-              output: [
-                {
-                  type: "text",
-                  text:
-                    error instanceof SkillModuleError
-                      ? JSON.stringify(error.diagnostic)
-                      : error instanceof Error
-                        ? error.message
-                        : "Operation failed",
-                },
+              output: [{ type: "text", text: message }],
+              diagnostics: [
+                { severity: "error", code: "tool_error", message },
               ],
             };
           }
@@ -178,12 +202,27 @@ function toolsFor(req: Request) {
         defineExtension({ name: `suo-${catalog.size}`, tools: added }),
       );
   };
-  const listed = () =>
-    [...catalog.values()].filter((tool) => req.tools[tool.name]?.listed);
+  let sandbox: CodemodeSandbox | undefined;
+  let codemodeTool: ToolRegistration<any, any> | undefined;
+  if (req.codemode !== false && Object.keys(req.tools).length > 0) {
+    sandbox = new CodemodeSandbox();
+    const codemodeExt = createCodemodeExtension({ sandbox, models: false });
+    registry.install(codemodeExt);
+    codemodeTool = codemodeExt.tools?.find(
+      (tool) => tool.name === CODEMODE_TOOL_NAME,
+    );
+  }
+  const listed = () => [
+    ...[...catalog.values()].filter((tool) => req.tools[tool.name]?.listed),
+    ...(codemodeTool ? [codemodeTool] : []),
+  ];
   sync();
   return {
     registry,
     listed,
+    close: async () => {
+      await sandbox?.close();
+    },
   };
 }
 
@@ -348,5 +387,6 @@ export async function runPi(runtime: Runtimes, req: Request) {
       binding?.opened(String(root.id));
     guard.dispose();
     await harness.close(context);
+    await tools.close();
   }
 }

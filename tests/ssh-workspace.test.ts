@@ -81,25 +81,21 @@ test("SSH projects require host key confirmation and share pooled remote tools",
     path: "new.txt",
     content: "hello remote",
   });
-  assert.match(written.hash, /^[a-f0-9]{64}$/);
+  assert.equal(written.ok, true);
   const edited = await tools.edit.call({
     path: "new.txt",
-    hash: written.hash,
-    oldText: "remote",
-    newText: "ssh",
+    edits: [{ oldText: "remote", newText: "ssh" }],
   });
+  assert.equal(edited.ok, true);
   const reread = await tools.read.call({ path: "new.txt" });
   assert.equal(reread.text, "hello ssh");
-  assert.equal(reread.hash, edited.hash);
   writeFileSync(join(folder, "new.txt"), "outside");
   await assert.rejects(
     tools.edit.call({
       path: "new.txt",
-      hash: edited.hash,
-      oldText: "ssh",
-      newText: "again",
+      edits: [{ oldText: "ssh", newText: "again" }],
     }),
-    (error: any) => error.statusCode === 409 && /File changed/.test(error.message),
+    /Could not find/,
   );
   await assert.rejects(tools.read.call({ path: ".env" }), /Hidden paths and credentials are not accessible/);
   await assert.rejects(tools.read.call({ path: "link.txt" }), /Path does not exist or its type is not allowed/);
@@ -132,11 +128,19 @@ test("SSH projects require host key confirmation and share pooled remote tools",
     AbortSignal.timeout(150),
   );
   assert.equal(cancelled.status, "cancelled");
-  assert.throws(
-    () =>
-      registry(core, projectChat, uid(), ctrl.signal, {
-        skillExecution: "s1",
-      }),
+  const sshSkill = core.skills.learn(projectChat, {
+    title: "远程拒绝",
+    description: "不应在 SSH 工作区运行",
+    program: "export function main(){return {status:'ok'}}",
+    test: "export function main(){return true}",
+  });
+  await action(core, projectChat, "skill.authorize", {
+    id: sshSkill.id,
+    hash: sshSkill.hash,
+    confirmed: true,
+  });
+  await assert.rejects(
+    core.skills.run(projectChat, sshSkill.id, "program", {}),
     /Skill programs cannot run in an SSH workspace/,
   );
   assert.equal(ssh.calls().length, 1);

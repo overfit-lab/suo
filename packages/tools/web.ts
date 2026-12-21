@@ -5,6 +5,7 @@ import http from "node:http";
 import https from "node:https";
 import ipaddr from "ipaddr.js";
 import { parseHTML } from "linkedom";
+import { htmlToMarkdown } from "./webMarkdown.ts";
 import { z } from "zod";
 import { ensure, Problem } from "../storage/index.ts";
 import type { Credentials } from "../storage/credentials.ts";
@@ -276,14 +277,7 @@ export async function webFetch(
           });
         if (links.length >= 12) break;
       }
-      for (const el of document.querySelectorAll(
-        "p,div,li,br,tr,h1,h2,h3,h4,article",
-      ))
-        el.append("\n");
-      text = (document.documentElement?.textContent ?? "")
-        .replace(/[ \t]+/g, " ")
-        .replace(/\s*\n\s*/g, "\n")
-        .trim();
+      text = htmlToMarkdown(document.body ?? document.documentElement, url);
     }
     const metadata = { url: url.href, title: title.slice(0, 240), links };
     while (links.length && JSON.stringify(metadata).length > resultLimit / 2)

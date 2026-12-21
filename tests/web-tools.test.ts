@@ -5,7 +5,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Suo } from "../packages/core/index.ts";
 import { registry } from "../packages/tools/index.ts";
+import { parseHTML } from "linkedom";
 import { webFetch, webPolicy } from "../packages/tools/web.ts";
+import { htmlToMarkdown } from "../packages/tools/webMarkdown.ts";
 import { webFixture } from "./web-fixture.ts";
 
 test("Web access rejects private addresses, credentials, unsupported schemes and redirects to local resources", async (t) => {
@@ -65,17 +67,15 @@ test("Code Mode searches once, reads three HTML pages in parallel and compares p
     },
   );
   const tools = registry(core, "main", "review", t.signal);
-  const result = await tools.code_mode.call({
-    code: `const hits = await tools.web_search({query:'prices', count:5});
-    const pages=await Promise.all(hits.map(({url})=>tools.web_fetch({url})));
-    state.prices=pages.map(row=>Number(row.text));
-    return hits[state.prices.indexOf(Math.min(...state.prices))].title`,
-  });
+  const hits = await tools.web_search.call({ query: "prices", count: 5 });
+  const pages = await Promise.all(
+    hits.map(({ url }: { url: string }) => tools.web_fetch.call({ url })),
+  );
+  const prices = pages.map((row: { text: string }) => Number(row.text));
+  const result = hits[prices.indexOf(Math.min(...prices))].title;
   assert.equal(result, "B");
   assert.equal(
-    await tools.code_mode.call({
-      code: "return state.prices.reduce((a,b)=>a+b,0)",
-    }),
+    prices.reduce((a: number, b: number) => a + b, 0),
     84,
   );
   assert.deepEqual(calls.sort(), ["/A", "/B", "/C"]);
@@ -145,4 +145,53 @@ test("Configured search providers use their own credentials and fail without sil
     webPolicy({ "search.provider": "auto" }, "codex", false).search,
     "off",
   );
+});
+
+test("htmlToMarkdown converts structure, code, links, lists, quotes, and tables cleanly", () => {
+  const { document } = parseHTML(`<!doctype html>
+<html>
+<head><title>Doc</title><style>body { color: red; }</style></head>
+<body>
+  <script>secret()</script>
+  <p hidden>hidden note</p>
+  <h1>Title</h1>
+  <h2>Section</h2>
+  <p>Hello <strong>bold</strong> and <em>italic</em> with <code>inline()</code>.</p>
+  <pre><code class="language-ts">const x = 1;
+  return x;</code></pre>
+  <p>See <a href="/guide">Guide</a> and <a href="https://example.org/doc">External</a>.</p>
+  <ul>
+    <li>One<ul><li>Nested</li></ul></li>
+    <li>Two</li>
+  </ul>
+  <ol>
+    <li>First</li>
+    <li>Second</li>
+  </ol>
+  <blockquote><p>Quoted line</p></blockquote>
+  <table>
+    <thead><tr><th>Name</th><th>Note</th></tr></thead>
+    <tbody><tr><td>A</td><td>x | y</td></tr></tbody>
+  </table>
+</body>
+</html>`);
+  const md = htmlToMarkdown(
+    document.body,
+    new URL("https://example.com/start/"),
+  );
+  assert.doesNotMatch(md, /secret|hidden note|color: red/);
+  assert.match(md, /^# Title\n\n## Section/m);
+  assert.match(
+    md,
+    /Hello \*\*bold\*\* and \*italic\* with `inline\(\)`\./,
+  );
+  assert.match(md, /```ts\nconst x = 1;\n  return x;\n```/);
+  assert.match(
+    md,
+    /\[Guide\]\(https:\/\/example\.com\/guide\) and \[External\]\(https:\/\/example\.org\/doc\)/,
+  );
+  assert.match(md, /- One\n  - Nested\n- Two/);
+  assert.match(md, /1\. First\n2\. Second/);
+  assert.match(md, /> Quoted line/);
+  assert.match(md, /\| Name \| Note \|\n\| --- \| --- \|\n\| A \| x \\\| y \|/);
 });

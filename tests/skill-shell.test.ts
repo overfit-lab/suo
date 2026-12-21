@@ -1,16 +1,16 @@
-import { authorizeSkill } from "./fixture.ts";
+import { authorizeSkill, fixture } from "./fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 
 const definition = {
   title: "命令回执",
   description: "读取命令运行结果",
-  program: `export async function main(){
- const reply=await tools.bash({command:"printf 'command-result'"});
- return {status:"ok",data:reply.output}
+  program: `import { execSync } from "node:child_process";
+export async function main(){
+ const output=execSync("printf 'command-result'",{encoding:"utf8"});
+ return {status:"ok",data:output}
  }`,
   test: `import {main as run} from './program.mjs';export async function main(){return (await run()).data==="command-result"}`,
   check: `export function main({result}){return result.data==="command-result"}`,
@@ -55,36 +55,31 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
     /[Aa]uthoriz/,
   );
 });
-test("calculation skills have isolated state and access to reviewed command tools", async (ctx) => {
+test("each skill run executes in a fresh Node subprocess with standard APIs", async (ctx) => {
   const { core } = fixture(ctx);
   const skill = core.skills.learn("main", {
     ...definition,
-    program: `export function main(){state.count=(state.count||0)+1;return [state.count,typeof process,typeof fetch,typeof tools.bash]}`,
+    program: `let count = 0; export function main(){count++;return [count,typeof process,typeof fetch]}`,
   });
   await authorizeSkill(core, skill.id);
   for (const input of [1, 2])
     assert.deepEqual(
       await core.skills.run("main", skill.id, "program", input),
-      [1, "undefined", "undefined", "function"],
+      [1, "object", "function"],
     );
 });
-test("revoking Shell cancels an active command", async (ctx) => {
+test("revoking authorization cancels an active skill subprocess", async (ctx) => {
   const { core } = fixture(ctx);
   const skill = core.skills.learn("main", {
     ...definition,
-    program: `export async function main(){return await tools.bash({command:"sleep 12"})}`,
+    program: `import { execSync } from "node:child_process"; export async function main(){execSync("sleep 12");return {status:"ok"}}`,
   });
   const grant = { id: skill.id, hash: skill.hash, confirmed: true };
   await action(core, "main", "skill.authorize", grant);
-  const started = Promise.withResolvers<void>();
-  core.s.events.on("event", (row) => {
-    if (core.s.get(row.ref)?.title === "bash") started.resolve();
-  });
   const running = core.skills.run("main", skill.id, "program", {});
-  await started.promise;
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await new Promise((resolve) => setTimeout(resolve, 120));
   await action(core, "main", "skill.authorize", { ...grant, revoke: true });
-  await assert.rejects(running);
+  await assert.rejects(running, /aborted/i);
 });
 
 test("editing skill source saves a new version that later runs the edited program", async (ctx) => {
@@ -152,7 +147,11 @@ test("edited Shell skills require fresh authorization and run their new command"
     title: skill.title,
     skill: {
       ...definition,
-      program: `export async function main(){\n const reply=await tools.bash({command:"printf 'edited-result'"});\n return {status:"ok",data:reply.output}\n }`,
+      program: `import { execSync } from "node:child_process";
+export async function main(){
+ const output=execSync("printf 'edited-result'",{encoding:"utf8"});
+ return {status:"ok",data:output}
+ }`,
       test: `import {main as run} from './program.mjs';export async function main(){return (await run()).data==="edited-result"}`,
       check: `export function main({result}){return result.data==="edited-result"}`,
     },

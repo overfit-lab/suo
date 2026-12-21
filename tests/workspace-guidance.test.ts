@@ -139,14 +139,12 @@ test("a new directory supplies scoped instructions on first use and local tools 
     path: join(outside, "nested/created.txt"),
     content: "created directly",
   });
-  assert.ok(written.hash);
+  assert.equal(written.ok, true);
   const edited = await tools.edit.call({
     path: join(outside, "nested/created.txt"),
-    hash: written.hash,
-    oldText: "created",
-    newText: "updated",
+    edits: [{ oldText: "created", newText: "updated" }],
   });
-  assert.ok(edited.hash);
+  assert.equal(edited.ok, true);
   assert.equal(
     (await tools.read.call({ path: join(outside, "nested/created.txt") })).text,
     "updated directly",
@@ -337,10 +335,8 @@ test("commands, computed tool results and pre-edit checks expose nested instruct
     preview.text,
     /global for project[\s\S]*shared rule[\s\S]*edit carefully/,
   );
-  const result = await tools.code_mode.call({
-    code: `return (await tools.read({path:'docs/example.txt'})).text.length`,
-  });
-  assert.equal(result.result, 3);
+  const result = await tools.read.call({ path: "docs/example.txt" });
+  assert.equal(result.text.length, 3);
   assert.match(result.workspaceGuide, /write in Chinese/);
 });
 

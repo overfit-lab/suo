@@ -151,7 +151,7 @@ export const modelOperationNames = {
   ls: "List directory",
   find: "Find files",
   grep: "Search file contents",
-  code_mode: "Run program",
+  codemode: "Run program",
   bash: "Run command",
   process: "Manage process",
   tool_search: "Find available tools",
