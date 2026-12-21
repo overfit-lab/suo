@@ -4,7 +4,6 @@ import {
   action,
   flash,
   refresh,
-  ruleScope,
   type Item,
   type Snapshot,
 } from "./api";
@@ -37,7 +36,7 @@ export function DeleteRule({
     setBusy(true);
     try {
       const confirmed = await confirmChoice(
-        `适用范围为「${ruleScope(data, rule)}」。删除后，这条${kind}及其全部子节点会一起移除，保留以往的执行记录。` +
+        `删除后，这条${kind}及其全部子节点会一起移除，保留以往的执行记录。` +
           (rule.spec.phase === "before_action"
             ? "该权限检查将停止生效。"
             : "") +

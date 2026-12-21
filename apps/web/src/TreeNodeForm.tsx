@@ -10,7 +10,7 @@ import {
   NativeSelectOption,
 } from "./components/ui/native-select";
 import { confirmChoice } from "./components/Decision";
-import { ScopeField, TriggerField } from "./BranchFields";
+import { TriggerField } from "./BranchFields";
 import { TreeInjectFields } from "./TreeInjectFields";
 import {
   branches,
@@ -54,7 +54,7 @@ export function TreeNodeForm({
   const { spec } = draft;
   const { phase, on, parent } = spec;
   const value = node!;
-  const scope = spec.scope?.conversationId || LIFE_CHAT;
+  const scope = LIFE_CHAT;
   const setSpec = (fields: Partial<Draft["spec"]>) =>
     update({ ...draft, spec: { ...spec, ...fields } });
   const patch = (fields: Record<string, unknown>) =>
@@ -132,7 +132,7 @@ export function TreeNodeForm({
             parent={parent}
             phase={phase}
             on={on}
-            change={(on) => setSpec({ on, dedupeBy: undefined })}
+            change={(nextOn) => setSpec({ on: nextOn, dedupeBy: undefined })}
             changePhase={async (next, event) => {
               const config = triggerDefaults(parent, next);
               if (event !== undefined) config.on = event;
@@ -164,13 +164,6 @@ export function TreeNodeForm({
               />
             </Label>
           )}
-          <ScopeField
-            chats={data.chats}
-            value={spec.scope?.conversationId}
-            change={(conversationId) =>
-              setSpec({ scope: { ...spec.scope, conversationId } })
-            }
-          />
         </>
       )}
     </TriggerConditions>

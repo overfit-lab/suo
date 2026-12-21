@@ -16,10 +16,11 @@ import {
   Settings2,
   Timer,
   MessageCircle,
+  Mail,
+  Rss,
 } from "lucide-react";
 import { action, api } from "./api";
 import type { Workspace } from "./main";
-import { Configuration } from "./Configuration";
 import { AssistantSettings } from "./AssistantSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import {
@@ -36,6 +37,9 @@ import { Radio, RadioIndicator, RadioGroup } from "@ui-sdk/react/radio";
 import { RunSettings } from "./RunSettings";
 import { WebSettings } from "./WebSettings";
 import { QqSettings } from "./QqSettings";
+import { FeedSettings } from "./FeedSettings";
+import { EmailSettings } from "./EmailSettings";
+import { McpSettings } from "./McpSettings";
 import "./settings.css";
 
 const sections = [
@@ -44,6 +48,8 @@ const sections = [
   { value: "assistants", label: "助手", icon: Bot },
   { value: "models", label: "模型服务", icon: Boxes },
   { value: "qq", label: "QQ 机器人", icon: MessageCircle },
+  { value: "email", label: "电子邮件", icon: Mail },
+  { value: "feeds", label: "订阅源", icon: Rss },
   { value: "web", label: "联网", icon: Globe },
   { value: "projects", label: "项目", icon: FolderOpen },
   { value: "runs", label: "跟进与额度", icon: Timer },
@@ -256,9 +262,9 @@ export function Settings(work: Workspace) {
           </div>
         </aside>
         <div className="settings-pane" key={current.value}>
-          {!["models", "qq", "connections"].includes(current.value) && (
-            <h2>{current.label}</h2>
-          )}
+          {!["models", "qq", "email", "feeds", "connections"].includes(
+            current.value,
+          ) && <h2>{current.label}</h2>}
           {current.value === "general" && <General work={work} save={save} />}
           {current.value === "profile" && (
             <ProfileSettings
@@ -274,6 +280,12 @@ export function Settings(work: Workspace) {
           {current.value === "web" && <WebSettings data={data} save={save} />}
           {current.value === "qq" && (
             <QqSettings data={data} title={current.label} />
+          )}
+          {current.value === "email" && (
+            <EmailSettings data={data} title={current.label} />
+          )}
+          {current.value === "feeds" && (
+            <FeedSettings data={data} title={current.label} />
           )}
           {current.value === "projects" && <ProjectSettings work={work} />}
           {current.value === "runs" && <RunSettings data={data} save={save} />}
@@ -304,7 +316,7 @@ export function Settings(work: Workspace) {
             </>
           )}
           {current.value === "connections" && (
-            <Configuration key={current.value} {...work} kind="mcp" />
+            <McpSettings data={data} chat={chat} />
           )}
         </div>
       </div>

@@ -73,7 +73,7 @@ export function learningTools(
   );
   const learning = learningCapabilities(s.prefs()["learning.mode"]);
   if (learning.author) {
-    if (chat === "main" && learning.execute)
+    if (learning.execute)
       expose(
         "tree_edit",
         "Edit any editable behavior tree node with the current root revision from tree_get.",
@@ -95,25 +95,24 @@ export function learningTools(
           );
           return { revision: result.version, nodeId: result.nodeId };
         },
-        { effect: "send", approval: "更改所有聊天的行为树分支或触发条件" },
+        { effect: "send", approval: "更改全局行为树分支或触发条件" },
       );
 
-    if (chat === "main")
-      expose(
-        "tree_set_learning",
-        "Set shared learning thresholds using all limits and the root revision from tree_get.",
-        { revision: z.number().int().nonnegative(), limits: thresholds },
-        (a) => {
-          ensure(
-            learningCapabilities(s.prefs()["learning.mode"]).author,
-            "Learning is paused",
-          );
-          const result = work.tree.setLimits(a.limits, a.revision);
-          return { revision: result.version, limits: result.limits };
-        },
-        { approval: "更改所有聊天的经验整理和规则提炼条件" },
-      );
-    if (chat === "main" && learning.execute)
+    expose(
+      "tree_set_learning",
+      "Set shared learning thresholds using all limits and the root revision from tree_get.",
+      { revision: z.number().int().nonnegative(), limits: thresholds },
+      (a) => {
+        ensure(
+          learningCapabilities(s.prefs()["learning.mode"]).author,
+          "Learning is paused",
+        );
+        const result = work.tree.setLimits(a.limits, a.revision);
+        return { revision: result.version, limits: result.limits };
+      },
+      { effect: "send", approval: "更改全局经验整理和规则提炼条件" },
+    );
+    if (learning.execute)
       expose(
         "tree_set_agent",
         "Set the built-in assistant node shared by all chats.",
@@ -135,12 +134,12 @@ export function learningTools(
         {
           effect: "send",
           approval: (args) =>
-            `更改所有聊天的助手设置，${args.agent ? `将相关内容交给 ${args.agent}` : "恢复跟随聊天或任务"}`,
+            `更改全局助手设置，${args.agent ? `将相关内容交给 ${args.agent}` : "恢复跟随聊天或任务"}`,
         },
       );
     expose(
       "tree_evolve",
-      "Create or replace a behavior tree rule; definition structure is in the guide from tree_get. Updating needs id, revision and the full definition.",
+      "Create or replace a Life-level behavior tree rule; definition structure is in the guide from tree_get. Updating needs id, revision and the full definition.",
       {
         title: text,
         definition: obj.describe("See guide from tree_get"),
@@ -152,17 +151,19 @@ export function learningTools(
           work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
         ),
       {
+        effect: chat === "main" ? "change" : "send",
         approval: (args) => {
           const agents = validateTree(args.definition.root, "simulation");
           validateSkills(s, args.definition.root);
           if (agents.size)
             return `允许规则「${args.title}」将相关内容交给 ${[...agents].join("、")}？`;
+          if (chat !== "main") return `允许修改全局行为树规则「${args.title}」？`;
         },
       },
     );
     expose(
       "tree_remove",
-      "Delete one rule in this chat and its child nodes.",
+      "Delete one rule and its child nodes from the behavior tree.",
       {
         id: id.describe("Rule ID"),
         revision: z.number().int().positive().describe("Current revision"),

@@ -148,11 +148,11 @@ export function systemPrompt(
     );
   if (has("task_create") || has("read"))
     lines.push(
-      context.workspace?.projectId === defaultProjectId
-        ? "Files in the default project are shared across chats; file tools use workspace-relative paths."
-        : "File tools use workspace-relative paths.",
+      context.workspace?.ssh
+        ? "File tools use workspace-relative paths."
+        : "File tools accept paths relative to the current workspace, absolute paths, or ~/ paths.",
     );
-  if (has("read") || has("workspace_request"))
+  if (has("read"))
     lines.push(
       "Check project docs and existing implementation first; search large files before reading by range. Keep user changes; after edits check the diff and verify results.",
     );

@@ -45,7 +45,6 @@ async function switchAssistant(name: RegExp) {
   const current = page.getByRole("combobox", { name: "默认助手" });
   await current.click();
   await page.getByRole("option", { name }).click();
-  await button("确认切换").click();
   await current.filter({ hasText: name }).waitFor();
   await button("返回聊天").click();
 }

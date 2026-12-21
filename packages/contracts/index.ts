@@ -1,7 +1,11 @@
 import type { Activity } from "./activity.ts";
 import { z } from "zod";
 import type { QqUnauthorizedOpenid } from "./qq.ts";
+import type { FeedSubscription } from "./feed.ts";
+import type { EmailStatus } from "./email.ts";
 export type { QqUnauthorizedOpenid } from "./qq.ts";
+export type { FeedSubscription, FeedItem, FeedSourceType, FeedArticleResult } from "./feed.ts";
+export type { EmailStatus, EmailWakeMode, EmailConfigureInput } from "./email.ts";
 export interface Item {
   id: string;
   kind: string;
@@ -80,6 +84,8 @@ export interface Snapshot {
   attempts: Item[];
   preferences: Record<string, string>;
   channels?: Record<string, ChannelStatus>;
+  feeds?: FeedSubscription[];
+  email?: EmailStatus;
   backends: string[];
   workerBackends: string[];
   searchServices: { id: string; local: boolean; environment: boolean }[];

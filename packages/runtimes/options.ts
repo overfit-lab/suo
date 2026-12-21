@@ -21,10 +21,16 @@ type SessionMode = {
   name: string;
   description?: string;
 };
+type SessionModel = {
+  modelId: string;
+  name: string;
+  description?: string;
+};
 export type Session = {
   sessionId: string;
   configOptions?: Config[];
   modes?: { currentModeId: string; availableModes: SessionMode[] };
+  models?: { currentModelId: string; availableModels: SessionModel[] };
 };
 const categories = {
   model: ["model"],
@@ -68,6 +74,20 @@ function resolve(session: Session, key: keyof Selection) {
         ),
       },
     };
+  if (key === "model" && session.models) {
+    const { currentModelId, availableModels } = session.models;
+    return {
+      id: null,
+      group: {
+        currentValue: currentModelId,
+        options: availableModels.map(({ modelId, name, description }) => ({
+          value: modelId,
+          name,
+          description,
+        })),
+      },
+    };
+  }
   if (key !== "permission" || !session.modes) return;
   const { currentModeId, availableModes } = session.modes;
   return {
@@ -111,6 +131,9 @@ export async function configure(
         value,
       });
       session.configOptions = result.configOptions;
+    } else if (key === "model" && session.models) {
+      await request("session/set_model", { sessionId, modelId: value });
+      session.models.currentModelId = value;
     } else if (key === "permission" && session.modes) {
       await request("session/set_mode", { sessionId, modeId: value });
       session.modes.currentModeId = value;

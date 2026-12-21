@@ -91,6 +91,8 @@ export const treeEdit = z.discriminatedUnion("op", [
     titleTemplate: z.string().max(400).nullable().optional(),
     reason: z.string().max(4000).optional(),
     agent: z.string().min(1).nullable().optional(),
+    model: z.string().min(1).nullable().optional(),
+    effort: z.string().min(1).nullable().optional(),
     policy: z.enum(["all", "any", "collect"]).optional(),
     seconds: z.number().finite().positive().max(2147483).optional(),
     count: z.number().int().min(0).max(3).optional(),

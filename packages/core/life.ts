@@ -14,6 +14,8 @@ import { task, controlTask } from "../tasks/index.ts";
 import { fire, post } from "../behavior/execute.ts";
 import { recover } from "./recovery.ts";
 import { Search } from "../tools/web.ts";
+import { FeedService } from "../feeds/service.ts";
+import { EmailService } from "../email/service.ts";
 import { Store } from "../storage/index.ts";
 import { initializeDefaultProject } from "../permissions/defaultProject.ts";
 import { Memory } from "../memory/index.ts";
@@ -36,6 +38,8 @@ export abstract class Life {
   runtime: Runtimes;
   mcp: Connectors;
   search: Search;
+  feeds: FeedService;
+  email: EmailService;
   active = new Map<string, AbortController>();
   behaviors = new WeakMap<AbortSignal, { key: string; wake: () => void }>();
   live = new Map<string, any>();
@@ -57,8 +61,10 @@ export abstract class Life {
     this.tree = new Tree(this.s, this.memory, (name, background) =>
       this.runtime.requireAgent(name, background),
     );
-    this.mcp = new Connectors(this.s);
+    this.mcp = new Connectors(this.s, this.runtime.credentials);
     this.search = new Search(this.runtime.credentials);
+    this.feeds = new FeedService(this.s);
+    this.email = new EmailService(this.s, this.runtime.credentials);
   }
   approval = approval;
   checkAction = checkAction;

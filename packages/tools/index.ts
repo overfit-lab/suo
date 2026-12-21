@@ -28,6 +28,8 @@ import {
 } from "../permissions/mode.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { webFetch, webPolicy } from "./web.ts";
+import { feedTools } from "./feed.ts";
+import { emailTools } from "./email.ts";
 import { browserTool } from "./browser.ts";
 import { z } from "zod";
 import type { Life } from "../core/life.ts";
@@ -81,6 +83,14 @@ const primary = new Set([
   "web_search",
   "web_fetch",
   "browser",
+  "feed_subscribe",
+  "feed_list",
+  "feed_read",
+  "feed_read_article",
+  "email_search",
+  "email_read",
+  "email_create_draft",
+  "email_send",
   "read",
   "write",
   "edit",
@@ -100,7 +110,6 @@ const primary = new Set([
   "send_agent",
   "cancel_agent",
   "note_parent",
-  "workspace_request",
   "workspace_guide",
   "workspace_skill",
   "project_list",
@@ -108,6 +117,9 @@ const primary = new Set([
   "history_search",
   "memory_search",
   "memory_propose",
+  "intention_create",
+  "intention_list",
+  "intention_cancel",
   "task_get",
   "tree_get",
   "result_submit",
@@ -318,6 +330,10 @@ export function registry(
     delegateTools(work, chat, runId, expose, worker, scope.children);
   if (!limited && !worker && !readOnly)
     taskTool(work, chat, runId, expose, capabilities(backend).background);
+  if (!limited && !worker && !scope.skillExecution) {
+    feedTools(work, expose);
+    emailTools(work, expose);
+  }
   if (!limited) {
     if (pi && !scope.skillExecution) {
       const code = new CodeMode();

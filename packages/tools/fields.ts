@@ -14,7 +14,7 @@ export const filePath = z
   .string()
   .min(1)
   .max(1000)
-  .describe("Workspace-relative path");
+  .describe("File path (relative to workspace, absolute, or ~/...)");
 
 export const fileHash = z
   .string()

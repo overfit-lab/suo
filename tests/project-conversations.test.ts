@@ -105,7 +105,8 @@ test("a delegated task gets a fresh child, reports to its parent and uses a priv
   assert.equal(result.status, "completed", result.error);
   assert.equal(result.spent.calls, 1);
   assert.equal(core.s.need(result.targetChat).parentId, chat);
-  assert.ok(core.s.messages(chat).some((m) => m.text === "reviewed"));
+  assert.equal(result.progress, "reviewed");
+  assert.ok(!core.s.messages(chat).some((m) => m.text === "reviewed"));
   assert.equal(
     readFileSync(join(result.copy.directory, "note"), "utf8"),
     "ready",
@@ -397,29 +398,19 @@ test("rewind includes background command writes and read-only commands work in l
   assert.equal(existsSync(join(directory, "result")), false);
 });
 
-test("a project rule follows its chats and a learned rule stays with its originating chat", async (t) => {
+test("a Life-level project rule matches via event.projectId across chats", async (t) => {
   const { core, project, open } = await setup(t);
   const chat = open(),
     peer = open();
   const spec = {
     on: "project.changed",
-    root: { type: "nothing" },
-    scope: { projectId: project.id },
+    root: {
+      type: "nothing",
+      when: { path: "event.projectId", op: "eq", value: project.id },
+    },
   };
   const shared = core.tree.save("main", "shared", spec);
   assert.ok(core.tree.visible(shared, chat));
   assert.ok(core.tree.visible(shared, peer));
-  const local = core.tree.save(
-    chat,
-    "local",
-    spec,
-    undefined,
-    undefined,
-    false,
-  );
-  assert.equal(core.tree.visible(local, peer), false);
-  assert.throws(() =>
-    core.tree.save("main", "foreign", spec, undefined, undefined, false),
-  );
-  core.tree.save(chat, "updated", spec, local.id, local.revision, false);
+  core.tree.save(chat, "updated", spec, shared.id, shared.revision, false);
 });

@@ -257,6 +257,16 @@ export function seed() {
             "处理来自规则和其他聊天的请求",
             "agent.requested",
           ),
+          agent(
+            "schedule_task",
+            "定时执行类日程到点时交由助手处理",
+            "schedule.due",
+            eq("event.scheduleKind", "task"),
+            "event",
+            {
+              requires: eq("chat.archived", false),
+            },
+          ),
           eventDelivery(),
           agent("skill_request", "技能需要判断时交给助手", "skill.escalated"),
           agent("task_request", "把分派的工作交给助手", "task.dispatched"),

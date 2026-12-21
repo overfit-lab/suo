@@ -155,7 +155,7 @@ export function useTreeEditor(
   }
 
   function stage(draft: Draft) {
-    const spec = { ...draft.spec, scope: {} };
+    const spec = { ...draft.spec };
     change({
       draft: { title: draft.title, spec },
       creating: true,
@@ -234,11 +234,17 @@ export function useTreeEditor(
     });
   }
 
-  function agent(value?: string) {
+  function agent(selection: {
+    agent?: string;
+    model?: string;
+    effort?: string;
+  }) {
     return run(async () => {
       await action(LIFE_CHAT, "tree.agent", {
         id: active,
-        agent: value ?? null,
+        agent: selection.agent ?? null,
+        model: selection.model ?? null,
+        effort: selection.effort ?? null,
         expectedRevision: definition.revision,
       });
       return active;

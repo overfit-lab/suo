@@ -86,19 +86,15 @@ test("deletion requires the current revision and protects built-ins and other re
   assert.equal(core.tree.decide("event", single.on, "main", {}).route, "agent");
 });
 
-test("agent removal requires approval for that version of a local rule and rejects protected scopes", async (t) => {
+test("agent removal requires approval for that version and rejects before_action guard rules", async (t) => {
   const { core } = fixture(t);
   const tools = registry(core, "main", uid(), AbortSignal.timeout(10000));
-  const peer = core.chats.new({ title: "另一个聊天" });
-  const scope = { conversationId: "main" };
-  for (const spec of [
-    single,
-    { ...single, scope: { conversationId: peer.id } },
-    { on: "read", phase: "before_action", scope, root: { type: "ask" } },
-  ]) {
-    const protectedRule = core.tree.save("main", "保护规则", spec);
-    await assert.rejects(tools.tree_remove.call(ref(protectedRule)));
-  }
+  const guardRule = core.tree.save("main", "保护规则", {
+    on: "read",
+    phase: "before_action",
+    root: { type: "ask" },
+  });
+  await assert.rejects(tools.tree_remove.call(ref(guardRule)));
   assert.equal(core.s.all("approval").length, 0);
   const local = await tools.tree_evolve.call({
     title: "临时检查",
@@ -116,7 +112,7 @@ test("agent removal requires approval for that version of a local rule and rejec
   const changed = core.tree.save(
     "main",
     local.title,
-    { ...single, scope, parent: "root" },
+    { ...single, parent: "root" },
     local.id,
     local.revision,
   );
@@ -126,7 +122,7 @@ test("agent removal requires approval for that version of a local rule and rejec
   await respond(true);
   await allowed;
   assert.equal(core.s.get(changed.id), undefined);
-  assert.equal(core.s.all("rule").length, 3);
+  assert.equal(core.s.all("rule").length, 1);
 });
 
 test("a running branch finishes its remaining steps before the owner removes it", async (t) => {

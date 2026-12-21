@@ -1,10 +1,25 @@
 import type { Host } from "./types.ts";
-import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import { ensure } from "../storage/index.ts";
 import {
   invalidPathCharacters,
   sensitivePath,
 } from "../contracts/workspace.ts";
+
+export function resolveLocalPath(root: string, path: string): string {
+  ensure(
+    typeof path === "string" &&
+      path.length > 0 &&
+      !invalidPathCharacters.test(path) &&
+      !/[\x00-\x1f]/.test(path),
+    "Enter a valid file path",
+  );
+  if (path === ".") return root;
+  if (path === "~") return homedir();
+  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2));
+  return isAbsolute(path) ? resolve(path) : resolve(root, path);
+}
 
 export function relativeParts(path: string): string[] {
   ensure(

@@ -23,7 +23,6 @@ export type Draft = {
     root: Node;
     parent: Parent;
     order: number;
-    scope?: { conversationId?: string; projectId?: string };
     dedupeBy?: string[];
   };
 };
@@ -65,13 +64,11 @@ export function newBranch(
   title: string,
   trigger: Pick<Draft["spec"], "parent" | "phase" | "on">,
   root: Node,
-  conversationId?: string,
 ): Draft {
   return {
     title,
     spec: {
       ...trigger,
-      scope: conversationId ? { conversationId } : {},
       order: 100,
       root,
     },

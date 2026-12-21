@@ -55,9 +55,7 @@ export function TreeSimulation({
   result: (steps?: Step[]) => void;
   select: (item: TreeItem) => void;
 }) {
-  const [chat, setChat] = useState(
-    item?.draft?.spec.scope?.conversationId ?? LIFE_CHAT,
-  );
+  const [chat, setChat] = useState(LIFE_CHAT);
   const initial = deriveProbeForItem(model, item, limits);
   const [trigger, setTrigger] = useState<{
     phase: Phase | "approval";

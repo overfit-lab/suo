@@ -255,11 +255,6 @@ export class Chats {
           });
       }
       this.s.db.prepare("DELETE FROM messages WHERE chat=?").run(id);
-      this.s.db
-        .prepare(
-          "DELETE FROM items WHERE kind IN ('rule','ruleVersion') AND json_extract(payload,'$.spec.scope.conversationId')=?",
-        )
-        .run(id);
       invalidateSessions(this.s, id);
       this.s.db.prepare("DELETE FROM items WHERE chat=?").run(id);
       this.s.del(id);

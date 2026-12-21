@@ -64,6 +64,8 @@ const typeSpecificKeys = [
   "titleTemplate",
   "reason",
   "agent",
+  "model",
+  "effort",
   "policy",
   "seconds",
   "count",
@@ -214,11 +216,22 @@ function applyUpdate(
       "请选择助手节点",
     );
     const effectiveOn = item.on ?? on;
-    if (edit.agent === null) delete item.agent;
-    else {
+    if (edit.agent === null) {
+      delete item.agent;
+      delete item.model;
+      delete item.effort;
+    } else {
       ctx?.requireAgent(edit.agent, effectiveOn !== "message.received");
       item.agent = edit.agent;
     }
+  }
+  if (edit.model !== undefined) {
+    if (edit.model) item.model = edit.model;
+    else delete item.model;
+  }
+  if (edit.effort !== undefined) {
+    if (edit.effort) item.effort = edit.effort;
+    else delete item.effort;
   }
   if (edit.policy !== undefined) {
     ensure(item.type === "parallel", "请选择并行节点");

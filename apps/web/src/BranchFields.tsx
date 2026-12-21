@@ -16,34 +16,7 @@ import {
   NativeSelectOption,
 } from "./components/ui/native-select";
 import { options } from "./TreeNodes";
-import type { Item } from "./api";
 
-export function ScopeField({
-  chats,
-  value,
-  change,
-}: {
-  chats: Item[];
-  value?: string;
-  change: (id: string | undefined) => void;
-}) {
-  return (
-    <Label>
-      适用范围
-      <NativeSelect
-        value={value || ""}
-        onChange={(event) => change(event.target.value || undefined)}
-      >
-        <NativeSelectOption value="">所有聊天</NativeSelectOption>
-        {chats.map((row) => (
-          <NativeSelectOption key={row.id} value={row.id}>
-            仅 {row.title}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </Label>
-  );
-}
 export function TriggerField({
   parent,
   phase,

@@ -63,23 +63,6 @@ export async function api<T = any>(
   }
   return data;
 }
-export function ruleScope(data: Snapshot, rule: Item) {
-  const { conversationId, projectId } = rule.spec.scope;
-  return (
-    [
-      projectId
-        ? data.projects.find((project) => project.id === projectId)?.title ||
-          "指定项目"
-        : null,
-      conversationId
-        ? data.chats.find((chat) => chat.id === conversationId)?.title ||
-          "指定聊天"
-        : null,
-    ]
-      .filter(Boolean)
-      .join(" · ") || "所有聊天"
-  );
-}
 export const ended = (row: Item) =>
   ["completed", "done", "cancelled"].includes(row.status);
 export function assistantSetup(data: Snapshot) {

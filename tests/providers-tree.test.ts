@@ -331,8 +331,11 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
   const scoped = core.tree.save(first.id, "本聊天", {
     phase: "context",
     on: "message",
-    scope: { conversationId: first.id },
-    root: { type: "inject", template: "A 资料" },
+    root: {
+      type: "inject",
+      when: { path: "chat.id", op: "eq", value: first.id },
+      template: "A 资料",
+    },
   });
   const otherTools = registry(
     core,
@@ -342,12 +345,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
   );
   assert.deepEqual(
     (await otherTools.rule_list.call({})).map((row: { id: string }) => row.id),
-    [shared.id],
-  );
-  await assert.rejects(otherTools.rule_get.call({ id: scoped.id }), /chat scope/);
-  assert.doesNotMatch(
-    JSON.stringify(await otherTools.tree_get.call({})),
-    /A 资料/,
+    [scoped.id, shared.id],
   );
   assert.equal(
     core.tree.decide("context", "message", first.id, {}).selected.length,
@@ -370,7 +368,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
   assert.equal(core.s.need(shared.id).hits, 2);
   core.chats.remove(first.id);
   assert.ok(core.s.get(shared.id));
-  assert.ok(!core.s.get(scoped.id));
+  assert.ok(core.s.get(scoped.id));
   const third = core.chats.new({});
   await core.fire(third.id, {
     kind: "message.received",

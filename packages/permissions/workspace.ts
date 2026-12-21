@@ -100,8 +100,8 @@ export function checkWorkspaceRules(
   chat: string,
   action: Record<string, unknown>,
 ) {
-  work.tree.evaluate("before_action", "workspace_request", chat, {
-    action: { ...action, name: "workspace_request" },
+  work.tree.evaluate("before_action", "task_create", chat, {
+    action: { ...action, name: "task_create" },
   });
 }
 

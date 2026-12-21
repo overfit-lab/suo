@@ -94,10 +94,20 @@ export function distill(
     const title = `Call "${skill.title}" · ${phrase}`;
     const definition = {
       on: "message.received",
-      scope: { conversationId: chat, projectId: projectId ?? undefined },
       root: {
         type: "sequence",
         children: [
+          { type: "condition", path: "chat.id", op: "eq", value: chat },
+          ...(projectId
+            ? [
+                {
+                  type: "condition",
+                  path: "chat.projectId",
+                  op: "eq",
+                  value: projectId,
+                },
+              ]
+            : []),
           { type: "condition", path: "event.text", op: "eq", value: phrase },
           {
             type: "condition",

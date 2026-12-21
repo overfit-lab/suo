@@ -90,6 +90,7 @@ export function PanelRows({
               {time(row.at || row.created)}
               {row.until ? ` – ${time(row.until)}` : ""}{" "}
               {panel === "日程" && (row.by === "owner" ? " · 我" : " · 助手")}{" "}
+              {panel === "日程" && row.scheduleKind === "task" && " · 拉起助手执行"}{" "}
               {row.backend && labelOf(row.backend)}{" "}
               {row.repeat &&
                 (

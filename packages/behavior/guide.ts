@@ -21,14 +21,10 @@ export const ruleGuide = {
     parent:
       "Parent branch ID; see parents. Defaults to defaultParent when omitted.",
     phase: "Run phase ID; see phases.",
-    on: "Trigger ID: an events key in the event phase (including clock.tick for periodic/scheduled rules), message in context, an operations key in before_action or after_action, or native/mcp for approval.",
-    scope: {
-      conversationId: "Limit the rule to one chat.",
-      projectId: "Limit the rule to one project.",
-    },
+    on: "Trigger ID: an events key in the event phase (use schedule_create with scheduleKind='task' for chat-scoped timed execution), message in context, an operations key in before_action or after_action, or native/mcp for approval.",
     order: "Number; lower values run first.",
     dedupeBy: ["Fact paths used for deduplication."],
-    root: "Node tree.",
+    root: "Node tree. All rules are Life-level; use when conditions (such as chat.id, chat.projectId or event.projectId) to narrow matching.",
   },
   phases: actionsFor,
   phaseNames: modelPhaseNames,

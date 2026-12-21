@@ -56,7 +56,9 @@ export function summary(
   if (node.type === "stop" && node.target === "branch")
     return stopTargetNames.branch;
   if (node.type === "agent" && node.agent)
-    return [agentTitle(node.agent), node.reason].filter(Boolean).join(" · ");
+    return [agentTitle(node.agent), node.model, node.effort, node.reason]
+      .filter(Boolean)
+      .join(" · ");
   switch (node.type) {
     case "condition":
       return describeGuard(
@@ -293,7 +295,9 @@ export function NodeFields({
                 title="执行助手"
                 trigger={trigger}
                 value={node.agent}
-                change={(agent) => patch({ agent })}
+                model={node.model}
+                effort={node.effort}
+                change={(next) => patch(next)}
               />
             </Label>
           )}

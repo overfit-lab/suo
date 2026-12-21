@@ -49,13 +49,6 @@ export const ruleSchema = z
     on: z.string().regex(/^[\w.:-]{1,100}$/),
     phase: z.enum(phaseIds).default("event"),
     parent: z.enum(branchIds).optional(),
-    scope: z
-      .object({
-        projectId: z.string().min(1).optional(),
-        conversationId: z.string().min(1).optional(),
-      })
-      .strict()
-      .default({}),
     dedupeBy: z.array(z.string()).max(10).optional(),
     order: z.number().default(100),
     root: z.record(z.string(), z.any()),
@@ -66,6 +59,14 @@ export const ruleSchema = z
     ensure(
       parentsFor(spec.phase).includes(parent),
       "请选择适合当前运行阶段的分支",
+    );
+    ensure(
+      spec.phase !== "context" || spec.on === "message",
+      "准备对话阶段的触发事件固定为 message",
+    );
+    ensure(
+      spec.phase !== "event" || spec.on !== "message",
+      "事件触发阶段请使用具体事件名（如 message.received）",
     );
     return { ...spec, parent };
   });

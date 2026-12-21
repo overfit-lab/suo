@@ -4,6 +4,7 @@ import {
   latestOccurrence,
   nextOccurrence,
   repeats,
+  scheduleKinds,
   occurrences,
 } from "../contracts/calendar.ts";
 import type { Item } from "../contracts/index.ts";
@@ -20,8 +21,13 @@ export function saveEntry(
   if (old) authorize(old, chat, by);
   const title = (args.title ?? old?.title)?.trim();
   const repeat = args.repeat ?? old?.repeat ?? "once";
+  const scheduleKind = args.scheduleKind ?? old?.scheduleKind ?? "reminder";
   const zone = args.zone ?? old?.zone ?? s.prefs().timezone;
   ensure(title && repeats.includes(repeat), "Enter a title and choose a repeat interval");
+  ensure(
+    scheduleKinds.includes(scheduleKind),
+    "Choose reminder or task for scheduleKind",
+  );
   ensure(IANAZone.isValidZone(zone) || zone === "UTC", "Invalid time zone");
   const start = calendarTime(args.at ?? old?.start, zone);
   const moved =
@@ -45,6 +51,7 @@ export function saveEntry(
     chat,
     title,
     repeat,
+    scheduleKind,
     zone,
     start,
     until,

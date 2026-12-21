@@ -41,8 +41,7 @@ export function TreeShare({ editor }: { editor: TreeEditor }) {
     .filter((node) => !scope || scope === node.id)
     .map(({ draft }) => {
       const { title, spec } = draft!;
-      const { scope, ...portable } = spec;
-      return { title, spec: portable };
+      return { title, spec };
     });
   const text = JSON.stringify(
     { branches },

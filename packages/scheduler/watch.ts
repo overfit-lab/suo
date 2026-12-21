@@ -63,6 +63,15 @@ export class ProjectWatcher {
                 notice: {
                   title: `${row.title} · Check failed`,
                   body: err(error),
+                  sourceLabel: `项目 · ${row.title}`.slice(0, 80),
+                  links: [
+                    {
+                      kind: "page",
+                      page: "设置",
+                      section: "projects",
+                      label: "查看项目",
+                    },
+                  ],
                   ref: row.id,
                 },
               });

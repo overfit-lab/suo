@@ -3,6 +3,8 @@
   left: 14px;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
   border: 0;
   padding: 0;
   max-height: 50%;
@@ -11,29 +13,34 @@
   z-index: 2;
 }
 .timeline button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   padding: 6px 8px;
   min-height: 16px;
   border-radius: 4px;
-  justify-content: flex-start;
+  background: transparent;
 }
 .timeline span {
-  height: 2px;
-  width: 9px;
+  display: block;
+  height: 2.5px;
+  width: 10px;
   border-radius: 99px;
   background: var(--muted);
-  opacity: 0.32;
+  opacity: 0.5;
   transition:
     width 0.16s ease,
     opacity 0.16s ease,
     background-color 0.16s ease;
 }
 .timeline button[aria-current] span {
-  width: 15px;
+  width: 18px;
   background: var(--ink);
-  opacity: 0.85;
+  opacity: 0.9;
 }
 .timeline button:is(:hover, :focus-visible) span {
-  width: 15px;
+  width: 18px;
+  background: var(--ink);
   opacity: 1;
 }
 .conversation {
@@ -343,30 +350,6 @@
 .context-compact-btn svg {
   width: 14px;
   height: 14px;
-}
-.task-card {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: left;
-  gap: 10px;
-  width: 100%;
-  max-width: 100%;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  padding: 10px 14px;
-  color: var(--ink);
-  margin-top: 10px;
-  font-size: 13.5px;
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
-}
-.task-card:hover {
-  border-color: var(--control-line);
-}
-.task-card small {
-  margin-left: auto;
-  white-space: nowrap;
 }
 .log {
   padding: 0;

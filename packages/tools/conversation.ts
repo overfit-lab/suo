@@ -1,6 +1,6 @@
 import { executionChat } from "../context/projectScope.ts";
 import { saveEntry, removeEntry, recordOutcome } from "../scheduler/entries.ts";
-import { repeats } from "../contracts/calendar.ts";
+import { repeats, scheduleKinds } from "../contracts/calendar.ts";
 import { learningTools } from "./learning.ts";
 import { visibleProjects } from "../permissions/projects.ts";
 import { conversationListIds } from "../contracts/behavior.ts";
@@ -141,7 +141,10 @@ export function conversationTools(
     "notify_owner",
     "Leave a message for the user.",
     { title: text, body: text },
-    (a) => s.inbox(chat, a.title, a.body),
+    (a) =>
+      s.inbox(chat, a.title, a.body, {
+        links: [{ kind: "chat", chat, label: "前往聊天" }],
+      }),
   );
   if (limited) return;
   expose(
@@ -214,10 +217,16 @@ export function conversationTools(
     note: z.string().optional(),
     zone: text.optional(),
     repeat: z.enum(repeats).optional(),
+    scheduleKind: z
+      .enum(scheduleKinds)
+      .optional()
+      .describe(
+        "reminder sends a notification only; task wakes the assistant to execute when due",
+      ),
   };
   expose(
     "schedule_create",
-    "Create a reminder with ISO start and optional end.",
+    "Create a schedule (reminder or scheduled task) with ISO start and optional end.",
     { title: text, when: text, ...entryFields },
     (a) => saveEntry(s, chat, { ...a, at: a.when }, "agent"),
   );

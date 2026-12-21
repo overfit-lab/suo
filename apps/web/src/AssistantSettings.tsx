@@ -1,83 +1,12 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { effortLabels, labelOf } from "../../../packages/contracts/labels.ts";
-import type { Controls } from "../../../packages/runtimes/options.ts";
+import { labelOf } from "../../../packages/contracts/labels.ts";
 import { api, flash, query, refresh } from "./api";
-import { confirmChoice } from "./components/Decision";
 import { Button } from "./components/ui/button";
 import { useProviders } from "./ProviderSettings";
+import { useBackendControls } from "./useBackendControls";
 import { Choice, SettingRow, SettingsGroup } from "./SettingsParts";
 import type { Workspace } from "./main";
-
-function useBackendControls(
-  backend: string,
-  currentModel: string,
-  currentEffort: string,
-) {
-  const isExternal = !!backend && !backend.startsWith("pi/");
-  const options = useQuery({
-    queryKey: ["options", "settings", backend, isExternal ? currentModel : ""],
-    queryFn: () =>
-      api<Controls>(
-        "conversations/new/options?" +
-          new URLSearchParams({
-            backend,
-            ...(isExternal && currentModel ? { model: currentModel } : {}),
-          }),
-      ),
-    enabled: !!backend,
-    staleTime: 300000,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-
-  const loading = !!backend && options.isPending;
-  const modelGroup = isExternal ? options.data?.model : undefined;
-  const modelSupported = !!modelGroup && (modelGroup.options?.length ?? 0) > 0;
-  const modelItems = modelSupported
-    ? [
-        { value: "", label: "助手默认" },
-        ...(modelGroup.options || [])
-          .filter((item) => item.value !== "")
-          .map(({ value, name }) => ({ value, label: name || value })),
-      ]
-    : [];
-  const modelValue =
-    modelSupported && modelItems.some((item) => item.value === currentModel)
-      ? currentModel
-      : "";
-
-  const effortGroup = options.data?.effort;
-  const effortSupported =
-    !!effortGroup && (effortGroup.options?.length ?? 0) > 0;
-  const effortItems = effortSupported
-    ? [
-        { value: "", label: "模型默认" },
-        ...(effortGroup.options || [])
-          .filter((item) => item.value !== "")
-          .map(({ value, name }) => ({
-            value,
-            label: effortLabels[value] || name || value,
-          })),
-      ]
-    : [];
-  const effortValue =
-    effortSupported && effortItems.some((item) => item.value === currentEffort)
-      ? currentEffort
-      : "";
-
-  return {
-    isExternal,
-    loading,
-    modelSupported,
-    modelItems,
-    modelValue,
-    effortSupported,
-    effortItems,
-    effortValue,
-  };
-}
 
 export function AssistantSettings({
   work,
@@ -147,28 +76,14 @@ export function AssistantSettings({
       if (workerEffort) await save("agent.workerEffort", "");
       return;
     }
-    const scope =
-      target === "default"
-        ? "使用默认助手的聊天"
-        : "未单独指定模型的后台任务和委派子代理";
-    if (
-      await confirmChoice(
-        `允许将${scope}的相关内容交给 ${labelOf(id)}？本机助手可能有权访问文件。`,
-        {
-          title: target === "default" ? "更改默认助手" : "更改默认任务助手",
-          accept: "确认切换",
-        },
-      )
-    ) {
-      if (target === "default") {
-        await save("agent.default", id);
-        if (defaultModel) await save("agent.model", "");
-        if (defaultEffort) await save("agent.effort", "");
-      } else {
-        await save("agent.worker", id);
-        if (workerModel) await save("agent.workerModel", "");
-        if (workerEffort) await save("agent.workerEffort", "");
-      }
+    if (target === "default") {
+      await save("agent.default", id);
+      if (defaultModel) await save("agent.model", "");
+      if (defaultEffort) await save("agent.effort", "");
+    } else {
+      await save("agent.worker", id);
+      if (workerModel) await save("agent.workerModel", "");
+      if (workerEffort) await save("agent.workerEffort", "");
     }
   };
 

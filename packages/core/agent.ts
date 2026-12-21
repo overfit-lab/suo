@@ -48,6 +48,8 @@ export async function agentReply(
   backend: string,
   instructions?: string,
   isolated = false,
+  modelOverride?: string,
+  effortOverride?: string,
 ) {
   const s = this.s;
   const { interactive, readOnly } = scope;
@@ -55,8 +57,8 @@ export async function agentReply(
   const chat: Item = {
     ...scope.chat,
     backend: resolved.backend,
-    model: resolved.model,
-    effort: resolved.effort,
+    model: modelOverride ?? resolved.model,
+    effort: effortOverride ?? resolved.effort,
   };
   const current = replyScope(this, m);
   ensure(
@@ -261,6 +263,8 @@ export async function branchReply(
   instructions?: string,
   parentRun?: string,
   branch?: string,
+  model?: string,
+  effort?: string,
 ) {
   return withChatRun(
     work,
@@ -280,6 +284,8 @@ export async function branchReply(
         backend,
         instructions,
         true,
+        model,
+        effort,
       ),
   );
 }
@@ -336,6 +342,8 @@ export async function automatedReply(
   event: AgentEvent,
   agent: string | undefined,
   signal: AbortSignal,
+  model?: string,
+  effort?: string,
 ) {
   const backend =
     agent ?? work.s.need(chat).backend ?? work.s.prefs()["agent.default"];
@@ -361,7 +369,17 @@ export async function automatedReply(
   const stop = () => work.s.updateMessage(message.id, "cancelled");
   signal.addEventListener("abort", stop, { once: true });
   try {
-    const response = await branchReply(work, message, backend, signal);
+    const response = await branchReply(
+      work,
+      message,
+      backend,
+      signal,
+      undefined,
+      undefined,
+      undefined,
+      model,
+      effort,
+    );
     signal.throwIfAborted();
     work.s.updateMessage(message.id, "done");
     return response?.text;

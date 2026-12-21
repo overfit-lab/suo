@@ -53,10 +53,8 @@ export class Tree {
         : [];
     return { ...root, lit, activity: this.activity.snapshot() };
   }
-  visible(rule: Item, chat: string) {
-    const { conversationId, projectId } = rule.spec.scope;
-    if (conversationId && conversationId !== chat) return false;
-    return !projectId || executionChat(this.store,chat).projectId === projectId;
+  visible(_rule: Item, _chat: string) {
+    return true;
   }
   visibleRules(chat: string) {
     return this.store
@@ -110,12 +108,6 @@ export class Tree {
     if (!byOwner) {
       ensure(learningCapabilities(mode).author, "学习已暂停");
       if (rule) {
-        ensure(
-          rule.spec.scope.conversationId === origin &&
-            this.visible(rule, origin),
-          "助手只能修改当前聊天的规则",
-          403,
-        );
         ensure(
           rule.spec.phase !== "before_action",
           "只有你可以修改已有的权限规则",
@@ -176,15 +168,6 @@ export class Tree {
     } = definition as Record<string, unknown>;
     const spec = ruleSchema.parse(structuredClone(body));
     ensure(typeof title === "string" && title.trim(), "请填写名称");
-    if (!byOwner) spec.scope.conversationId ??= origin;
-    if (spec.scope.projectId) {
-      const project = this.store.need(spec.scope.projectId, "project");
-      ensure(
-        byOwner || executionChat(this.store,origin).projectId === project.id,
-        "项目不在当前聊天范围",
-        403,
-      );
-    }
     const agents = validateTree(spec.root as Node, spec.phase);
     for (const agent of agents)
       this.requireAgent(agent, spec.on !== "message.received");
@@ -192,19 +175,8 @@ export class Tree {
       if (node.type === "inject" && node.memory) {
         this.memory.files.refresh();
         node.memory = node.memory.map((ref: string) => {
-          const row = this.memory.resolve(
-            spec.scope.conversationId || origin,
-            ref,
-          );
+          const row = this.memory.resolve(origin, ref);
           ensure(row, "请选择当前范围内已确认的记忆");
-          if (row.scope === "chat") spec.scope.conversationId ??= row.chat;
-          if (row.scope === "project") {
-            spec.scope.projectId ??= row.project;
-            ensure(
-              spec.scope.projectId === row.project,
-              "请选择同一项目的记忆",
-            );
-          }
           return row.id;
         });
       }
@@ -213,17 +185,6 @@ export class Tree {
     validateSkills(this.store, spec.root as Node);
     bind(spec.root as Node);
     assignLeafIds(spec.root as Node, old?.spec.root);
-    const chat = spec.scope.conversationId;
-    if (chat) this.store.need(chat, "chat");
-    ensure(
-      byOwner ||
-        ((!chat || chat === origin) &&
-          (!old ||
-            (old.spec.scope.conversationId === chat &&
-              old.spec.scope.projectId === spec.scope.projectId))),
-      "不能跨聊天修改规则或扩大已有规则的范围",
-      403,
-    );
     const ruleId = old?.id || uid("rule");
     const version = (old?.version || 0) + 1;
     const enabled =
@@ -290,7 +251,13 @@ export class Tree {
   root() {
     return rootOf(this.store);
   }
-  setAgent(id: string, agent: string | null, revision: number) {
+  setAgent(
+    id: string,
+    agent: string | null,
+    revision: number,
+    model?: string | null,
+    effort?: string | null,
+  ) {
     return changeTree(this.store, revision, (root) => {
       const node = configurable(root, id);
       ensure(
@@ -300,10 +267,21 @@ export class Tree {
             ["quiet_review", "dreaming"].includes(node.builtin)),
         "请选择助手节点",
       );
-      if (agent === null) delete node.agent;
-      else {
+      if (agent === null) {
+        delete node.agent;
+        delete node.model;
+        delete node.effort;
+      } else {
         this.requireAgent(agent, node.on !== "message.received");
         node.agent = agent;
+        if (model !== undefined) {
+          if (model) node.model = model;
+          else delete node.model;
+        }
+        if (effort !== undefined) {
+          if (effort) node.effort = effort;
+          else delete node.effort;
+        }
       }
       return id;
     });

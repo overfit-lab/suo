@@ -4,6 +4,10 @@ import { action, type Item } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
 import { askValue } from "./components/Decision";
 
@@ -88,6 +92,16 @@ export function EntryControls({ row }: { row: Item }) {
                 row.until ? format(row.start + row.until - row.at) : ""
               }
             />
+          </Label>
+          <Label>
+            日程类型
+            <NativeSelect
+              name="scheduleKind"
+              defaultValue={row.scheduleKind || "reminder"}
+            >
+              <NativeSelectOption value="reminder">仅提醒</NativeSelectOption>
+              <NativeSelectOption value="task">拉起助手执行</NativeSelectOption>
+            </NativeSelect>
           </Label>
           <Label>
             备注

@@ -112,12 +112,6 @@ export function replay(
       if (!msg || msg.meta.suppressed) continue;
       event.text = msg.text;
     }
-    if (
-      (spec.scope.conversationId && spec.scope.conversationId !== chat) ||
-      (spec.scope.projectId &&
-        spec.scope.projectId !== (event.projectId ?? facts.chat.projectId))
-    )
-      continue;
     total++;
     const current = simulate(
       s,

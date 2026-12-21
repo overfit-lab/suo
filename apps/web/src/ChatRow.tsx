@@ -1,6 +1,5 @@
 import { Avatar } from "./Avatar";
 import { rewindNotice } from "../../../packages/contracts/workspace";
-import { TaskProgress } from "./TaskProgress";
 import { Progress, Usage } from "./Activity";
 import {
   Message as ChatMessage,
@@ -14,7 +13,6 @@ import {
   Pencil,
   RotateCcw,
   Undo2,
-  CircleCheckBig,
   Copy,
   FileText,
   GitBranch,
@@ -36,7 +34,6 @@ export function renderMessage(
   const {
     data,
     chat,
-    openChild,
     go,
     create,
     target,
@@ -75,10 +72,6 @@ export function renderMessage(
       (["web", "cli", "qq"].includes(source.source) &&
         !source.meta.suppressed));
   const editHere = editing?.id === row.id;
-  const tasks = data.tasks.filter(
-    (task) =>
-      task.source === row.id || (!task.source && task.id === row.meta.task),
-  );
   const quoted =
     row.role === "user" && messages.find((msg) => msg.id === row.meta.replyTo);
   return (
@@ -212,22 +205,6 @@ export function renderMessage(
               ) : (
                 <Reply text={row.text} error={row.meta.error} />
               )}
-              {tasks.map((task) => (
-                <div key={task.id}>
-                  <button
-                    type="button"
-                    className="task-card"
-                    onClick={() => openChild("任务", task.id)}
-                  >
-                    <CircleCheckBig />
-                    <span className="truncate">{task.title}</span>
-                    <small>{stateLabels[task.status]}</small>
-                  </button>
-                  {task.status === "running" && task.chat === row.chat && (
-                    <TaskProgress task={task} data={data} current />
-                  )}
-                </div>
-              ))}
               {row.role === "user" &&
                 (row.source === "cli" || row.source === "qq") && (
                   <div className="flex justify-end items-center gap-2 mt-1">

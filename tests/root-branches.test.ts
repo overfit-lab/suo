@@ -78,7 +78,7 @@ test("an assistant can create and edit a top-level subtree scoped to its own cha
       (c: { id: string }) => c.id === row.id,
     ),
   );
-  assert.doesNotMatch(
+  assert.match(
     JSON.stringify(await other.tree_get.call({})),
     /自定义分支|第一版/,
   );
@@ -88,16 +88,15 @@ test("an assistant can create and edit a top-level subtree scoped to its own cha
     title: row.title,
     definition: when("标记", chatMessage("第二版")),
   };
-  await assert.rejects(other.tree_evolve.call(update));
-  await assert.rejects(
-    mine.tree_evolve.call({
-      ...update,
-      definition: { ...update.definition, scope: { conversationId: peer.id } },
-    }),
-  );
+  // Side-chat agent editing the global tree in auto mode requires user approval.
+  const pendingSideEdit = other.tree_evolve.call(update);
+  const [approval] = core.s.byStatus("approval", "pending");
+  assert.ok(approval);
+  await core.decide(approval.id, false, approval.hash, approval.revision);
+  await assert.rejects(pendingSideEdit, /[Aa]uthoriz/);
   const changed = await mine.tree_evolve.call(update);
   assert.equal(await send(core, "标记"), "第二版");
-  assert.notEqual(await send(core, "标记", peer.id), "第二版");
+  assert.equal(await send(core, "标记", peer.id), "第二版");
   const reverted = await action(core, "main", "rule.rollback", {
     id: row.id,
     expectedRevision: core.s.need(row.id).revision,

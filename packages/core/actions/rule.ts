@@ -21,9 +21,8 @@ function preview({ core, chat, args }: ActionContext) {
     args.id,
   );
 }
-function test({ core, args, need, chat: origin }: ActionContext) {
+function test({ core, args, need, chat }: ActionContext) {
   const rule = need("rule");
-  const chat = rule.spec.scope.conversationId ?? origin;
   return simulate(
     core.s,
     chat,
@@ -68,7 +67,13 @@ export const ruleActions: Record<string, ActionHandler> = {
   "tree.toggle": ({ core, args, id, expectedRevision }) =>
     core.tree.toggle(id, args.enabled, expectedRevision),
   "tree.agent": ({ core, args, id, expectedRevision }) =>
-    core.tree.setAgent(id, args.agent, expectedRevision),
+    core.tree.setAgent(
+      id,
+      args.agent,
+      expectedRevision,
+      args.model,
+      args.effort,
+    ),
   "tree.learning": ({ core, args, expectedRevision }) =>
     core.tree.setLimits(args.limits, expectedRevision),
 };

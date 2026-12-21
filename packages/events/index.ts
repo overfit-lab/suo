@@ -6,6 +6,27 @@ import { Store, digest, uid } from "../storage/index.ts";
 import { blackboard, observe } from "../autonomy/index.ts";
 import type { Life } from "../core/life.ts";
 import { read } from "../behavior/evaluator.ts";
+export const noticeLinkSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("url"),
+    url: z.string().url(),
+    label: z.string().min(1).max(40).optional(),
+  }),
+  z.object({
+    kind: z.literal("page"),
+    page: z.string().min(1).max(40),
+    section: z.string().max(60).optional(),
+    item: z.string().max(120).optional(),
+    label: z.string().min(1).max(40).optional(),
+  }),
+  z.object({
+    kind: z.literal("chat"),
+    chat: z.string().min(1).max(120),
+    label: z.string().min(1).max(40).optional(),
+  }),
+]);
+export type NoticeLink = z.infer<typeof noticeLinkSchema>;
+
 const schema = z
   .object({
     kind: z.string().regex(/^[\w.:-]{1,100}$/),
@@ -21,6 +42,8 @@ const schema = z
       .object({
         title: z.string(),
         body: z.string(),
+        sourceLabel: z.string().max(80).optional(),
+        links: z.array(noticeLinkSchema).max(4).optional(),
         schedule: z.string().optional(),
         task: z.string().optional(),
         approval: z.string().optional(),

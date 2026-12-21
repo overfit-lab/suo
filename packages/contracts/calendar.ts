@@ -3,6 +3,8 @@ import type { Item } from "./index.ts";
 
 export const repeats = ["once", "daily", "weekly", "weekdays"] as const;
 export type Repeat = (typeof repeats)[number];
+export const scheduleKinds = ["reminder", "task"] as const;
+export type ScheduleKind = (typeof scheduleKinds)[number];
 export function calendarTime(value: string | number, zone: string) {
   if (typeof value === "number")
     return DateTime.fromMillis(value, { zone }).toMillis();

@@ -109,40 +109,50 @@ test("a worker receives only its assigned workspace, with ordered instructions a
   assert.equal(core.s.need(isolated.id).result, "isolated");
 });
 
-test("a new directory supplies scoped instructions on first use and a switch replaces the skill index", async (t) => {
+test("a new directory supplies scoped instructions on first use and local tools accept absolute and ~/ paths", async (t) => {
   const { core, home } = fixture(t);
   const root = join(home, "workspace");
   put(root, "src/CLAUDE.md", "source rule");
   put(root, "src/lib/AGENTS.md", "library rule");
   put(root, "src/lib/a.txt", "text");
   skill(root, "main skill");
-  const dir = folder(t);
-  put(dir, "AGENTS.md", "mounted rule");
-  skill(dir, "other skill");
+  const outside = folder(t);
+  put(outside, "hello.txt", "outside content");
+  const fakeUserHome = folder(t);
+  put(fakeUserHome, "home-note.txt", "from home");
+  const prevHome = process.env.HOME;
+  process.env.HOME = fakeUserHome;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+  });
   const tools = registry(core, "main", uid(), t.signal);
+  assert.equal(tools.workspace_request, undefined);
   const read = () => tools.read.call({ path: "src/lib/a.txt" });
   assert.match(JSON.stringify(await read()), /source rule.*library rule/);
   assert.doesNotMatch(JSON.stringify(await read()), /source rule|library rule/);
-  const previous = tools.workspace_skill;
-  const switching = tools.workspace_request.call({
-    directory: dir,
-    reason: "查阅",
+  const absRead = await tools.read.call({ path: join(outside, "hello.txt") });
+  assert.equal(absRead.text, "outside content");
+  const homeRead = await tools.read.call({ path: "~/home-note.txt" });
+  assert.equal(homeRead.text, "from home");
+  const written = await tools.write.call({
+    path: join(outside, "nested/created.txt"),
+    content: "created directly",
   });
-  const approval = core.s.byStatus("approval", "pending")[0];
-  await core.decide(approval.id, true, approval.hash, approval.revision);
-  const mounted = JSON.stringify(await switching);
-  assert.match(mounted, /mounted rule.*other skill/);
-  assert.doesNotMatch(mounted, /main skill|PRIVATE SKILL BODY/);
-  await assert.rejects(previous.call({ name: "review" }));
-  assert.match(
-    (await tools.workspace_skill.call({ name: "review" })).text,
-    /other skill/,
+  assert.ok(written.hash);
+  const edited = await tools.edit.call({
+    path: join(outside, "nested/created.txt"),
+    hash: written.hash,
+    oldText: "created",
+    newText: "updated",
+  });
+  assert.ok(edited.hash);
+  assert.equal(
+    (await tools.read.call({ path: join(outside, "nested/created.txt") })).text,
+    "updated directly",
   );
-  await tools.workspace_request.call({ reason: "返回" });
-  assert.match(
-    (await tools.workspace_skill.call({ name: "review" })).text,
-    /main skill/,
-  );
+  const listed = await tools.ls.call({ path: outside });
+  assert.ok(listed.items.some((item: { path: string }) => item.path.endsWith("hello.txt")));
 });
 
 for (const remote of [false, true]) {
@@ -216,10 +226,12 @@ for (const remote of [false, true]) {
       (await fetch("references/help.md")).text,
       /reference for test locally/,
     );
-    await assert.rejects(
-      tools.read.call({ path: ".agents/skills/check/SKILL.md" }),
-      { statusCode: 403 },
-    );
+    if (remote) {
+      await assert.rejects(
+        tools.read.call({ path: ".agents/skills/check/SKILL.md" }),
+        { statusCode: 403 },
+      );
+    }
     await assert.rejects(tools.workspace_skill.call({ name: "invalid" }));
     for (const path of [
       "../bad/SKILL.md",
@@ -368,33 +380,79 @@ test("long rules and multi-byte skill files stay paged, with no access through l
   await assert.rejects(next.workspace_skill.call({ name: "review" }));
 });
 
-test("an ACP session that saw a second workspace resumes from visible chat history only", async (t) => {
-  const { core } = fixture(t);
-  const directory = folder(t);
-  put(directory, "AGENTS.md", "private project rules");
-  const { id } = await action(core, "main", "project.add", { title: "文档" });
-  await action(core, "main", "project.bind", {
-    id,
-    directory,
-    confirmed: true,
+test("global skills in ~/.suo/skills and ~/.agents/skills are indexed with workspace > suo > user precedence", async (t) => {
+  const { core, home } = fixture(t);
+  const fakeUserHome = folder(t);
+  const prevHome = process.env.HOME;
+  process.env.HOME = fakeUserHome;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
   });
-  core.runtime.adapters.codex = [
-    process.execPath,
-    resolve("tests/session-agent.mjs"),
-  ];
-  core.chats.change("main", { backend: "codex" });
-  const run = core.runtime.run.bind(core.runtime);
-  core.runtime.run = async (req) => {
-    const mounted = await req.tools.workspace_request.call({
-      projectId: id,
-      reason: "查阅",
-    });
-    assert.match(mounted.workspaceGuide, /private project rules/);
-    return run(req);
-  };
-  const first = JSON.parse(await turn(core));
-  core.runtime.run = run;
-  const next = JSON.parse(await turn(core));
-  assert.ok(next.history);
-  assert.notEqual(next.sessionId, first.sessionId);
+
+  // 1. User global skill (~/.agents/skills)
+  put(
+    join(fakeUserHome, ".agents/skills/user-only"),
+    "SKILL.md",
+    "---\nname: user-only\ndescription: user global skill\n---\nUSER GLOBAL BODY",
+  );
+  put(
+    join(fakeUserHome, ".agents/skills/user-only"),
+    "references/note.md",
+    "USER GLOBAL REF",
+  );
+  put(
+    join(fakeUserHome, ".agents/skills/shared"),
+    "SKILL.md",
+    "---\nname: shared\ndescription: from user home\n---\nFROM USER HOME",
+  );
+
+  // 2. Suo global skill (~/.suo/skills)
+  put(
+    join(home, "skills/suo-only"),
+    "SKILL.md",
+    "---\nname: suo-only\ndescription: suo global skill\n---\nSUO GLOBAL BODY",
+  );
+  put(
+    join(home, "skills/shared"),
+    "SKILL.md",
+    "---\nname: shared\ndescription: from suo home\n---\nFROM SUO HOME",
+  );
+  put(
+    join(home, "skills/overridden"),
+    "SKILL.md",
+    "---\nname: overridden\ndescription: from suo home\n---\nOVER FROM SUO",
+  );
+
+  // 3. Workspace skill (<workspace>/.agents/skills)
+  const ws = join(home, "workspace");
+  put(
+    join(ws, ".agents/skills/overridden"),
+    "SKILL.md",
+    "---\nname: overridden\ndescription: from workspace\n---\nOVER FROM WORKSPACE",
+  );
+
+  const tools = registry(core, "main", uid(), t.signal);
+  const guide = await tools.workspace_guide.call({});
+  assert.match(guide.text, /user-only: user global skill/);
+  assert.match(guide.text, /suo-only: suo global skill/);
+  assert.match(guide.text, /shared: from suo home/);
+  assert.match(guide.text, /overridden: from workspace/);
+
+  const userDoc = await tools.workspace_skill.call({ name: "user-only" });
+  assert.match(userDoc.text, /USER GLOBAL BODY/);
+  const userRef = await tools.workspace_skill.call({
+    name: "user-only",
+    file: "references/note.md",
+  });
+  assert.equal(userRef.text, "USER GLOBAL REF");
+
+  const suoDoc = await tools.workspace_skill.call({ name: "suo-only" });
+  assert.match(suoDoc.text, /SUO GLOBAL BODY/);
+
+  const sharedDoc = await tools.workspace_skill.call({ name: "shared" });
+  assert.match(sharedDoc.text, /FROM SUO HOME/);
+
+  const overDoc = await tools.workspace_skill.call({ name: "overridden" });
+  assert.match(overDoc.text, /OVER FROM WORKSPACE/);
 });

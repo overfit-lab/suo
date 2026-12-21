@@ -17,6 +17,7 @@ import { Button } from "./components/ui/button";
 import { action, flash } from "./api";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
+import { useBackendControls } from "./useBackendControls";
 import { type PanelState } from "./usePanel";
 import { Textarea } from "./components/ui/textarea";
 export function PanelForm({
@@ -39,6 +40,15 @@ export function PanelForm({
   workers,
 }: PanelState & { onSaved?: () => void }) {
   const [access, setAccess] = useState("none");
+  const defaultWorker = workers.includes(agent) ? agent : workers[0] || "";
+  const [workerBackend, setWorkerBackend] = useState(defaultWorker);
+  const [workerModel, setWorkerModel] = useState("");
+  const [workerEffort, setWorkerEffort] = useState("");
+  const workerControls = useBackendControls(
+    panel === "任务" ? workerBackend : "",
+    workerModel,
+    workerEffort,
+  );
   const project = data.projects.find((row) => row.id === chat.projectId);
   const hasDirectory = !!project?.directory;
   const workspace =
@@ -57,6 +67,8 @@ export function PanelForm({
           auto: args.auto === "on",
           ...(panel === "任务"
             ? {
+                ...(workerModel ? { model: workerModel } : {}),
+                ...(workerEffort ? { effort: workerEffort } : {}),
                 delegated: args.useProject === "on",
                 workspace: args.copyMode || "share",
                 budget: Object.fromEntries(
@@ -74,6 +86,8 @@ export function PanelForm({
         set("");
         form.reset();
         setAccess("none");
+        setWorkerModel("");
+        setWorkerEffort("");
         archive(false);
         setDeleted(false);
         if (calendar) selectDate(DateTime.fromISO(String(args.at), { zone }));
@@ -119,6 +133,10 @@ export function PanelForm({
               <NativeSelectOption value="weekdays">工作日</NativeSelectOption>
               <NativeSelectOption value="weekly">每周</NativeSelectOption>
             </NativeSelect>
+            <NativeSelect aria-label="日程类型" name="scheduleKind">
+              <NativeSelectOption value="reminder">仅提醒</NativeSelectOption>
+              <NativeSelectOption value="task">拉起助手执行</NativeSelectOption>
+            </NativeSelect>
           </div>
           <Collapsible>
             <CollapsibleTrigger>结束时间与备注</CollapsibleTrigger>
@@ -144,9 +162,14 @@ export function PanelForm({
             </Label>
             <div className="row">
               <NativeSelect
-                defaultValue={workers.includes(agent) ? agent : workers[0]}
+                value={workerBackend}
                 name="backend"
                 aria-label="执行助手"
+                onChange={(event) => {
+                  setWorkerBackend(event.target.value);
+                  setWorkerModel("");
+                  setWorkerEffort("");
+                }}
               >
                 {workers.map((id) => (
                   <NativeSelectOption key={id} value={id}>
@@ -160,6 +183,61 @@ export function PanelForm({
                 <NativeSelectOption value="new">独立聊天</NativeSelectOption>
               </NativeSelect>
             </div>
+            {workerControls.isExternal &&
+              (workerControls.loading || workerControls.modelSupported) && (
+                <Label>
+                  模型
+                  <NativeSelect
+                    value={workerControls.modelValue}
+                    aria-label="执行模型"
+                    disabled={
+                      workerControls.loading || !workerControls.modelSupported
+                    }
+                    onChange={(event) => {
+                      setWorkerModel(event.target.value);
+                      setWorkerEffort("");
+                    }}
+                  >
+                    {workerControls.loading ? (
+                      <NativeSelectOption value="">
+                        正在获取模型列表…
+                      </NativeSelectOption>
+                    ) : (
+                      workerControls.modelItems.map((item) => (
+                        <NativeSelectOption key={item.value} value={item.value}>
+                          {item.label}
+                        </NativeSelectOption>
+                      ))
+                    )}
+                  </NativeSelect>
+                </Label>
+              )}
+            {workerBackend &&
+              (workerControls.loading || workerControls.effortSupported) && (
+                <Label>
+                  思考强度
+                  <NativeSelect
+                    value={workerControls.effortValue}
+                    aria-label="执行思考强度"
+                    disabled={
+                      workerControls.loading || !workerControls.effortSupported
+                    }
+                    onChange={(event) => setWorkerEffort(event.target.value)}
+                  >
+                    {workerControls.loading ? (
+                      <NativeSelectOption value="">
+                        正在获取支持档位…
+                      </NativeSelectOption>
+                    ) : (
+                      workerControls.effortItems.map((item) => (
+                        <NativeSelectOption key={item.value} value={item.value}>
+                          {item.label}
+                        </NativeSelectOption>
+                      ))
+                    )}
+                  </NativeSelect>
+                </Label>
+              )}
             {hasDirectory && (
               <Label>
                 工作方式

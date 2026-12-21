@@ -460,3 +460,69 @@ test("in-flight clock.tick rules skip re-entry while independent sibling rules s
   await idle(core);
   assert.equal(slowRuns, 2);
 });
+
+test("Life-level rules reject legacy scope fields and invalid phase/on combinations", (t) => {
+  const { core } = fixture(t);
+  const side = core.chats.new({ title: "支线" });
+
+  assert.throws(
+    () =>
+      core.tree.save("main", "非法作用域", {
+        on: "clock.tick",
+        scope: { conversationId: side.id },
+        root: remind("ping"),
+      }),
+    /unrecognized_keys/,
+  );
+
+  assert.throws(
+    () =>
+      core.tree.save("main", "事件阶段误用 message", {
+        phase: "event",
+        on: "message",
+        root: remind("ping"),
+      }),
+    /message\.received/,
+  );
+
+  assert.throws(
+    () =>
+      core.tree.save("main", "上下文阶段误用事件名", {
+        phase: "context",
+        on: "message.received",
+        root: { type: "inject", template: "note" },
+      }),
+    /固定为 message/,
+  );
+
+  const saved = core.tree.save("main", "全局心跳", {
+    on: "clock.tick",
+    root: remind("ping"),
+  });
+  assert.equal(saved.spec.on, "clock.tick");
+
+  // Built-in agent node persists model and reasoning effort and clears them when reset.
+  const rev0 = core.tree.root().revision;
+  core.tree.setAgent(
+    "owner_message",
+    "pi/openai/gpt-4.1",
+    rev0,
+    "gpt-5.4",
+    "high",
+  );
+  const updated = core.tree
+    .root()
+    .children?.find((c) => c.id === "dispatch")
+    ?.children?.find((c) => c.id === "owner_message");
+  assert.equal(updated?.agent, "pi/openai/gpt-4.1");
+  assert.equal(updated?.model, "gpt-5.4");
+  assert.equal(updated?.effort, "high");
+  core.tree.setAgent("owner_message", null, core.tree.root().revision);
+  const reset = core.tree
+    .root()
+    .children?.find((c) => c.id === "dispatch")
+    ?.children?.find((c) => c.id === "owner_message");
+  assert.equal(reset?.agent, undefined);
+  assert.equal(reset?.model, undefined);
+  assert.equal(reset?.effort, undefined);
+});

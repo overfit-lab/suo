@@ -50,13 +50,7 @@ export function evaluation(
     accept(node) {
       if (exclude?.has(node.id)) return false;
       if (!node.rule) return true;
-      const { scope } = node.rule.spec;
-      return (
-        !facts.readOnly &&
-        (!scope.conversationId || scope.conversationId === chat) &&
-        (!scope.projectId || scope.projectId === projectId) &&
-        shortcutAvailable(store, node.rule, projectId)
-      );
+      return !facts.readOnly && shortcutAvailable(store, node.rule);
     },
   });
   return { run, entries, revision: definition.revision };

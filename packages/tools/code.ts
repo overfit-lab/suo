@@ -47,14 +47,10 @@ export class CodeMode {
               // A cell often returns only a computed value. Keep newly discovered
               // directory instructions visible to the model alongside that value.
               if (tools.workspace_guide && !tools[name]?.external) {
-                if (name === "workspace_request") guides.length = 0;
                 if (typeof data?.workspaceGuide === "string")
                   guides.push(data.workspaceGuide);
               }
-              const reply = {
-                data,
-                names: name === "workspace_request" ? names() : undefined,
-              };
+              const reply = { data };
               ensure(
                 Buffer.byteLength(JSON.stringify(reply)) <= 512000,
                 "Tool result is too large",

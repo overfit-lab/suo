@@ -25,17 +25,10 @@ function broken(store: Store, node: Node, requireReady = false): boolean {
 }
 
 // A compiled shortcut may only replace the assistant while its exact version is usable.
-export function shortcutAvailable(
-  store: Store,
-  rule: Item,
-  projectId?: string,
-) {
+export function shortcutAvailable(store: Store, rule: Item) {
   if (!rule.source || rule.origin !== "agent" || rule.spec.phase !== "event")
     return true;
-  return (
-    (rule.spec.scope.projectId ?? null) === (projectId ?? null) &&
-    !broken(store, rule.spec.root, true)
-  );
+  return !broken(store, rule.spec.root, true);
 }
 
 const reason = "请为技能节点选择有效的程序版本。说明型技能供助手参考。";

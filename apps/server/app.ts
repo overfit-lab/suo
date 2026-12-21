@@ -144,6 +144,50 @@ export async function createServer(home: string, dev = false) {
     );
     return tools[body.name].call(body.args);
   });
+  app.get("/oauth/mcp/callback", async (req, res) => {
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const escapeHtml = (text: string) =>
+      text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    const page = (title: string, body: string, ok: boolean) =>
+      `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:460px;margin:14vh auto;padding:24px;color:#111;line-height:1.6}h1{font-size:18px;margin:0 0 8px;color:${ok ? "#0f766e" : "#b91c1c"}}p{margin:0;color:#444;font-size:14px}</style></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></body></html>`;
+    res.type("text/html; charset=utf-8");
+    if (q.error) {
+      return res
+        .code(400)
+        .send(
+          page(
+            "授权未完成",
+            q.error_description || q.error || "授权被取消或失败",
+            false,
+          ),
+        );
+    }
+    if (!q.state || !q.code) {
+      return res
+        .code(400)
+        .send(page("授权参数缺失", "缺少 state 或 code，请返回重新发起授权。", false));
+    }
+    try {
+      await core.mcp.completeOAuth(q.state, q.code);
+      return res
+        .code(200)
+        .send(
+          page(
+            "MCP 授权成功",
+            "已保存访问令牌，可以关闭此标签页并返回梭点击「测试连接」。",
+            true,
+          ),
+        );
+    } catch (error) {
+      return res
+        .code(400)
+        .send(page("MCP 授权失败", err(error), false));
+    }
+  });
   app.get(prefix + "/events", async (req, res) => {
     res.hijack();
     const raw = res.raw;

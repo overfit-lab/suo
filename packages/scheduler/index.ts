@@ -43,7 +43,9 @@ export async function poll(this: Life, now = Date.now()) {
     for (const row of this.s.byStatus("schedule", "active", undefined, now))
       queueDue(this.s, row, now);
     for (const row of this.s.byStatus("occurrence", "queued")) {
-      const repeat = row.repeat ?? this.s.get(row.scheduleId)?.repeat;
+      const entry = this.s.get(row.scheduleId);
+      const repeat = row.repeat ?? entry?.repeat;
+      const scheduleKind = entry?.scheduleKind ?? "reminder";
       await this.post(row.chat, {
         id: row.id,
         kind: "schedule.due",
@@ -51,6 +53,8 @@ export async function poll(this: Life, now = Date.now()) {
         source: "schedule",
         title: row.title,
         scheduleId: row.scheduleId,
+        scheduleKind,
+        by: entry?.by ?? "owner",
         dueAt: row.at,
         note: row.note,
         repeat,
@@ -59,14 +63,20 @@ export async function poll(this: Life, now = Date.now()) {
           schedule: row.scheduleId,
           body: now - row.at > 60000 ? "Missed reminder" : "Reminder due",
         },
-        chatMessage: [`Reminder · ${row.title}`, row.note]
-          .filter(Boolean)
-          .join("\n"),
+        ...(scheduleKind === "reminder"
+          ? {
+              chatMessage: [`Reminder · ${row.title}`, row.note]
+                .filter(Boolean)
+                .join("\n"),
+            }
+          : {}),
       });
       if (this.s.get(row.id)?.status === "queued")
         this.s.patch(row.id, { status: "delivered", deliveredAt: now });
     }
     this.watcher.sync(this, now);
+    this.feeds.pollDue(now);
+    this.email.pollDue(now);
     await clockTick(this, now, learningCycle(this, now));
   } finally {
     this.busy = false;

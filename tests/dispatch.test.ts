@@ -63,27 +63,14 @@ test("agents can define local behavior while the owner controls wider scope and 
     undefined,
     false,
   );
-  assert.equal(core.tree.visible(local, other.id), false);
-  const global = core.tree.save("main", "global", spec);
+  assert.equal(core.tree.visible(local, other.id), true);
   const guard = core.tree.save("main", "guard", {
     on: "agent_run",
     phase: "before_action",
-    scope: { conversationId: "main" },
     root: { type: "stop" },
   });
-  for (const row of [guard, global])
-    assert.throws(() =>
-      core.tree.save("main", "edit", spec, row.id, row.revision, false),
-    );
   assert.throws(() =>
-    core.tree.save(
-      "main",
-      "other",
-      { ...spec, scope: { conversationId: other.id } },
-      undefined,
-      undefined,
-      false,
-    ),
+    core.tree.save("main", "edit", spec, guard.id, guard.revision, false),
   );
   await assert.rejects(
     core.checkAction("main", "agent_run", {}, new AbortController().signal),

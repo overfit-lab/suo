@@ -141,3 +141,36 @@ test("timeline keeps sleep intervals, completed checks, and active runs", async 
   assert.ok(view.timeline.some((r) => r.kind === "sleep" && r.until === now));
   assert.ok(view.timeline.some((r) => r.kind === "run" && !r.until));
 });
+
+test("scheduleKind routes reminder to inbox/chat and task to agent through the behavior tree", async (t) => {
+  const { core } = fixture(t);
+  const { s } = core;
+  const due = Date.now() + 5000;
+  await action(core, "main", "remind", {
+    title: "喝水",
+    at: due,
+    repeat: "once",
+    scheduleKind: "reminder",
+  });
+  await action(core, "main", "remind", {
+    title: "订外卖",
+    at: due,
+    repeat: "once",
+    scheduleKind: "task",
+  });
+  await core.poll(due + 1000);
+
+  const inbox = s.all("inbox", "main");
+  assert.ok(inbox.some((row) => row.title === "喝水"));
+  assert.ok(!inbox.some((row) => row.title === "订外卖"));
+
+  const messages = s.messages("main");
+  assert.ok(
+    messages.some((m) => m.role === "system" && m.text.includes("Reminder · 喝水")),
+  );
+  assert.ok(
+    messages.some(
+      (m) => m.source === "automation" && m.text.includes("订外卖"),
+    ),
+  );
+});

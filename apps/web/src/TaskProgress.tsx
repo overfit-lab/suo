@@ -5,11 +5,9 @@ import type { Activity } from "../../../packages/contracts/activity";
 export function TaskProgress({
   task,
   data,
-  current = false,
 }: {
   task: Item;
   data: Snapshot;
-  current?: boolean;
 }) {
   const { data: runs, isError } = useQuery({
     queryKey: ["taskActivity", task.id],
@@ -20,9 +18,7 @@ export function TaskProgress({
     enabled: !!task.targetChat,
   });
   if (isError) return <p>读取操作进度失败</p>;
-  return runs
-    ?.filter((run) => !current || run.attempt === task.runId)
-    .map(({ id, activity, attempt }) => (
+  return runs?.map(({ id, activity, attempt }) => (
       <div key={id}>
         {task.attempt > 1 && (
           <small>

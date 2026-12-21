@@ -8,7 +8,10 @@ import type {
   Phase,
   StopTarget,
 } from "../../../packages/contracts/behavior.ts";
-import type { Repeat } from "../../../packages/contracts/calendar.ts";
+import type {
+  Repeat,
+  ScheduleKind,
+} from "../../../packages/contracts/calendar.ts";
 import type { PermissionMode } from "../../../packages/contracts/permissions.ts";
 import type {
   BuiltinSkill,
@@ -60,6 +63,8 @@ export const eventNames = {
   "approval.expired": "审批到期",
   "skill.failed": "技能执行失败",
   "skill.escalated": "技能请求协助",
+  "feed.new_item": "订阅源有新内容",
+  "email.message": "收到新邮件",
   message: "消息",
 } satisfies Record<EventKind, string>;
 
@@ -143,7 +148,19 @@ export const operationNames = {
   web_fetch: "阅读网页",
   web_search: "搜索网络",
   browser: "浏览网页",
-  workspace_request: "申请目录权限",
+  feed_subscribe: "订阅内容源",
+  feed_unsubscribe: "取消订阅内容源",
+  feed_list: "查看订阅列表",
+  feed_read: "阅读订阅条目",
+  feed_read_article: "阅读订阅正文",
+  feed_poll: "检查订阅更新",
+  email_list_folders: "查看邮件文件夹",
+  email_search: "搜索邮件",
+  email_read: "阅读邮件",
+  email_mark_read: "标记邮件已读",
+  email_move_folder: "移动邮件",
+  email_create_draft: "创建邮件草稿",
+  email_send: "发送邮件",
   workspace_guide: "查阅工作区指令",
   workspace_skill: "读取工作区技能",
 } satisfies Record<Operation, string>;
@@ -182,6 +199,11 @@ export const repeatNames = {
   weekdays: "工作日",
   weekly: "每周",
 } satisfies Record<Repeat, string>;
+
+export const scheduleKindNames = {
+  reminder: "仅提醒",
+  task: "拉起助手执行",
+} satisfies Record<ScheduleKind, string>;
 
 export const permissionNames = {
   plan: "规划模式",
@@ -243,6 +265,7 @@ export const builtinNodeNames = {
   plan_context: "规划模式指引",
   dispatch: "事件调度",
   agent_request: "处理自动化请求",
+  schedule_task: "执行定时任务",
   owner_message: "交给主助手",
   task_report: "处理任务汇报",
   skill_request: "处理技能失败",

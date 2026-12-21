@@ -72,12 +72,14 @@ export function commandEffect(
   namespace?: string,
 ) {
   const targets = shellTargets(command, directory);
-  checkProjectTargets(
-    store,
-    directory,
-    targets.filter(({ effect }) => effect !== "read").map(({ path }) => path),
-    namespace,
-  );
+  if (namespace) {
+    checkProjectTargets(
+      store,
+      directory,
+      targets.filter(({ effect }) => effect !== "read").map(({ path }) => path),
+      namespace,
+    );
+  }
   return strongest(targets.map((target) => target.effect));
 }
 

@@ -1,15 +1,7 @@
 import { DeleteRule } from "./DeleteRule";
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from "./components/ui/collapsible";
-import { Label } from "./components/ui/label";
-import { Checkbox } from "./components/ui/checkbox";
-import { askValue, confirmChoice } from "./components/Decision";
-import { ruleScope } from "./api";
+import { askValue } from "./components/Decision";
 import { Button } from "./components/ui/button";
-import { api, flash, type Item, timestamp } from "./api";
+import { flash, timestamp } from "./api";
 import { stateLabels } from "../../../packages/contracts/labels.ts";
 import { type ConfigurationState, json } from "./useConfiguration";
 export function ConfigurationList({
@@ -40,7 +32,7 @@ export function ConfigurationList({
             </small>
           </div>
           <small>
-            {kind === "rule" && `${ruleScope(data, row)} · `}
+            {kind === "rule" && "全局规则 · "}
             {timestamp(row.updated)}
           </small>
           <p className="whitespace-pre-wrap">
@@ -55,7 +47,7 @@ export function ConfigurationList({
             <pre>{json(row.trace)}</pre>
           ) : (
             <fieldset disabled={busy} className="actions">
-              {advanced && kind !== "mcp" && (
+              {advanced && (
                 <Button size="sm" variant="outline" onClick={() => open(row)}>
                   查看与编辑
                 </Button>
@@ -81,69 +73,15 @@ export function ConfigurationList({
                   模拟回放
                 </Button>
               )}
-              {kind === "mcp" && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={async () => {
-                      const info = await api("connectors/" + row.id);
-                      if (
-                        await confirmChoice(
-                          "仅运行你信任的连接。请核对配置后继续。",
-                          {
-                            title: "连接应用",
-                            detail:
-                              info.config.url ||
-                              [info.config.command, ...info.config.args].join(
-                                " ",
-                              ),
-                            accept: "运行并发现工具",
-                          },
-                        )
-                      )
-                        await run("test", row);
-                    }}
-                  >
-                    测试连接
-                  </Button>
-                  {row.tools?.length > 0 && (
-                    <Collapsible className="w-full">
-                      <CollapsibleTrigger>工具授权</CollapsibleTrigger>
-                      <CollapsibleContent>
-                        {row.tools.map((tool: any) => (
-                          <Label key={tool.name}>
-                            <Checkbox
-                              checked={row.allowed.includes(tool.name)}
-                              onCheckedChange={(checked) =>
-                                run("authorize", row, {
-                                  allowed:
-                                    checked === true
-                                      ? [...row.allowed, tool.name]
-                                      : row.allowed.filter(
-                                          (name: string) => name !== tool.name,
-                                        ),
-                                })
-                              }
-                            />
-                            {tool.name} · {tool.description}
-                          </Label>
-                        ))}
-                      </CollapsibleContent>
-                    </Collapsible>
-                  )}
-                </>
+              {(kind !== "skill" || row.kindName !== "program") && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => run(row.enabled ? "disable" : "enable", row)}
+                >
+                  {row.enabled ? "停用" : "启用"}
+                </Button>
               )}
-              {(kind !== "skill" || row.kindName !== "program") &&
-                (kind !== "mcp" || row.enabled) && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => run(row.enabled ? "disable" : "enable", row)}
-                  >
-                    {row.enabled ? "停用" : "启用"}
-                  </Button>
-                )}
               {kind === "rule" && (
                 <DeleteRule
                   chat={chat}

@@ -96,7 +96,6 @@ export function actionScope(
         "delegate",
         "review",
         "chat_open",
-        "workspace_request",
       ].includes(details.name),
       "Ask the owner to start tasks",
       403,

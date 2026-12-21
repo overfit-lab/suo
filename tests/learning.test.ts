@@ -166,7 +166,11 @@ test("verified independent invocations become a narrow rule and manual removal s
   await tick(core);
   const [rule] = core.s.all("rule");
   assert.ok(rule?.enabled);
-  assert.equal(rule.spec.scope.conversationId, "main");
+  assert.ok(
+    rule.spec.root.children.some(
+      (c: any) => c.path === "chat.id" && c.value === "main",
+    ),
+  );
   await turn(core, draft.title);
   assert.equal(requests, 2);
   await turn(core, draft.title + "并发给我");
@@ -259,7 +263,6 @@ test("a changed threshold wakes waiting work, merging only untouched duplicate p
   const id = core.tree.save("main", "简报", {
     on: "message",
     phase: "context",
-    scope: { conversationId: "main" },
     root: { type: "inject", memory: [fact.id] },
   }).id;
   const agent = core.tree.save(

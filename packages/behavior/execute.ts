@@ -37,12 +37,16 @@ export type Inbound = {
   response?: string;
   signal: AbortSignal;
   agent?: string;
+  model?: string;
+  effort?: string;
   fallback: string;
   run: (
     agent: string,
     instructions: string | undefined,
     signal: AbortSignal,
     branch?: string,
+    model?: string,
+    effort?: string,
   ) => Promise<string | void>;
 };
 
@@ -162,13 +166,25 @@ export async function fire(
         ? (node.agent ?? inbound?.agent)
         : (inbound?.agent ?? node.agent);
       const agent = override ?? inbound?.fallback;
+      const model = node.agent ? node.model : inbound?.model;
+      const effort = node.agent ? node.effort : inbound?.effort;
       if (!inbound) {
         const text =
           [node.text, event.title].filter(Boolean).join(" · ") ||
           rule?.title ||
           "跟进";
-        if (!rule) return queueAgent(this, chat, text, event, agent);
-        return automatedReply(this, chat, text, event, agent, active);
+        if (!rule)
+          return queueAgent(this, chat, text, event, agent, model, effort);
+        return automatedReply(
+          this,
+          chat,
+          text,
+          event,
+          agent,
+          active,
+          model,
+          effort,
+        );
       }
       return this.checkAction(
         chat,
@@ -182,6 +198,8 @@ export async function fire(
           node.text || undefined,
           active,
           rule ? path : undefined,
+          model,
+          effort,
         );
       });
     }
@@ -307,6 +325,8 @@ async function executeAction(
       () =>
         s.inbox(chat, title, text, {
           rule: rule?.id,
+          sourceLabel: event.notice?.sourceLabel,
+          links: event.notice?.links,
           schedule: event.notice?.schedule,
           task: event.notice?.task,
           approval: event.notice?.approval,
@@ -374,6 +394,8 @@ function queueAgent(
   text: string,
   event: AgentEvent,
   agent?: string,
+  model?: string,
+  effort?: string,
 ) {
   const s = work.s;
   const id = "agent_" + digest([event.kind, event.id, chat]);
@@ -400,6 +422,12 @@ function queueAgent(
       clientMessageId: id,
     },
     "automation",
-    { cause: event.id, correlationId: event.correlationId, agent },
+    {
+      cause: event.id,
+      correlationId: event.correlationId,
+      agent,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    },
   );
 }

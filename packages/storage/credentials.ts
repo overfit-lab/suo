@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { ensure, Problem, uid } from "./index.ts";
 
-export const apiKey = z.string().trim().max(4096);
+export const apiKey = z.string().trim().max(32768);
 const credential = z
   .object({ key: apiKey.min(1), baseUrl: z.string().optional() })
   .strict();

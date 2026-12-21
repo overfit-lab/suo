@@ -8,7 +8,11 @@ import {
   operationIds,
   type Phase,
 } from "../../../packages/contracts/behavior.ts";
-import { repeats, type Repeat } from "../../../packages/contracts/calendar.ts";
+import {
+  repeats,
+  scheduleKinds,
+  type Repeat,
+} from "../../../packages/contracts/calendar.ts";
 import {
   approvalNames,
   comparisonNames,
@@ -18,6 +22,7 @@ import {
   permissionNames,
   phaseNames,
   repeatNames,
+  scheduleKindNames,
   thresholdNames,
 } from "./treeNames.ts";
 import { at } from "./treeEdits.ts";
@@ -32,10 +37,12 @@ export type ConditionResources = {
     status?: string;
   }[];
   projects?: readonly { id: string; title: string }[];
+  chats?: readonly { id: string; title: string }[];
 };
 
 export const fields: Record<string, string> = {
   "event.scheduleId": "日程",
+  "event.scheduleKind": "日程类型",
   "event.repeat": "日程重复频率",
   "event.note": "日程备注",
   "event.kind": "事件类型",
@@ -48,6 +55,7 @@ export const fields: Record<string, string> = {
   "event.taskReport": "任务进展报告",
   "context.kind": "执行场景",
   "context.hasTaskReport": "包含任务汇报",
+  "chat.id": "所在聊天",
   "chat.permission": "权限模式",
   "chat.shared": "共享聊天",
   "chat.readOnly": "只读聊天",
@@ -86,6 +94,7 @@ export const fieldGroups: readonly {
     label: "日程与事件",
     keys: [
       "event.scheduleId",
+      "event.scheduleKind",
       "event.repeat",
       "event.note",
       "event.kind",
@@ -103,6 +112,7 @@ export const fieldGroups: readonly {
     keys: [
       "context.kind",
       "context.hasTaskReport",
+      "chat.id",
       "chat.permission",
       "chat.shared",
       "chat.readOnly",
@@ -192,9 +202,11 @@ const numberPaths = new Set([
 
 const choicePaths = new Set([
   "event.scheduleId",
+  "event.scheduleKind",
   "event.repeat",
   "event.kind",
   "event.projectId",
+  "chat.id",
   "chat.projectId",
   "context.kind",
   "chat.permission",
@@ -244,8 +256,18 @@ export function fieldOptions(
         label: scheduleOptionLabel(row),
       }));
     }
+    case "event.scheduleKind":
+      return scheduleKinds.map((id) => ({
+        value: id,
+        label: scheduleKindNames[id],
+      }));
     case "event.repeat":
       return repeats.map((id) => ({ value: id, label: repeatNames[id] }));
+    case "chat.id":
+      return (resources?.chats ?? []).map((row) => ({
+        value: row.id,
+        label: row.title,
+      }));
     case "event.projectId":
     case "chat.projectId":
       return (resources?.projects ?? []).map((row) => ({

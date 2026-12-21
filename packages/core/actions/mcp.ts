@@ -3,6 +3,14 @@ import type { ActionHandler } from "./types.ts";
 
 export const mcpActions: Record<string, ActionHandler> = {
   "mcp.add": ({ core, args }) => core.mcp.add(args.title, args.config),
+  "mcp.update": ({ core, args, id, need }) => {
+    need("connector");
+    return core.mcp.update(id, args.title, args.config);
+  },
+  "mcp.delete": ({ core, id, need }) => {
+    need("connector");
+    return core.mcp.remove(id);
+  },
   "mcp.test": ({ core, need }) => core.mcp.discover(need("connector").id),
   "mcp.authorize": ({ core, args, id, need }) => {
     const connector = need("connector");
@@ -22,5 +30,9 @@ export const mcpActions: Record<string, ActionHandler> = {
     const row = core.s.patch(id, { enabled: false, allowed: [] });
     await core.mcp.close(id);
     return row;
+  },
+  "mcp.oauth_logout": ({ core, id, need }) => {
+    need("connector");
+    return core.mcp.logoutOAuth(id);
   },
 };

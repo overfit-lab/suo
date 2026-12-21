@@ -8,8 +8,9 @@ import { sensitivePath } from "../contracts/workspace.ts";
 import { checkProjectTargets } from "../permissions/mode.ts";
 import { processTools } from "./process.ts";
 import { openWorkspaceHost } from "../host/open.ts";
-import { locate } from "../host/paths.ts";
+import { locate, resolveLocalPath } from "../host/paths.ts";
 import type { Host, HostFile } from "../host/types.ts";
+import { isAbsolute, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
@@ -53,20 +54,38 @@ async function* entries(
   path: string,
   deep: boolean,
 ): AsyncGenerator<{ path: string; folder: boolean }> {
-  const queue = [path];
+  const local = host.kind === "local";
+  const initial = local
+    ? path === "."
+      ? "."
+      : path.startsWith("~/") || path === "~" || isAbsolute(path)
+        ? resolveLocalPath(root, path)
+        : path
+    : path;
+  const queue = [initial];
   let budget = 5000;
   while (queue.length) {
     const dir = queue.shift()!;
-    await locate(host, root, dir);
+    if (!local) await locate(host, root, dir);
     for (const item of await host.readdir(root, dir)) {
       ensure(--budget >= 0, "Directory is too large; narrow the search");
       if (
-        sensitivePath.test(item.name) ||
-        /[\\:\x00-\x1f]|[. ]$/.test(item.name)
+        !local &&
+        (sensitivePath.test(item.name) || /[\\:\x00-\x1f]|[. ]$/.test(item.name))
       )
         continue;
-      const child = dir === "." ? item.name : dir + "/" + item.name;
-      if (deep && item.folder && item.name !== "node_modules")
+      const child =
+        dir === "."
+          ? item.name
+          : isAbsolute(dir)
+            ? join(dir, item.name)
+            : dir + "/" + item.name;
+      if (
+        deep &&
+        item.folder &&
+        item.name !== "node_modules" &&
+        item.name !== ".git"
+      )
         queue.push(child);
       yield { path: child, folder: item.folder };
     }
@@ -183,7 +202,8 @@ export function workspaceTools(
     },
     async (a) => {
       const { host, root } = await open();
-      await locate(host, root, a.path);
+      if (host.kind === "local") resolveLocalPath(root, a.path);
+      else await locate(host, root, a.path);
       const { content, hash } = await host.readText(root, a.path);
       return { hash, ...textPage(content, a.offset, 12000, { hash }) };
     },
@@ -204,8 +224,12 @@ export function workspaceTools(
   async function writablePath(path: string, create = false) {
     const { host, root } = await open();
     assertWritable(store, chat, workspace);
-    const target = await locate(host, root, path, create);
-    checkProjectTargets(store, root, [target], workspace.namespace);
+    if (host.kind === "local") {
+      resolveLocalPath(root, path);
+    } else {
+      const target = await locate(host, root, path, create);
+      checkProjectTargets(store, root, [target], workspace.namespace);
+    }
     return { host, root };
   }
   const writeApproval = {

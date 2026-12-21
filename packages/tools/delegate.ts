@@ -29,9 +29,13 @@ export function delegateTools(
         const parent = task.parentTask
           ? s.need(task.parentTask, "task")
           : undefined;
-        const target = parent?.targetChat ?? task.chat;
-        s.add(target, "system", note, { task: task.id, from: task.targetChat });
-        if (parent) work.steering.get(parent.runId)?.(note, () => {});
+        if (parent) {
+          s.add(parent.targetChat, "system", note, {
+            task: task.id,
+            from: task.targetChat,
+          });
+          work.steering.get(parent.runId)?.(note, () => {});
+        }
         s.patch(task.id, { progress: note });
         return { delivered: true };
       },

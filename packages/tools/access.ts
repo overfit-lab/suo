@@ -1,9 +1,7 @@
 import { executionChat } from "../context/projectScope.ts";
-import { defaultProjectId } from "../contracts/project.ts";
 import { z } from "zod";
 import {
   taskAccess,
-  workspaceAccess,
   workspaceDirectory,
   type Item,
   type WorkspaceAccess,
@@ -13,16 +11,14 @@ import {
   currentWorkspace,
   assertWritable,
   taskWorkspace,
-  verifyWorkspace,
 } from "../permissions/projects.ts";
 import type { Workspace } from "../permissions/directories.ts";
-import { planWorkspace } from "../permissions/workspace.ts";
 import { taskForAgent } from "../context/agentView.ts";
 import { ensure } from "../storage/index.ts";
 import { type Expose, type Tools, text, id } from "./index.ts";
 import { planTask } from "../tasks/index.ts";
 import { workspaceTools } from "./workspace.ts";
-import { mountGuide, withGuide } from "./guidance.ts";
+import { mountGuide } from "./guidance.ts";
 
 function requestedAccess({
   access,
@@ -104,59 +100,6 @@ export function workspaceAccessTools(
   const conversation = executionChat(s, chat);
   if (!s.get(conversation.projectId)?.directory) return;
   mount(currentWorkspace(s, chat), requestedAccess({}));
-  if (
-    conversation.projectId !== defaultProjectId ||
-    conversation.copy ||
-    conversation.delegatedTask
-  )
-    return;
-  if (readOnly && !planning) return;
-  expose(
-    "workspace_request",
-    "Switch workspace. projectId selects a connected project, directory selects another folder, and directory: null asks the user to choose a folder. Provide one of projectId, directory or directory: null; omit all three to restore this chat's workspace and permissions.",
-    {
-      directory: workspaceDirectory
-        .nullish()
-        .describe("Directory path, or null to ask the user"),
-      projectId: id.min(1).optional().describe("Connected project ID"),
-      reason: z
-        .string()
-        .trim()
-        .min(1)
-        .max(1000)
-        .describe("Why access is needed"),
-      access: (planning
-        ? z.literal("read").default("read")
-        : workspaceAccess.optional()
-      ).describe("Access level; defaults to read for a selected folder or project"),
-    },
-    async (args, _signal, { workspace: grant }) => {
-      ensure(grant, "Request directory access first", 403);
-      verifyWorkspace(s, chat, grant);
-      const { guide, ...result } = mount(grant, requestedAccess(args));
-      return guide ? withGuide(result, await guide.guide()) : result;
-    },
-    {
-      read: planning,
-      workspace: (a) => {
-        const plan = planWorkspace(
-          s,
-          chat,
-          requestedAccess(a),
-          a.reason,
-          false,
-          a.directory,
-          a.projectId,
-        );
-        ensure(
-          !planning || "grant" in plan,
-          "Plan mode can only read authorized directories",
-          403,
-        );
-        return plan;
-      },
-    },
-  );
 }
 
 export function taskTool(

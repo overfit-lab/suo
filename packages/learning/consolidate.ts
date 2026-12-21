@@ -35,16 +35,11 @@ export function consolidate(
       Number(a.origin === "agent") - Number(b.origin === "agent") ||
       a.created - b.created,
   )) {
-    const { root, phase, on, scope } = rule.spec;
+    const { root, phase, on } = rule.spec;
     references(root, referenced);
-    if (!work.tree.visible(rule, chat)) continue;
     if (!rule.enabled || phase !== "context") continue;
-    const key = digest([scope, on, shape(root)]);
-    if (
-      seenRules.has(key) &&
-      rule.origin === "agent" &&
-      scope.conversationId === chat
-    ) {
+    const key = digest([on, shape(root)]);
+    if (seenRules.has(key) && rule.origin === "agent") {
       result.duplicates.push(rule.id);
       if (apply && permitted(work, chat, "tree_evolve", { id: rule.id })) {
         setRuleState(s, rule, false, {
@@ -111,9 +106,5 @@ export function consolidate(
       result.promoted.push(skill.id);
     }
   }
-  if (apply)
-    auditSkills(
-      s,
-      rules.filter((r) => r.spec.scope.conversationId === chat),
-    );
+  if (apply) auditSkills(s, rules);
 }

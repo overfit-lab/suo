@@ -34,6 +34,7 @@ import {
   commands,
   workspaceDirectory,
 } from "../../packages/contracts/index.ts";
+import { feedSubscribeInput } from "../../packages/contracts/feed.ts";
 import { sanitize } from "../../packages/context/index.ts";
 import { contextUsage } from "../../packages/context/usage.ts";
 import { resolveChatModel } from "../../packages/context/modelSettings.ts";
@@ -153,6 +154,28 @@ export function registerRoutes({
   });
   route("GET", "/channels/qq", () => qq.status());
   route("POST", "/channels/qq", async (_, body) => qq.configure(body));
+  route("GET", "/channels/email", () => core.email.status());
+  route("POST", "/channels/email", async (_, body) =>
+    core.email.configure(body),
+  );
+  route("POST", "/channels/email/poll", async () => ({
+    messages: await core.email.pollOnce(),
+  }));
+  route("GET", "/feeds", () => core.feeds.list());
+  route("POST", "/feeds", async (_, body) =>
+    core.feeds.subscribe(feedSubscribeInput.parse(body)),
+  );
+  route("DELETE", "/feeds/:id", (id) => core.feeds.unsubscribe(id));
+  route("POST", "/feeds/poll", async (_, body) => {
+    const newItems = await core.feeds.poll(body.id, { force: true });
+    return { newItems, count: newItems.length };
+  });
+  route("GET", "/feeds/:id/items", (id, _, q) => ({
+    items: core.feeds.readItems(
+      id === "all" ? undefined : id,
+      Number(q.limit || 20),
+    ),
+  }));
   route("GET", "/conversations", (_, _body, q) => {
     const ids = q.q ? s.search(q.q, undefined, 200).map((m) => m.chat) : [];
     return core
@@ -330,8 +353,7 @@ export function registerRoutes({
     return branches.map(({ title, spec }) => {
       validateTree(spec.root as Node, spec.phase);
       validateSkills(s, spec.root as Node);
-      const { scope, ...portable } = spec;
-      return { title, spec: portable };
+      return { title, spec };
     });
   });
   route("POST", "/tree/simulate", (_id, args) => {
@@ -376,8 +398,14 @@ export function registerRoutes({
   route("GET", "/skills/:id/versions", (id) =>
     s.all("skill").filter((r) => r.skillId === s.need(id, "skill").skillId),
   );
-  for (const kind of ["task", "run", "skill", "connector", "approval"])
+  for (const kind of ["task", "run", "skill", "approval"])
     route("GET", `/${kind}s/:id`, (id) => s.need(id, kind));
+  route("GET", "/connectors/:id", (id) => core.mcp.detail(id));
+  app.post(prefix + "/connectors/:id/oauth/start", async (req: any) => {
+    const host = req.headers.host;
+    const redirectUri = `http://${host}/oauth/mcp/callback`;
+    return core.mcp.startOAuth(req.params.id, redirectUri);
+  });
   route("GET", "/tasks/:id/activity", (id) => taskActivity(s, id));
   route("GET", "/context/:id", (id) => s.need(id, "run").context || {});
   route("POST", "/runs/:id/cancel", (id) => {

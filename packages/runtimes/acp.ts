@@ -41,19 +41,7 @@ export async function runAcp(
   const cwd = remote ? temporary : (binding?.directory ?? temporary);
   if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
-  const env = Object.fromEntries(
-    [
-      "PATH",
-      "HOME",
-      "LANG",
-      "USER",
-      "USERPROFILE",
-      "SystemRoot",
-      "TMPDIR",
-      "APPDATA",
-      "LOCALAPPDATA",
-    ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
-  );
+  const env: NodeJS.ProcessEnv = { ...process.env };
   const web = webPolicy(
     runtime.store?.prefs() ?? {},
     req.backend,

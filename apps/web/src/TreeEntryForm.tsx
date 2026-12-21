@@ -212,10 +212,11 @@ export function TreeEntryForm({
         <section className="bt-section">
           <h3>执行助手</h3>
           <AgentField
-            shared
             title={`执行助手 · ${item.title}`}
             trigger={on ?? ""}
             value={entry.agent}
+            model={entry.model}
+            effort={entry.effort}
             change={editor.agent}
           />
         </section>

@@ -88,7 +88,7 @@ export class Suo extends Life {
       })),
       rules: s.all("rule"),
       skills: s.all("skill").map(sanitize),
-      connectors: s.all("connector").map(sanitize),
+      connectors: s.all("connector").map((row) => this.mcp.summary(row)),
       approvals: s.byStatus("approval", "pending"),
       attempts: s.all("attempt", undefined, 80),
       intentions: s.all("intention"),
@@ -100,6 +100,8 @@ export class Suo extends Life {
           channel.status(),
         ]),
       ),
+      feeds: this.feeds.list(),
+      email: this.email.status(),
       searchServices: this.search.services(),
       backends: this.runtime.installed(),
       workerBackends: this.runtime.workerBackends(),
@@ -185,8 +187,10 @@ export class Suo extends Life {
         readOnly,
         signal: ctrl.signal,
         agent: m.source === "automation" ? m.meta.agent : undefined,
+        model: m.source === "automation" ? m.meta.model : undefined,
+        effort: m.source === "automation" ? m.meta.effort : undefined,
         fallback: backend,
-        run: async (agent, instructions, signal, branch) => {
+        run: async (agent, instructions, signal, branch, model, effort) => {
           const reply = branch
             ? await branchReply(
                 this,
@@ -196,6 +200,8 @@ export class Suo extends Life {
                 instructions,
                 run.id,
                 branch,
+                model,
+                effort,
               )
             : await agentReply.call(
                 this,
@@ -207,6 +213,8 @@ export class Suo extends Life {
                 agent,
                 instructions,
                 concurrent,
+                model,
+                effort,
               );
           inbound.response = reply?.id;
           return reply?.text;

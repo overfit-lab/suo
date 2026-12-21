@@ -176,16 +176,6 @@ export function ComposerOptions({
 
   async function switchProvider(targetId: string, isExternal: boolean) {
     if (targetId === activeProviderId) return;
-    const targetName = isExternal ? labelOf(targetId) : providerName(targetId);
-    if (
-      backend &&
-      !(await confirmChoice(
-        `允许将这段聊天的相关内容发送到 ${targetName}？`,
-        { title: "更换服务商", accept: "确认切换" },
-      ))
-    ) {
-      return;
-    }
     if (isExternal) {
       await edit({ backend: targetId, model: null, effort: null });
       return;

@@ -5,6 +5,7 @@ import {
   fstatSync,
   linkSync,
   lstatSync,
+  mkdirSync,
   openSync,
   opendirSync,
   readFileSync,
@@ -18,7 +19,7 @@ import {
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { digest, ensure, Problem, uid } from "../storage/index.ts";
-import { locate } from "./paths.ts";
+import { locate, resolveLocalPath } from "./paths.ts";
 import type { Host, HostEntry, HostJob, HostStat } from "./types.ts";
 
 function killTree(child: ChildProcess) {
@@ -35,17 +36,17 @@ function killTree(child: ChildProcess) {
   }
 }
 
-function read(path: string, limit?: number) {
+function read(path: string, limit?: number, noFollow = false) {
   const fd = openSync(
     path,
     constants.O_RDONLY |
-      (constants.O_NOFOLLOW ?? 0) |
+      (noFollow ? (constants.O_NOFOLLOW ?? 0) : 0) |
       (constants.O_NONBLOCK ?? 0),
   );
   try {
     const stat = fstatSync(fd);
     ensure(
-      stat.isFile() && stat.nlink === 1 && stat.size <= 2_000_000,
+      stat.isFile() && (!noFollow || stat.nlink === 1) && stat.size <= 2_000_000,
       "Only regular text files up to 2 MB are supported",
     );
     const buffer = limit && stat.size > limit ? Buffer.alloc(limit) : undefined;
@@ -67,14 +68,33 @@ function read(path: string, limit?: number) {
   }
 }
 
-// Only these two read operations can enter the workspace's hidden skill tree.
-function skillRoot(root: string) {
-  for (const name of [".agents", "skills"]) {
+// Only these two read operations can enter a skill tree.
+function skillRoot(root: string, segments = [".agents", "skills"]) {
+  for (const name of segments) {
     root = join(root, name);
     const stat = lstatSync(root, { throwIfNoEntry: false });
     if (!stat?.isDirectory() || stat.isSymbolicLink()) return;
   }
   return root;
+}
+
+export function localSkillRoot(root: string, segments: string[]) {
+  return {
+    async skillFolders() {
+      const dir = skillRoot(root, segments);
+      if (!dir) return [];
+      return (await localHost.readdir(dir, "."))
+        .filter((item) => item.folder)
+        .map((item) => item.name);
+    },
+    async readSkill(rel: string, limit?: number) {
+      const dir = skillRoot(root, segments);
+      ensure(dir, "Skills directory is unavailable", 403);
+      const path = await locate(localHost, dir, rel);
+      ensure(skillRoot(root, segments) === dir, "Skills directory changed", 403);
+      return read(path, limit, true).content;
+    },
+  };
 }
 
 export const localHost: Host = {
@@ -91,7 +111,7 @@ export const localHost: Host = {
     }
   },
   async lstat(root, rel): Promise<HostStat> {
-    const stat = lstatSync(rel === "." ? root : join(root, rel), {
+    const stat = lstatSync(resolveLocalPath(root, rel), {
       throwIfNoEntry: false,
     });
     return stat
@@ -111,21 +131,13 @@ export const localHost: Host = {
         };
   },
   async readText(root, rel) {
-    return read(rel === "." ? root : join(root, rel));
+    return read(resolveLocalPath(root, rel));
   },
   async skillFolders(root) {
-    const dir = skillRoot(root);
-    if (!dir) return [];
-    return (await this.readdir(dir, "."))
-      .filter((item) => item.folder)
-      .map((item) => item.name);
+    return localSkillRoot(root, [".agents", "skills"]).skillFolders();
   },
   async readSkill(root, rel, limit) {
-    const dir = skillRoot(root);
-    ensure(dir, "Workspace skills directory is unavailable", 403);
-    const path = await locate(this, dir, rel);
-    ensure(skillRoot(root) === dir, "Workspace skills directory changed", 403);
-    return read(path, limit).content;
+    return localSkillRoot(root, [".agents", "skills"]).readSkill(rel, limit);
   },
   async writeText(root, rel, content, prior) {
     const bytes = Buffer.byteLength(content);
@@ -133,7 +145,8 @@ export const localHost: Host = {
       bytes <= 2_000_000 && !content.includes("\0"),
       "File is too large or contains binary data",
     );
-    const path = rel === "." ? root : join(root, rel);
+    const path = resolveLocalPath(root, rel);
+    mkdirSync(dirname(path), { recursive: true });
     const tmp = join(dirname(path), "." + uid("suo"));
     writeFileSync(tmp, content, {
       flag: "wx",
@@ -151,7 +164,7 @@ export const localHost: Host = {
     return { hash: digest(content), bytes };
   },
   async readdir(root, rel): Promise<HostEntry[]> {
-    const handle = opendirSync(rel === "." ? root : join(root, rel));
+    const handle = opendirSync(resolveLocalPath(root, rel));
     const items: HostEntry[] = [];
     try {
       for (let item; (item = handle.readSync());)
@@ -169,12 +182,7 @@ export const localHost: Host = {
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH,
-        LANG: "C.UTF-8",
-        HOME: root,
-        SystemRoot: process.env.SystemRoot,
-      },
+      env: { ...process.env },
     });
     const { promise, resolve } = Promise.withResolvers<void>();
     const state: HostJob["state"] = {

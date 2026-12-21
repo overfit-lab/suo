@@ -1,13 +1,16 @@
-import { posix, relative, sep } from "node:path";
+import { dirname, isAbsolute, posix, relative, sep } from "node:path";
 import { z } from "zod";
 import {
   instructions,
   type InstructionSource,
 } from "../context/instructions.ts";
-import { workspaceSkills } from "../context/workspaceSkills.ts";
+import {
+  globalSkillSources,
+  workspaceSkills,
+} from "../context/workspaceSkills.ts";
 import { localHost } from "../host/local.ts";
 import { openWorkspaceHost } from "../host/open.ts";
-import { checkRelative } from "../host/paths.ts";
+import { checkRelative, resolveLocalPath } from "../host/paths.ts";
 import type { Workspace } from "../permissions/directories.ts";
 import { verifyWorkspace, workspaceContext } from "../permissions/projects.ts";
 import { shellTargets } from "../permissions/shell.ts";
@@ -41,10 +44,25 @@ function touched(
     });
   }
   if (!args.path) return [];
-  const folder = ["ls", "grep", "find"].includes(name)
-    ? args.path
-    : posix.dirname(args.path);
-  return directories(folder);
+  const raw =
+    args.path.startsWith("~/") || args.path === "~" || isAbsolute(args.path)
+      ? relative(
+          root,
+          ["ls", "grep", "find"].includes(name)
+            ? resolveLocalPath(root, args.path)
+            : dirname(resolveLocalPath(root, args.path)),
+        )
+          .split(sep)
+          .join("/")
+      : ["ls", "grep", "find"].includes(name)
+        ? args.path
+        : posix.dirname(args.path);
+  if (!raw || raw === "." || raw.startsWith("..") || isAbsolute(raw)) return [];
+  try {
+    return directories(raw);
+  } catch {
+    return [];
+  }
 }
 
 function guideText(rules: string, index: string) {
@@ -74,9 +92,10 @@ function createGuide(
     signal.throwIfAborted();
     return openWorkspaceHost(store, workspace, chat);
   };
+  const extras = globalSkillSources(store.home);
   let catalog: ReturnType<typeof workspaceSkills> | undefined;
   const skills = (source: InstructionSource) =>
-    (catalog ??= workspaceSkills(source, signal));
+    (catalog ??= workspaceSkills(source, signal, extras));
   async function guide(path = ".") {
     const source = await open();
     const [rules, { index }] = await Promise.all([
@@ -99,7 +118,7 @@ function createGuide(
   );
   expose(
     "workspace_skill",
-    "Read a listed workspace skill's SKILL.md or a file relative to its skill directory. Follow nextOffset for more.",
+    "Read a listed skill's SKILL.md or a file relative to its skill directory (workspace or global). Follow nextOffset for more.",
     {
       name: z.string().min(1).max(64),
       file: z.string().min(1).max(1000).optional(),
