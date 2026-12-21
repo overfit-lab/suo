@@ -172,7 +172,7 @@ export function registry(
     const schema = z.object(shape).strict();
     let parameters: Tool["parameters"] | undefined;
     tools[name] = {
-      listed: !policy.external && primary.has(name),
+      listed: !!policy.external || primary.has(name),
       external: policy.external,
       description:
         policy.shell === "read"
@@ -290,7 +290,7 @@ export function registry(
   };
   expose(
     "tool_search",
-    "Find authorized tools and parameters by name or purpose; separate multiple exact names with commas.",
+    "Find authorized tools and parameters by name or keywords (comma or space separated).",
     {
       query: z.string().trim().max(128).default(""),
       offset: readOffset(),
@@ -298,7 +298,7 @@ export function registry(
     (a) => {
       const terms = (a.query as string)
         .toLowerCase()
-        .split(/[,，]/)
+        .split(/[,，\s]+/)
         .map((term) => names.local(term.trim()))
         .filter(Boolean);
       function score(name: string) {
@@ -311,10 +311,15 @@ export function registry(
       const matches = Object.keys(tools)
         .filter((name) => score(name) > 0)
         .sort((a, b) => score(b) - score(a) || a.localeCompare(b));
-      const page = matches.slice(a.offset, a.offset + 6);
+      const pageSize = 20;
+      const page = matches.slice(a.offset, a.offset + pageSize);
       for (const name of page) tools[name].listed = true;
       return {
         total: matches.length,
+        nextOffset:
+          a.offset + page.length < matches.length
+            ? a.offset + page.length
+            : null,
         items: page.map((name) => ({
           name: names.exposed(name),
           description: tools[name].description,
