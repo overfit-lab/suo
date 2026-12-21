@@ -1,29 +1,42 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { localSkillRoot } from "../host/local.ts";
 import { checkRelative } from "../host/paths.ts";
 import type { InstructionSource } from "./instructions.ts";
-import { ensure } from "../storage/index.ts";
 
 const manifest = "SKILL.md";
 const maxFolders = 64;
 const headerLimit = 16384;
 
 export type SkillSource = {
+  baseDir?: string;
   skillFolders: () => Promise<string[]>;
   readSkill: (rel: string, limit?: number) => Promise<string>;
 };
 
-type Skill = { folder: string; description: string; extra?: SkillSource };
+type Skill = {
+  folder: string;
+  path: string;
+  description: string;
+};
 
 export function globalSkillSources(
   home: string,
   userHome = homedir(),
 ): SkillSource[] {
-  const sources: SkillSource[] = [localSkillRoot(home, ["skills"])];
-  if (userHome && resolve(userHome) !== resolve(home))
-    sources.push(localSkillRoot(userHome, [".agents", "skills"]));
+  const sources: SkillSource[] = [
+    {
+      baseDir: join(home, "skills"),
+      ...localSkillRoot(home, ["skills"]),
+    },
+  ];
+  if (userHome && resolve(userHome) !== resolve(home)) {
+    sources.push({
+      baseDir: join(userHome, ".agents", "skills"),
+      ...localSkillRoot(userHome, [".agents", "skills"]),
+    });
+  }
   return sources;
 }
 
@@ -50,7 +63,6 @@ function metadata(source: string, folder: string) {
 
 async function scanSource(
   source: SkillSource,
-  extra?: SkillSource,
 ): Promise<{ rows: ({ name: string } & Skill)[]; truncated: boolean }> {
   const folders = await source.skillFolders().catch(() => []);
   const candidates = folders.sort().slice(0, maxFolders);
@@ -63,7 +75,12 @@ async function scanSource(
           headerLimit,
         );
         const meta = metadata(header, folder);
-        if (meta) return { folder, ...meta, ...(extra ? { extra } : {}) };
+        if (meta) {
+          const path = source.baseDir
+            ? join(source.baseDir, folder, manifest)
+            : `.agents/skills/${folder}/${manifest}`;
+          return { folder, path, ...meta };
+        }
       } catch {
         // Invalid manifests are isolated from the remaining skills.
       }
@@ -81,12 +98,13 @@ export async function workspaceSkills(
   extras: SkillSource[] = [],
 ) {
   const workspaceSource: SkillSource = {
+    baseDir: host.kind === "local" ? join(root, ".agents", "skills") : undefined,
     skillFolders: () => host.skillFolders(root),
     readSkill: (rel, limit) => host.readSkill(root, rel, limit),
   };
   const results = await Promise.all([
     scanSource(workspaceSource),
-    ...extras.map((extra) => scanSource(extra, extra)),
+    ...extras.map((extra) => scanSource(extra)),
   ]);
   signal.throwIfAborted();
   const skills = new Map<string, Skill>();
@@ -95,20 +113,11 @@ export async function workspaceSkills(
       if (!skills.has(row.name)) skills.set(row.name, row);
   const index = Array.from(
     skills,
-    ([name, skill]) => `${name}: ${skill.description}`,
+    ([name, skill]) => `- ${name} (${skill.path}): ${skill.description}`,
   );
   if (results.some((r) => r.truncated))
     index.push(`[First ${maxFolders} folders indexed per skill directory]`);
   return {
     index: index.join("\n"),
-    async read(source: InstructionSource, name: string, file = manifest) {
-      const skill = skills.get(name);
-      ensure(skill, "Select an available skill", 403);
-      ensure(checkRelative(file).length, "Select a skill file");
-      const rel = `${skill.folder}/${file}`;
-      return skill.extra
-        ? skill.extra.readSkill(rel)
-        : source.host.readSkill(source.root, rel);
-    },
   };
 }

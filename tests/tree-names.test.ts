@@ -104,7 +104,6 @@ test("tree_get exposes English model names and the guide uses them too", async (
   assert.equal(view.events.message, modelNames.events.message);
   assert.equal(view.operations.tree_edit, modelNames.operations.tree_edit);
   assert.equal(view.operations.tree_set_learning, modelNames.operations.tree_set_learning);
-  assert.equal(view.operations.workspace_guide, modelNames.operations.workspace_guide);
   assert.equal(view.operations.review, modelNames.operations.review);
   assert.equal(view.operations.wait_agents, modelNames.operations.wait_agents);
   assert.equal(view.operations.schedule_outcome, modelNames.operations.schedule_outcome);

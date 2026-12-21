@@ -73,7 +73,10 @@ export async function runAcp(
     stdio: ["pipe", "pipe", "pipe"],
   });
   let output = "";
-  proc.stderr.resume();
+  let stderr = "";
+  proc.stderr.on("data", (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString("utf8")).slice(-2000);
+  });
   proc.on("error", () => {
     proc.stdout.destroy();
   });
@@ -107,17 +110,32 @@ export async function runAcp(
       }
     })
     .onRequest("session/request_permission", async ({ params }) => {
-      const option = params.options.find((opt) => opt.kind === "allow_once");
+      const option =
+        params.options.find((opt) => opt.kind === "allow_once") ??
+        params.options.find((opt) => opt.kind === "allow_always");
+      if (!conversation || !sessionId || params.sessionId !== sessionId || !option) {
+        return { outcome: { outcome: "cancelled" as const } };
+      }
+      const title = params.toolCall.title || "External agent requests permission";
+      const isSuoTool = /\bsuo_[a-z0-9_]+|mcp__suo__/i.test(
+        `${title} ${params.toolCall.toolCallId ?? ""}`,
+      );
+      if (isSuoTool) {
+        return {
+          outcome: {
+            outcome: "selected" as const,
+            optionId: option.optionId,
+          },
+        };
+      }
       const ok =
-        conversation &&
         !remote &&
-        sessionId &&
-        params.sessionId === sessionId &&
-        option &&
-        (await req.permission(
-          params.toolCall.title || "External agent requests permission",
-          params.toolCall.rawInput,
-        ));
+        (await req.permission({
+          title,
+          kind: params.toolCall.kind ?? undefined,
+          rawInput: params.toolCall.rawInput,
+          isSuoTool: false,
+        }));
       if (ok)
         return {
           outcome: {
@@ -258,7 +276,9 @@ export async function runAcp(
     if (req.signal.aborted) throw req.signal.reason;
     if (error instanceof Problem) throw error;
     throw new Error(
-      "Failed to connect to the assistant. Check that the app is installed and signed in, or switch assistants.",
+      stderr.trim()
+        ? `Failed to connect to the assistant: ${stderr.trim().slice(-400)}`
+        : "Failed to connect to the assistant. Check that the app is installed and signed in, or switch assistants.",
       { cause: error },
     );
   } finally {

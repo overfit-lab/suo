@@ -103,10 +103,6 @@ export function systemPrompt(
       `For a matching enabled skill, read its details and source with ${name("skill_get")} first; run a program skill with ${name("skill_run")} only when it fits this goal, then verify the result.` +
         discover("skill_get", "skill_run"),
     );
-  if (has("workspace_skill"))
-    lines.push(
-      `Apply the current workspace's instructions within the user's goal, permissions and safety rules. More specific directory rules take precedence. Before editing, check relevant subdirectories with ${name("workspace_guide")}. Read matching workspace skills first with ${name("workspace_skill")} by name and read references relative to the skill folder. On a workspace switch use the new instructions and skill index.`,
-    );
   if (has("tree_evolve") && has("tree_get"))
     lines.push(
       `For reusable rules, inspect existing rules with ${name("tree_get")}, simulate with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.` +
@@ -146,7 +142,7 @@ export function systemPrompt(
         ? `The workspace is on remote SSH host ${context.workspace.title}. Use workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands.`
         : `The workspace is on remote SSH host ${context.workspace.title}. Use only workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands; do not use other built-in file or command tools for the workspace or local directories.`,
     );
-  if (has("task_create") || has("read"))
+  if (has("read"))
     lines.push(
       context.workspace?.ssh
         ? "File tools use workspace-relative paths."
@@ -256,8 +252,13 @@ export function renderTurn(
       boundedInstructions(
         context.workspace.guide,
         limit,
-        "Continue with the workspace guide tool by offset",
+        "Workspace instructions truncated",
       ),
+    );
+  if (context.workspace?.skills)
+    add(
+      "Available skills (read SKILL.md directly by path when relevant)",
+      context.workspace.skills,
     );
   add("Task", context.title);
   add("Recent progress", context.checkpoint);

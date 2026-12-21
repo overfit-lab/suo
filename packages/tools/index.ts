@@ -110,8 +110,6 @@ const primary = new Set([
   "send_agent",
   "cancel_agent",
   "note_parent",
-  "workspace_guide",
-  "workspace_skill",
   "project_list",
   "chat_open",
   "history_search",
@@ -326,7 +324,7 @@ export function registry(
     },
     { read: true },
   );
-  if (!limited && !readOnly && !scope.skillExecution)
+  if (!limited && !readOnly && !scope.skillExecution && (pi || !!worker))
     delegateTools(work, chat, runId, expose, worker, scope.children);
   if (!limited && !worker && !readOnly)
     taskTool(work, chat, runId, expose, capabilities(backend).background);
@@ -361,6 +359,7 @@ export function registry(
         worker,
         planning,
         !!scope.skillExecution,
+        pi,
       );
     const web = () => webPolicy(s.prefs(), backend, worker?.access.web);
     if (web().search === "suo")

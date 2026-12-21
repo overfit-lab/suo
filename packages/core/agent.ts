@@ -7,7 +7,8 @@ import { externalProgress } from "../runtimes/progress.ts";
 import { TaskLimit } from "../tasks/limits.ts";
 import { ChildTurns } from "../tasks/children.ts";
 import { conversationSession } from "../runtimes/session.ts";
-import { isReadOnly } from "../contracts/permissions.ts";
+import { defaultPermission, isReadOnly } from "../contracts/permissions.ts";
+import { commandEffect, verdict } from "../permissions/mode.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Budget } from "./budget.ts";
 import { enqueue, type AgentEvent } from "../events/index.ts";
@@ -185,15 +186,52 @@ export async function agentReply(
       context,
       tools,
       signal,
-      permission: (title, details) =>
-        readOnly || !interactive
-          ? Promise.resolve(false)
-          : this.nativeApproval(
+      permission: async ({ title, kind, rawInput }) => {
+        if (!interactive) return false;
+        const mode = s.need(chat.id, "chat").permission || defaultPermission;
+        const readKind =
+          kind === "read" ||
+          kind === "search" ||
+          kind === "think" ||
+          kind === "fetch";
+        if (mode === "plan" || readOnly) return readKind;
+        if (mode === "full" || readKind) return true;
+        if (mode === "auto") {
+          if (kind === "delete") {
+            return this.nativeApproval(
               chat.id,
               title,
-              { runId: run.id, args: details },
+              { runId: run.id, kind, args: rawInput },
               signal,
-            ),
+            );
+          }
+          if (kind === "execute") {
+            const cmd =
+              rawInput &&
+              typeof rawInput === "object" &&
+              "command" in rawInput &&
+              typeof (rawInput as { command?: unknown }).command === "string"
+                ? (rawInput as { command: string }).command
+                : undefined;
+            const dir = context.workspace?.directory ?? s.home;
+            if (cmd && verdict(mode, commandEffect(s, dir, cmd)) !== "allow") {
+              return this.nativeApproval(
+                chat.id,
+                title,
+                { runId: run.id, kind, args: rawInput },
+                signal,
+              );
+            }
+          }
+          return true;
+        }
+        return this.nativeApproval(
+          chat.id,
+          title,
+          { runId: run.id, kind, args: rawInput },
+          signal,
+        );
+      },
       progress: externalProgress(s, run),
       delta: (delta) => {
         if (signal.aborted) return;

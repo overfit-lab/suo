@@ -303,8 +303,6 @@ export function renderMessage(
                 title={timestamp(row.created, data.preferences.timezone)}
                 dateTime={new Date(row.created).toISOString()}
               >
-                {row.meta.projectId &&
-                  `${data.projects.find((p) => p.id === row.meta.projectId)?.title ?? "项目"} · `}
                 {clock.format(row.created)}
               </time>
             );

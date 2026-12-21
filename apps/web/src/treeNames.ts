@@ -161,8 +161,6 @@ export const operationNames = {
   email_move_folder: "移动邮件",
   email_create_draft: "创建邮件草稿",
   email_send: "发送邮件",
-  workspace_guide: "查阅工作区指令",
-  workspace_skill: "读取工作区技能",
 } satisfies Record<Operation, string>;
 
 export const stopTargetNames = {

@@ -187,7 +187,7 @@ test("QQ channel sends assistant replies as markdown and keeps notices as text",
     if (request.input === "代码")
       return "改动如下：\n\n```js\nconsole.log(1);\n```";
     if (request.input === "审批")
-      return (await request.permission("标题", {})) ? "通过" : "拒绝";
+      return (await request.permission({ title: "标题", kind: "delete", rawInput: {} })) ? "通过" : "拒绝";
     return "完成";
   };
   const transport = new FakeTransport();

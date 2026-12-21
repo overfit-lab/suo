@@ -46,9 +46,8 @@ export class CodeMode {
               const data = await tools[name].call(args, active.signal);
               // A cell often returns only a computed value. Keep newly discovered
               // directory instructions visible to the model alongside that value.
-              if (tools.workspace_guide && !tools[name]?.external) {
-                if (typeof data?.workspaceGuide === "string")
-                  guides.push(data.workspaceGuide);
+              if (!tools[name]?.external && typeof data?.workspaceGuide === "string") {
+                guides.push(data.workspaceGuide);
               }
               const reply = { data };
               ensure(

@@ -10,11 +10,22 @@ import {
   newTurn,
   selectModel,
 } from "./limits.ts";
-import { taskWorkspace, verifyWorkspace } from "../permissions/projects.ts";
-import type { Workspace } from "../permissions/directories.ts";
+import {
+  currentWorkspace,
+  projectWorkspace,
+  taskWorkspace,
+  verifyWorkspace,
+  visibleProjects,
+} from "../permissions/projects.ts";
+import {
+  directoryPath,
+  inspectDirectory,
+  sameDirectory,
+  type Workspace,
+} from "../permissions/directories.ts";
 import { finishTask } from "../events/outcomes.ts";
 
-import { planWorkspace } from "../permissions/workspace.ts";
+import type { WorkspacePlan } from "../permissions/workspace.ts";
 import type { Life } from "../core/life.ts";
 import { taskAccess, type Item } from "../contracts/index.ts";
 import { ensure, Problem, type Store } from "../storage/index.ts";
@@ -33,7 +44,7 @@ export function planTask(
   store: Store,
   chat: string,
   args: Record<string, any>,
-) {
+): WorkspacePlan | undefined {
   const access = requestedTaskAccess(args);
   if (access.workspace === "none") {
     ensure(
@@ -42,15 +53,26 @@ export function planTask(
     );
     return;
   }
-  return planWorkspace(
-    store,
-    chat,
-    access.workspace,
-    args.goal || args.title,
-    true,
-    args.directory,
-    args.projectId,
-  );
+  if (args.projectId !== undefined) {
+    ensure(
+      args.directory === undefined,
+      "Specify either a project or a directory",
+    );
+    const grant = projectWorkspace(
+      visibleProjects(store, chat).find((p) => p.id === args.projectId),
+    );
+    ensure(grant, "Select a connected project", 403);
+    return { grant };
+  }
+  if (args.directory) {
+    const target = inspectDirectory(directoryPath(args.directory));
+    const registered = visibleProjects(store, chat).find(
+      (p) =>
+        p.projectKind === "folder" && p.binding && sameDirectory(p, target),
+    );
+    return { grant: registered ? projectWorkspace(registered)! : target };
+  }
+  return { grant: currentWorkspace(store, chat) };
 }
 export function task(
   this: Life,

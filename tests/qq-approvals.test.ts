@@ -27,7 +27,7 @@ async function setup(ctx: TestContext) {
 test("QQ sends a safe reminder during a live approval, then replies to the same message after the decision", async (ctx) => {
   const { core, emit, pending, sent } = await setup(ctx);
   core.runtime.run = async (request) =>
-    (await request.permission("私密标题", { token: "hidden" }))
+    (await request.permission({ title: "私密标题", kind: "delete", rawInput: { token: "hidden" } }))
       ? "继续执行"
       : "已停止";
   emit("A", "ask", "请执行");
@@ -63,7 +63,7 @@ test("QQ sends a safe reminder during a live approval, then replies to the same 
 test("Web approvals are visible on request only, and expired requests stay out of the summary", async (ctx) => {
   const { core, emit, pending, sent, qq } = await setup(ctx);
   core.runtime.run = async (r) =>
-    r.input === "本机请求" ? String(await r.permission("隐私", {})) : "完成";
+    r.input === "本机请求" ? String(await r.permission({ title: "隐私", kind: "delete", rawInput: {} })) : "完成";
   emit("A", "hi", "你好");
   await idle(core);
   core.submit("main", input("本机请求"), "web");
@@ -130,7 +130,7 @@ test("a project approval is forwarded once to the QQ account that delegated the 
 test("QQ requires a quote of the specific approval reminder", async (ctx) => {
   const { core, emit, pending, sent } = await setup(ctx);
   core.runtime.run = async (r) =>
-    r.input === "执行" ? String(await r.permission("操作", {})) : "普通聊天";
+    r.input === "执行" ? String(await r.permission({ title: "操作", kind: "delete", rawInput: {} })) : "普通聊天";
   emit("A", "ask", "执行");
   await until(() => sent.length === 1);
   emit("A", "unrelated", "y", "another-message");
@@ -148,7 +148,7 @@ for (const allow of [true, false]) {
   test(`QQ ${allow ? "approval" : "denial"} belongs to the original account and applies once`, async (ctx) => {
     const { core, emit, pending, sent } = await setup(ctx);
     core.runtime.run = async (r) =>
-      (await r.permission("操作", {})) ? "继续" : "停止";
+      (await r.permission({ title: "操作", kind: "delete", rawInput: {} })) ? "继续" : "停止";
     emit("A", "ask", "执行");
     await until(() => sent.length === 1);
     assert.match(sent[0].text, /是否批准.*引用.*y.*n/);

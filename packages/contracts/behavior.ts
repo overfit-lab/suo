@@ -152,8 +152,6 @@ export const operationIds = [
   "email_move_folder",
   "email_create_draft",
   "email_send",
-  "workspace_guide",
-  "workspace_skill",
 ] as const;
 export type Operation = (typeof operationIds)[number];
 

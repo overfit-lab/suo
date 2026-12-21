@@ -47,6 +47,7 @@ export function workspaceAccessTools(
   worker?: Item,
   planning = false,
   localSkill = false,
+  localTools = true,
 ) {
   const s = work.s;
   // Each tool closes over its approved root. Replacing a mount also revokes
@@ -68,19 +69,22 @@ export function workspaceAccessTools(
       expose(name, ...args);
       mounted.add(name);
     };
+    const localAcp = !localTools && !grant.ssh;
     const guide = localSkill
       ? undefined
-      : mountGuide(tools, s, chat, grant, active, register);
-    workspaceTools(
-      guide?.scoped ?? register,
-      s,
-      chat,
-      active,
-      access,
-      grant,
-      source,
-      !worker && !!grant.binding && planning,
-    );
+      : mountGuide(tools, s, chat, grant, active, localAcp);
+    if (!localAcp || localSkill) {
+      workspaceTools(
+        guide ? guide.wrap(register) : register,
+        s,
+        chat,
+        active,
+        access,
+        grant,
+        source,
+        !worker && !!grant.binding && planning,
+      );
+    }
     return {
       guide,
       directory: grant.directory,
@@ -113,7 +117,7 @@ export function taskTool(
   const permissionRevision = s.need(chat, "chat").agentRevision ?? 0;
   expose(
     "task_create",
-    "Create a task. By default it queues to run in the background when the assistant supports background work; auto=false only records it. access.workspace defaults to none; set it to read, write or shell to grant workspace access, and provide directory or projectId to select a workspace (directory: null asks the user).",
+    "Create a task. By default it queues to run in the background when the assistant supports background work; auto=false only records it. access.workspace defaults to none; set it to read, write or shell to grant workspace access, and optionally provide directory or projectId as the task's working directory.",
     {
       title: text,
       goal: text.describe("Goal, constraints and acceptance criteria"),
@@ -122,9 +126,9 @@ export function taskTool(
         .optional()
         .describe("Web and workspace access for the task; workspace defaults to none"),
       directory: workspaceDirectory
-        .nullish()
+        .optional()
         .describe(
-          "Workspace directory; null asks the user. Omit to use the chat's workspace when access.workspace is set",
+          "Working directory path. Omit to use the chat's workspace when access.workspace is set",
         ),
       projectId: id.min(1).optional().describe("Project for this task"),
       files: z.array(id).optional().describe("Attached file IDs"),

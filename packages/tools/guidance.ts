@@ -1,5 +1,4 @@
 import { dirname, isAbsolute, posix, relative, sep } from "node:path";
-import { z } from "zod";
 import {
   instructions,
   type InstructionSource,
@@ -17,7 +16,6 @@ import { shellTargets } from "../permissions/shell.ts";
 import type { Store } from "../storage/index.ts";
 import type { Tools, Expose } from "./index.ts";
 import { textPage } from "./pages.ts";
-import { readOffset } from "./fields.ts";
 
 function directories(folder: string) {
   const parts = checkRelative(folder);
@@ -65,23 +63,12 @@ function touched(
   }
 }
 
-function guideText(rules: string, index: string) {
-  return [
-    rules && `Workspace instructions\n${rules}`,
-    index && `Workspace skills\n${index}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-// Per mount, never per chat. A grant change drops both the skill lookup table
-// and the directories already visited by this model.
 function createGuide(
   store: Store,
   chat: string,
   workspace: Workspace,
   signal: AbortSignal,
-  expose: Expose,
+  localAcp: boolean,
 ) {
   const seen = new Set<string>();
   const verify = () => {
@@ -96,90 +83,78 @@ function createGuide(
   let catalog: ReturnType<typeof workspaceSkills> | undefined;
   const skills = (source: InstructionSource) =>
     (catalog ??= workspaceSkills(source, signal, extras));
+
   async function guide(path = ".") {
     const source = await open();
     const [rules, { index }] = await Promise.all([
-      instructions(source, [".", ...directories(path)], signal),
+      localAcp
+        ? Promise.resolve("")
+        : instructions(source, [".", ...directories(path)], signal),
       skills(source),
     ]);
     verify();
-    return guideText(rules, index);
+    return {
+      rules: rules ? `Workspace instructions\n${rules}` : "",
+      skills: index,
+    };
   }
-  const offset = readOffset();
-  expose(
-    "workspace_guide",
-    "Read current workspace instructions and skill index. Set path to a directory to include its nested instructions before editing.",
-    {
-      path: z.string().min(1).max(1000).default("."),
-      offset,
+
+  return {
+    workspace,
+    guide,
+    reset: () => seen.clear(),
+    wrap(expose: Expose): Expose {
+      return (name, description, shape, fn, policy) =>
+        expose(
+          name,
+          description,
+          shape,
+          async (args, active, grant) => {
+            const result = await fn(args, active, grant);
+            const paths = new Set(touched(name, args, workspace.directory));
+            const fresh = [...paths]
+              .filter((path) => !seen.has(path))
+              .slice(0, 32);
+            if (!fresh.length) return result;
+            fresh.forEach((folder) => seen.add(folder));
+            const rules = await instructions(await open(), fresh, signal);
+            verify();
+            return withGuide(
+              result,
+              rules ? `Workspace instructions\n${rules}` : "",
+            );
+          },
+          policy,
+        );
     },
-    async (args) => textPage(await guide(args.path), args.offset, 12000),
-    { read: true },
-  );
-  expose(
-    "workspace_skill",
-    "Read a listed skill's SKILL.md or a file relative to its skill directory (workspace or global). Follow nextOffset for more.",
-    {
-      name: z.string().min(1).max(64),
-      file: z.string().min(1).max(1000).optional(),
-      offset,
-    },
-    async (args) => {
-      const source = await open();
-      const catalog = await skills(source);
-      const text = await catalog.read(source, args.name, args.file);
-      verify();
-      return textPage(text, args.offset, 12000);
-    },
-    { read: true },
-  );
-  const scoped: Expose = (name, description, shape, fn, policy) => {
-    expose(
-      name,
-      description,
-      shape,
-      async (args, active, grant) => {
-        const result = await fn(args, active, grant);
-        const paths = new Set(touched(name, args, workspace.directory));
-        const fresh = [...paths].filter((path) => !seen.has(path)).slice(0, 32);
-        if (!fresh.length) return result;
-        fresh.forEach((folder) => seen.add(folder));
-        const rules = await instructions(await open(), fresh, signal);
-        verify();
-        return withGuide(result, guideText(rules, ""));
-      },
-      policy,
-    );
   };
-  return { scoped, workspace, guide, reset: () => seen.clear() };
 }
 
 const mounts = new WeakMap<Tools, ReturnType<typeof createGuide>>();
 export function mountGuide(
   tools: Tools,
-  ...args: Parameters<typeof createGuide>
+  store: Store,
+  chat: string,
+  workspace: Workspace,
+  signal: AbortSignal,
+  localAcp: boolean,
 ) {
-  const mount = createGuide(...args);
+  const mount = createGuide(store, chat, workspace, signal, localAcp);
   mounts.set(tools, mount);
   return mount;
 }
 export function resetNestedInstructions(tools: Tools) {
   mounts.get(tools)?.reset();
 }
-// An external assistant can keep tool results in its private transcript.
-// A switched workspace's instructions must stay within the approved turn.
 export function sameMount(tools: Tools) {
   const initial = mounts.get(tools);
   return () => mounts.get(tools) === initial;
 }
 export function withGuide<T extends object>(output: T, guide: string) {
   if (!guide) return output;
-  const moreInstructions =
-    "Read the full instructions and skill index with the workspace guide tool for this directory.";
-  const page = textPage(guide, 0, 12000, { ...output, moreInstructions });
+  const page = textPage(guide, 0, 12000, output);
   return {
     workspaceGuide: page.text,
-    ...(page.nextOffset !== null && { moreInstructions }),
     ...output,
   };
 }
@@ -191,7 +166,7 @@ export async function turnWorkspace(
 ) {
   const mount = mounts.get(tools);
   if (!mount) return {};
-  const [personal, guide] = await Promise.all([
+  const [personal, { rules, skills }] = await Promise.all([
     instructions({ host: localHost, root: store.home }, ["."], signal, true),
     mount.guide(),
   ]);
@@ -200,7 +175,8 @@ export async function turnWorkspace(
     userInstructions: personal || undefined,
     workspace: {
       ...workspaceContext(store, mount.workspace),
-      guide: guide || undefined,
+      guide: rules || undefined,
+      skills: skills || undefined,
     },
   };
 }

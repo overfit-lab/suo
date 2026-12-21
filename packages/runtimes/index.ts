@@ -27,6 +27,12 @@ interface HarnessAdapter {
   options: (backend: string, model?: string) => Promise<Controls>;
   run: (request: Request) => Promise<string>;
 }
+export interface PermissionRequest {
+  title: string;
+  kind?: string;
+  rawInput?: unknown;
+  isSuoTool?: boolean;
+}
 export interface Request {
   session?: SessionBinding;
   budget?: Budget;
@@ -42,7 +48,7 @@ export interface Request {
   delta: (text: string) => void;
   progress?: (event: ProgressUpdate) => void;
   tools: Tools;
-  permission: (title: string, details: unknown) => Promise<boolean>;
+  permission: (req: PermissionRequest) => Promise<boolean>;
 }
 export class Runtimes extends Providers {
   home: string;

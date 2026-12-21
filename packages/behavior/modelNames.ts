@@ -171,8 +171,6 @@ export const modelOperationNames = {
   email_move_folder: "Move email",
   email_create_draft: "Create email draft",
   email_send: "Send email",
-  workspace_guide: "Read workspace guide",
-  workspace_skill: "Read workspace skill",
 } satisfies Record<Operation, string>;
 
 export const modelStopTargetNames = {
