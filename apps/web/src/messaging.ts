@@ -1,4 +1,5 @@
 import type { Item, Message } from "./api";
+import type { ContextUsage } from "../../../packages/context/usage";
 
 export type DeliveryMode = "now" | "queue" | "steer";
 
@@ -11,6 +12,7 @@ interface LiveReply {
 export interface Feed {
   messages: Message[];
   live: LiveReply | null;
+  context?: ContextUsage;
   historyRevision: number;
   revision?: number;
 }
@@ -21,7 +23,6 @@ interface MessageRequest {
   text: string;
   attachmentIds: string[];
   replyTo?: string;
-  focusRevision?: number;
   historyRevision?: number;
   clientMessageId: string;
 }
@@ -61,7 +62,6 @@ export interface MessageDraft {
 }
 
 interface Revisions {
-  focusRevision?: number;
   historyRevision?: number;
 }
 
@@ -76,7 +76,6 @@ export function createRequest(
     text: draft.text,
     attachmentIds: draft.attachments.map((item) => item.id),
     replyTo: draft.replyTo?.id,
-    focusRevision: revisions.focusRevision,
     historyRevision: revisions.historyRevision,
     clientMessageId,
   };
@@ -148,7 +147,6 @@ export const slashPages = new Map([
   ["/schedule list", "日程"],
   ["/search", "搜索"],
   ["/files", "文件"],
-  ["/topic list", "话题"],
   ["/memory list", "记忆"],
   ["/rule list", "行为树"],
   ["/project list", "项目"],

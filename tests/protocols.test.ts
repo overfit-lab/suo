@@ -95,7 +95,7 @@ test("discovery updates Web, CLI and assistant tools together", async (ctx) => {
   assert.ok(cli.stdout.includes(name));
   const snapshot = await (await fetch(url + "/bootstrap", { headers })).json();
   assert.ok(snapshot.backends.includes(name));
-  assert.ok(!snapshot.workerBackends.includes(name));
+  assert.ok(snapshot.workerBackends.includes(name));
   const list = registry(
     core,
     "main",
@@ -250,10 +250,12 @@ test(
     const [rule] = core.s.all("rule");
     const preview = await action(core, "main", "rule.test", { id: rule.id });
     assert.equal(preview.plan[0].text, "终稿");
+    assert.equal(core.s.all("inbox").length, 0);
     assert.equal(core.s.messages("main").length, 0);
     await action(core, "main", "rule.rollback", { id: rule.id, version: 1 });
     await core.fire("main", { kind: "demo.acp", id: uid() });
-    assert.equal(core.s.messages("main").at(-1)?.text, "初稿");
+    assert.equal(core.s.all("inbox")[0].body, "初稿");
+    assert.equal(core.s.messages("main").length, 0);
   },
 );
 test("ACP applies session modes independently of model configuration", async (ctx) => {
@@ -309,7 +311,7 @@ test("ACP rejects stale choices before the first prompt", async (ctx) => {
 
       selection: { model: "light", effort: "high" },
     }),
-    /不可用/,
+    /unavailable/,
   );
   assert.equal(core.s.all("rule").length, 0);
   assert.equal(core.runtime.bridges.size, 0);

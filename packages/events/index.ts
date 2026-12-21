@@ -1,18 +1,11 @@
-import { validateSkills } from "../behavior/skillNodes.ts";
+export { replay } from "../behavior/replay.ts";
 import { z } from "zod";
 import { reportSchema } from "../tasks/reports.ts";
 import { repetition } from "../core/repetition.ts";
 import { Store, digest, uid } from "../storage/index.ts";
 import { blackboard, observe } from "../autonomy/index.ts";
 import type { Life } from "../core/life.ts";
-import {
-  tick,
-  read,
-  ruleSchema,
-  validateTree,
-  type Node,
-} from "../behavior/evaluator.ts";
-
+import { read } from "../behavior/evaluator.ts";
 const schema = z
   .object({
     kind: z.string().regex(/^[\w.:-]{1,100}$/),
@@ -28,13 +21,18 @@ const schema = z
       .object({
         title: z.string(),
         body: z.string(),
-        message: z.string().optional(),
-        schedule: z.string(),
+        schedule: z.string().optional(),
+        task: z.string().optional(),
+        approval: z.string().optional(),
+        targetChat: z.string().optional(),
+        ref: z.string().optional(),
       })
       .optional(),
+    chatMessage: z.string().min(1).optional(),
     messageId: z.string().optional(),
     taskReport: reportSchema.optional(),
-    ambiguous: z.array(z.string()).optional(),
+    taskId: z.string().optional(),
+    files: z.array(z.string()).optional(),
     projectId: z.string().optional(),
     action: z.object({ name: z.string(), status: z.string() }).optional(),
     title: z.string().optional(),
@@ -65,7 +63,7 @@ export async function deliver(work: Life) {
       work.s.del(row.id);
     } catch {
       work.s.patch(row.id, { status: "needs_review" });
-      work.s.inbox(row.chat, "事件处理需要核对", row.event.kind, {
+      work.s.inbox(row.chat, "Event handling needs review", row.event.kind, {
         ref: row.id,
       });
     }
@@ -137,48 +135,4 @@ export function dedupeKey(
   return fields?.length && fields.every((v) => v !== undefined)
     ? fields
     : facts.event.id;
-}
-export function replay(s: Store, chat: string, definition: unknown) {
-  const spec = ruleSchema.parse(definition);
-  validateTree(spec.root as Node, spec.phase);
-  validateSkills(s,spec.root as Node);
-  const rows = s.decisions(chat, spec.on, spec.phase);
-  const seen = new Set<string>();
-  const cooldowns: Record<string, number> = {};
-  let total = 0,
-    matched = 0,
-    unknown = 0,
-    agreed = 0;
-  for (const row of rows) {
-    const facts = structuredClone(row.facts);
-    // JSON serializes the unlimited daily allowance (Infinity) as null.
-    if (facts.remaining === null) facts.remaining = Infinity;
-    const event = facts.event;
-    if (event.messageId) {
-      const msg = s.findMessage(event.messageId);
-      if (!msg || msg.meta.suppressed) continue;
-      event.text = msg.text;
-    }
-    if (
-      (spec.scope.conversationId && spec.scope.conversationId !== chat) ||
-      (spec.scope.projectId &&
-        spec.scope.projectId !== (event.projectId ?? facts.chat.projectId))
-    )
-      continue;
-    total++;
-    const key = digest(dedupeKey(spec.dedupeBy, facts));
-    if (seen.has(key) || facts.readOnly) continue;
-    const result = tick(spec.root as Node, facts, cooldowns, facts.now);
-    if (result.status === "unknown") unknown++;
-    if (result.status !== "success") continue;
-    matched++;
-    seen.add(key);
-    Object.assign(cooldowns, result.touched);
-    if (
-      (result.plan.some((n) => n.type === "agent") ? "agent" : "handled") ===
-      row.route
-    )
-      agreed++;
-  }
-  return { total, matched, unknown, agreed };
 }

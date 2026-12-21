@@ -9,21 +9,7 @@ form [data-suo-slot="collapsible"] {
   align-items: center;
   gap: 6px;
   text-align: left;
-}
-[data-suo-slot="collapsible"]:not(.receipt)
-  > [data-suo-slot="collapsible-trigger"]::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-bottom: 1.5px solid;
-  border-right: 1.5px solid;
-  transform: rotate(45deg);
-  margin: -3px 3px 0 4px;
-}
-[data-suo-slot="collapsible"]:not(.receipt)
-  > [data-suo-slot="collapsible-trigger"][data-state="open"]::after {
-  transform: rotate(-135deg);
-  margin-top: 3px;
+  font-size: 14px;
 }
 label[data-suo-slot="label"] {
   min-width: 0;
@@ -120,12 +106,65 @@ button.search-choice {
     calc(var(--radix-popover-content-available-height) - 44px)
   );
 }
-[data-suo-slot="switch"][data-state="unchecked"] {
-  background: color-mix(in srgb, var(--muted) 42%, var(--paper));
+
+@layer components {
+  .action-button {
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0 solid var(--control-line);
+    border-radius: 0;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    user-select: none;
+    &:hover {
+      background: transparent;
+    }
+  }
+  .field {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding-inline: 12px;
+    border: 1px solid var(--control-line);
+    border-radius: 10px;
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+    font-size: 14px;
+    transition:
+      border-color 150ms,
+      box-shadow 150ms,
+      background-color 150ms;
+    &:focus {
+      border-color: var(--ink);
+      outline: none;
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 8%, transparent);
+    }
+    &:disabled {
+      opacity: 0.55;
+    }
+    &[aria-invalid="true"] {
+      border-color: var(--destructive);
+    }
+    &::placeholder {
+      color: var(--muted);
+    }
+  }
+  textarea.field {
+    field-sizing: content;
+  }
 }
-[data-suo-slot="switch"][data-state="checked"] {
-  background: #167885;
+.action-button[data-pending] {
+  cursor: progress;
+  opacity: 0.7;
 }
-[data-suo-slot="switch-thumb"] {
-  background: white;
+[data-suo-slot="checkbox"] {
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+[data-suo-slot="switch"] {
+  flex: none;
 }

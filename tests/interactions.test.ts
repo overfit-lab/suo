@@ -8,6 +8,17 @@ import { registry } from "../packages/tools/index.ts";
 import { anchorAt, treeLayout, zoomAt } from "../apps/web/src/treeLayout.ts";
 import { at, moveNode, prune, setNode } from "../apps/web/src/treeEdits.ts";
 import { summarizeTree } from "../apps/web/src/treeActivity.ts";
+import { buildUrl, parseLocation } from "../apps/web/src/routes.ts";
+import { resolveTheme } from "../apps/web/src/theme.ts";
+import {
+  compactChat,
+  contextUsage,
+  inferContextWindow,
+} from "../packages/context/usage.ts";
+import {
+  resolveChatModel,
+  resolveTaskModel,
+} from "../packages/context/modelSettings.ts";
 
 test("tree and branch totals aggregate action calls separately from condition checks", () => {
   const label = { title: "节点", detail: "" };
@@ -108,32 +119,18 @@ test("tree layout preserves sibling order, separates labels and zoom keeps its a
       })),
     })),
   };
-  for (const direction of ["radial", "down", "right", "up"] as const) {
+  for (const direction of ["down", "right", "up"] as const) {
     const { nodes } = treeLayout(root, direction);
     assert.equal(nodes.size, 25);
     if (direction === "right") {
       assert.ok(nodes.get("root")!.x < nodes.get("b0")!.x);
       assert.ok(nodes.get("b0")!.y < nodes.get("b1")!.y);
-    } else if (direction !== "radial") {
+    } else {
       assert.equal(
         nodes.get("root")!.y < nodes.get("b0")!.y,
         direction === "down",
       );
       assert.ok(nodes.get("b0")!.x < nodes.get("b1")!.x);
-    } else {
-      const center = nodes.get("root")!;
-      const angles = root.children.map((child) => {
-        const node = nodes.get(child.id)!;
-        return Math.atan2(node.y - center.y, node.x - center.x);
-      });
-      const turn = 2 * Math.PI;
-      const clockwise = angles.map(
-        (angle) => (angle - angles[0] + turn) % turn,
-      );
-      assert.deepEqual(
-        clockwise,
-        clockwise.toSorted((left, right) => left - right),
-      );
     }
     for (const p of nodes.values())
       for (const q of nodes.values())
@@ -172,4 +169,280 @@ test("editing, moving and pruning preserve independent branches and the original
   });
   assert.equal(prune(group, [0]), null);
   assert.equal(at(root, [1, 0]).type, "nothing");
+});
+
+test("pathname router parses and builds clean chat and page URLs", () => {
+  assert.equal(buildUrl({ chatId: "main" }), "/");
+  assert.equal(buildUrl({ chatId: "chat_1" }), "/chats/chat_1");
+  assert.equal(
+    buildUrl({ chatId: "chat_1", message: "m1" }),
+    "/chats/chat_1?message=m1",
+  );
+  assert.equal(buildUrl({ view: "tree" }), "/tree");
+  assert.equal(buildUrl({ view: "settings" }), "/settings");
+  assert.equal(
+    buildUrl({ view: "settings", section: "projects", item: "add" }),
+    "/settings/projects?item=add",
+  );
+  assert.equal(
+    buildUrl({ view: "settings", section: "models", provider: "openai" }),
+    "/settings/models/openai",
+  );
+  assert.equal(
+    buildUrl({ view: "tasks", filter: "done" }),
+    "/tasks?filter=done",
+  );
+
+  assert.deepEqual(parseLocation("/", ""), {
+    chatId: "main",
+    view: "",
+    section: "general",
+    provider: "",
+    item: null,
+    filter: "active",
+    message: "",
+  });
+  assert.deepEqual(parseLocation("/chats/c1", "?message=m2"), {
+    chatId: "c1",
+    view: "",
+    section: "general",
+    provider: "",
+    item: null,
+    filter: "active",
+    message: "m2",
+  });
+  assert.deepEqual(parseLocation("/settings/models/openai", ""), {
+    chatId: null,
+    view: "settings",
+    section: "models",
+    provider: "openai",
+    item: null,
+    filter: "active",
+    message: "",
+  });
+  assert.deepEqual(parseLocation("/tree", "?item=n1&filter=custom"), {
+    chatId: null,
+    view: "tree",
+    section: "general",
+    provider: "",
+    item: "n1",
+    filter: "custom",
+    message: "",
+  });
+});
+
+test("theme resolver derives active theme directly from preference and system setting", () => {
+  assert.equal(resolveTheme("dark", false), "dark");
+  assert.equal(resolveTheme("light", true), "light");
+  assert.equal(resolveTheme("system", true), "dark");
+  assert.equal(resolveTheme("system", false), "light");
+  assert.equal(resolveTheme(undefined, true), "dark");
+});
+
+test("context usage reports real windows, ACP updates and compaction resets", async (t) => {
+  const { core } = fixture(t);
+  assert.equal(inferContextWindow("claude-opus-4-6[1m]"), 1_000_000);
+  assert.equal(inferContextWindow("model[256k]"), 256_000);
+  assert.equal(inferContextWindow("claude-sonnet"), null);
+
+  const empty = contextUsage(core.s, "main", { window: 200_000 });
+  assert.equal(empty.used, 0);
+  assert.equal(empty.window, 200_000);
+  assert.equal(empty.remaining, 200_000);
+  assert.equal(empty.canCompact, false);
+
+  const externalUnknown = contextUsage(core.s, "main", {
+    external: true,
+    model: "claude-sonnet",
+  });
+  assert.equal(externalUnknown.used, null);
+  assert.equal(externalUnknown.window, null);
+  assert.equal(externalUnknown.source, "unknown");
+
+  const externalInferred = contextUsage(core.s, "main", {
+    external: true,
+    model: "claude-opus-4-6[1m]",
+  });
+  assert.equal(externalInferred.window, 1_000_000);
+  assert.equal(externalInferred.used, null);
+
+  core.s.add("main", "user", "a".repeat(1200), {}, "web", "done");
+  core.s.add("main", "assistant", "b".repeat(1200), {}, "pi", "done");
+
+  const before = contextUsage(core.s, "main", { window: 4000 });
+  assert.ok(before.used !== null && before.used > 600);
+  assert.equal(before.remaining, 4000 - before.used!);
+  assert.equal(before.messages, 2);
+  assert.equal(before.canCompact, true);
+
+  core.s.patch("main", {
+    contextUsage: { used: 48_000, window: 200_000, lastSeq: 2 },
+  });
+  const acpReported = contextUsage(core.s, "main", { external: true });
+  assert.equal(acpReported.used, 48_000);
+  assert.equal(acpReported.window, 200_000);
+  assert.equal(acpReported.remaining, 152_000);
+  assert.equal(acpReported.source, "reported");
+
+  const compacted = compactChat(core.s, "main");
+  assert.equal(compacted.count, 2);
+
+  const after = contextUsage(core.s, "main", { window: 4000 });
+  assert.equal(after.messages, 0);
+  assert.equal(after.compacted, 2);
+  assert.equal(after.canCompact, false);
+  assert.ok(after.used !== null && after.used < before.used!);
+
+  const saved = core.runtime.save({
+    key: "test-key",
+    definition: {
+      name: "自定义服务",
+      api: "openai-completions",
+      baseUrl: "https://example.invalid/v1",
+      models: ["my-model"],
+      reasoning: false,
+      contextWindow: 256_000,
+    },
+  });
+  assert.equal(core.runtime.window(`pi/${saved.id}/my-model`), 256_000);
+
+  const fallback = core.runtime.save({
+    key: "test-key-2",
+    definition: {
+      name: "默认窗口服务",
+      api: "openai-completions",
+      baseUrl: "https://example.invalid/v1",
+      models: ["default-model"],
+      reasoning: false,
+    },
+  });
+  assert.equal(core.runtime.window(`pi/${fallback.id}/default-model`), 128_000);
+});
+
+test("canonical model and effort resolver handles global defaults, chat overrides, workers and tree overrides", async (t) => {
+  const { core } = fixture(t);
+  const prefs = { "agent.default": "pi/openai/gpt-5", "agent.effort": "high" };
+
+  // Default chat inherits global backend and effort
+  assert.deepEqual(resolveChatModel(prefs, { backend: undefined, model: null, effort: null }), {
+    backend: "pi/openai/gpt-5",
+    model: null,
+    effort: "high",
+  });
+
+  // Chat switched to a different model does not inherit old default effort
+  assert.deepEqual(
+    resolveChatModel(prefs, { backend: "pi/openai/gpt-4.1", model: null, effort: null }),
+    { backend: "pi/openai/gpt-4.1", model: null, effort: null },
+  );
+
+  // Explicit chat effort wins even on a different model
+  assert.deepEqual(
+    resolveChatModel(prefs, { backend: "pi/openai/gpt-4.1", model: null, effort: "low" }),
+    { backend: "pi/openai/gpt-4.1", model: null, effort: "low" },
+  );
+
+  // Behavior-tree agent override to a different backend clears incompatible model & effort
+  assert.deepEqual(
+    resolveChatModel(
+      prefs,
+      { backend: "claude", model: "pro", effort: "high" },
+      "codex",
+    ),
+    { backend: "codex", model: null, effort: null },
+  );
+
+  // Worker inherits parent chat's effective backend, model and effort
+  assert.deepEqual(
+    resolveTaskModel(
+      prefs,
+      { backend: "claude", model: "pro", effort: "high" },
+      {},
+    ),
+    { backend: "claude", model: "pro", effort: "high" },
+  );
+
+  // Worker switching model drops inherited effort unless explicitly given
+  assert.deepEqual(
+    resolveTaskModel(
+      prefs,
+      { backend: "claude", model: "pro", effort: "high" },
+      { model: "light" },
+    ),
+    { backend: "claude", model: "light", effort: null },
+  );
+
+  // New chat without explicit backend stays unpinned and follows global default
+  core.s.patch("preferences", {
+    values: { ...core.s.prefs(), "agent.default": "pi/openai/gpt-5", "agent.effort": "medium" },
+  });
+  const fresh = core.chats.new({ title: "默认新聊天" });
+  assert.equal(fresh.backend, undefined);
+  assert.deepEqual(resolveChatModel(core.s.prefs(), fresh), {
+    backend: "pi/openai/gpt-5",
+    model: null,
+    effort: "medium",
+  });
+
+  // Global worker default separates fast foreground chat from strong background tasks
+  const splitPrefs = {
+    "agent.default": "pi/openai/gpt-4.1-mini",
+    "agent.effort": "low",
+    "agent.worker": "pi/openai/gpt-5",
+    "agent.workerEffort": "high",
+  };
+  assert.deepEqual(
+    resolveChatModel(splitPrefs, { backend: undefined, model: null, effort: null }),
+    { backend: "pi/openai/gpt-4.1-mini", model: null, effort: "low" },
+  );
+  assert.deepEqual(
+    resolveTaskModel(splitPrefs, { backend: undefined, model: null, effort: null }, {}),
+    { backend: "pi/openai/gpt-5", model: null, effort: "high" },
+  );
+
+  // Global ACP worker model + effort separates fast foreground chat from strong ACP tasks
+  const acpSplitPrefs = {
+    "agent.default": "pi/openai/gpt-4.1-mini",
+    "agent.effort": "low",
+    "agent.worker": "codex",
+    "agent.workerModel": "gpt-5-codex",
+    "agent.workerEffort": "high",
+  };
+  assert.deepEqual(
+    resolveTaskModel(acpSplitPrefs, { backend: undefined, model: null, effort: null }, {}),
+    { backend: "codex", model: "gpt-5-codex", effort: "high" },
+  );
+
+  // Global ACP default assistant + model + effort cascades to chats and drops effort on model switch
+  const acpDefaultPrefs = {
+    "agent.default": "codex",
+    "agent.model": "gpt-5-codex",
+    "agent.effort": "high",
+  };
+  assert.deepEqual(
+    resolveChatModel(acpDefaultPrefs, { backend: undefined, model: null, effort: null }),
+    { backend: "codex", model: "gpt-5-codex", effort: "high" },
+  );
+  assert.deepEqual(
+    resolveChatModel(acpDefaultPrefs, { backend: undefined, model: "o4-mini", effort: null }),
+    { backend: "codex", model: "o4-mini", effort: null },
+  );
+
+  // Switching model/effort on a delegated task chat syncs to its linked task
+  const task = core.s.put("task", {
+    chat: "main",
+    title: "重构模块",
+    backend: "pi/openai/gpt-4.1-mini",
+    status: "waiting_input",
+    goal: "重构模块",
+  });
+  const taskChat = core.chats.new({ title: "重构模块", backend: "pi/openai/gpt-4.1-mini" });
+  core.s.patch(taskChat.id, { delegatedTask: task.id });
+  core.chats.change(taskChat.id, {
+    backend: "pi/openai/gpt-5",
+    effort: "high",
+  });
+  const updatedTask = core.s.need(task.id, "task");
+  assert.equal(updatedTask.backend, "pi/openai/gpt-5");
+  assert.equal(updatedTask.effort, "high");
 });

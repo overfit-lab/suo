@@ -35,14 +35,117 @@ function discardSession(store: Store, record: Item) {
     });
 }
 
-export function invalidateSessions(store: Store, chat?: string) {
+export function invalidateSessions(
+  store: Store,
+  chat?: string,
+  taskId?: string,
+) {
   for (const record of store.all("nativeSession", chat))
-    discardSession(store, record);
+    if (!taskId || record.taskId === taskId) discardSession(store, record);
 }
 
 export function invalidateProjectSessions(store: Store, projectId: string) {
   for (const chat of store.all("chat"))
     if (chat.projectId === projectId) invalidateSessions(store, chat.id);
+}
+
+function lease(
+  store: Store,
+  key: string,
+  policy: string,
+  context: TurnContext,
+  resume: (saved: Item) => TurnContext | undefined,
+) {
+  const saved = store.get(key);
+  const delta =
+    saved &&
+    saved.policy === policy &&
+    owned.test(saved.folder) &&
+    existsSync(join(store.home, "sessions", saved.folder))
+      ? resume(saved)
+      : undefined;
+  const folder = delta ? saved!.folder : uid("session");
+  const directory = join(store.home, "sessions", folder);
+  if (saved) {
+    if (delta) store.del(key);
+    else discardSession(store, saved);
+  }
+  let handle: string | undefined;
+  let retained = false;
+  const binding: SessionBinding = {
+    directory,
+    previous: delta ? saved!.sessionId : undefined,
+    delta: delta ?? context,
+    opened(id) {
+      handle = id;
+      binding.previous = id;
+      binding.delta = { ...context, history: undefined, earlier: undefined };
+    },
+  };
+  return {
+    binding,
+    save(fields: Record<string, unknown>) {
+      if (!handle) return;
+      store.put(
+        "nativeSession",
+        { ...fields, sessionId: handle, folder, policy },
+        key,
+      );
+      retained = true;
+    },
+    dispose() {
+      if (!retained) rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+export function workerSession(
+  store: Store,
+  task: Item,
+  backend: string,
+  context: TurnContext,
+  tools: Tools,
+  adapter: unknown,
+  branch?: string,
+) {
+  const key = "native_" + digest(["worker", task.id, branch]);
+  const policy = digest([
+    backend,
+    adapter,
+    task.model,
+    task.effort,
+    task.targetChat,
+    task.binding,
+    task.authority,
+    task.permissionRevision,
+    task.access,
+    context.workspace,
+    context.userInstructions,
+    context.instructions,
+    Object.keys(tools),
+  ]);
+  const current = lease(store, key, policy, context, () => ({
+    ...context,
+    previousGoal: undefined,
+    previousResult: undefined,
+  }));
+  const unchanged = sameMount(tools);
+  return {
+    binding: current.binding,
+    dispose(keep: boolean) {
+      try {
+        if (
+          keep &&
+          unchanged() &&
+          !store.need(task.chat).archived &&
+          store.get(task.id)?.status === "running"
+        )
+          current.save({ chat: task.chat, taskId: task.id, backend });
+      } finally {
+        current.dispose();
+      }
+    },
+  };
 }
 
 export function conversationSession(
@@ -62,6 +165,7 @@ export function conversationSession(
   const policy = digest([
     adapter,
     chat.model,
+    chat.effort,
     chat.historyRevision,
     chat.compactThrough,
     project?.id,
@@ -86,51 +190,31 @@ export function conversationSession(
     ]),
   ]);
   const before = timeline.signature(Number.MAX_SAFE_INTEGER);
-  const saved = store.get(key);
-  const reusable =
-    saved &&
-    !context.omitted &&
-    saved.policy === policy &&
-    saved.through >= timeline.after &&
-    saved.signature === timeline.signature(saved.through) &&
-    owned.test(saved.folder) &&
-    existsSync(join(store.home, "sessions", saved.folder));
-  const folder = reusable ? saved.folder : uid("session");
-  const directory = join(store.home, "sessions", folder);
-  const delta = reusable
-    ? {
-        ...context,
-        earlier: undefined,
-        omitted: false,
-        history: context.history?.filter(
-          (row) => timeline.positions.get(row.id)! > saved.through,
-        ),
-      }
-    : context;
-  if (saved) {
-    if (reusable) store.del(key);
-    else discardSession(store, saved);
-  }
-  let handle: string | undefined;
-  const binding: SessionBinding = {
-    directory,
-    previous: reusable ? saved.sessionId : undefined,
-    delta,
-    opened(id) {
-      handle = id;
-    },
-  };
-  let retained = false;
+  const current = lease(store, key, policy, context, (saved) => {
+    if (
+      context.omitted ||
+      saved.through < timeline.after ||
+      saved.signature !== timeline.signature(saved.through)
+    )
+      return;
+    return {
+      ...context,
+      earlier: undefined,
+      omitted: false,
+      history: context.history?.filter(
+        (row) => timeline.positions.get(row.id)! > saved.through,
+      ),
+    };
+  });
   return {
-    binding,
+    binding: current.binding,
     commit(through: number, runId: string) {
-      const current = executionChat(store, chat.id);
+      const live = executionChat(store, chat.id);
       if (
-        !handle ||
         !context.history ||
         !workspaceUnchanged() ||
-        current.archived ||
-        current.projectId !== chat.projectId
+        live.archived ||
+        live.projectId !== chat.projectId
       )
         return;
       if (project && store.get(project.id)?.binding !== project.binding) return;
@@ -139,23 +223,13 @@ export function conversationSession(
         before !== timeline.signature(through - 1, message.id, runId)
       )
         return;
-      store.put(
-        "nativeSession",
-        {
-          chat: chat.id,
-          backend,
-          sessionId: handle,
-          folder,
-          through,
-          policy,
-          signature: timeline.signature(through, ""),
-        },
-        key,
-      );
-      retained = true;
+      current.save({
+        chat: chat.id,
+        backend,
+        through,
+        signature: timeline.signature(through, ""),
+      });
     },
-    dispose() {
-      if (!retained) rmSync(directory, { recursive: true, force: true });
-    },
+    dispose: current.dispose,
   };
 }

@@ -83,7 +83,7 @@ export function Timeline({
               <span />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="left" className="max-w-64">
+          <TooltipContent side="right" className="max-w-64">
             {row.text.slice(0, 80) || "附件"}
           </TooltipContent>
         </Tooltip>

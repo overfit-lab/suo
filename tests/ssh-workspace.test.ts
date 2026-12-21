@@ -99,12 +99,12 @@ test("SSH projects require host key confirmation and share pooled remote tools",
       oldText: "ssh",
       newText: "again",
     }),
-    (error: any) => error.statusCode === 409 && /文件已变更/.test(error.message),
+    (error: any) => error.statusCode === 409 && /File changed/.test(error.message),
   );
-  await assert.rejects(tools.read.call({ path: ".env" }), /禁止访问隐藏路径或凭据/);
-  await assert.rejects(tools.read.call({ path: "link.txt" }), /路径不存在或类型不允许/);
-  await assert.rejects(tools.read.call({ path: "hard.txt" }), /路径不存在或类型不允许/);
-  await assert.rejects(tools.read.call({ path: "/etc/passwd" }), /只接受工作区相对路径/);
+  await assert.rejects(tools.read.call({ path: ".env" }), /Hidden paths and credentials are not accessible/);
+  await assert.rejects(tools.read.call({ path: "link.txt" }), /Path does not exist or its type is not allowed/);
+  await assert.rejects(tools.read.call({ path: "hard.txt" }), /Path does not exist or its type is not allowed/);
+  await assert.rejects(tools.read.call({ path: "/etc/passwd" }), /Only workspace-relative paths are accepted/);
   const found = await tools.grep.call({ query: "one" });
   assert.equal(found.items[0].path, "example.txt");
   const listed = await tools.find.call({ query: "new" });
@@ -137,7 +137,7 @@ test("SSH projects require host key confirmation and share pooled remote tools",
       registry(core, projectChat, uid(), ctrl.signal, {
         skillExecution: "s1",
       }),
-    /SSH 工作区不能运行本地技能程序/,
+    /Skill programs cannot run in an SSH workspace/,
   );
   assert.equal(ssh.calls().length, 1);
 });
@@ -165,7 +165,7 @@ test("changed remote folder invalidates the grant and changed host key rejects c
       path: "example.txt",
     }),
     (error: any) =>
-      error.statusCode === 409 && /目录已变化，请重新授权/.test(error.message),
+      error.statusCode === 409 && /Directory changed; authorize again/.test(error.message),
   );
   closeSshHosts(core.s);
   ssh.setKey(KEY_TWO);
@@ -174,7 +174,7 @@ test("changed remote folder invalidates the grant and changed host key rejects c
       path: "example.txt",
     }),
     (error: any) =>
-      error.statusCode === 403 && /远端主机密钥已变化，已拒绝连接/.test(error.message),
+      error.statusCode === 403 && /Remote host key changed; connection refused/.test(error.message),
   );
 });
 
@@ -183,10 +183,10 @@ test("SSH connection failures are classified without fallback", async (t) => {
   const folder = remoteFolder(t, false);
   const { core } = fixture(t);
   const cases: [string, RegExp][] = [
-    ["dns.invalid", /无法解析 SSH 主机名/],
-    ["auth.invalid", /SSH 认证失败/],
+    ["dns.invalid", /Cannot resolve SSH host name/],
+    ["auth.invalid", /SSH authentication failed/],
     ["nopython.invalid", /python3/],
-    ["timeout.invalid", /连接 SSH 主机超时/],
+    ["timeout.invalid", /SSH host connection timed out/],
   ];
   for (const [target, pattern] of cases) {
     const scanned = await scanHostKey(target, 22);

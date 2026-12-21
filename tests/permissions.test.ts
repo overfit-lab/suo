@@ -227,7 +227,7 @@ test("Shell changes in another registered project require its own conversation e
     "echo hi > alias/bad",
     `git -C '${other}' push`,
   ])
-    await assert.rejects(r.bash.call({ command }), /目标项目/);
+    await assert.rejects(r.bash.call({ command }), /target project/i);
   assert.equal(existsSync(join(other, "bad")), false);
   assert.equal(core.s.all("approval").length, 0);
 });
@@ -241,7 +241,7 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   assert.equal(readFileSync(join(directory, "result"), "utf8"), "ready\n");
   await r.bash.call({ command: "rm result" });
   assert.equal(existsSync(join(directory, "result")), false);
-  await assert.rejects(r.bash.call({ command: "npm login" }), /亲自完成登录/);
+  await assert.rejects(r.bash.call({ command: "npm login" }), /Complete login yourself/);
   const other = mkdtempSync(join(tmpdir(), "suo-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
   const folder = registry(
@@ -273,7 +273,7 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   });
   await assert.rejects(r.bash.call({ command: "touch blocked" }), /阻止/);
   core.tree.toggle("native", false, core.tree.root().revision);
-  await assert.rejects(r.write.call({ path: "blocked", content: "x" }), /拒绝/);
+  await assert.rejects(r.write.call({ path: "blocked", content: "x" }), /denied/);
   assert.equal(existsSync(join(directory, "blocked")), false);
 });
 
@@ -293,15 +293,15 @@ test("A subdirectory follows its parent until it is bound separately", async (co
   });
   await assert.rejects(
     parent.edit.call({ path, hash, oldText: "original", newText: "edited" }),
-    /目标项目/,
+    /target project/i,
   );
   await assert.rejects(
     parent.write.call({ path, hash, content: "changed" }),
-    /目标项目/,
+    /target project/i,
   );
   await assert.rejects(
     parent.bash.call({ command: `echo changed > ${path}` }),
-    /目标项目/,
+    /target project/i,
   );
   assert.equal(readFileSync(join(directory, path), "utf8"), "original");
 });

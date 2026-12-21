@@ -17,6 +17,9 @@ export function inboxCounts(s: Store) {
     .get()!;
   return { total: Number(row.total), unread: Number(row.unread) };
 }
+export function inboxItem(s: Store, id: string) {
+  return s.need(id, "inbox");
+}
 export function inboxPage(s: Store, filter: string, before?: string) {
   const condition = filters.get(filter);
   ensure(condition, "请选择收件箱分类");

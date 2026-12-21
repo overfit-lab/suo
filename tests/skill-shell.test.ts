@@ -19,7 +19,7 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   const { core, restart } = fixture(ctx);
   const skill = core.skills.learn("main", definition);
   const grant = { id: skill.id, hash: skill.hash, confirmed: true };
-  await assert.rejects(core.skills.test("main", skill.id), /授权/);
+  await assert.rejects(core.skills.test("main", skill.id), /[Aa]uthoriz/);
   assert.equal(core.s.all("operation").length, 0);
   await assert.rejects(
     action(core, "main", "skill.authorize", { ...grant, hash: "wrong" }),
@@ -32,7 +32,7 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   const revision = core.skills.learn("main", definition, skill.id);
   await assert.rejects(
     core.skills.run("main", revision.id, "program", {}),
-    /授权/,
+    /[Aa]uthoriz/,
   );
   core.tree.save("main", "自动处理", {
     on: "schedule.due",
@@ -43,15 +43,16 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   await next.fire(peer.id, { kind: "schedule.due", id: uid(), title: "执行" });
   assert.ok(
     next.s
-      .messages(peer.id)
-      .some((message) => message.text.includes("command-result")),
+      .all("skillRun")
+      .some((row) => row.skill === skill.id && row.chat === peer.id),
   );
+  assert.equal(next.s.messages(peer.id).length, 0);
   assert.equal(next.s.all("approval").length, 0);
   await action(next, "main", "skill.authorize", { ...grant, revoke: true });
   assert.equal(next.s.need(skill.id).enabled, false);
   await assert.rejects(
     next.skills.run("main", skill.id, "program", {}),
-    /授权/,
+    /[Aa]uthoriz/,
   );
 });
 test("calculation skills have isolated state and access to reviewed command tools", async (ctx) => {
@@ -159,10 +160,10 @@ test("edited Shell skills require fresh authorization and run their new command"
   assert.equal(edited.sharedToolsGrant, undefined);
   assert.equal(edited.tested, undefined);
   assert.equal(edited.status, "proposed");
-  await assert.rejects(core.skills.test("main", edited.id), /授权/);
+  await assert.rejects(core.skills.test("main", edited.id), /[Aa]uthoriz/);
   await assert.rejects(
     core.skills.run("main", edited.id, "program", {}),
-    /授权/,
+    /[Aa]uthoriz/,
   );
   await action(core, "main", "skill.authorize", {
     id: edited.id,

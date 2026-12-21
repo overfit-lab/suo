@@ -6,6 +6,7 @@ import {
   permissionNotice,
 } from "../contracts/permissions.ts";
 import { directorySummary } from "../contracts/workspace.ts";
+import { compactChat } from "../context/usage.ts";
 import { action, backend } from "./commands.ts";
 import { registry } from "../tools/index.ts";
 import {
@@ -78,19 +79,7 @@ export async function slash(
   if (name === "/remind") return result(core.schedule(chat, value, verb));
   if (name === "/context")
     return result(s.currentRuns(1, chat)[0]?.context || "暂无上下文");
-  if (name === "/compact") {
-    const history = s.messages(chat, Number.MAX_SAFE_INTEGER, 200);
-    const snapshot = history
-      .filter((m) => !m.meta.suppressed && m.status === "done")
-      .slice(-20)
-      .map((m) => ({
-        ...m,
-        text: m.text.slice(0, 280),
-        meta: { topic: m.meta.topic },
-      }));
-    s.patch(chat, { compact: snapshot, compactThrough: c.lastSeq || 0 });
-    return result(`已保留 ${snapshot.length} 条近期记录摘要。原文仍可搜索。`);
-  }
+  if (name === "/compact") return result(compactChat(s, chat).message);
   if (name === "/approvals")
     return list(s.all("approval").filter((a) => a.status === "pending"));
   if (["/approve", "/deny"].includes(name)) {
@@ -152,9 +141,7 @@ export async function slash(
     const kind = name.slice(1) === "mcp" ? "connector" : name.slice(1);
     ensure(commands.includes(cmd), "没有这个列表");
     return list(
-      kind === "memory"
-        ? core.memory.owner(chat)
-        : s.all(kind, kind === "topic" ? chat : undefined),
+      kind === "memory" ? core.memory.owner(chat) : s.all(kind),
     );
   }
   const resolveId = (type: string, key: string) => {
@@ -207,24 +194,6 @@ export async function slash(
       verb === "archive" && chat === row.id ? "main" : undefined,
     );
   }
-  if (cmd === "/topic use" || cmd === "/topic auto") {
-    core.chats.change(chat, {
-      focus: verb === "use" ? resolveId("topic", first).id : null,
-      fixed: verb === "use",
-    });
-    return result("当前话题已更新");
-  }
-  if (cmd === "/topic move") {
-    core.chats.link(chat, first, resolveId("topic", rest[0]).id);
-    return result("已更正归属");
-  }
-  if (cmd === "/topic merge")
-    return result(
-      await action(core, chat, "topic.merge", {
-        id: resolveId("topic", first).id,
-        into: resolveId("topic", rest[0]).id,
-      }),
-    );
   if (cmd === "/project default") {
     let project = defaultProject(s);
     if (first) {

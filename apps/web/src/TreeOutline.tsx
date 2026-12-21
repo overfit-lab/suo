@@ -1,14 +1,11 @@
+import { Button } from "./components/ui/button";
 import { useRef, useState, type ReactNode } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  File,
-  Folder,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, LockKeyhole } from "lucide-react";
+import { nodeKinds } from "./treeKinds";
+import { TreeNodeIcon } from "./TreeSymbols";
 import { IconButton } from "./components/Actions";
 import type { TreeDisplay } from "./BehaviorCanvas";
-import { acceptsChildren, type TreeItem } from "./treeModel";
+import { acceptsChildren, isHardNode, type TreeItem } from "./treeModel";
 import type { TreeEditor } from "./useTreeEditor";
 
 export function TreeOutline({
@@ -19,8 +16,13 @@ export function TreeOutline({
   toggle,
   signal,
   move,
+  reorderEntry,
   disabled,
-}: TreeDisplay & { move: TreeEditor["move"]; disabled: boolean }) {
+}: TreeDisplay & {
+  move: TreeEditor["move"];
+  reorderEntry: TreeEditor["reorderEntry"];
+  disabled: boolean;
+}) {
   const source = useRef<TreeItem>(null);
   const [over, highlight] = useState("");
   function end() {
@@ -28,21 +30,48 @@ export function TreeOutline({
     highlight("");
   }
   function row(item: TreeItem, depth: number): ReactNode {
-    const folder = !!(item.children?.length || item.folded);
-    const Icon = folder ? Folder : File;
+    const foldable = !!(item.children?.length || item.folded);
+    const kind = nodeKinds[item.type].name;
     const Arrow = item.folded ? ChevronRight : ChevronDown;
     const parent = model.byId.get(item.parent ?? "");
-    const siblings = parent?.children?.filter((child) => child.draft) ?? [];
-    const index = siblings.findIndex((node) => node.id === item.id);
-    const reorder = index >= 0 && siblings.length > 1;
+    const draftSiblings = parent?.children?.filter((child) => child.draft) ?? [];
+    const draftIndex = draftSiblings.findIndex((node) => node.id === item.id);
+    const entrySiblings = parent?.children?.filter((child) => child.entry) ?? [];
+    const entryIndex = entrySiblings.findIndex((node) => node.id === item.id);
+    const hard = isHardNode(item);
+    const movableEntry = !!item.entry && !hard && !item.entry.lockedPosition;
+    const canMoveUp =
+      draftIndex > 0 ||
+      (movableEntry &&
+        entryIndex > 0 &&
+        !isHardNode(entrySiblings[entryIndex - 1]) &&
+        !entrySiblings[entryIndex - 1].entry?.lockedPosition);
+    const canMoveDown =
+      (draftIndex >= 0 && draftIndex < draftSiblings.length - 1) ||
+      (movableEntry &&
+        entryIndex >= 0 &&
+        entryIndex < entrySiblings.length - 1 &&
+        !isHardNode(entrySiblings[entryIndex + 1]) &&
+        !entrySiblings[entryIndex + 1].entry?.lockedPosition);
+    const reorder = canMoveUp || canMoveDown;
+    const status = signal.get(item.id);
     return (
-      <div key={item.id}>
+      <div
+        key={item.id}
+        className="bt-outline-branch"
+        data-depth={depth}
+        data-plane={depth === 1 ? item.id : undefined}
+      >
         <div
           className="bt-row"
+          data-suo-tree-tone={nodeKinds[item.type].tone}
+          style={{
+            gridTemplateColumns: `${16 + depth * 15}px minmax(0, 1fr) auto auto`,
+          }}
           data-on={active === item.id}
-          data-signal={signal.get(item.id)}
+          data-signal={status}
+          data-muted={item.enabled === false || undefined}
           data-over={over === item.id}
-          style={{ paddingLeft: 6 + depth * 15 }}
           draggable={!disabled && !!item.draft}
           onDragStart={(event) => {
             source.current = item;
@@ -72,7 +101,7 @@ export function TreeOutline({
             end();
           }}
         >
-          {folder && item.parent ? (
+          {foldable && item.parent && (
             <IconButton
               size="icon-xs"
               label={`${item.folded ? "展开" : "折叠"}${item.title}`}
@@ -80,44 +109,74 @@ export function TreeOutline({
             >
               <Arrow />
             </IconButton>
-          ) : (
-            <span className="size-6 shrink-0" />
           )}
           <button
+            type="button"
             className="bt-pick"
             aria-pressed={item.id === active}
-            title={item.detail}
+            aria-description={
+              item.order ? `${kind} · 第 ${item.order} 项` : kind
+            }
+            title={`${kind} · ${item.detail}`}
             onClick={() => select(item)}
           >
-            <small>{item.order}</small>
-            <Icon size={14} />
+            <TreeNodeIcon type={item.type} size={14} />
             <span className="truncate">{item.title}</span>
-            {item.enabled === false && <small>停用</small>}
+            <span className="bt-pick-meta">
+              {status && (
+                <span
+                  className="bt-status-dot"
+                  data-signal={status}
+                  aria-hidden="true"
+                />
+              )}
+              {item.enabled === false && <small>停用</small>}
+              {hard && item.parent && (
+                <LockKeyhole
+                  size={11}
+                  className="bt-row-lock"
+                  aria-hidden="true"
+                />
+              )}
+            </span>
           </button>
           {!disabled && reorder && (
             <span className="bt-move">
-              {index > 0 && (
+              {canMoveUp && (
                 <IconButton
                   size="icon-xs"
                   label={`上移${item.title}`}
-                  onClick={() => move(item, siblings[index - 1], "before")}
+                  onClick={() =>
+                    draftIndex > 0
+                      ? move(item, draftSiblings[draftIndex - 1], "before")
+                      : reorderEntry(item.id, parent!.id, entryIndex - 1)
+                  }
                 >
                   <ChevronUp />
                 </IconButton>
               )}
-              {index < siblings.length - 1 && (
+              {canMoveDown && (
                 <IconButton
                   size="icon-xs"
                   label={`下移${item.title}`}
-                  onClick={() => move(item, siblings[index + 1], "after")}
+                  onClick={() =>
+                    draftIndex >= 0
+                      ? move(item, draftSiblings[draftIndex + 1], "after")
+                      : reorderEntry(item.id, parent!.id, entryIndex + 1)
+                  }
                 >
                   <ChevronDown />
                 </IconButton>
               )}
             </span>
           )}
+          {item.order && <small data-suo-slot="tree-order">{item.order}</small>}
         </div>
-        {item.children?.map((child) => row(child, depth + 1))}
+        {item.children && (
+          <div className="bt-outline-children">
+            {item.children.map((child) => row(child, depth + 1))}
+          </div>
+        )}
       </div>
     );
   }

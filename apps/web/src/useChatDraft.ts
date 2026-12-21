@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { defaultProjectId } from "../../../packages/contracts/project";
 import { api, query, type Item, type Snapshot } from "./api";
+import { isDraftLocation } from "./routes";
 
 const draftKey = "new-chat-options";
 const mainKey = "main-project";
@@ -118,8 +119,7 @@ export function useChatDraft(
     sessionStorage.removeItem(draftKey);
     setOptions(initial());
     localStorage.removeItem("draft:new");
-    if (new URLSearchParams(location.search).get("chat") === "new")
-      finish(receipt.chat);
+    if (isDraftLocation()) finish(receipt.chat);
   }
   return { chat, edit, open, start, mainProject, selectMain, uploads, attach };
 }

@@ -5,24 +5,57 @@
 }
 .search-bar > svg {
   position: absolute;
-  left: 18px;
+  left: 16px;
   color: var(--muted);
   pointer-events: none;
 }
 .search-bar input {
-  height: 54px;
-  padding-inline: 48px;
-  font-size: 16px;
-  border-radius: 15px;
+  height: 50px;
+  padding-inline: 46px;
+  font-size: 15.5px;
+  border-radius: 16px;
+  border: 0;
+  box-shadow: var(--surface-ring), var(--surface-depth);
+}
+.search-bar input:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--control-line),
+    0 8px 26px -10px rgb(15 23 42 / 0.16);
 }
 .search-bar button {
   position: absolute;
-  right: 9px;
+  right: 8px;
 }
 .search-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   color: var(--muted);
-  margin: 24px 0 10px;
-  font-size: 13px;
+  margin: 20px 2px 12px;
+  font-size: 12.5px;
+}
+.search-hints {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.search-group + .search-group {
+  margin-top: 22px;
+}
+.search-group h2 {
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--muted);
+  margin: 0 0 8px 4px;
+}
+.search-group-card {
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: var(--surface-ring), var(--surface-depth);
+  overflow: hidden;
 }
 .search-results button {
   display: flex;
@@ -30,34 +63,49 @@
   align-items: center;
   justify-content: flex-start;
   width: 100%;
+  min-width: 0;
   text-align: left;
-  border-radius: 10px;
-  padding: 15px 12px;
-  line-height: 1.7;
+  border-radius: 0;
+  padding: 13px 16px;
+  line-height: 1.65;
 }
-.search-results h2 {
-  margin-top: 26px;
-  margin-bottom: 7px;
+.search-results button > span {
+  min-width: 0;
+  flex: 1;
+}
+.search-group-card button + button {
+  border-top: 1px solid var(--line);
 }
 .search-results button:hover {
   background: var(--hover);
 }
 .search-results button:focus-visible {
   background: var(--selected);
+  outline-offset: -2px;
 }
 .search-results small {
   display: block;
   color: var(--muted);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 .search-results mark {
-  color: var(--ink);
-  background: var(--selected);
-  font-weight: 650;
+  color: var(--signal);
+  background: var(--signal-soft);
+  border-radius: 4px;
+  padding: 0 3px;
+  font-weight: 600;
 }
 .search-results svg {
   color: var(--muted);
+  width: 16px;
+  height: 16px;
 }
 .search-results svg:last-child {
   margin-left: auto;
+  opacity: 0.6;
+}
+@container (max-width: 560px) {
+  .search-hints {
+    display: none;
+  }
 }

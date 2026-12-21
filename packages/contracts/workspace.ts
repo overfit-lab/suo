@@ -92,6 +92,7 @@ export const rewindNotice =
   "已记录的本机文件修改会一并回退，外部操作和已保存的记忆会保留。";
 export const ignoredFolders = [
   ".git",
+  ".npm",
   "node_modules",
   "__pycache__",
   "dist",

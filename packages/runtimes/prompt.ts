@@ -5,10 +5,10 @@ import {
 import { bytesPerToken } from "../context/tokens.ts";
 import { capabilities } from "./capabilities.ts";
 import { assistantName } from "../contracts/profile.ts";
+import { defaultProjectId } from "../contracts/project.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { type HistoryRow, type TurnContext } from "../context/assembly.ts";
 import { formatCurrentTime, formatTime } from "../context/time.ts";
-import { topicForAgent } from "../context/agentView.ts";
 import type { Tools } from "../tools/index.ts";
 import type { webPolicy } from "../tools/web.ts";
 
@@ -36,7 +36,7 @@ function role(context: AssistantContext) {
     case "delegate":
       return "This request was handed off from another chat. Do the part allowed by this chat's authorization and state the result and missing information clearly.";
     default:
-      return "This is an ongoing conversation with the user; stay natural, respect recent choices and corrections, and use topic labels only to locate relevant content.";
+      return "This is an ongoing conversation with the user; stay natural, and respect recent choices and corrections.";
   }
 }
 
@@ -49,8 +49,14 @@ export function systemPrompt(
   web?: ReturnType<typeof webPolicy>,
 ) {
   const pi = capabilities(backend).localTools;
-  const { exposed: name, prefix } = toolNames(pi);
+  const { exposed: name } = toolNames(pi);
   const has = (key: string) => !!tools[key] && !tools[key].external;
+  const discover = (...keys: string[]) => {
+    const hidden = keys.filter((key) => has(key) && !tools[key].listed);
+    return hidden.length && has("tool_search")
+      ? ` Use ${name("tool_search")} to discover ${hidden.map(name).join(", ")}.`
+      : "";
+  };
   const who = context.identity;
   const preference = [
     who?.owner && `User is called ${JSON.stringify(who.owner)}`,
@@ -69,9 +75,7 @@ export function systemPrompt(
     safety,
   ];
   if (!pi && has("tool_search"))
-    lines.push(
-      `Use the ${prefix} prefixed tools for suo chats, tasks and workspaces.`,
-    );
+    lines.push("Use the provided tools for chats, tasks and workspaces.");
   if (has("tool_search"))
     lines.push(
       Object.values(tools).some((tool) => tool.external)
@@ -89,17 +93,15 @@ export function systemPrompt(
           ? ` When the user asks to remember something, check duplicates and scope first and submit a concise fact with ${name("memory_propose")}.`
           : ""),
     );
-  if (has("topic_update"))
-    lines.push(
-      `When the user settles an important decision or checkpoint, save progress with ${name("topic_update")} and keep decisions that still hold.`,
-    );
   if (has("skill_learn"))
     lines.push(
-      `After solving a recurring problem or verifying a reusable workflow, check ${name("skill_list")} for an existing skill. When useful, propose a general skill with ${name("skill_learn")}, including a test for a program. Keep personal data, credentials and project-specific details out of shared skills. Leave version authorization and activation to the user.`,
+      `Skills are shared across chats. After solving a recurring problem or verifying a reusable workflow, check ${name("skill_list")} for an existing skill. When useful, propose a general skill with ${name("skill_learn")}, including a test for a program. Keep personal data, credentials and project-specific details out of shared skills. Leave version authorization and activation to the user.` +
+        discover("skill_list", "skill_learn"),
     );
   if (has("skill_run") && has("skill_get"))
     lines.push(
-      `For a matching enabled skill, read requirements with ${name("skill_get")} first; run a program skill with ${name("skill_run")} only when it fits this goal, then verify the result.`,
+      `For a matching enabled skill, read its details and source with ${name("skill_get")} first; run a program skill with ${name("skill_run")} only when it fits this goal, then verify the result.` +
+        discover("skill_get", "skill_run"),
     );
   if (has("workspace_skill"))
     lines.push(
@@ -107,21 +109,32 @@ export function systemPrompt(
     );
   if (has("tree_evolve") && has("tree_get"))
     lines.push(
-      `For reusable rules, inspect existing rules with ${name("tree_get")}, simulate with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.`,
+      `For reusable rules, inspect existing rules with ${name("tree_get")}, simulate with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.` +
+        discover("rule_simulate", "tree_evolve"),
     );
   if (has("delegate"))
     lines.push(
-      `Use ${name("delegate")} for a child task. Pass task, workspace (new for a private copy, share to work in the current folder), and optionally budget {calls,cost,seconds} and model. Child usage counts towards all ancestor limits.`,
+      `For parallel or isolated work use ${name("delegate")} with task and workspace (new for a private copy, share for the current folder; use share for SSH workspaces). Use ${name("review")} for an independent read-only code review with code and purpose. Omit budget to inherit available resources. Optional limits: calls and seconds per turn, total cost. Child usage counts towards all ancestor limits.`,
+      `Keep working while children run.${has("wait_agents") ? ` Collect their reports with ${name("wait_agents")} before finishing.` : ""}${has("send_agent") ? ` On budget_exhausted or wall_time_exhausted use ${name("send_agent")} with agent and text to continue with the same context when useful.` : ""} Check progress first.${has("cancel_agent") ? ` Cancel unwanted work with ${name("cancel_agent")}.` : ""} Reconcile findings and report coverage gaps.`,
+    );
+  else if (has("wait_agents") || has("send_agent") || has("cancel_agent"))
+    lines.push(
+      `Collect existing child reports before finishing${has("wait_agents") ? ` with ${name("wait_agents")}` : ""}${has("send_agent") ? `, continue a child with ${name("send_agent")}` : ""}${has("cancel_agent") ? ` or cancel unwanted work with ${name("cancel_agent")}` : ""}. Check progress first and reconcile findings.`,
     );
   if (has("note_parent"))
     lines.push(`Report progress or blockers with ${name("note_parent")}.`);
   if (has("task_create"))
     lines.push(
-      `Use direct tools within current authorization. Use ${name("task_create")} for a task board entry, explicit directory access or attached files; after delegating keep working and distinguish delegated from done. Use ${name("agent_status")}, ${name("agent_send")} and ${name("task_cancel")} to check, update or cancel tasks.`,
+      `Use direct tools within current authorization. Use ${name("task_create")} for a task board entry, explicit directory access or attached files; after delegating keep working and distinguish delegated from done. Use ${name("task_get")} to check task details${
+        has("task_list") ? `, ${name("task_list")} to list tasks` : ""
+      }${has("agent_send") ? `, ${name("agent_send")} to update a task` : ""}${
+        has("task_cancel") ? `, and ${name("task_cancel")} to cancel a task` : ""
+      }.` + discover("task_list", "agent_send", "task_cancel"),
     );
   if (has("project_list"))
     lines.push(
-      `Use ${name("project_list")} to find a project. A chat keeps its project. Open a new chat with work_in to change projects.`,
+      `Use ${name("project_list")} to find a project. A chat keeps its project. Use ${name("chat_open")} with work_in to open a new chat in another project.` +
+        discover("chat_open"),
     );
   if (has("result_submit"))
     lines.push(
@@ -129,11 +142,15 @@ export function systemPrompt(
     );
   if (context.workspace?.ssh)
     lines.push(
-      `The workspace is on remote SSH host ${context.workspace.title}. Use only workspace tools (${has("read") ? name("read") : "suo_read"}, ${has("write") ? name("write") : "suo_write"}, ${has("bash") ? name("bash") : "suo_bash"} etc.) for files and commands; do not use local native file or command tools for the workspace or local directories.`,
+      pi
+        ? `The workspace is on remote SSH host ${context.workspace.title}. Use workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands.`
+        : `The workspace is on remote SSH host ${context.workspace.title}. Use only workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands; do not use other built-in file or command tools for the workspace or local directories.`,
     );
   if (has("task_create") || has("read"))
     lines.push(
-      "Files in the default project are shared across chats; file tools use workspace-relative paths.",
+      context.workspace?.projectId === defaultProjectId
+        ? "Files in the default project are shared across chats; file tools use workspace-relative paths."
+        : "File tools use workspace-relative paths.",
     );
   if (has("read") || has("workspace_request"))
     lines.push(
@@ -144,9 +161,7 @@ export function systemPrompt(
       `Use ${name("code_mode")} to filter and compute batch or related results in place and return only what is needed.`,
     );
   if (has("artifact_get"))
-    lines.push(
-      `Previews may be truncated; use ${name("artifact_get")} with offset to continue.`,
-    );
+    lines.push("Results may be truncated; follow nextOffset to continue.");
   if (web?.search === "off") lines.push("Web search is disabled this turn.");
   if (web?.browser === "off") lines.push("Browser is disabled this turn.");
   if (
@@ -183,7 +198,7 @@ export function historyText(row: HistoryRow, timezone?: string) {
         : origin(row.source);
   const header =
     label &&
-    [label, formatTime(row.created, timezone), row.topic]
+    [label, formatTime(row.created, timezone)]
       .filter(Boolean)
       .join(" · ");
   const notes = [
@@ -262,23 +277,6 @@ export function renderTurn(
     );
   add("Branch source", context.snapshot);
   add("Earlier conversation excerpt", context.compact);
-  if (context.topic) {
-    const topic = topicForAgent(context.topic);
-    add(
-      context.topic.automatic
-        ? "Auto-detected topic (reference only)"
-        : "Current topic",
-      {
-        ...topic,
-        decisions: topic.decisions?.slice(-8),
-      },
-    );
-  }
-  add(
-    "Related topics",
-    context.topics?.filter((t) => t.id !== context.topic?.id),
-  );
-  add("Topics to compare", context.comparison?.map(topicForAgent));
   add("Confirmed memories", context.memory);
   add("Other memory index", context.memoryIndex);
   add("Unavailable memories", context.unavailable);
@@ -286,6 +284,8 @@ export function renderTurn(
   add("Task progress", context.tasks);
   add("Task reports", context.reports);
   add("Open commitments", context.commitments);
+  add("Upcoming schedules", context.schedules);
+  add("Pending follow-ups", context.intentions);
   add("Recent action receipts", context.actions);
   add("Matching rule additions", context.extra);
   add("Rule-specified work", context.instructions);

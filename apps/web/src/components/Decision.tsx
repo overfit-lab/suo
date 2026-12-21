@@ -81,10 +81,8 @@ function DecisionForm({ active }: { active: Pending }) {
     value,
     "aria-label": active.title,
     "aria-invalid": invalid,
-    onChange: (
-      event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-    ) => {
-      setValue(event.target.value);
+    onValueChange: (next: string) => {
+      setValue(next);
       setInvalid(false);
     },
   };
@@ -152,6 +150,7 @@ function DecisionForm({ active }: { active: Pending }) {
             </Button>
             <Button
               type="submit"
+              data-agent-confirm={active.destructive ? active.title : undefined}
               variant={active.destructive ? "destructive" : "default"}
             >
               {active.accept || "确认"}

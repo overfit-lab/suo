@@ -1,197 +1,159 @@
+import type { Parent } from "../contracts/behavior.ts";
+import { thresholds, type Limits } from "../contracts/learning.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
+import {
+  ruleRequirements,
+  type BuiltinSkill,
+  type Guard,
+  type Invariant,
+  type Provider,
+} from "../contracts/tree.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
-import {
-  branchNames,
-  type AgentNode,
-  type Parent,
-} from "../contracts/behavior.ts";
-export type Entry = {
+import type { Node } from "./evaluator.ts";
+import { seed } from "./seed.ts";
+import { modelEntryTitle } from "./modelNames.ts";
+import { recordTree } from "./versions.ts";
+
+export interface Entry extends Node {
   id: string;
-  title: string;
+  title?: string;
   description: string;
-  phase: string;
   enabled: boolean;
-  locked: boolean;
-  fields?: string[];
-  trigger?: string;
-  node?: AgentNode;
+  invariant?: Invariant;
+  locked?: boolean;
+  lockedPosition?: boolean;
+  phase?: string;
+  on?: string;
+  when?: Guard;
+  requires?: Guard;
+  sharedRulesWhen?: Record<string, Guard>;
+  rulesWhen?: Record<string, Guard>;
+  providers?: Provider[];
+  builtin?: BuiltinSkill;
+  agent?: string;
+  mount?: Parent;
+  customStart?: number;
+  wrapper?: boolean;
+  children?: Entry[];
   rule?: Item;
+}
+export type Definition = Entry & {
+  children: Entry[];
+  revision: number;
+  limits: Limits;
 };
-export function rootOf(store: Store, rules = store.all("rule")) {
-  const settings = store.get("bot_tree");
+function nodeForAgent(node: Record<string, any>): Record<string, any> {
+  const { leafId, ...rest } = node;
+  return Object.fromEntries(
+    Object.entries(rest).map(([key, value]) => [
+      key,
+      Array.isArray(value)
+        ? value.map((item) =>
+            item && typeof item === "object" ? nodeForAgent(item) : item,
+          )
+        : value && typeof value === "object"
+          ? nodeForAgent(value)
+          : value,
+    ]),
+  );
+}
+
+export function ruleForAgent(rule: Item) {
+  return {
+    id: rule.id,
+    title: rule.title,
+    version: rule.version,
+    revision: rule.revision,
+    enabled: !!rule.enabled,
+    spec: nodeForAgent(rule.spec),
+  };
+}
+
+function entryForAgent(entry: Entry): Record<string, any> {
+  const {
+    rule,
+    leafId,
+    locked,
+    lockedPosition,
+    mount,
+    customStart,
+    wrapper,
+    optional,
+    failOnError,
+    priority,
+    rulesWhen,
+    sharedRulesWhen,
+    ...rest
+  } = entry;
+  return {
+    ...rest,
+    title: entry.title ?? modelEntryTitle(entry),
+    ...(rule ? { rule: ruleForAgent(rule) } : {}),
+    ...(entry.children
+      ? { children: entry.children.map(entryForAgent) }
+      : {}),
+  };
+}
+
+export function treeForAgent(definition: Definition) {
+  return {
+    ...entryForAgent(definition),
+    revision: definition.revision,
+    limits: definition.limits,
+  };
+}
+
+export function* entries(root: Entry): Generator<Entry> {
+  yield root;
+  if (!root.rule)
+    for (const child of root.children ?? []) yield* entries(child);
+}
+export function initializeTree(s: Store) {
+  const settings = s.get("bot_tree");
+  if (settings?.root) return;
+  const root = seed();
+  const limits = thresholds.parse(settings?.limits ?? {});
+  const commit = recordTree(s.home, { root, limits, tombstones: [] });
+  s.put(
+    "treeSettings",
+    {
+      root,
+      limits,
+      tombstones: [],
+      version: settings?.revision ?? 0,
+      commit,
+    },
+    "bot_tree",
+  );
+}
+export function rootOf(store: Store, rules = store.all("rule")): Definition {
+  const { root, limits, version } = store.need("bot_tree", "treeSettings");
   const { execute } = learningCapabilities(store.prefs()["learning.mode"]);
-  const entries = rules
-    .sort(
+  const byParent = Map.groupBy(
+    rules.toSorted(
       (a, b) =>
         a.spec.order - b.spec.order ||
         a.created - b.created ||
         a.id.localeCompare(b.id),
-    )
-    .map((rule) => ({
+    ),
+    (r) => r.spec.parent,
+  );
+  for (const branch of entries(root)) {
+    if (!branch.mount) continue;
+    const children = (byParent.get(branch.mount) ?? []).map((rule): Entry => ({
+      ...rule.spec.root,
       id: rule.id,
       title: rule.title,
       description: rule.spec.on,
-      phase: rule.spec.phase,
-      enabled: rule.enabled && (execute || rule.spec.phase === "before_action"),
-      locked: false,
       rule,
+      phase: rule.spec.phase,
+      on: rule.spec.on,
+      enabled: rule.enabled && (execute || rule.spec.phase === "before_action"),
+      requires: ruleRequirements(root, branch, rule.spec.phase),
+      priority: 1,
     }));
-  const under = (parent: Parent) =>
-    entries.filter(({ rule }) => rule.spec.parent === parent);
-  const builtin = (
-    id: string,
-    title: string,
-    description: string,
-    phase: string,
-    locked = false,
-    fields?: string[],
-  ): Entry => ({
-    id,
-    title,
-    description,
-    phase,
-    enabled: locked || !settings?.disabled?.includes(id),
-    locked,
-    fields,
-  });
-  const agent = (
-    id: string,
-    title: string,
-    description: string,
-    trigger?: string,
-  ): Entry => ({
-    ...builtin(id, title, description, "event"),
-    trigger,
-    node: { type: "agent", agent: settings?.agents?.[id] },
-  });
-  const branch = (
-    id: Exclude<Parent, "root">,
-    type: "selector" | "parallel",
-    head: Entry[],
-    tail: Entry[] = [],
-  ) => ({
-    kind: "builtin" as const,
-    id,
-    title: branchNames[id],
-    customStart: head.length,
-    type,
-    policy: type === "parallel" ? "collect" : undefined,
-    children: [...head, ...under(id), ...tail] as Entry[],
-  });
-  const head = [
-    branch("safety", "parallel", [
-      builtin(
-        "native",
-        "助手权限请求",
-        "按聊天的权限模式处理，关闭后直接拒绝",
-        "approval",
-      ),
-      builtin(
-        "mcp",
-        "外部工具调用",
-        "按聊天的权限模式处理，关闭后直接拒绝",
-        "approval",
-      ),
-    ]),
-    branch("context_assembly", "parallel", [
-      builtin(
-        "base_context",
-        "当前聊天",
-        "时间、引用与本次附件",
-        "context",
-        true,
-        ["chat", "now", "timezone", "quote", "files"],
-      ),
-      builtin("history", "聊天记录", "近期消息与历史摘要", "context", false, [
-        "history",
-        "snapshot",
-        "compact",
-      ]),
-      builtin("topics", "相关话题", "话题进度与已做的决定", "context", false, [
-        "topic",
-        "topics",
-        "comparison",
-      ]),
-      builtin("memory", "个人记忆", "与当前请求相关的记忆", "context", false, [
-        "memory",
-      ]),
-      builtin("tasks", "待办事项", "任务进度与未完成的承诺", "context", false, [
-        "tasks",
-        "commitments",
-      ]),
-    ]),
-  ];
-  return {
-    id: "root",
-    title: "梭",
-    type: "parallel",
-    policy: "collect",
-    revision: settings?.revision ?? 0,
-    customStart: head.length,
-    children: [
-      ...head,
-      ...under("root").map((entry) => ({
-        ...entry,
-        kind: "custom" as const,
-        type: entry.rule.spec.root.type as string,
-      })),
-      branch(
-        "dispatch",
-        "selector",
-        [
-          builtin(
-            "clarify",
-            "确认话题",
-            "多个话题匹配时先询问你",
-            "event",
-            true,
-          ),
-        ],
-        [
-          agent(
-            "agent_request",
-            "执行自动化请求",
-            "处理规则和其他聊天交来的请求",
-            "agent.requested",
-          ),
-          builtin("default_notice", "显示提醒", "按约定送达提醒", "event"),
-          agent("task_report", "汇报任务进展", "任务结束或需要补充时跟进"),
-          agent(
-            "skill_request",
-            "协助处理技能异常",
-            "技能需要判断时交给助手",
-            "skill.escalated",
-          ),
-          agent(
-            "task_request",
-            "执行后台任务",
-            "将已派遣的工作交给助手",
-            "task.dispatched",
-          ),
-          agent(
-            "intention_request",
-            "主动跟进",
-            "在约定条件满足时跟进",
-            "intention.due",
-          ),
-          agent(
-            "owner_message",
-            "交给主助手",
-            "未被规则处理的用户消息",
-            "message.received",
-          ),
-        ],
-      ),
-      branch("self_maintenance", "parallel", [
-        builtin(
-          "expire",
-          "清理超时审批",
-          "过期的请求自动拒绝",
-          "maintenance",
-          true,
-        ),
-      ]),
-    ],
-  };
+    branch.children!.splice(branch.customStart!, 0, ...children);
+  }
+  return { ...root, revision: version, limits };
 }

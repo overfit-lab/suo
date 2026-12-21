@@ -104,7 +104,7 @@ test("shared quota counts UTF-8 growth, nested and hidden files, and permits shr
       oldText: "!",
       newText: "!!",
     }),
-    /空间配额/,
+    /space quota/i,
   );
   await assert.rejects(
     direct.write.call({
@@ -112,14 +112,14 @@ test("shared quota counts UTF-8 growth, nested and hidden files, and permits shr
       hash: full.hash,
       content: "梭梭",
     }),
-    /空间配额/,
+    /space quota/i,
   );
   assert.equal(readFileSync(join(directory, path), "utf8"), "梭!");
   writeFileSync(filler, Buffer.alloc(1024 * 1024));
   await direct.write.call({ path, hash: full.hash, content: "a" });
   await assert.rejects(
     direct.write.call({ path: "over", content: "x" }),
-    /空间配额/,
+    /space quota/i,
   );
   assert.equal(existsSync(join(directory, "over")), false);
   writeFileSync(filler, Buffer.alloc(1024 * 1024 - 2));
@@ -142,7 +142,7 @@ test("changing location keeps old files and revokes outstanding grants even afte
   const path = "draft.txt";
   await original.write.call({ path, content: "旧目录" });
   await configure(core, { directory: directory });
-  await assert.rejects(original.read.call({ path }), /授权已改变/);
+  await assert.rejects(original.read.call({ path }), /authorization changed/);
   assert.equal(tools(core, { worker }).write, undefined);
   assert.equal(existsSync(join(directory, path)), false);
   await tools(core).write.call({ path, content: "新目录" });
@@ -152,7 +152,7 @@ test("changing location keeps old files and revokes outstanding grants even afte
   mkdirSync(directory);
   await assert.rejects(
     tools(next).write.call({ path, content: "替换" }),
-    /目录已变化/,
+    /directory changed/i,
   );
   await configure(next, { directory: "" });
   assert.equal(
@@ -160,7 +160,7 @@ test("changing location keeps old files and revokes outstanding grants even afte
     join(home, "workspace"),
   );
   assert.equal((await tools(next).read.call({ path })).text, "旧目录");
-  assert.throws(() => next.controlTask(worker.id, "start"), /授权已失效/);
+  assert.throws(() => next.controlTask(worker.id, "start"), /authorization expired/);
 });
 
 test("settings reject invalid quotas and conflicting directories before changing the workspace", async (ctx) => {
@@ -185,7 +185,7 @@ test("settings reject invalid quotas and conflicting directories before changing
         quotaMB: quota,
         directory: custom,
       }),
-      /空间配额/,
+      /space quota/i,
     );
   }
   assert.equal(existsSync(custom), false);
@@ -213,7 +213,7 @@ test("settings reject invalid quotas and conflicting directories before changing
     join(home, "workspace"),
   );
   await configure(core, { directory: custom });
-  await assert.rejects(bind(custom), /默认项目/);
+  await assert.rejects(bind(custom), /default project/);
   const path = "draft.txt";
   await tools(core, {}, projectChat).write.call({ path, content: "项目" });
   assert.equal(readFileSync(join(directory, path), "utf8"), "项目");
@@ -287,7 +287,7 @@ test("moving the default project retires old snapshots, checks, program rules an
   assert.deepEqual(current.projects[0].programs, []);
   await assert.rejects(
     action(core, "main", "snapshot.restore", { id: snap.id, confirmed: true }),
-    /授权已改变/,
+    /authorization changed/,
   );
   assert.equal(core.s.need("main").projectId, id);
 });

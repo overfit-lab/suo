@@ -1,7 +1,9 @@
 import { defaultProjectId } from "../../../packages/contracts/project";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Archive,
+  ArrowUpRight,
+  ChevronDown,
   Ellipsis,
   FolderOpen,
   GitBranch,
@@ -14,25 +16,37 @@ import {
   Search,
   SquarePen,
   Trash2,
-  Settings2,
   X,
-  ArrowUpRight,
 } from "lucide-react";
-import { destinations } from "./destinations";
 import {
-  RadioMenu,
-  Dropdown,
-  IconButton,
-  type MenuItem,
-} from "./components/Actions";
+  Menu,
+  MenuContent,
+  MenuContextTrigger,
+  MenuItem as SdkMenuItem,
+  MenuTrigger,
+} from "@ui-sdk/react/menu";
+import { destinations } from "./destinations";
+import { RadioMenu, IconButton, type MenuItem } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import { ended, api, refresh, type Item } from "./api";
+import { api, refresh, type Item } from "./api";
 import { askValue, confirmChoice } from "./components/Decision";
 import type { Workspace } from "./main";
+import { buildChatTree } from "./chatList";
+
+const collapsedStorageKey = "nav:collapsed";
+
+function loadCollapsed(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(collapsedStorageKey);
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
 
 export function navigation(work: Workspace, toggle: () => void) {
-  const { data, chat, show, go, edit, create } = work;
+  const { chat, show, go, edit, create } = work;
   const pageMenu = destinations
     .filter((page) => page.group !== "internal")
     .map(({ title, icon: Icon, group }) => ({
@@ -127,9 +141,124 @@ export function navigation(work: Workspace, toggle: () => void) {
   return { sidebar, pageMenu, menu };
 }
 
-const railLinks = destinations.filter(
-  ({ group }) => group === "main" || group === "work" || group === "assistant",
-);
+function ChatTypeIcon({ row, sub }: { row: Item; sub: boolean }) {
+  if (row.mode === "fork") return <GitBranch aria-hidden="true" />;
+  if (sub) return <Layers aria-hidden="true" />;
+  return <MessageCircle aria-hidden="true" />;
+}
+
+function NavRow({
+  row,
+  sub,
+  active,
+  highlighted,
+  projectTitle,
+  items,
+  childCount,
+  collapsed,
+  hiddenUnread,
+  onToggleChildren,
+  onOpen,
+}: {
+  row: Item;
+  sub: boolean;
+  active: boolean;
+  highlighted: boolean;
+  projectTitle?: string;
+  items: MenuItem[];
+  childCount: number;
+  collapsed: boolean;
+  hiddenUnread: boolean;
+  onToggleChildren?: () => void;
+  onOpen: () => void;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [highlighted]);
+
+  const unread = row.lastSeq > (row.read || 0);
+
+  return (
+    <Menu>
+      <MenuContextTrigger
+        render={
+          <div
+            ref={rowRef}
+            className={sub ? "navrow sub" : "navrow"}
+            data-highlighted={highlighted ? "true" : undefined}
+          />
+        }
+      >
+        <button
+          type="button"
+          className="navrow-main"
+          aria-current={active ? "page" : undefined}
+          onClick={onOpen}
+        >
+          <ChatTypeIcon row={row} sub={sub} />
+          <span className="truncate">
+            {row.title}
+            {projectTitle && <small className="nav-project">{projectTitle}</small>}
+          </span>
+        </button>
+        <div className="navrow-meta">
+          {row.pinned && (
+            <Pin className="nav-pin" aria-label="已置顶" />
+          )}
+          {(unread || (collapsed && hiddenUnread)) && <i aria-label="有未读消息" />}
+          {childCount > 0 && onToggleChildren && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="nav-collapse"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? "展开子聊天" : "收起子聊天"}
+              onClick={onToggleChildren}
+            >
+              {collapsed && <span className="nav-child-count">{childCount}</span>}
+              <ChevronDown
+                className={collapsed ? "is-collapsed" : undefined}
+                aria-hidden="true"
+              />
+            </Button>
+          )}
+          <MenuTrigger
+            render={
+              <Button
+                size="icon"
+                variant="ghost"
+                className="nav-more"
+                aria-label={row.title + "菜单"}
+              />
+            }
+          >
+            <Ellipsis />
+          </MenuTrigger>
+        </div>
+      </MenuContextTrigger>
+      <MenuContent
+        className="menu"
+        align="end"
+        sideOffset={6}
+        collisionPadding={10}
+      >
+        {items.map((item) => (
+          <SdkMenuItem
+            key={item.id || item.label}
+            value={item.id || item.label}
+            data-variant={item.danger ? "destructive" : "default"}
+            onSelect={item.onClick}
+          >
+            {item.icon}
+            <span className="min-w-0">{item.label}</span>
+          </SdkMenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
 function WorkspaceNav({
   work,
   toggle,
@@ -139,219 +268,206 @@ function WorkspaceNav({
   toggle: () => void;
   menu: (row: Item) => MenuItem[];
 }) {
-  const { data, chat, go, panel, show, create } = work;
+  const { data, chat, go, show, create } = work;
   const [term, setTerm] = useState("");
-  const query = term.trim().toLocaleLowerCase();
-  const counts: Record<string, number> = {
-    收件箱: data.inbox.unread + data.approvals.length,
-    任务: data.tasks.filter((task) => !ended(task)).length,
-  };
   const [projectId, filterProject] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(loadCollapsed);
+  const [highlightIndex, setHighlightIndex] = useState(-1);
+
+  const query = term.trim().toLocaleLowerCase();
   const projects = new Map(data.projects.map((p) => [p.id, p.title]));
-  const visible = data.chats.filter(
-    (row) => !row.archived && (!projectId || row.projectId === projectId),
-  );
-  const parents = new Set(visible.map((row) => row.id));
-  const children = new Map<string, Item[]>();
-  const roots = visible.filter((row) => {
-    if (query) return row.title.toLocaleLowerCase().includes(query);
-    if (!parents.has(row.parentId)) return true;
-    const branch = children.get(row.parentId) ?? [];
-    branch.push(row);
-    children.set(row.parentId, branch);
-    return false;
+  const { roots, children, flat } = buildChatTree(data.chats, {
+    projectId,
+    query,
+    collapsed,
   });
+
+  const activeHighlight =
+    highlightIndex >= 0 && highlightIndex < flat.length
+      ? flat[highlightIndex].id
+      : query && flat.length
+        ? flat[0].id
+        : undefined;
+
+  function toggleCollapsed(id: string) {
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        localStorage.setItem(collapsedStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota or private mode errors.
+      }
+      return next;
+    });
+  }
+
   function openChat(id: string) {
     setTerm("");
+    setHighlightIndex(-1);
     go(id);
   }
+
   function entry(row: Item, sub = false) {
+    const kids = sub ? [] : (children.get(row.id) ?? []);
+    const isCollapsed = !!collapsed[row.id];
+    const hiddenUnread = kids.some((k) => k.lastSeq > (k.read || 0));
+    const projectTitle =
+      row.projectId !== defaultProjectId ? projects.get(row.projectId) : undefined;
+
     return (
-      <div key={row.id}>
-        <div className={sub ? "navrow sub" : "navrow"}>
-          <Button
-            variant="plain"
-            size="plain"
-            aria-current={row.id === chat.id ? "page" : undefined}
-            onClick={() => openChat(row.id)}
-          >
-            {row.pinned ? (
-              <Pin />
-            ) : row.projectId !== defaultProjectId ? (
-              <FolderOpen />
-            ) : row.mode === "fork" ? (
-              <GitBranch />
-            ) : sub ? (
-              <Layers />
-            ) : (
-              <MessageCircle />
-            )}
-            <span className="truncate">
-              {row.title}
-              {row.projectId !== defaultProjectId && (
-                <small className="nav-project">
-                  {projects.get(row.projectId)}
-                </small>
-              )}
-            </span>
-            {row.lastSeq > (row.read || 0) && <i />}
-          </Button>
-          <Dropdown items={menu(row)}>
-            <Button size="icon" variant="ghost" aria-label={row.title + "菜单"}>
-              <Ellipsis />
-            </Button>
-          </Dropdown>
-        </div>
-        {!sub && children.get(row.id)?.map((child) => entry(child, true))}
+      <div key={row.id} className="nav-branch">
+        <NavRow
+          row={row}
+          sub={sub}
+          active={row.id === chat.id}
+          highlighted={activeHighlight === row.id}
+          projectTitle={projectTitle}
+          items={menu(row)}
+          childCount={kids.length}
+          collapsed={isCollapsed}
+          hiddenUnread={hiddenUnread}
+          onToggleChildren={kids.length ? () => toggleCollapsed(row.id) : undefined}
+          onOpen={() => openChat(row.id)}
+        />
+        {kids.length > 0 && !isCollapsed && (
+          <div className="nav-children" data-suo-slot="nav-children">
+            {kids.map((child) => entry(child, true))}
+          </div>
+        )}
       </div>
     );
   }
+
   return (
-    <div className="workspace-nav">
-      <nav className="rail" aria-label="工作区">
-        <Button
-          variant="plain"
-          size="plain"
-          className="home-link"
+    <aside className="sidebar" aria-label="聊天列表">
+      <header className="brand">
+        <button
+          type="button"
+          className="brand-home"
           aria-label="前往主对话"
           onClick={() => openChat("main")}
         >
-          <img src="/mark.svg" alt="" width="32" />
-        </Button>
-        <div className="rail-links">
-          <Button
-            variant="plain"
-            size="plain"
-            className="rail-link"
-            aria-label="打开聊天"
-            aria-current={!panel ? "page" : undefined}
-            onClick={() => (panel ? show("") : toggle())}
-          >
-            <MessagesSquare />
-            聊天
-          </Button>
-          {railLinks.map(({ title, icon: Icon, group }, index) => (
-            <Button
-              key={title}
-              className="rail-link"
-              variant="plain"
-              size="plain"
-              data-separate={
-                (index > 0 && railLinks[index - 1].group !== group) || undefined
-              }
-              aria-label={"打开" + title}
-              aria-current={panel === title ? "page" : undefined}
-              title={title === "搜索" ? "搜索 (Ctrl K)" : title}
-              onClick={() => show(title)}
-            >
-              <Icon />
-              {title}
-              {!!counts[title] && (
-                <span className="rail-count">
-                  {counts[title] > 99 ? "99+" : counts[title]}
-                </span>
-              )}
-            </Button>
-          ))}
-        </div>
-        <Button
-          variant="plain"
-          size="plain"
-          className="rail-link preferences"
-          aria-label="打开设置"
-          aria-current={panel === "设置" ? "page" : undefined}
-          onClick={() => show("设置")}
-        >
-          <Settings2 />
-          设置
-        </Button>
-      </nav>
-      <aside className="sidebar" aria-label="聊天列表">
-        <header className="brand">
+          <img src="/mark.svg" alt="" width="22" height="22" />
           <strong>
             梭 <span>Suo</span>
           </strong>
-          <IconButton label="收起侧栏" onClick={toggle}>
-            <PanelLeftClose />
-          </IconButton>
-        </header>
-        <Button
-          className="new-chat"
-          aria-label="另开聊天"
-          onClick={() => create()}
-        >
-          <SquarePen />
-          新建聊天
-        </Button>
-        <div className="chat-filter">
-          <Search />
-          <Input
-            aria-label="筛选聊天"
-            placeholder="筛选聊天"
-            value={term}
-            onChange={(event) => setTerm(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape" && term) {
-                event.stopPropagation();
-                setTerm("");
-              }
-              if (event.key === "Enter" && roots.length) openChat(roots[0].id);
+        </button>
+        <IconButton label="收起侧栏" onClick={toggle}>
+          <PanelLeftClose />
+        </IconButton>
+      </header>
+      <Button
+        className="new-chat"
+        aria-label="在侧栏新建聊天"
+        onClick={() => create()}
+      >
+        <SquarePen />
+        新建聊天
+      </Button>
+      <div className="chat-filter">
+        <Search />
+        <Input
+          aria-label="筛选聊天"
+          placeholder="筛选聊天"
+          value={term}
+          onValueChange={(next) => {
+            setTerm(next);
+            setHighlightIndex(next.trim() ? 0 : -1);
+          }}
+          onBlur={() => setHighlightIndex(-1)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "ArrowDown" && flat.length) {
+              event.preventDefault();
+              setHighlightIndex((i) => (i + 1) % flat.length);
+              return;
+            }
+            if (event.key === "ArrowUp" && flat.length) {
+              event.preventDefault();
+              setHighlightIndex((i) => (i <= 0 ? flat.length - 1 : i - 1));
+              return;
+            }
+            if (event.key === "Escape" && term) {
+              event.stopPropagation();
+              setTerm("");
+              setHighlightIndex(-1);
+              return;
+            }
+            if (event.key === "Enter" && flat.length) {
+              event.preventDefault();
+              const target =
+                highlightIndex >= 0 && highlightIndex < flat.length
+                  ? flat[highlightIndex]
+                  : flat[0];
+              openChat(target.id);
+            }
+          }}
+        />
+        {term && (
+          <IconButton
+            label="清空筛选"
+            onClick={() => {
+              setTerm("");
+              setHighlightIndex(-1);
             }}
-          />
-          {term && (
-            <IconButton label="清空筛选" onClick={() => setTerm("")}>
-              <X />
-            </IconButton>
-          )}
-        </div>
-        <div className="chatlist">
-          <div className="chat-caption">
-            <span>{query ? `匹配的聊天 (${roots.length})` : "最近聊天"}</span>
-            <RadioMenu
-              label="按项目筛选"
-              value={projectId || "all"}
-              align="end"
-              change={(v) => filterProject(v === "all" ? "" : v)}
-              options={[
-                { value: "all", label: "全部项目" },
-                ...data.projects.map((p) => ({ value: p.id, label: p.title })),
-              ]}
-            >
-              <Button variant="ghost" size="sm" aria-label="按项目筛选">
-                <FolderOpen />
-                <span className="truncate">
-                  {projects.get(projectId) ?? "全部项目"}
-                </span>
-              </Button>
-            </RadioMenu>
-          </div>
-          {roots.map((row) => entry(row))}
-          {query && (
-            <Button
-              className="search-history"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setTerm("");
-                work.searchHistory(term.trim());
-              }}
-            >
-              <Search />
-              搜索历史消息
-              <ArrowUpRight />
-            </Button>
-          )}
-        </div>
-        <Button
-          className="archive-link"
-          variant="ghost"
-          onClick={() => show("已归档")}
+          >
+            <X />
+          </IconButton>
+        )}
+      </div>
+      <div className="chat-caption">
+        <span>{query ? `匹配的聊天 (${roots.length})` : "最近聊天"}</span>
+        <RadioMenu
+          label="按项目筛选"
+          value={projectId || "all"}
+          align="end"
+          change={(v) => {
+            filterProject(v === "all" ? "" : v);
+            setHighlightIndex(-1);
+          }}
+          options={[
+            { value: "all", label: "全部项目" },
+            ...data.projects.map((p) => ({ value: p.id, label: p.title })),
+          ]}
         >
-          <Archive />
-          已归档
-        </Button>
-      </aside>
-    </div>
+          <Button variant="ghost" size="sm" aria-label="按项目筛选">
+            <FolderOpen />
+            <span className="truncate">
+              {projects.get(projectId) ?? "全部项目"}
+            </span>
+          </Button>
+        </RadioMenu>
+      </div>
+      <div className="chatlist">
+        {roots.map((row) => entry(row))}
+        {query && !roots.length && (
+          <p className="chat-empty">没有匹配的聊天</p>
+        )}
+        {query && (
+          <Button
+            className="search-history"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setTerm("");
+              setHighlightIndex(-1);
+              work.searchHistory(term.trim());
+            }}
+          >
+            <Search />
+            搜索历史消息
+            <ArrowUpRight />
+          </Button>
+        )}
+      </div>
+      <Button
+        className="archive-link"
+        variant="ghost"
+        onClick={() => show("已归档")}
+      >
+        <Archive />
+        已归档
+      </Button>
+    </aside>
   );
 }

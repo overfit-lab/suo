@@ -32,7 +32,7 @@ export function validateProjectQuota(value: unknown) {
       value > 0 &&
       Number.isSafeInteger(value) &&
       Number.isSafeInteger(value * settings.bytesPerMB),
-    "请填写有效的空间配额，单位为 MB，最小为 1。",
+    "Enter a valid space quota in MB, minimum 1.",
   );
 }
 
@@ -40,7 +40,7 @@ export function validateProjectQuota(value: unknown) {
 export function defaultProjectRoot(store: Store, input: unknown) {
   const builtIn = join(realpathSync(store.home), settings.folder);
   const directory = input === "" ? builtIn : directoryPath(input);
-  ensure(canonical(directory) === directory, "请填写目录的真实路径");
+  ensure(canonical(directory) === directory, "Enter the real path of the directory");
   if (directory !== builtIn) checkDirectory(store, directory);
   ensure(
     !store
@@ -53,17 +53,17 @@ export function defaultProjectRoot(store: Store, input: unknown) {
           project.binding &&
           overlaps(project.directory, directory),
       ),
-    "请选择与已绑定项目相互独立的目录",
+    "Choose a directory independent of bound projects",
     403,
   );
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     accessSync(directory, constants.R_OK | constants.W_OK | constants.X_OK);
   } catch {
-    throw new Problem("请检查默认项目目录和读写权限");
+    throw new Problem("Check the default project directory and read/write permissions");
   }
   const target = inspectDirectory(directory);
-  ensure(target.directory === directory, "请填写目录的真实路径");
+  ensure(target.directory === directory, "Enter the real path of the directory");
   const previous = store.get(defaultProjectId);
   return {
     ...target,
@@ -107,7 +107,7 @@ export function workspaceUsage(directory: string, stopAfter = Infinity) {
       }
     }
   } catch {
-    throw new Problem("请检查默认项目内文件和目录的读取权限");
+    throw new Problem("Check read permissions for files and directories in the default project");
   }
   return bytes;
 }
@@ -122,7 +122,7 @@ export function checkWorkspaceGrowth(
   const remaining = Number(quota) * settings.bytesPerMB - growth;
   ensure(
     remaining >= 0 && workspaceUsage(grant.directory, remaining) <= remaining,
-    `写入将超过默认项目的 ${quota} MB 空间配额，请清理文件或提高配额。`,
+    `Writing would exceed the default project ${quota} MB space quota; remove files or increase the quota.`,
     413,
   );
 }

@@ -1,0 +1,28 @@
+[data-suo-slot="syntax"] {
+  .tok-keyword {
+    color: light-dark(#a51c49, #ff97ab);
+    font-weight: 600;
+  }
+  .tok-string,
+  .tok-string2 {
+    color: light-dark(#11643f, #8cdeb1);
+  }
+  .tok-number,
+  .tok-atom,
+  .tok-bool {
+    color: light-dark(#114eac, #91c4ff);
+  }
+  .tok-typeName,
+  .tok-className,
+  .tok-definition {
+    color: light-dark(#6936ab, #d4b1ff);
+  }
+  .tok-propertyName {
+    color: light-dark(#075c76, #85d3ed);
+  }
+  .tok-comment,
+  .tok-meta {
+    color: light-dark(#596373, #b2bdcc);
+    font-style: italic;
+  }
+}

@@ -64,7 +64,7 @@ export function requestGuard(
     if (overflow) {
       if (++retries > 2)
         throw new Error(
-          "整理上下文后仍超出模型可处理的范围。请分段发送内容，或选择上下文更长的模型。",
+          "Context still exceeds the model limit after compaction. Send content in smaller parts or choose a model with a larger context window.",
         );
       req.budget?.compact(true);
     }

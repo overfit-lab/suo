@@ -1,21 +1,32 @@
+import { forceBounds, treeSimulation } from "./treeForces.ts";
+
 type Limb = { id: string; type?: string; children?: Limb[] };
 export type Point = { x: number; y: number };
 export type Camera = Point & { scale: number };
-type Placement = Point & {
+export type Placement = Point & {
   id: string;
   parent?: string;
   width: number;
   height: number;
 };
+
 export const layouts = {
-  radial: "中心辐射",
-  up: "向上生长",
-  down: "自上而下",
   right: "从左到右",
+  down: "自上而下",
+  up: "向上生长",
+  force: "力导向",
 };
 export type Direction = keyof typeof layouts;
-const width = 112;
-const height = 82;
+export const defaultLayout: Direction = "right";
+
+export const CARD_W = 196;
+export const CARD_H = 58;
+const atomWidth = 112;
+const atomHeight = 82;
+
+export function isCardLayout(direction: Direction) {
+  return direction === "right";
+}
 
 function radial(root: Limb) {
   const angles = new Map<Limb, number>();
@@ -23,8 +34,9 @@ function radial(root: Limb) {
   let step = 0;
   function breadth(angle?: number) {
     return angle === undefined
-      ? Math.hypot(width, height) / Math.SQRT2
-      : width * Math.abs(Math.sin(angle)) + height * Math.abs(Math.cos(angle));
+      ? Math.hypot(atomWidth, atomHeight) / Math.SQRT2
+      : atomWidth * Math.abs(Math.sin(angle)) +
+          atomHeight * Math.abs(Math.cos(angle));
   }
   function measure(node: Limb, depth: number): number {
     const sum = (node.children ?? []).reduce(
@@ -71,6 +83,7 @@ function radial(root: Limb) {
     spread(root, 0, -Math.PI / 2, 1.5 * Math.PI);
   }
   const positions = new Map<string, Point>();
+  step = Math.min(step, 162 + 10 * Math.sqrt(weights.size));
   function place(node: Limb, depth: number) {
     const angle = angles.get(node)!;
     positions.set(node.id, {
@@ -101,7 +114,7 @@ function contour(items: Offset[], gap: number): Subtree {
     radius: number,
     padding: number,
   ) {
-    const center = Math.round(forward / 34);
+    const center = Math.round(forward / 40);
     for (let band = center - padding; band <= center + padding; band++) {
       left.set(band, Math.min(left.get(band) ?? Infinity, across - radius));
       right.set(band, Math.max(right.get(band) ?? -Infinity, across + radius));
@@ -118,7 +131,7 @@ function contour(items: Offset[], gap: number): Subtree {
         stamp(
           item.across + (end.across - item.across) * fraction,
           item.forward + (end.forward - item.forward) * fraction,
-          20,
+          24,
           1,
         );
       }
@@ -127,13 +140,13 @@ function contour(items: Offset[], gap: number): Subtree {
   return { items, left, right, depth };
 }
 
-function pack(row: Subtree[]) {
+function pack(row: Subtree[], pad: number) {
   const edge: Contour = new Map();
   return row.map((tree) => {
     let offset = 0;
     for (const [band, low] of tree.left) {
       const high = edge.get(band);
-      if (high !== undefined) offset = Math.max(offset, high - low + 6);
+      if (high !== undefined) offset = Math.max(offset, high - low + pad);
     }
     for (const [band, high] of tree.right)
       edge.set(band, Math.max(edge.get(band) ?? -Infinity, high + offset));
@@ -143,18 +156,20 @@ function pack(row: Subtree[]) {
 
 function directional(root: Limb, direction: Direction) {
   const horizontal = direction === "right";
-  const gap = horizontal ? 90 : 118;
+  const gap = horizontal ? CARD_H + 18 : atomWidth + 16;
+  const step = horizontal ? CARD_W + 76 : atomHeight + 48;
+  const pad = horizontal ? 10 : 12;
   function build(node: Limb): Subtree {
     const items: Offset[] = [{ node, across: 0, forward: 0 }];
     const trees = node.children?.map(build) ?? [];
-    const rows = trees.length >= 14 ? 3 : trees.length >= 6 ? 2 : 1;
-    if (rows > 1 && node.type === "parallel")
-      trees.sort((first, second) => first.depth - second.depth);
-    let forward = horizontal ? 168 : 126;
+    const rows = !horizontal && trees.length >= 10 ? 2 : 1;
+    let forward = step;
     for (let row = 0; row < rows && trees.length; row++) {
       const slice = trees.splice(0, Math.ceil(trees.length / (rows - row)));
-      const packed = pack(slice);
-      const center = packed.at(-1)!.offset / 2 - (row % 2) * gap * 0.42;
+      const packed = pack(slice, pad);
+      const firstAcross = packed[0].offset;
+      const lastAcross = packed.at(-1)!.offset;
+      const center = (firstAcross + lastAcross) / 2;
       for (const { tree, offset } of packed)
         for (const item of tree.items)
           items.push({
@@ -162,8 +177,7 @@ function directional(root: Limb, direction: Direction) {
             across: item.across + offset - center,
             forward: item.forward + forward,
           });
-      forward +=
-        Math.max(...slice.map((tree) => tree.depth)) + (horizontal ? 132 : 96);
+      forward += Math.max(...slice.map((tree) => tree.depth)) + step;
     }
     return contour(items, gap);
   }
@@ -178,29 +192,49 @@ function directional(root: Limb, direction: Direction) {
   return positions;
 }
 
-export function treeLayout(root: Limb, direction: Direction = "radial") {
-  const positions =
-    direction === "radial" ? radial(root) : directional(root, direction);
-  const nodes = new Map<string, Placement>();
+export function frameTree(nodes: Map<string, Placement>) {
   let left = Infinity,
     right = -Infinity,
     top = Infinity,
     bottom = -Infinity;
+  for (const point of nodes.values()) {
+    left = Math.min(left, point.x - point.width / 2);
+    right = Math.max(right, point.x + point.width / 2);
+    top = Math.min(top, point.y - point.height / 2);
+    bottom = Math.max(bottom, point.y + point.height / 2);
+  }
+  return {
+    nodes,
+    center: { x: (left + right) / 2, y: (top + bottom) / 2 },
+    width: right - left + 96,
+    height: bottom - top + 96,
+  };
+}
+
+export function treeLayout(root: Limb, direction: Direction = defaultLayout) {
+  const positions =
+    direction === "force" ? radial(root) : directional(root, direction);
+  const bounds =
+    direction === "force"
+      ? forceBounds
+      : isCardLayout(direction)
+        ? { width: CARD_W, height: CARD_H }
+        : { width: atomWidth, height: atomHeight };
+  const nodes = new Map<string, Placement>();
   function visit(node: Limb, parent?: string) {
-    const point = positions.get(node.id)!;
-    left = Math.min(left, point.x);
-    right = Math.max(right, point.x);
-    top = Math.min(top, point.y);
-    bottom = Math.max(bottom, point.y);
-    nodes.set(node.id, { ...point, id: node.id, parent, width, height });
+    nodes.set(node.id, {
+      ...positions.get(node.id)!,
+      id: node.id,
+      parent,
+      ...bounds,
+    });
     node.children?.forEach((child) => visit(child, node.id));
   }
   visit(root);
-  for (const point of nodes.values()) {
-    point.x -= (left + right) / 2;
-    point.y -= (top + bottom) / 2;
-  }
-  return { nodes, width: right - left + 160, height: bottom - top + 132 };
+  if (direction !== "force") return frameTree(nodes);
+  const simulation = treeSimulation(nodes);
+  simulation.settle();
+  return frameTree(simulation.positions());
 }
 
 export function zoomAt(view: Camera, scale: number, point: Point): Camera {

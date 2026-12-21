@@ -56,18 +56,16 @@ export function usePanel(work: Workspace) {
     任务: "task.add",
     日程: "remind",
     记忆: "memory.add",
-    话题: "topic.new",
   };
   const group: Record<string, Item[]> = {
     任务: data.tasks,
     日程: data.schedules.slice().sort((left, right) => left.at - right.at),
     文件: data.files,
     已归档: data.chats.filter((row) => row.archived),
-    话题: data.topics,
   };
   const split = !!submit[panel] && !calendar;
   const rows = (calendar ? schedules : group[panel] || [])
-    .filter((row) => !["话题", "文件"].includes(panel) || row.chat === chat.id)
+    .filter((row) => panel !== "文件" || row.chat === chat.id)
     .filter(
       (row) =>
         !["任务", "日程"].includes(panel) ||

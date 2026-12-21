@@ -19,7 +19,7 @@ export async function openWorkspaceHost(
   ensure(
     info.directory === workspace.directory &&
       info.identity === workspace.identity,
-    "目录已变化，请重新授权",
+    "Directory changed; authorize again",
     409,
   );
   return { host, root: workspace.directory };

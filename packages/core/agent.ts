@@ -1,11 +1,16 @@
 import { executionChat } from "../context/projectScope.ts";
+import { resolveChatModel } from "../context/modelSettings.ts";
+import { saveRuleCooldowns } from "../behavior/cooldowns.ts";
+import type { Request } from "../runtimes/index.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
+import { TaskLimit } from "../tasks/limits.ts";
+import { ChildTurns } from "../tasks/children.ts";
 import { conversationSession } from "../runtimes/session.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Budget } from "./budget.ts";
-import type { AgentEvent } from "../events/index.ts";
+import { enqueue, type AgentEvent } from "../events/index.ts";
 import { err } from "./problem.ts";
 import type { Life } from "./life.ts";
 import { registry } from "../tools/index.ts";
@@ -25,9 +30,10 @@ export function canQueueAgent(work: Life, chat: string, agent?: string) {
 }
 export function replyScope(work: Life, message: Message) {
   const chat = executionChat(work.s, message.chat);
+  const resolved = resolveChatModel(work.s.prefs(), chat);
   return {
     chat,
-    backend: chat.backend || work.s.prefs()["agent.default"],
+    backend: resolved.backend,
     interactive: isUserSource(message.source),
     readOnly: isReadOnly(chat.permission),
   };
@@ -45,16 +51,19 @@ export async function agentReply(
 ) {
   const s = this.s;
   const { interactive, readOnly } = scope;
-  const chat =
-    backend === scope.backend
-      ? scope.chat
-      : { ...scope.chat, backend, model: null, effort: null };
+  const resolved = resolveChatModel(s.prefs(), scope.chat, backend);
+  const chat: Item = {
+    ...scope.chat,
+    backend: resolved.backend,
+    model: resolved.model,
+    effort: resolved.effort,
+  };
   const current = replyScope(this, m);
   ensure(
     !current.chat.archived &&
       current.backend === scope.backend &&
       current.chat.agentRevision === chat.agentRevision,
-    "助手或权限已更新，请重新发起请求",
+    "Assistant or permissions updated; start the request again",
     409,
   );
   if (m.source === "automation" && !capabilities(backend).background) {
@@ -62,8 +71,8 @@ export async function agentReply(
     return;
   }
   const selection = {
-    model: chat.model,
-    effort: chat.effort,
+    model: resolved.model,
+    effort: resolved.effort,
     permission: interactive || readOnly ? chat.permission : null,
   };
   const budget = new Budget(
@@ -72,35 +81,45 @@ export async function agentReply(
     chat.id,
     interactive ? "interactive" : "autonomous",
   );
+  const contextKind = interactive
+    ? "chat"
+    : m.source === "delegate"
+      ? "delegate"
+      : "automation";
   const decision = this.tree.decide("context", "message", m.chat, {
     ...blackboard(s, m.chat, Date.now(), true),
+    context: { kind: contextKind, hasTaskReport: !!m.meta.taskReport },
     event: m,
   });
   for (const { rule, result } of decision.selected) {
-    this.tree.recordCooldowns(rule, m.chat, result.touched);
+    saveRuleCooldowns(s, m.chat, rule, result.touched);
     s.patch(rule.id, { hits: (rule.hits || 0) + 1, lastHit: Date.now() });
   }
+  const injectActions = decision.actions.filter(
+    (node) => node.type === "inject",
+  );
+  const injectMemories = injectActions.flatMap((node) => node.memory || []);
   const { saveHistory, timeline, ...ctx } = this.chats.context(
     m,
     decision.fields,
-    decision.selected.flatMap(({ result }) =>
-      result.plan.flatMap((node) => node.memory || []),
-    ),
+    injectMemories,
     this.runtime.window(backend),
   );
-  const extra = decision.selected.flatMap((item) =>
-    item.result.plan
-      .map((node) => node.text)
-      .filter((text): text is string => !!text),
-  );
+  const extra = injectActions
+    .map((node) => node.text)
+    .filter((text): text is string => !!text);
+  const children = new ChildTurns(this, chat.id);
   const tools = registry(this, chat.id, run.id, signal, {
+    children,
     backend,
     limited: !interactive,
     budget,
     readOnly,
   });
   const skills =
-    tools.skill_run && !tools.skill_run.external
+    decision.fields.includes("skills") &&
+    tools.skill_run &&
+    !tools.skill_run.external
       ? s
           .byStatus("skill", "effective")
           .filter((skill) => skill.enabled)
@@ -121,13 +140,9 @@ export async function agentReply(
   s.patch(run.id, {
     backend,
     context: {
-      topic: ctx.topic?.title,
       sources: [
         ...new Set(
-          [
-            ...(ctx.topic?.decisions || []).map((item: any) => item.source),
-            ...(ctx.history ?? []).map((row) => row.id),
-          ].filter(Boolean),
+          (ctx.history ?? []).map((row) => row.id).filter(Boolean),
         ),
       ],
       files: ctx.files.map((f) => f.title),
@@ -149,19 +164,22 @@ export async function agentReply(
         )
       : undefined;
   try {
-    const text = await this.runtime.run({
+    const request: Request = {
       session: session?.binding,
       runId: run.id,
       budget,
       saveHistory,
       onSteer:
         interactive && !isolated
-          ? (handler) => this.steering.set(run.id, handler)
+          ? (handler) => {
+              this.steering.set(run.id, handler);
+              children.listen(handler);
+            }
           : undefined,
       backend,
       selection,
       allowWeb: interactive,
-      input: m.text || "请查看附件",
+      input: m.text || "Please check the attachment",
       context,
       tools,
       signal,
@@ -180,8 +198,21 @@ export async function agentReply(
         stream.text += delta;
         this.s.events.emit("delta", { chat: chat.id, id: run.id, delta });
       },
-    });
-    signal.throwIfAborted();
+    };
+    let text: string;
+    while (true) {
+      text = await this.runtime.run(request);
+      signal.throwIfAborted();
+      if (!children.outstanding.length) break;
+      children.listen();
+      this.steering.delete(run.id);
+      request.input = await children.followUp(signal);
+      request.context = {
+        ...context,
+        previousGoal: m.text,
+        previousResult: text,
+      };
+    }
     const files = s
       .all("file", chat.id)
       .filter((file) => file.runId === run.id)
@@ -195,7 +226,6 @@ export async function agentReply(
         {
           replyTo: m.id,
           runId: run.id,
-          topic: m.meta.topic,
           backend,
           files,
         },
@@ -204,12 +234,21 @@ export async function agentReply(
       s.patch(run.id, { response: response.id });
       session?.commit(response.seq, run.id);
       if (chat.origin && m.source === "delegate")
-        s.inbox(chat.origin, chat.title, text.slice(0, 320), {
-          targetChat: chat.id,
+        enqueue(s, chat.origin, {
+          kind: "chat.replied",
+          id: response.id,
+          source: "delegate",
+          title: chat.title,
+          notice: {
+            title: chat.title,
+            body: text.slice(0, 320),
+            targetChat: chat.id,
+          },
         });
       return response;
     });
   } finally {
+    children.listen();
     session?.dispose();
   }
 }
@@ -267,14 +306,19 @@ export async function withChatRun<Result>(
     status: "running",
     backend,
   });
-  const stop = () => work.s.patch(run.id, { status: "cancelled" });
+  const stop = () =>
+    work.s.patch(run.id, {
+      status:
+        signal.reason instanceof TaskLimit ? signal.reason.status : "cancelled",
+    });
   signal.addEventListener("abort", stop, { once: true });
   try {
     if (message.source === "delegate")
       work.s.updateMessage(message.id, "running", { runId: run.id });
     const response = await execute(run);
     signal.throwIfAborted();
-    work.s.patch(run.id, { status: "completed" });
+    if (work.s.need(run.id).status === "running")
+      work.s.patch(run.id, { status: "completed" });
     return response;
   } catch (error) {
     if (!signal.aborted)
@@ -297,7 +341,7 @@ export async function automatedReply(
     agent ?? work.s.need(chat).backend ?? work.s.prefs()["agent.default"];
   ensure(
     canQueueAgent(work, chat, backend),
-    "请为自动化选择支持后台运行的助手",
+    "Choose an assistant that supports background runs for automation",
   );
   await work.checkAction(
     chat,

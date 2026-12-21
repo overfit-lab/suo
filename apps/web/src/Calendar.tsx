@@ -1,22 +1,23 @@
 import { CalendarWeek } from "./CalendarWeek";
 import { entriesBetween } from "../../../packages/contracts/calendar";
-import type { Snapshot } from "./api";
+import type { Snapshot, Item } from "./api";
 import { useState } from "react";
 import { DateTime } from "luxon";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   Calendar as Month,
   CalendarGrid,
-  CalendarHeading,
-  CalendarPrevious,
-  CalendarNext,
   CalendarWeekdays,
   CalendarWeekday,
   CalendarWeeks,
   CalendarDay,
 } from "@ui-sdk/react/calendar";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import { Button } from "./components/ui/button";
-import type { Item } from "./api";
 import "./calendar.css";
 
 export function Calendar({
@@ -28,7 +29,7 @@ export function Calendar({
   select: (day: DateTime) => void;
   data: Snapshot;
 }) {
-  const [week, showWeek] = useState(false);
+  const [view, setView] = useState<"month" | "week">("month");
   const [previewMonth, preview] = useState<string>();
   function choose(day: DateTime) {
     preview(undefined);
@@ -50,34 +51,79 @@ export function Calendar({
     entries.push(row);
     days.set(key, entries);
   }
+
+  const weekStart = selected.startOf("week");
+  const weekEnd = weekStart.plus({ weeks: 1 });
+  const heading =
+    view === "week"
+      ? `${weekStart.toFormat("M月d日")} – ${weekEnd.minus({ days: 1 }).toFormat("M月d日")}`
+      : month.toFormat("yyyy年M月");
+
+  function step(delta: -1 | 1) {
+    if (view === "week") {
+      choose(selected.plus({ weeks: delta }));
+      return;
+    }
+    const nextMonth = month.plus({ months: delta });
+    choose(
+      nextMonth.set({
+        day: Math.min(nextMonth.daysInMonth!, selected.day),
+      }),
+    );
+  }
+
   return (
     <div className="calendar" data-suo-slot="calendar">
-      <div className="calendar-nav">
-        <Button
-          size="sm"
-          variant={week ? "ghost" : "outline"}
-          aria-pressed={!week}
-          onClick={() => showWeek(false)}
-        >
-          月视图
-        </Button>
-        <Button
-          size="sm"
-          variant={week ? "outline" : "ghost"}
-          aria-pressed={week}
-          onClick={() => showWeek(true)}
-        >
-          周视图
-        </Button>
+      <div className="calendar-header">
+        <h2>{heading}</h2>
+        <div className="calendar-controls">
+          <div className="calendar-stepper" role="group" aria-label="切换日期范围">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={view === "week" ? "上一周" : "上个月"}
+              onClick={() => step(-1)}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="calendar-today"
+              onClick={() => choose(today)}
+            >
+              今天
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={view === "week" ? "下一周" : "下个月"}
+              onClick={() => step(1)}
+            >
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
+          <SegmentedControl
+            className="calendar-view-switch"
+            aria-label="日程视图"
+            value={view}
+            onValueChange={(next) => {
+              if (next === "month" || next === "week") setView(next);
+            }}
+          >
+            <SegmentedControlIndicator />
+            <SegmentedControlItem value="month">月视图</SegmentedControlItem>
+            <SegmentedControlItem value="week">周视图</SegmentedControlItem>
+          </SegmentedControl>
+        </div>
       </div>
-      {data.morning?.day === today.toISODate() && (
-        <details data-suo-slot="brief">
-          <summary>早晨摘要</summary>
-          <p>{data.morning.body}</p>
-        </details>
-      )}
-      {week ? (
-        <CalendarWeek selected={selected} select={choose} data={data} />
+      {view === "week" ? (
+        <CalendarWeek
+          selected={selected}
+          today={today}
+          select={choose}
+          data={data}
+        />
       ) : (
         <Month
           locale="zh-CN"
@@ -89,28 +135,16 @@ export function Calendar({
             if (typeof day === "string")
               choose(DateTime.fromISO(day, { zone }));
           }}
-          onMonthChange={(month, details) => {
-            if (details.reason === "list-navigation") return preview(month);
+          onMonthChange={(next, details) => {
+            if (details.reason === "list-navigation") return preview(next);
             if (details.reason === "item-press") return;
-            const first = DateTime.fromISO(month, { zone });
+            const first = DateTime.fromISO(next, { zone });
             choose(
               first.set({ day: Math.min(first.daysInMonth!, selected.day) }),
             );
           }}
         >
-          <div className="calendar-nav">
-            <CalendarHeading />
-            <Button variant="outline" size="sm" onClick={() => choose(today)}>
-              今天
-            </Button>
-            <CalendarPrevious aria-label="上个月">
-              <ChevronLeft aria-hidden="true" />
-            </CalendarPrevious>
-            <CalendarNext aria-label="下个月">
-              <ChevronRight aria-hidden="true" />
-            </CalendarNext>
-          </div>
-          <CalendarGrid className="month">
+          <CalendarGrid className="month" aria-label={heading}>
             <CalendarWeekdays>
               {(index) => <CalendarWeekday index={index} />}
             </CalendarWeekdays>

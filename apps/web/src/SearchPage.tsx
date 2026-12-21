@@ -82,7 +82,7 @@ export function SearchPage({ data, go, initialSearch }: Workspace) {
           type="text"
           placeholder="搜索聊天和历史消息"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onValueChange={setText}
         />
         {text && (
           <IconButton label="清空搜索" onClick={clear}>
@@ -91,57 +91,74 @@ export function SearchPage({ data, go, initialSearch }: Workspace) {
         )}
       </div>
       <div className="search-status" role="status">
-        {term
-          ? messages.isError
-            ? "搜索历史消息失败，请重试。"
-            : messages.isFetching
-              ? "正在搜索…"
-              : !chats.length && !hits.length
-                ? "试试其他聊天名称或消息关键词。"
-                : `找到 ${chats.length} 个聊天，${hits.length} 条消息`
-          : "最近聊天"}
-        {messages.isError && (
+        <span>
+          {term
+            ? messages.isError
+              ? "搜索历史消息失败，请重试。"
+              : messages.isFetching
+                ? "正在搜索…"
+                : !chats.length && !hits.length
+                  ? "试试其他聊天名称或消息关键词。"
+                  : `找到 ${chats.length} 个聊天，${hits.length} 条消息`
+            : "最近聊天"}
+        </span>
+        {messages.isError ? (
           <Button variant="link" onClick={() => messages.refetch()}>
             重试
           </Button>
+        ) : (
+          <span className="search-hints" aria-hidden="true">
+            <kbd>↑</kbd>
+            <kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 打开
+          </span>
         )}
       </div>
       <div className="search-results" ref={results}>
-        {!!chats.length && term && <h2>聊天</h2>}
-        {chats.map((chat) => (
-          <Button
-            key={chat.id}
-            variant="plain"
-            size="plain"
-            onClick={() => go(chat.id)}
-          >
-            <MessageCircle />
-            <span className="truncate">
-              <Excerpt text={chat.title} term={term} />
-            </span>
-            {chat.archived && <small>已归档</small>}
-            <ArrowUpRight />
-          </Button>
-        ))}
-        {!!hits.length && <h2>历史消息</h2>}
-        {hits.map((hit) => (
-          <Button
-            key={hit.id}
-            variant="plain"
-            size="plain"
-            onClick={() => go(hit.chat, hit.id)}
-          >
-            <span>
-              <small>
-                {data.chats.find((chat) => chat.id === hit.chat)?.title ||
-                  "已删除的聊天"}{" "}
-                · {timestamp(hit.created, data.preferences.timezone)}
-              </small>
-              <Excerpt text={hit.text} term={term} />
-            </span>
-            <ArrowUpRight />
-          </Button>
-        ))}
+        {!!chats.length && (
+          <div className="search-group">
+            {term && <h2>聊天</h2>}
+            <div className="search-group-card">
+              {chats.map((chat) => (
+                <button
+                  type="button"
+                  key={chat.id}
+                  onClick={() => go(chat.id)}
+                >
+                  <MessageCircle />
+                  <span className="truncate">
+                    <Excerpt text={chat.title} term={term} />
+                  </span>
+                  {chat.archived && <small>已归档</small>}
+                  <ArrowUpRight />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {!!hits.length && (
+          <div className="search-group">
+            <h2>历史消息</h2>
+            <div className="search-group-card">
+              {hits.map((hit) => (
+                <button
+                  type="button"
+                  key={hit.id}
+                  onClick={() => go(hit.chat, hit.id)}
+                >
+                  <span>
+                    <small>
+                      {data.chats.find((chat) => chat.id === hit.chat)?.title ||
+                        "已删除的聊天"}{" "}
+                      · {timestamp(hit.created, data.preferences.timezone)}
+                    </small>
+                    <Excerpt text={hit.text} term={term} />
+                  </span>
+                  <ArrowUpRight />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

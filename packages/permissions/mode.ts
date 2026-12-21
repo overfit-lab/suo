@@ -61,7 +61,7 @@ export function checkProjectTargets(
   const current = root(directory);
   for (const path of new Set(paths)) {
     const owner = root(canonical(path));
-    ensure(!owner || owner === current, "请在目标项目的聊天中修改该项目", 403);
+    ensure(!owner || owner === current, "Modify the target project from a chat in that project", 403);
   }
 }
 
@@ -82,10 +82,10 @@ export function commandEffect(
 }
 
 export function verdict(mode: PermissionMode | undefined, effect: Effect) {
-  ensure(effect !== "login", "请亲自完成登录", 403);
+  ensure(effect !== "login", "Complete login yourself", 403);
   if (!mode) return "ask";
   if (effect === "read") return "allow";
-  ensure(mode !== "plan", "当前仅支持读取和查询", 403);
+  ensure(mode !== "plan", "Only reading and queries are allowed", 403);
   if (mode === "full" || (mode === "auto" && effect === "change"))
     return "allow";
   return "ask";

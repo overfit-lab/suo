@@ -1,3 +1,4 @@
+import { checkCodeColors } from "./codeColors.ts";
 import assert from "node:assert/strict";
 import { backend, reply, failure, type Payload } from "./chatStream.ts";
 import type { BrowserFixture } from "./browser.ts";
@@ -41,7 +42,7 @@ export async function chatFlows({
     "我开场怎么说比较自然？",
     "可以从他们上次提到的问题开始。\n\n“上次你们说，每周核对报价要花掉大半天。今天我们就拿一份实际报价试一下，看看哪几步能省下来。最后留十分钟，一起定一下先让谁试、试多久。”",
   );
-  await page.goto(url + "/?chat=" + thread.id);
+  await page.goto(url + "/chats/" + thread.id);
   await page.getByText("周四客户会议程.md").waitFor();
   const jumps = page.locator(".timeline button");
   assert.equal(await jumps.count(), 4);
@@ -88,7 +89,7 @@ export async function chatFlows({
   assert.equal(core.s.messages(thread.id).length, 6);
   assert.equal(core.s.messages(thread.id)[3].id, kept.id);
   assert.equal(await page.getByText("我开场怎么说比较自然？").count(), 0);
-  assert.equal(new URL(page.url()).searchParams.get("chat"), thread.id);
+  assert.equal(new URL(page.url()).pathname, "/chats/" + thread.id);
   await page
     .locator("#msg-" + kept.id)
     .getByRole("button", { name: "回退到这里" })
@@ -186,6 +187,7 @@ export async function chatFlows({
     }),
   );
   await message.fill("");
+  const snippet = 'const limit = 3\nif (limit < 5) console.log("继续") // 示例';
   const wideTable = Array.from({ length: 10 }, (_, index) => `列 ${index + 1}`);
   core.s.add(
     thread.id,
@@ -195,11 +197,18 @@ export async function chatFlows({
       "|" + wideTable.map(() => "---").join("|") + "|",
       "|" + wideTable.join("|") + "|",
       "",
+      "```js",
+      snippet,
+      "```",
+      "",
       "```",
       "x".repeat(400),
       "```",
     ].join("\n"),
   );
+  const code = page.locator(".log pre code").filter({ hasText: "const limit" });
+  await checkCodeColors(code, "const", "limit", "3", '"继续"', "// 示例");
+  assert.equal(await code.textContent(), snippet + "\n");
   await page.locator(".log .markdown pre").last().waitFor();
   for (const selector of ["pre", "table"]) {
     assert.ok(
@@ -230,7 +239,7 @@ export async function chatFlows({
     for (let i = 0; i < 101; i++)
       core.s.add(long.id, "assistant", `旧页内容 ${i}`);
   });
-  await page.goto(url + "/?chat=" + long.id);
+  await page.goto(url + "/chats/" + long.id);
   await button("加载更早的消息").click();
   await page
     .locator("#msg-" + questionToRemove.id)
@@ -290,7 +299,6 @@ export async function chatFlows({
     "设置",
     "搜索",
     "文件",
-    "话题",
     "已归档",
     "任务",
   ]) {
@@ -362,7 +370,7 @@ export async function receiptFlow({
   };
   try {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(url + "/?chat=" + thread.id);
+    await page.goto(url + "/chats/" + thread.id);
     await message.fill("找一下之前提过的客户会");
     await message.press("Enter");
     const progress = page.getByRole("list", { name: "操作进度" });

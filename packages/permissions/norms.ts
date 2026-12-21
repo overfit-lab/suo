@@ -39,11 +39,11 @@ export function sign(s: Store, approval: Item) {
       authority !== "other" &&
       Object.hasOwn(effectTitles, effect) &&
       effect !== "login",
-    "请选择可持续授权的操作",
+    "Choose an operation that can be persistently authorized",
     403,
   );
   const project = s.need(projectId, "project");
-  ensure(project.binding && project.binding === binding, "项目授权已变化", 409);
+  ensure(project.binding && project.binding === binding, "Project authorization changed", 409);
   s.put(
     "norm",
     {
@@ -91,10 +91,14 @@ export function actionScope(
   requireAuthority(authority, project, effect);
   if (authority === "other")
     ensure(
-      !["task_create", "delegate", "chat_open", "workspace_request"].includes(
-        details.name,
-      ),
-      "请由所有者发起任务",
+      ![
+        "task_create",
+        "delegate",
+        "review",
+        "chat_open",
+        "workspace_request",
+      ].includes(details.name),
+      "Ask the owner to start tasks",
       403,
     );
   if (
@@ -124,7 +128,7 @@ export function actionScope(
           matchesGlob(name, rule.glob),
         )?.level,
     );
-    ensure(!levels.includes("deny"), "项目已停用该程序", 403);
+    ensure(!levels.includes("deny"), "This program is disabled for the project", 403);
     if (levels.includes("ask")) program = "ask";
     else if (
       levels.length &&

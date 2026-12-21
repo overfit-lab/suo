@@ -19,6 +19,7 @@ export function quiet(s: Store, now: number) {
 export function blackboard(s: Store, chat: string, now: number, busy: boolean) {
   const c = executionChat(s, chat);
   const prefs = s.prefs();
+  const local = DateTime.fromMillis(now, { zone: prefs.timezone });
   return {
     chat: {
       id: chat,
@@ -28,7 +29,9 @@ export function blackboard(s: Store, chat: string, now: number, busy: boolean) {
       permission: c.permission,
       archived: !!c.archived,
     },
-    hour: DateTime.fromMillis(now, { zone: prefs.timezone }).hour,
+    hour: local.hour,
+    minute: local.minute,
+    weekday: local.weekday,
     learningMode: prefs["learning.mode"],
     projectCanFollow: s.get(c.projectId)?.proactive === "do",
     canWake: canQueueWake(s, now),
@@ -55,11 +58,11 @@ export const intentionInput = {
 };
 export function intend(s: Store, chat: string, input: unknown) {
   const args = z.object(intentionInput).parse(input);
-  ensure(!!args.at !== !!args.on, "请选择跟进时间或触发事件");
-  ensure(!args.at || args.at > Date.now(), "请选择未来的时间");
+  ensure(!!args.at !== !!args.on, "Choose a follow-up time or trigger event");
+  ensure(!args.at || args.at > Date.now(), "Choose a future time");
   ensure(
     args.on !== "intention.due" && args.on !== "agent.requested",
-    "请选择其他触发事件",
+    "Choose another trigger event",
   );
   return s.put("intention", { chat, ...args, status: "active" });
 }
@@ -77,7 +80,7 @@ export function cancelIntention(
   const row = s.need(id, "intention");
   ensure(
     row.chat === chat && ["active", "due"].includes(row.status),
-    "请选择当前聊天中待跟进的事项",
+    "Select an active follow-up in this chat",
   );
   return s.patch(id, { status: "cancelled" }, revision);
 }

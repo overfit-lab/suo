@@ -65,8 +65,8 @@ export async function workspaceSkills(
     index: index.join("\n"),
     async read(source: InstructionSource, name: string, file = manifest) {
       const skill = skills.get(name);
-      ensure(skill, "请从当前工作区选择技能", 403);
-      ensure(checkRelative(file).length, "请选择技能文件");
+      ensure(skill, "Select a skill from this workspace", 403);
+      ensure(checkRelative(file).length, "Select a skill file");
       return source.host.readSkill(source.root, `${skill.folder}/${file}`);
     },
   };

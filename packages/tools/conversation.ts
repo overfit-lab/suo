@@ -1,22 +1,25 @@
-import { learningTools } from "./learning.ts";
 import { executionChat } from "../context/projectScope.ts";
 import { saveEntry, removeEntry, recordOutcome } from "../scheduler/entries.ts";
 import { repeats } from "../contracts/calendar.ts";
+import { learningTools } from "./learning.ts";
 import { visibleProjects } from "../permissions/projects.ts";
-import { conversationLists } from "../contracts/behavior.ts";
+import { conversationListIds } from "../contracts/behavior.ts";
 import { z } from "zod";
 import type { Life } from "../core/life.ts";
 import { ensure, uid } from "../storage/index.ts";
 import { sanitize } from "../context/index.ts";
 import {
+  memoryForAgent,
   messageForAgent,
+  skillForAgent,
+  skillSummaryForAgent,
   taskForAgent,
-  topicForAgent,
 } from "../context/agentView.ts";
 import type { Item } from "../contracts/index.ts";
 import { type Expose, text, id } from "./index.ts";
 import { intend, intentionInput, cancelIntention } from "../autonomy/index.ts";
 import { memoryInput, queryInput } from "../memory/index.ts";
+import { includeArchive } from "./fields.ts";
 export function conversationTools(
   work: Life,
   chat: string,
@@ -39,7 +42,7 @@ export function conversationTools(
     { id },
     (a) => {
       const msg = s.msg(a.id);
-      ensure(msg.chat === chat && !msg.meta.suppressed, "无权读取");
+      ensure(msg.chat === chat && !msg.meta.suppressed, "Not allowed to read this message");
       return { ...messageForAgent(msg), reference: chats.reference(msg) };
     },
     { read: true },
@@ -48,25 +51,25 @@ export function conversationTools(
   const board = !limited && !s.need(chat).shared;
   const taskRead = (id: string) =>
     board ? s.need(id, "task") : own(id, "task");
-  const listTitles: Record<string, [string, string]> = {
+  const listTitles = {
     task: ["tasks", "task"],
-    topic: ["topics", "topic"],
     commitment: ["commitments", "commitment"],
     schedule: ["schedules", "schedule"],
     rule: ["rules", "rule"],
     skill: ["skills", "skill"],
-  };
-  for (const [kind] of Object.entries(conversationLists)) {
-    const view =
-      kind === "task" ? taskView : kind === "topic" ? topicForAgent : undefined;
-    const [plural, singular] = listTitles[kind] ?? [kind + "s", kind];
+  } as const;
+  for (const kind of conversationListIds) {
+    const view = kind === "task" ? taskView : undefined;
+    const [plural, singular] = listTitles[kind];
     expose(
       kind + "_list",
       kind === "task"
         ? "List the shared task board."
         : kind === "skill"
           ? "List shared skills across chats."
-          : `List ${plural} in this chat.`,
+          : kind === "rule"
+            ? "List rules visible to this chat, including shared rules."
+            : `List ${plural} in this chat.`,
       {},
       () =>
         (kind === "rule"
@@ -76,12 +79,20 @@ export function conversationTools(
               kind === "skill" || (kind === "task" && board) ? undefined : chat,
               40,
             )
-        ).map((row) => (view ? view(row) : sanitize(row))),
+        ).map((row) =>
+          view
+            ? view(row)
+            : kind === "skill"
+              ? skillSummaryForAgent(row)
+              : sanitize(row),
+        ),
       { read: true },
     );
     expose(
       kind + "_get",
-      `Get one ${singular} by ID.`,
+      kind === "skill"
+          ? "Get one skill by ID, including source for program skills."
+          : `Get one ${singular} by ID.`,
       { id },
       (a) => {
         const row = kind === "task" ? taskRead(a.id) : own(a.id, kind);
@@ -95,7 +106,11 @@ export function conversationTools(
               .slice(0, 50)
               .map(({ at, outcome, status }) => ({ at, outcome, status })),
           };
-        return view ? view(row) : row;
+        return view
+          ? view(row)
+          : kind === "skill"
+            ? skillForAgent(row)
+            : row;
       },
       {
         read: true,
@@ -106,7 +121,10 @@ export function conversationTools(
     "memory_search",
     "Search memories by keyword.",
     queryInput,
-    (a) => work.memory.recall(chat, a),
+    (a) => {
+      const page = work.memory.recall(chat, a);
+      return { total: page.total, items: page.items.map(memoryForAgent) };
+    },
     { read: true },
   );
   expose(
@@ -114,9 +132,9 @@ export function conversationTools(
     "Read a memory by address, key or ID.",
     {
       id: text,
-      includeArchive: z.boolean().default(false).describe("Include archived"),
+      includeArchive,
     },
-    (a) => work.memory.get(chat, a.id, a.includeArchive),
+    (a) => memoryForAgent(work.memory.get(chat, a.id, a.includeArchive)),
     { read: true },
   );
   expose(
@@ -167,12 +185,11 @@ export function conversationTools(
   const projects = () => {
     const linked = executionChat(s, chat).projectId;
     return visibleProjects(s, chat).map(
-      ({ id, title, directory, projectKind, proactive, binding }) => ({
+      ({ id, title, directory, projectKind, binding }) => ({
         id,
         title,
         directory,
         projectKind,
-        proactive,
         linked: linked === id,
         current: !!binding && linked === id,
       }),
@@ -187,47 +204,10 @@ export function conversationTools(
     { id },
     (a) => {
       const project = projects().find((p) => p.id === a.id);
-      ensure(project, "请选择当前可用的项目", 403);
+      ensure(project, "Select an available project in the current scope", 403);
       return project;
     },
     { read: true },
-  );
-  expose("topic_create", "Create a topic.", { title: text }, (a) =>
-    topicForAgent(chats.topic(chat, a.title)),
-  );
-  expose(
-    "topic_update",
-    "Save a checkpoint and optional decision on a topic.",
-    {
-      id,
-      checkpoint: text.describe("Checkpoint/progress"),
-      decision: text.optional().describe("Decision"),
-      expectedRevision: z.number().describe("Topic revision"),
-    },
-    (a) => {
-      const old = own(a.id, "topic");
-      const updated = s.patch(
-        a.id,
-        {
-          checkpoint: a.checkpoint,
-          source: s.get(runId)?.messageId,
-          decisions: [
-            ...(old.decisions || []),
-            ...(a.decision
-              ? [{ text: a.decision, runId, source: s.get(runId)?.messageId }]
-              : []),
-          ],
-        },
-        a.expectedRevision,
-      );
-      return topicForAgent(updated);
-    },
-  );
-  expose(
-    "topic_link",
-    "Link a message to a topic.",
-    { messageId: id, topicId: id },
-    (a) => chats.link(chat, a.messageId, a.topicId),
   );
   const entryFields = {
     until: text.nullable().optional(),
@@ -280,9 +260,9 @@ export function conversationTools(
     { id },
     (a) => {
       const c = related().find((c) => c.id === a.id);
-      ensure(c, "没有访问权限");
-      const { id, title, type, parentId, archived, projectId } = c;
-      return { id, title, type, parentId, archived, projectId };
+      ensure(c, "No access to this chat");
+      const { id, title, archived, projectId } = c;
+      return { id, title, archived, projectId };
     },
     { read: true },
   );
@@ -298,11 +278,11 @@ export function conversationTools(
       prompt: text.optional().describe("Initial prompt"),
     },
     (a) => {
-      ensure(related().length <= 8, "已达委派数量上限");
+      ensure(related().length <= 8, "Delegation limit reached");
       if (a.work_in)
         ensure(
           projects().some((p) => p.id === a.work_in),
-          "请选择可用项目",
+          "Select an available project",
           403,
         );
       const c = chats.new(
@@ -333,7 +313,7 @@ export function conversationTools(
     ["chat_send", "Send a delegated request to a chat you created."],
   ] as const)
     expose(name, description, { id, text }, (a) => {
-      ensure(a.id !== chat && related().some((c) => c.id === a.id), "无权转发");
+      ensure(a.id !== chat && related().some((c) => c.id === a.id), "Not allowed to forward to this chat");
       return name === "chat_note"
         ? messageForAgent(s.add(a.id, "system", a.text, { from: chat }))
         : chats.send(
@@ -360,15 +340,6 @@ export function conversationTools(
     "Start a task that has not started yet.",
     { id, relation: z.enum(["new", "sub", "worker"]) },
     (a) => taskView(work.controlTask(own(a.id, "task").id, "start", a)),
-  );
-  expose(
-    "agent_status",
-    "Check task progress.",
-    { id },
-    (a) => taskView(taskRead(a.id)),
-    {
-      read: true,
-    },
   );
   expose(
     "agent_send",

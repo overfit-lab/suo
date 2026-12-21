@@ -160,7 +160,7 @@ test("a late instruction survives a worker finishing without reading it", async 
   };
   await idle(core);
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].input, "补充要求：加上终端");
+  assert.equal(calls[1].input, "Follow-up requirement: 加上终端");
   assert.equal(calls[1].context.previousGoal, "核对");
   assert.equal(calls[1].context.previousResult, "已检查网页");
   assert.equal(core.s.need(task.id).result, "已检查终端");
@@ -199,15 +199,13 @@ test("sub chats report as a batch and independent chats keep their results", asy
   ]);
 });
 
-test("a batch reports after all siblings settle, with the original topic across restart", async (ctx) => {
+test("a batch reports after all siblings settle across restart", async (ctx) => {
   const { core, restart } = fixture(ctx);
-  const topic = core.s.put("topic", { chat: "main", title: "原话题" });
   const tasks = ["甲", "乙"].map((title) =>
     core.task("main", title, {
       auto: true,
       batchId: "group",
       notify: "on_all_done",
-      topic: topic.id,
     }),
   );
   await core.background(tasks[0]);
@@ -228,8 +226,6 @@ test("a batch reports after all siblings settle, with the original topic across 
     "乙",
     "甲",
   ]);
-  assert.equal(reports[0].context.topic?.id, topic.id);
-  assert.equal(next.s.messages("main").at(-1)?.meta.topic, topic.id);
 });
 
 test("a question can resume its task before a stale report is sent, and note and none stay quiet", async (ctx) => {

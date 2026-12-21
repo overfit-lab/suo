@@ -184,7 +184,7 @@ test("Pi keeps tool declarations stable while enforcing a new read-only director
   assert.ok(requests[0].tools.some((tool) => tool.name === "write"));
   for (const request of requests.slice(1))
     assert.deepEqual(request.tools, requests[0].tools);
-  assert.match(requests[2].input, /工具当前不可用/);
+  assert.match(requests[2].input, /currently unavailable/);
   assert.equal(existsSync(resolve(home, "workspace", "blocked")), false);
   assert.equal(existsSync(resolve(directory, "blocked")), false);
   assert.match(requests[3].input, /test-content-788/);
@@ -281,7 +281,7 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
     efforts.push(request.reasoning?.effort);
     const names = request.tools.map((t: { name: string }) => t.name);
     assert.ok(names.includes("tool_search") && names.includes("code_mode"));
-    assert.equal(names.includes("topic_create"), requests > 0);
+    assert.equal(names.includes("commitment_set"), requests > 0);
     assert.equal(names.includes("skill_list"), requests >= 3);
     if (requests === 3)
       assert.match(JSON.stringify(request.input), /code-confirmed/);
@@ -293,17 +293,17 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
         title: "Pi 规则",
         definition: {
           on: "demo.pi",
-          root: { type: "remind", template: "版本 " + (requests - 3) },
+          root: { type: "message", template: "版本 " + (requests - 3) },
         },
         ...(prior ? { id: prior.id, revision: prior.revision } : {}),
       }),
     };
     if (requests === 1) {
       call.name = "tool_search";
-      call.arguments = JSON.stringify({ query: "topic_create,tree_evolve" });
+      call.arguments = JSON.stringify({ query: "commitment_set,tree_evolve" });
     }
     if (requests === 2) {
-      call.name = "topic_create";
+      call.name = "commitment_set";
       call.arguments = JSON.stringify({ title: "discovered" });
     }
     if (requests === 3) {
@@ -331,7 +331,7 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
   assert.equal(text, "已收到");
   assert.deepEqual(deltas, ["已收到"]);
   assert.equal(requests, 6);
-  assert.equal(core.s.all("topic")[0].title, "discovered");
+  assert.equal(core.s.all("commitment")[0].title, "discovered");
   assert.deepEqual(efforts, Array(6).fill("high"));
   assert.equal(core.s.all("rule").length, 1);
   assert.equal(core.s.all("rule")[0].version, 2);

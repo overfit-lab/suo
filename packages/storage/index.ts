@@ -55,7 +55,6 @@ export class Store {
  CREATE INDEX IF NOT EXISTS usage_time ON items(json_extract(payload,'$.lane'),json_extract(payload,'$.created')) WHERE kind='usage';
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,chat TEXT,seq INTEGER,role TEXT,text TEXT,created INTEGER,source TEXT,status TEXT,meta TEXT,UNIQUE(chat,seq));
  CREATE INDEX IF NOT EXISTS queue ON messages(status,created);
- CREATE INDEX IF NOT EXISTS topic_history ON messages(chat,json_extract(meta,'$.topic'),seq DESC) WHERE status='done' AND coalesce(json_extract(meta,'$.suppressed'),0)=0;
  CREATE VIRTUAL TABLE IF NOT EXISTS history USING fts5(text,tokenize='trigram');
  CREATE TRIGGER IF NOT EXISTS ins AFTER INSERT ON messages BEGIN INSERT INTO history(rowid,text) VALUES(new.rowid,new.text); END;
  CREATE TRIGGER IF NOT EXISTS del AFTER DELETE ON messages BEGIN DELETE FROM history WHERE rowid=old.rowid; END;
@@ -69,7 +68,6 @@ export class Store {
           title: "主对话",
           type: "main",
           projectId: defaultProjectId,
-          focusRevision: 0,
         },
         "main",
       );
@@ -80,6 +78,11 @@ export class Store {
           values: {
             timezone: defaultTimezone,
             "agent.default": "",
+            "agent.model": "",
+            "agent.effort": "",
+            "agent.worker": "",
+            "agent.workerModel": "",
+            "agent.workerEffort": "",
             "search.provider": "auto",
             "web.fetch": "on",
             "web.browser": "on",
@@ -116,7 +119,7 @@ export class Store {
         .prepare("SELECT * FROM requests WHERE key=?")
         .get(key);
       if (past) {
-        ensure(hash === past.hash, "同一个请求编号对应的内容不同", 409);
+        ensure(hash === past.hash, "The same request ID has different content", 409);
         return JSON.parse(String(past.response));
       }
       const result = f();
@@ -133,7 +136,7 @@ export class Store {
   }
   need(id: string, kind?: string) {
     const row = this.get(id);
-    ensure(row && (!kind || kind === row.kind), "未找到记录或已被删除", 404);
+    ensure(row && (!kind || kind === row.kind), "Item not found or deleted", 404);
     return row;
   }
   byStatus(kind: string, status: string, chat?: string, due?: number): Item[] {
@@ -180,10 +183,10 @@ export class Store {
     rev?: number,
   ): Item {
     const old = this.get(id);
-    ensure(!old || kind === old.kind, "对象类型不匹配", 409);
+    ensure(!old || kind === old.kind, "Item kind does not match", 409);
     ensure(
       rev === undefined || rev === old?.revision,
-      "记录已更新，请刷新后再试",
+      "Item updated; refresh and try again",
       409,
     );
     const now = Date.now();
@@ -254,7 +257,7 @@ export class Store {
   }
   msg(id: string) {
     const row = this.findMessage(id);
-    ensure(row, "消息不存在", 404);
+    ensure(row, "Message does not exist", 404);
     return row;
   }
   *history(
@@ -271,25 +274,16 @@ export class Store {
       .iterate(chat, after, through, exclude);
     for (const row of rows) yield message(row);
   }
-  meetings(start: number, end: number) {
-    return this.db
-      .prepare(
-        `SELECT payload FROM items WHERE kind='schedule' AND json_extract(payload,'$.meeting')=1 AND json_extract(payload,'$.status') IN ('active','done') AND json_extract(payload,'$.at') BETWEEN ? AND ?`,
-      )
-      .all(start, end)
-      .map((row) => parse(row)!);
-  }
   messages(
     chat: string,
     before = Number.MAX_SAFE_INTEGER,
     limit = 100,
-    topic?: string,
   ) {
     return this.db
       .prepare(
-        `SELECT * FROM messages WHERE chat=? AND seq<? ${topic ? "AND json_extract(meta,'$.topic')=?" : ""} ORDER BY seq DESC LIMIT ?`,
+        `SELECT * FROM messages WHERE chat=? AND seq<? ORDER BY seq DESC LIMIT ?`,
       )
-      .all(chat, before, ...(topic ? [topic] : []), limit)
+      .all(chat, before, limit)
       .map(message)
       .reverse();
   }

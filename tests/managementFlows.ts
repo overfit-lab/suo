@@ -14,11 +14,11 @@ export async function managementFlows({
 }: BrowserFixture) {
   await page.setViewportSize({ width: 1366, height: 900 });
   const chat = core.chats.new({ title: "周末计划" });
-  await page.goto(url + "/?chat=" + chat.id);
+  await page.goto(url + "/chats/" + chat.id);
   await message.fill("继续刚才的安排");
   await button("打开设置").click();
   await button("助手").click();
-  await page.getByRole("combobox", { name: "当前聊天" }).waitFor();
+  await page.getByRole("combobox", { name: "默认助手" }).waitFor();
   assert.equal(
     await page.getByRole("button", { name: "模型服务", exact: true }).count(),
     1,
@@ -123,6 +123,33 @@ export async function managementFlows({
   await message.waitFor();
   assert.equal(await message.inputValue(), "继续刚才的安排");
   await page.setViewportSize({ width: 1366, height: 900 });
+  const original = core.runtime.run;
+  try {
+    const check = core.task(chat.id, "检查徒步路线", {
+      auto: true,
+      budget: 1,
+      notify: "none",
+    });
+    let calls = 0;
+    core.runtime.run = async (request) => {
+      if (request.context.title !== check.title) return original(request);
+      request.budget!.request();
+      if (++calls === 1) request.budget!.request();
+      await request.tools.result_submit.call({ summary: "已核对路线" });
+      return "已核对路线";
+    };
+    await core.background(check);
+    await button("打开任务").click();
+    const card = page.getByRole("region", { name: check.title });
+    await card.getByText("本轮调用次数已用完", { exact: true }).waitFor();
+    await card.getByRole("button", { name: "继续执行" }).click();
+    await card.waitFor({ state: "hidden" });
+    await page.getByRole("tab", { name: "已结束" }).click();
+    await card.getByText("已核对路线", { exact: true }).first().waitFor();
+    assert.equal(calls, 2);
+  } finally {
+    core.runtime.run = original;
+  }
   await page.goto(providerLink);
   const key = page.getByLabel("API Key", { exact: true });
   await key.fill("unsaved-key");

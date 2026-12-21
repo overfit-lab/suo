@@ -24,7 +24,7 @@ const spec = z.discriminatedUnion("transport", [
         !url.password &&
         !url.search
       );
-    }, "需要不含凭据的 HTTPS 地址"),
+    }, "Requires an HTTPS URL without credentials"),
   }),
 ]);
 export class Connectors {
@@ -36,11 +36,11 @@ export class Connectors {
   add(title: string, config: any) {
     ensure(
       /^[a-zA-Z][a-zA-Z\d_-]{0,24}$/.test(title),
-      "连接名称请使用英文、数字、短横线或下划线",
+      "Use letters, digits, hyphens or underscores for the connector name",
     );
     ensure(
       !this.store.all("connector").some((c) => c.title === title),
-      "连接名已占用",
+      "Connector name is already in use",
     );
     return this.store.put("connector", {
       title,
@@ -90,11 +90,11 @@ export class Connectors {
     const tools: any[] = [];
     let pages = 0;
     do {
-      ensure(++pages <= 30, "连接器返回分页过多");
+      ensure(++pages <= 30, "Connector returned too many pages");
       const page = await client.listTools({ cursor }, { timeout: 15000 });
       for (const t of page.tools) {
         const name = `ext_${row.title}_${t.name}`.replace(/[^\w-]/g, "_");
-        ensure(!tools.some((x) => x.name === name), "外部工具名称冲突");
+        ensure(!tools.some((x) => x.name === name), "Tool name conflict");
         tools.push({
           name,
           remote: t.name,
@@ -105,7 +105,7 @@ export class Connectors {
         });
       }
       cursor = page.nextCursor;
-      ensure(tools.length <= 256, "连接器工具过多");
+      ensure(tools.length <= 256, "Connector has too many tools");
     } while (cursor);
     const allowed = row.allowed.filter((n: string) =>
       tools.some(
@@ -127,25 +127,25 @@ export class Connectors {
       validateFormats: false,
       ownProperties: true,
     });
-    ensure(!schema.$async, "不支持异步工具校验");
+    ensure(!schema.$async, "Async tool validation is not supported");
     const validate = validator.compile(schema);
     ensure(
       validate(args),
-      "MCP 参数不匹配 " + validator.errorsText(validate.errors),
+      "Tool arguments do not match the schema: " + validator.errorsText(validate.errors),
     );
   }
   async call(id: string, name: string, args: any, hash: string) {
     const current = this.store.need(id, "connector");
     ensure(
       current.enabled && current.allowed.includes(name),
-      "连接器授权已撤销",
+      "Connector authorization was revoked",
       403,
     );
     const row = await this.discover(id);
     const tool = row.tools.find((t: any) => t.name === name);
     ensure(
       row.enabled && row.allowed.includes(name) && tool?.hash === hash,
-      "工具权限或定义已变化，请重新授权",
+      "Tool authorization or definition changed; authorize again",
       403,
     );
     this.validate(tool.schema, args);
@@ -154,7 +154,7 @@ export class Connectors {
       { name: tool.remote, arguments: args },
       { timeout: 20000 },
     );
-    ensure(!result.isError, "MCP 工具返回错误");
+    ensure(!result.isError, "Connected tool returned an error");
     const json = JSON.stringify(result.structuredContent ?? result.content);
     return json.length <= 16384
       ? json

@@ -62,12 +62,14 @@ export function canQueueWake(store: Store, now = Date.now()) {
 }
 
 function quotaMessage(key: QuotaKey, limit: number) {
-  return `已达到你设置的「${quotaFields[key].title}」${limit}。可在「设置 → 记忆与学习 → 运行额度」中调整或清空。`;
+  return `已达到你设置的「${quotaFields[key].title}」${limit}。可在「设置 → 跟进与额度 → 运行额度」中调整或清空。`;
 }
 
 export class Budget {
   private store: Store;
   private id: string;
+  private chat: string;
+  private lane: Lane;
   private usage = {
     requests: 0,
     tools: 0,
@@ -91,6 +93,8 @@ export class Budget {
   ) {
     this.taskId = taskId;
     this.store = s;
+    this.chat = chat;
+    this.lane = lane;
     this.id = "usage_" + runId;
     if (lane !== "interactive" && allowance(s, lane) === 0) {
       const key = dailyKey[lane];
@@ -114,12 +118,15 @@ export class Budget {
     if (newInputTokens(u) + u.output >= tokens)
       throw new Problem(quotaMessage("tokens", tokens), 429);
     if (u.cost >= cost) throw new Problem(quotaMessage("cost", cost), 429);
-    if (this.taskId) charge(this.store, this.taskId, 1, 0);
+    const calls = this.taskId
+      ? charge(this.store, this.taskId, 1, 0)
+      : Infinity;
     if (kind === "summary") u.summaryRequests++;
     this.store.patch(this.id, {
       requests: ++u.requests,
       summaryRequests: u.summaryRequests,
     });
+    if (prefs.tellBudget === "always" && Number.isFinite(calls)) return calls;
   }
   record(usage: {
     input: number;
@@ -135,5 +142,34 @@ export class Budget {
     this.usage.cost += usage.cost.total || 0;
     this.usage.reported = true;
     this.store.patch(this.id, this.usage);
+  }
+  recordContext(used?: number, window?: number) {
+    const validUsed =
+      typeof used === "number" && Number.isFinite(used) && used >= 0
+        ? Math.round(used)
+        : undefined;
+    const validWindow =
+      typeof window === "number" && Number.isFinite(window) && window > 0
+        ? Math.round(window)
+        : undefined;
+    if (validUsed === undefined && validWindow === undefined) return;
+    this.store.patch(this.id, {
+      ...(validUsed !== undefined ? { contextTokens: validUsed } : {}),
+      ...(validWindow !== undefined ? { contextWindow: validWindow } : {}),
+    });
+    if (this.lane === "background") return;
+    const current = this.store.get(this.chat);
+    if (!current) return;
+    const prev = current.contextUsage as
+      | { used?: number; window?: number }
+      | undefined;
+    this.store.patch(this.chat, {
+      contextUsage: {
+        used: validUsed ?? prev?.used,
+        window: validWindow ?? prev?.window,
+        lastSeq: current.lastSeq || 0,
+        updated: Date.now(),
+      },
+    });
   }
 }

@@ -38,7 +38,7 @@ export function summarizer(
     // room for the running summary and output, even after an overflow correction.
     const bytes = Math.floor(window * 0.4);
     if (!maxTokens || bytes <= Buffer.byteLength(instruction))
-      throw new Error("上下文空间不足，改用节选");
+      throw new Error("Insufficient context space; use an excerpt instead");
     let summary = "";
     for (const part of chunks(source, bytes)) {
       signal.throwIfAborted();
@@ -61,7 +61,7 @@ export function summarizer(
       budget?.record(answer.usage);
       const text = contentText(answer.content).trim();
       if (answer.stopReason !== "stop" || !text)
-        throw new Error("本次摘要未完成");
+        throw new Error("Summary did not complete");
       summary = text;
     }
     return summary;

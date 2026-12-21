@@ -45,15 +45,7 @@ test("fixture A to B to independent C and back preserves both decisions and arti
   });
   await idle(core);
   const task = core.s.all("task")[0];
-  assert.ok(!task.topic);
   assert.equal(task.status, "completed");
-  core.chats.send("main", input("回到 A，数据库就用 SQLite。"), "cli");
-  await idle(core);
-  const last = core.s.messages("main").at(-1)!;
-  assert.match(last.text, /TypeScript/);
-  assert.match(last.text, /SQLite/);
-  assert.doesNotMatch(last.text, /移动端/);
-  assert.equal(core.s.all("topic").length, 2);
 });
 test("stopping one running conversation does not cancel a parallel reply or a queued input", async (ctx) => {
   const { core } = fixture(ctx);
@@ -91,7 +83,7 @@ test("Web and CLI keep ordered replies and durable request IDs", async (ctx) => 
   assert.equal(rows[3].meta.replyTo, rows[1].id);
   assert.equal(next.s.all("task").length, 1);
 });
-test("topic checkpoints survive other work and restart, forks have a fixed cutoff", async (ctx) => {
+test("forks have a fixed cutoff and main chat cannot be removed", async (ctx) => {
   const { core, restart } = fixture(ctx);
   for (const text of [
     "项目A，决定周四交付",
@@ -102,11 +94,7 @@ test("topic checkpoints survive other work and restart, forks have a fixed cutof
     await idle(core);
   }
   const next = await restart();
-  next.chats.send("main", input("回到项目A"));
-  await idle(next);
   const last = next.s.messages("main").at(-1)!;
-  assert.match(last.text, /周四/);
-  assert.doesNotMatch(last.text, /周五/);
   const branch = next.chats.new({
     mode: "fork",
     sourceConversationId: "main",
@@ -118,7 +106,7 @@ test("topic checkpoints survive other work and restart, forks have a fixed cutof
     next.chats.send(branch.id, { ...input("继续"), replyTo: last.id }),
   );
   assert.throws(() => next.chats.remove("main"));
-  assert.equal(next.s.search("周四交付").length, 3);
+  assert.equal(next.s.search("周四交付").length, 2);
 });
 test("forgetting retracts model access through tools, compaction and branches", async (ctx) => {
   const { core } = fixture(ctx);
@@ -209,7 +197,11 @@ test("reminders and re-delivered events execute once without a model", async (ct
   await action(core, "main", "rule.disable", { id: rule.id });
   await core.fire("main", { ...event, id: "second" });
   assert.equal(core.s.all("inbox").length, 2);
-  assert.equal(core.s.messages("main").at(-1)?.text, "跟进 评审");
+  assert.ok(core.s.all("inbox").some((r) => r.body === "跟进 评审"));
+  assert.deepEqual(
+    core.s.messages("main").map((m) => m.text),
+    ["Reminder · 会议"],
+  );
   assert.equal(core.s.all("run").length, 0);
 });
 test("sandbox timeouts terminate execution, and a failed independent check pauses the affected version", async (ctx) => {
@@ -225,7 +217,7 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
       new AbortController().signal,
       150,
     ),
-    /超时/,
+    /timed out/,
   );
   const skill = core.skills.learn("main", {
     title: "复核",
@@ -243,13 +235,13 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
   for (const total of [200, 300, 400, 500])
     await assert.rejects(
       core.skills.execute("main", skill.id, { total }),
-      /结果检查未通过/,
+      /Result check failed/,
     );
   assert.equal(core.s.need(skill.id).enabled, false);
   assert.equal(core.s.need(skill.id).history.length, 5);
   await assert.rejects(
     core.skills.execute("main", skill.id, { total: 100 }),
-    /已经停用/,
+    /disabled/,
   );
 });
 test("verified personal skills handle events once across restarts and flag missing input", async (ctx) => {
@@ -268,9 +260,10 @@ test("verified personal skills handle events once across restarts and flag missi
   const next = await restart();
   await next.fire("main", event);
   assert.equal(
-    next.s.messages("main").filter((m) => m.text.includes("还书")).length,
+    next.s.all("skillRun").filter((r) => r.skill === skill.id).length,
     1,
   );
+  assert.equal(next.s.messages("main").length, 0);
   await next.fire("main", { kind: event.kind, id: uid(), title: "" });
   assert.equal(
     next.s.all("inbox").filter((row) => row.body.includes("请补充事项")).length,

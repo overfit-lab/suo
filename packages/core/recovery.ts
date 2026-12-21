@@ -55,12 +55,14 @@ export function recover(this: Life) {
   pruneSessions(s);
   s.tx(() => {
     for (const row of s.byStatus("check", "running"))
-      s.patch(row.id, { status: "interrupted", outcome: "上次检查中断" });
+      s.patch(row.id, { status: "interrupted", outcome: "Previous check interrupted" });
+    for (const row of s.byStatus("learningReport", "running"))
+      s.patch(row.id, { status: "interrupted", summary: "Previous learning interrupted" });
     for (const msg of s.queue("steering"))
       s.updateMessage(msg.id, "queued", { steerRun: null });
     for (const msg of s.queue("running")) {
       s.updateMessage(msg.id, "interrupted");
-      s.add(msg.chat, "system", "上次运行中断，请核对已执行的操作后重试。", {
+      s.add(msg.chat, "system", "The previous run was interrupted. Check executed operations and retry.", {
         replyTo: msg.id,
         error: true,
       });
@@ -69,7 +71,7 @@ export function recover(this: Life) {
       s.patch(task.id, {
         temporaryWorkspace: null,
         status: "needs_review",
-        error: "临时目录授权已过期，请重新交办任务",
+        error: "Temporary directory authorization expired; assign the task again",
       });
       s.inbox(task.chat, "临时目录授权已过期", task.title, { task: task.id });
     }
@@ -92,8 +94,8 @@ export function recover(this: Life) {
       )
         s.inbox(
           row.chat,
-          "上次处理已中断，请核对",
-          row.facts.event.title || "自动化",
+          "Previous handling was interrupted; review it",
+          row.facts.event.title || "Automation",
           { ref: row.id },
         );
     }
@@ -101,7 +103,7 @@ export function recover(this: Life) {
       for (const item of s.byStatus(kind, "running")) {
         s.patch(item.id, { status: "needs_review" });
         if (kind !== "attempt")
-          s.inbox(item.chat, "运行中断，请核对", item.title, { ref: item.id });
+          s.inbox(item.chat, "Run interrupted; review it", item.title, { ref: item.id });
       }
     for (const a of s.byStatus("approval", "pending"))
       if (a.type === "native" || a.details?.source === "code_mode") {

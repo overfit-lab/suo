@@ -1,13 +1,17 @@
+import type { Item } from "../contracts/index.ts";
+import type { Store } from "../storage/index.ts";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { ensure } from "../storage/index.ts";
+import type { Entry } from "./root.ts";
 
 function repository(home: string) {
   const dir = join(home, "tree");
@@ -33,6 +37,13 @@ function repository(home: string) {
   return { dir, git, initialized: existsSync(join(dir, ".git")) };
 }
 
+function ensureRepo(home: string) {
+  const repo = repository(home);
+  mkdirSync(join(repo.dir, "nodes"), { recursive: true, mode: 0o700 });
+  if (!repo.initialized) repo.git("init", "-q");
+  return repo;
+}
+
 export function treeCommits(home: string, offset: number) {
   const { git, initialized } = repository(home);
   const size = 20;
@@ -49,7 +60,7 @@ export function treeCommits(home: string, offset: number) {
   const commits = lines.slice(0, size).map((row) => {
     const [sha, date, message] = row.split("\t");
     const [, operation, id] =
-      /^Suo (save|delete) rule (.+)$/.exec(message) ?? [];
+      /^Suo (save|delete) (?:rule|node) (.+)$/.exec(message) ?? [];
     return { sha, date, operation, id };
   });
   return {
@@ -73,21 +84,82 @@ export function treeDiff(home: string, sha: string) {
       "--no-textconv",
       sha,
       "--",
+      "manifest.json",
+      "nodes/*.json",
       "*.json",
     ),
   };
 }
 
-// Each commit is scoped to one rule, including when its whole subtree is removed.
+function flattenEntries(
+  root: Entry,
+  parent: string | null = null,
+  order = 0,
+  out = new Map<string, Record<string, unknown>>(),
+) {
+  if (root.rule) return out;
+  const { children, rule, ...fields } = root;
+  const childIds = (children ?? [])
+    .filter((child) => !child.rule)
+    .map((child) => child.id);
+  out.set(root.id, {
+    ...fields,
+    parent,
+    order,
+    ...(childIds.length ? { children: childIds } : {}),
+  });
+  (children ?? [])
+    .filter((child) => !child.rule)
+    .forEach((child, index) => flattenEntries(child, root.id, index, out));
+  return out;
+}
+
+export function recordTree(
+  home: string,
+  {
+    root,
+    limits,
+    tombstones = [],
+  }: { root: Entry; limits: unknown; tombstones?: string[] },
+  targetId = "root",
+  action: "save" | "delete" = "save",
+) {
+  const { dir, git } = ensureRepo(home);
+  const nodesDir = join(dir, "nodes");
+  const flat = flattenEntries(root);
+  const manifestPath = join(dir, "manifest.json");
+  const manifestContent = JSON.stringify(
+    { format: 2, root: root.id, limits, tombstones },
+    null,
+    2,
+  );
+  writeFileSync(manifestPath, manifestContent, { mode: 0o600 });
+  const rulePrefix = "rule_";
+  for (const [id, payload] of flat) {
+    const file = join(nodesDir, `${id}.json`);
+    const next = JSON.stringify(payload, null, 2);
+    if (!existsSync(file) || readFileSync(file, "utf8") !== next)
+      writeFileSync(file, next, { mode: 0o600 });
+  }
+  for (const name of readdirSync(nodesDir)) {
+    if (!name.endsWith(".json")) continue;
+    const id = name.slice(0, -5);
+    if (!id.startsWith(rulePrefix) && !flat.has(id))
+      rmSync(join(nodesDir, name), { force: true });
+  }
+  git("add", "-A", "--", "manifest.json", "nodes");
+  git("commit", "--allow-empty", "-qm", `Suo ${action} node ${targetId}`);
+  return git("rev-parse", "HEAD");
+}
+
+// Each rule commit is stored in its own file under nodes/<id>.json.
 export function recordRevision(
   home: string,
   id: string,
   snapshot: object | null,
 ) {
-  const { dir, git, initialized } = repository(home);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (!initialized) git("init", "-q");
-  const file = `${id}.json`;
+  const { dir, git } = ensureRepo(home);
+  const file = join("nodes", `${id}.json`);
   const path = join(dir, file);
   const previous = existsSync(path) ? readFileSync(path) : undefined;
   const write = (content: string | Buffer) =>
@@ -98,16 +170,15 @@ export function recordRevision(
       git("add", "--", file);
     } else {
       rmSync(path, { force: true });
-      if (!git("ls-files", "--", file)) return;
+      const tracked = git("ls-files", "--", file);
+      if (!tracked) return;
+      git("rm", "-f", "--ignore-unmatch", "--", file);
     }
     git(
       "commit",
       "--allow-empty",
-      "--only",
       "-qm",
       `Suo ${snapshot ? "save" : "delete"} rule ${id}`,
-      "--",
-      file,
     );
   } catch (error) {
     if (previous) write(previous);
@@ -115,4 +186,31 @@ export function recordRevision(
     throw error;
   }
   return git("rev-parse", "HEAD");
+}
+
+export function recordRule(
+  store: Store,
+  id: string,
+  {
+    title,
+    version,
+    enabled,
+    spec,
+  }: Pick<Item, "title" | "version" | "enabled" | "spec">,
+) {
+  return recordRevision(store.home, id, { title, version, enabled, ...spec });
+}
+export function setRuleState(
+  store: Store,
+  rule: Item,
+  enabled: boolean,
+  changes: Record<string, unknown> = {},
+) {
+  const commit = recordRule(store, rule.id, {
+    title: rule.title,
+    version: rule.version,
+    enabled,
+    spec: rule.spec,
+  });
+  return store.patch(rule.id, { ...changes, enabled, commit });
 }

@@ -1,17 +1,19 @@
 .activity {
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--muted);
   max-width: 100%;
-  margin: 0 0 9px;
+  margin: 0 0 10px;
 }
 .activity-summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-height: 28px;
+  padding: 0 2px;
   text-align: left;
   max-width: 100%;
+  border-radius: 8px;
 }
 .activity-summary .disclosure {
   transition: transform 0.15s;
@@ -23,12 +25,12 @@
   color: var(--ink);
 }
 .activity[data-live="true"] .activity-summary {
-  color: var(--accent);
-  font-weight: 550;
+  color: var(--ink);
+  font-weight: 540;
 }
 .activity svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   flex: none;
 }
 .activity time {
@@ -40,9 +42,10 @@
 }
 .activity ol {
   margin: 8px 0 14px;
-  max-width: 560px;
-  border-radius: 13px;
-  background: var(--side);
+  max-width: 580px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
   padding: 8px 16px;
   list-style: none;
 }
@@ -56,10 +59,10 @@
 .activity li svg {
   align-self: flex-start;
   position: relative;
-  top: 3px;
+  top: 4px;
   z-index: 1;
-  color: var(--accent);
-  background: var(--side);
+  color: var(--signal);
+  background: var(--paper);
 }
 .activity li:has(svg):not(:last-child)::before {
   content: "";
@@ -71,7 +74,7 @@
   background: var(--control-line);
 }
 .activity li[data-failed="true"] svg {
-  color: #cb604a;
+  color: var(--destructive);
 }
 .activity li strong {
   font-weight: 550;

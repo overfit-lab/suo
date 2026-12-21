@@ -88,7 +88,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
             <Input
               aria-label="项目目录"
               value={path}
-              onChange={(event) => setPath(event.target.value)}
+              onValueChange={setPath}
               placeholder="填写绝对路径或以 ~/ 开头的目录"
               autoComplete="off"
             />

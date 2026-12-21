@@ -17,7 +17,7 @@ const when = (value: string, ...steps: object[]) => ({
     ],
   },
 });
-const remind = (template: string) => ({ type: "remind", template });
+const chatMessage = (template: string) => ({ type: "message", template });
 async function send(core: Suo, text: string, chat = "main") {
   core.submit(chat, input(text), "web");
   await idle(core);
@@ -28,7 +28,7 @@ test("owner-created root branches handle events, survive a restart and allow def
   const { core, restart } = fixture(ctx);
   const branch = await action(core, "main", "rule.save", {
     title: "项目入口",
-    spec: when("链接", remind("请打开项目主页")),
+    spec: when("链接", chatMessage("请打开项目主页")),
   });
   const next = await restart();
   assert.ok(next.tree.root().children.some((c) => c.id === branch.id));
@@ -71,7 +71,7 @@ test("an assistant can create and edit a top-level subtree scoped to its own cha
     other = tools(peer.id);
   const row = await mine.tree_evolve.call({
     title: "自定义分支",
-    definition: when("标记", remind("第一版")),
+    definition: when("标记", chatMessage("第一版")),
   });
   assert.ok(
     (await mine.tree_get.call({})).children.some(
@@ -86,7 +86,7 @@ test("an assistant can create and edit a top-level subtree scoped to its own cha
     id: row.id,
     revision: row.revision,
     title: row.title,
-    definition: when("标记", remind("第二版")),
+    definition: when("标记", chatMessage("第二版")),
   };
   await assert.rejects(other.tree_evolve.call(update));
   await assert.rejects(
@@ -129,15 +129,15 @@ test("matching siblings start independent assistant turns and resume their own s
     core.tree.save("main", text, {
       ...when(
         "处理",
-        remind(text),
+        chatMessage(text),
         { type: "agent", reason: text },
-        remind(text + "完成"),
+        chatMessage(text + "完成"),
       ),
       order,
     });
   core.tree.save("main", "默认分发", {
     on: "message.received",
-    root: remind("默认回复"),
+    root: chatMessage("默认回复"),
   });
   await send(core, "处理");
   assert.deepEqual(calls, ["甲", "乙"]);
@@ -166,7 +166,7 @@ test("root placement never grants new actions or bypasses safety checks, scope o
     core.tree.save("main", "错误位置", {
       parent: "safety",
       on: "message.received",
-      root: remind("错误"),
+      root: chatMessage("错误"),
     }),
   );
   assert.throws(() =>
@@ -174,7 +174,7 @@ test("root placement never grants new actions or bypasses safety checks, scope o
       parent: "root",
       phase: "before_action",
       on: "agent_run",
-      root: remind("错误"),
+      root: chatMessage("错误"),
     }),
   );
   const tools = registry(core, "main", uid(), AbortSignal.timeout(10000));
@@ -200,9 +200,9 @@ test("root placement never grants new actions or bypasses safety checks, scope o
   await assert.rejects(
     tools.tree_evolve.call({
       title: "暂停",
-      definition: when("测试", remind("测试")),
+      definition: when("测试", chatMessage("测试")),
     }),
-    /暂停/,
+    /已暂停/,
   );
 });
 
@@ -211,9 +211,9 @@ test("moving an existing rule between dispatch and the root changes how it handl
   core.tree.save("main", "常规回复", {
     on: "message.received",
     order: 1,
-    root: remind("常规回复"),
+    root: chatMessage("常规回复"),
   });
-  const spec = when("报销", remind("保留发票"));
+  const spec = when("报销", chatMessage("保留发票"));
   const branch = core.tree.save("main", "发票", {
     ...spec,
     parent: "dispatch",
@@ -229,11 +229,6 @@ test("moving an existing rule between dispatch and the root changes how it handl
   assert.equal(await send(core, "报销"), "常规回复");
   move("root");
   assert.equal(await send(core, "报销"), "保留发票");
-  const ambiguous = core.tree.decide("event", "message.received", "main", {
-    event: { text: "报销", ambiguous: ["今年", "去年"] },
-  });
-  assert.equal(ambiguous.route, "clarify");
-  assert.equal(ambiguous.selected.length, 0);
   move("dispatch");
   assert.equal(await send(core, "报销"), "常规回复");
 });
@@ -244,7 +239,11 @@ test("interrupting a tree cancels the following actions for every waiting branch
     core.tree.save(
       "main",
       name,
-      when("处理", { type: "agent", reason: name }, remind(name + "已处理")),
+      when(
+        "处理",
+        { type: "agent", reason: name },
+        chatMessage(name + "已处理"),
+      ),
     );
   const controller = new AbortController();
   await assert.rejects(

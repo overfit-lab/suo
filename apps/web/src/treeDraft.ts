@@ -1,13 +1,14 @@
 import type { Node } from "../../../packages/behavior/index.ts";
 import {
-  operationNames,
+  defaultOnForPhase,
   defaultParent,
   parentsFor,
   type Parent,
   type Phase,
 } from "../../../packages/contracts/behavior";
-import { eventNames } from "../../../packages/contracts/policies";
 import { action, type Item } from "./api";
+
+export const LIFE_CHAT = "main";
 
 export type Draft = {
   id?: string;
@@ -26,32 +27,23 @@ export type Draft = {
     dedupeBy?: string[];
   };
 };
-export function saveBranch(chat: string, draft: Draft): Promise<Draft> {
-  return action(chat, "rule.save", {
+
+export function saveBranch(draft: Draft): Promise<Draft> {
+  return action(LIFE_CHAT, "rule.save", {
     title: draft.title.trim(),
     id: draft.id,
     expectedRevision: draft.revision,
     spec: draft.spec,
   });
 }
+
 export function availableSkills(skills: Item[]) {
   return skills.filter(
     (row) =>
-      row.kindName === "program" &&
-      row.enabled &&
-      row.status === "effective",
+      row.kindName === "program" && row.enabled && row.status === "effective",
   );
 }
-export function triggerTitle({
-  phase,
-  on,
-}: Pick<Draft["spec"], "phase" | "on">) {
-  if (phase === "context") return "准备对话";
-  if (phase === "event")
-    return Object.hasOwn(eventNames, on) ? eventNames[on] : "自定义事件";
-  const operation = Object.hasOwn(operationNames, on) ? operationNames[on] : on;
-  return `${phase === "before_action" ? "操作前" : "操作后"} · ${operation}`;
-}
+
 export function triggerDefaults(
   parent: Parent,
   phase: Phase = (Object.keys(defaultParent) as Phase[]).find(
@@ -62,22 +54,26 @@ export function triggerDefaults(
     parent: parentsFor(phase).includes(parent) ? parent : defaultParent[phase],
     phase,
     on:
-      phase === "event"
-        ? "message.received"
-        : phase === "context"
-          ? "message"
-          : "task_create",
+      phase === "event" && parent === "self_maintenance"
+        ? "clock.tick"
+        : defaultOnForPhase[phase],
     dedupeBy: undefined,
   };
 }
+
 export function newBranch(
   title: string,
   trigger: Pick<Draft["spec"], "parent" | "phase" | "on">,
-  conversationId: string | undefined,
   root: Node,
+  conversationId?: string,
 ): Draft {
   return {
     title,
-    spec: { ...trigger, scope: { conversationId }, order: 100, root },
+    spec: {
+      ...trigger,
+      scope: conversationId ? { conversationId } : {},
+      order: 100,
+      root,
+    },
   };
 }

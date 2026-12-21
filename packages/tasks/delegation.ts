@@ -1,3 +1,4 @@
+import { TaskLimit } from "./limits.ts";
 import { workerReply } from "./worker.ts";
 import type { Item } from "../contracts/index.ts";
 
@@ -26,7 +27,6 @@ export async function runTaskChat(
     task.goal.slice(task.continuationAt).trim(),
     {
       task: task.id,
-      topic: s.need(target).focus,
       from: task.chat,
       files,
     },
@@ -43,10 +43,18 @@ export async function runTaskChat(
       signal,
       branch,
     );
-    s.updateMessage(message.id, "done");
+    s.updateMessage(message.id, result.limit?.status ?? "done");
     return result;
   } catch (error) {
-    s.updateMessage(message.id, signal.aborted ? "cancelled" : "failed");
+    const problem = signal.aborted ? signal.reason : error;
+    s.updateMessage(
+      message.id,
+      problem instanceof TaskLimit
+        ? problem.status
+        : signal.aborted
+          ? "cancelled"
+          : "failed",
+    );
     throw error;
   }
 }

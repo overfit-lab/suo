@@ -1,4 +1,5 @@
 import { defaultProjectId } from "../packages/contracts/project.ts";
+import { checkCodeColors } from "./codeColors.ts";
 import { qqSettingsFlow } from "./qqSettingsFlow.ts";
 import { personalSkill } from "./personalSkill.ts";
 import { mkdirSync } from "node:fs";
@@ -66,7 +67,7 @@ export async function workspaceFlows({
     .waitFor();
   assert.equal(core.s.need(defaultProjectId).quotaMB, 64);
   await button("助手").click();
-  await page.getByRole("combobox", { name: "当前聊天" }).waitFor();
+  await page.getByRole("combobox", { name: "默认助手" }).waitFor();
   await checkDropdowns();
   await button("联网").click();
   const searchService = page.getByRole("combobox", {
@@ -215,7 +216,7 @@ export async function workspaceFlows({
   );
   await page.getByRole("combobox", { name: "使用的模型" }).click();
   await page.getByRole("option", { name: "demo", exact: true }).click();
-  const branchId = new URL(page.url()).searchParams.get("chat")!;
+  const branchId = await page.evaluate(() => sessionStorage.getItem("suo:lastChat")!);
   const mainBackend = core.s.need("main").backend;
   await button("保存并使用").click();
   await button("确认使用").click();
@@ -312,7 +313,7 @@ export async function workspaceFlows({
     .waitFor({ state: "detached" });
   await button("今天").click();
   await button("查看全部").click();
-  await button("周视图").click();
+  await page.getByRole("radio", { name: "周视图" }).click();
   await page.locator("[data-suo-slot=week]").waitFor();
   await button("记录结果").click();
   await page.getByRole("textbox", { name: "本次结果" }).fill("评审完成");
@@ -341,7 +342,7 @@ export async function workspaceFlows({
   );
   await page.waitForTimeout(300);
   await capture("suo-dark");
-  await page.goto(url + "/?chat=missing");
+  await page.goto(url + "/chats/missing");
   await page.getByText("此聊天已不可用").waitFor();
   assert.equal(await message.count(), 0);
   await button("返回主对话").click();
@@ -365,8 +366,8 @@ export async function workspaceFlows({
     await button("添加项目").click();
     await page.getByPlaceholder("项目名称").fill("读书笔记");
     await button("添加").click();
-    await page.getByText("待绑定", { exact: true }).waitFor();
-    await button("绑定目录").click();
+    await page.getByText("未关联目录", { exact: true }).waitFor();
+    await button("关联目录").click();
     await page.getByRole("textbox", { name: "绑定项目目录" }).fill(directory);
     await button("绑定").click();
     await button("解除绑定").waitFor();
@@ -453,9 +454,11 @@ export async function workspaceFlows({
     const testEditor = page.getByRole("textbox", { name: "测试代码" });
     assert.equal(await testEditor.innerText(), personalSkill.test);
     const samples = ["export", "main", "'./program.mjs'", "data"];
+    const dark = await checkCodeColors(testEditor, ...samples);
     await page.emulateMedia({ colorScheme: "light" });
     await page.locator("html[data-theme=light]").waitFor();
-
+    const light = await checkCodeColors(testEditor, ...samples);
+    assert.notDeepEqual(light, dark);
     assert.equal(await testEditor.innerText(), personalSkill.test);
     await testEditor.press("Control+a");
     await page.keyboard.insertText("export function helper(){}");

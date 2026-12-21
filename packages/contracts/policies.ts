@@ -1,3 +1,24 @@
+export const workspaceLimits = {
+  projectWorkers: {
+    title: "目录任务并发上限",
+    note: "本机目录和 SSH 目录共用。填 0 允许全部后台任务同时运行。",
+  },
+  computerWorkers: {
+    title: "浏览器和桌面任务并发上限",
+    note: "浏览器和桌面共用。填 0 允许全部后台任务同时运行。",
+  },
+} as const;
+export const maxWorkers = 64;
+
+export const delegationSettings = {
+  depth: "2",
+  maxDepth: 16,
+  tellBudget: "never",
+} as const;
+
+export const turnLimitReached = (status: string) =>
+  status === "budget_exhausted" || status === "wall_time_exhausted";
+
 export const quotaFields = {
   dailyAutonomous: {
     title: "每天自动唤醒次数",
@@ -24,36 +45,6 @@ export type QuotaKey = keyof typeof quotaFields;
 // Pi reports cache writes separately from ordinary input. Cache reads reuse existing input.
 export const newInputTokens = (usage: { input: number; cacheWrite: number }) =>
   usage.input + usage.cacheWrite;
-export const memoryLabels: Record<string, string> = {
-  chat: "当前聊天",
-  project: "当前项目",
-  private: "个人",
-  scoped: "按需引用",
-};
-export const eventNames: Record<string, string> = {
-  "message.received": "收到消息",
-  "calendar.meeting_soon": "会议开始前 10 分钟",
-  "schedule.due": "提醒到期",
-  "project.changed": "项目目录发生变化",
-  "agent.requested": "收到自动化请求",
-  "task.dispatched": "开始后台任务",
-  "task.completed": "后台任务完成",
-  "task.waiting_input": "任务等待补充",
-  "task.failed": "后台任务失败",
-  "task.needs_review": "任务待核对",
-  "task.cancelled": "后台任务已取消",
-  "action.completed": "操作完成",
-  "action.needs_review": "操作待核对",
-  "action.cancelled": "操作已取消",
-  "action.failed": "操作失败",
-  "action.denied": "操作被拒绝",
-  "intention.due": "到达跟进条件",
-  "memory.confirmed": "记忆已确认",
-  "approval.expired": "审批到期",
-  "skill.failed": "技能执行失败",
-  "skill.escalated": "技能请求协助",
-};
-
 export function learningCapabilities(mode: string) {
   return {
     execute: mode !== "off",

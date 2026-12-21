@@ -53,7 +53,7 @@ const groups: Group[] = [
     ],
   },
   {
-    title: "项目和话题",
+    title: "项目",
     entries: [
       ["/project list", "", "列出项目"],
       [
@@ -64,11 +64,6 @@ const groups: Group[] = [
       ["/project open", "<项目> [聊天名称]", "在项目中新建聊天"],
       ["/project add", "<名称>", "新建项目"],
       ["/project bind", "<项目> <目录>", "授权项目访问本机目录"],
-      ["/topic list", "", "列出当前聊天的话题"],
-      ["/topic use", "<话题>", "固定当前话题"],
-      ["/topic auto", "", "恢复自动识别话题"],
-      ["/topic move", "<消息编号> <话题>", "更正消息归属"],
-      ["/topic merge", "<原话题> <目标话题>", "合并话题"],
     ],
   },
   {
@@ -88,6 +83,7 @@ const groups: Group[] = [
       ["/task show", "<任务>", "查看任务详情"],
       ["/task cancel", "<任务>", "取消任务"],
       ["/task send", "<任务> <要求>", "向任务补充要求或答复问题"],
+      ["/task continue", "<任务> [要求]", "保留进度继续执行"],
       ["/task retry", "<任务>", "重新派遣任务"],
       ["/remind", "<YYYY-MM-DDTHH:mm> <内容>", "设置一次提醒"],
       ["/schedule list", "", "列出日程"],

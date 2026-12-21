@@ -50,8 +50,8 @@ for (const relation of ["worker", "sub", "new"])
           [...activityFor(s, target, s.messages(target)).values()],
           [live],
         );
-        for (const query of [tools.agent_status, tools.task_get]) {
-          const status = await query.call({ id: task.id });
+        {
+          const status = await tools.task_get.call({ id: task.id });
           assert.equal(status.status, "running");
           assert.doesNotMatch(
             JSON.stringify(status),

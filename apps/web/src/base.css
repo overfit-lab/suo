@@ -7,14 +7,14 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--brand);
-  --color-primary-foreground: #fff;
-  --color-secondary: var(--mint);
+  --color-primary-foreground: var(--on-brand);
+  --color-secondary: var(--selected);
   --color-secondary-foreground: var(--accent);
   --color-muted: var(--side);
   --color-muted-foreground: var(--muted);
   --color-accent: var(--hover);
   --color-accent-foreground: var(--ink);
-  --color-destructive: #bc4e40;
+  --color-destructive: var(--destructive);
   --color-border: var(--line);
   --color-input: var(--control-line);
   --color-ring: var(--accent);
@@ -26,41 +26,93 @@
 }
 :root {
   color-scheme: light;
-  --radius: 0.625rem;
-  --on-brand: #fff;
-  --selected: var(--mint);
-  --bar-height: 64px;
+  --radius: 0.75rem;
+  --surface: #ffffff;
+  --paper: #ffffff;
+  --side: #f7f7f5;
+  --hover: rgba(30, 30, 32, 0.05);
+  --selected: rgba(30, 30, 32, 0.085);
+  --line: hsl(40 8% 90.5%);
+  --control-line: hsl(40 6% 80%);
+  --muted: hsl(240 4% 40%);
+  --ink: hsl(240 3% 12%);
+  --accent: var(--ink);
+  --brand: hsl(240 4% 16%);
+  --on-brand: #fafafa;
+  --signal: #207781;
+  --signal-hover: #1b636e;
+  --signal-soft: color-mix(in srgb, var(--signal) 10%, var(--paper));
+  --attention: #b45309;
+  --danger-fill: #b42318;
+  --destructive: var(--danger-fill);
   --popover: var(--paper);
   --popover-foreground: var(--ink);
   --border: var(--line);
-  --control-line: color-mix(in srgb, var(--ink) 14%, var(--paper));
-  --surface: #fff;
-  --paper: #fff;
-  --side: #f7f8f7;
-  --line: #ebebeb;
-  --ink: #272729;
-  --muted: #737378;
-  --accent: #226a57;
-  --mint: #e5f2ec;
-  --hover: #f1f1f2;
-  --brand: #303033;
-  --shadow: 0 9px 30px -9px #0002, 0 2px 7px #0000000c;
-  --glass: color-mix(in srgb, var(--paper) 89%, transparent);
+  --pill-bg: rgb(255 255 255 / 0.56);
+  --pill-border: rgb(15 23 42 / 0.09);
+  --pill-specular: rgb(255 255 255 / 0.9);
+  --pill-shadow:
+    inset 0 1px 0 var(--pill-specular),
+    0 6px 20px -6px rgb(15 23 42 / 0.16),
+    0 1px 3px rgb(15 23 42 / 0.08);
+  --surface-ring: inset 0 0 0 1px hsl(40 8% 90.5% / 0.85);
+  --surface-depth: 0 4px 18px -8px hsl(240 10% 16% / 0.12);
+  --shadow:
+    var(--surface-ring),
+    0 10px 30px -8px rgb(15 23 42 / 0.14),
+    0 2px 6px -1px rgb(15 23 42 / 0.06);
+  --glass: rgb(255 255 255 / 0.72);
+  --ui-background: var(--paper);
+  --ui-foreground: var(--ink);
+  --ui-primary: var(--brand);
+  --ui-primary-foreground: var(--on-brand);
+  --ui-muted: var(--side);
+  --ui-muted-foreground: var(--muted);
+  --ui-input: #76767e;
+  --ui-border: var(--line);
+  --ui-ring: var(--ink);
+  --ui-ring-border: var(--ink);
+  --ui-radius: var(--radius);
+  --ui-font-size: 0.875rem;
+  --ui-destructive: var(--destructive);
+  --ui-font-sans:
+    "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Noto Sans CJK SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --bar-height: 58px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #19191b;
-  --paper: #242427;
-  --side: #202023;
-  --line: #343438;
-  --ink: #f0f0f1;
-  --muted: #a1a1a9;
-  --accent: #98d7be;
-  --mint: #233c35;
-  --hover: #323235;
-  --brand: #28735c;
-  --shadow: 0 8px 25px #0003, 0 1px 3px #0003;
+  --surface: hsl(0 0% 19%);
+  --paper: hsl(0 0% 22%);
+  --side: hsl(0 0% 24.5%);
+  --hover: rgba(255, 255, 255, 0.065);
+  --selected: rgba(255, 255, 255, 0.11);
+  --line: hsl(0 0% 28%);
+  --control-line: hsl(0 0% 36%);
+  --ink: hsl(240 4% 96%);
+  --muted: hsl(0 0% 72%);
+  --brand: hsl(240 5% 98%);
+  --on-brand: hsl(0 0% 9%);
+  --signal: #91d6de;
+  --signal-hover: #d9ebe9;
+  --signal-soft: color-mix(in srgb, var(--signal) 13%, var(--paper));
+  --attention: #ef8e30;
+  --destructive: #fca5a5;
+  --pill-bg: rgb(72 72 72 / 0.46);
+  --pill-border: rgb(255 255 255 / 0.09);
+  --pill-specular: rgb(255 255 255 / 0.14);
+  --pill-shadow:
+    inset 0 1px 0 var(--pill-specular),
+    0 6px 20px -6px rgb(0 0 0 / 0.34),
+    0 1px 3px rgb(0 0 0 / 0.2);
+  --surface-ring: inset 0 0 0 1px hsl(0 0% 28% / 0.85);
+  --surface-depth: 0 4px 18px -8px hsl(240 12% 3% / 0.36);
+  --shadow:
+    var(--surface-ring),
+    0 10px 28px -8px rgb(0 0 0 / 0.38),
+    0 2px 6px -1px rgb(0 0 0 / 0.22);
 }
+
 * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--muted) 46%, transparent) transparent;
@@ -87,7 +139,6 @@ body,
 }
 .page-scroll,
 .log,
-.details,
 .sidebar,
 .welcome,
 .modal-body,
@@ -111,15 +162,12 @@ body,
   outline-offset: -2px;
 }
 body {
-  font:
-    14px/1.55 system-ui,
-    "PingFang SC",
-    "Microsoft YaHei",
-    "Noto Sans CJK SC",
-    sans-serif;
+  font: 14px/1.6 var(--ui-font-sans);
+  font-feature-settings: "cv01", "ss03";
   color: var(--ink);
   background: var(--surface);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 button,
 select {
@@ -149,7 +197,6 @@ small,
 kbd,
 time,
 .empty,
-.details p,
 .page-content p,
 .modal p {
   color: var(--muted);
@@ -176,16 +223,7 @@ h1 {
   padding: 24px;
   overflow-wrap: anywhere;
 }
-.details {
-  width: 248px;
-  flex: none;
-  background: var(--side);
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  padding: 0 14px;
-  overflow: auto;
-}
+
 main {
   flex: 1;
   min-width: 0;
@@ -197,8 +235,6 @@ main {
 }
 .connection,
 .toolbar,
-.shortcuts,
-.shortcuts button,
 .row,
 .actions,
 .tabs,
@@ -214,7 +250,7 @@ header,
   background: var(--hover);
 }
 .red {
-  color: #bc4e40;
+  color: var(--destructive);
 }
 kbd {
   font: 12px var(--ui-font-sans);

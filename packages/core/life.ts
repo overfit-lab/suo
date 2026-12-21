@@ -7,13 +7,14 @@ import {
   decide,
 } from "../permissions/actions.ts";
 import { poll } from "../scheduler/index.ts";
-import { schedule, meeting, meetings } from "../scheduler/calendar.ts";
+import { watchLearningSettings } from "../learning/state.ts";
+import { schedule } from "../scheduler/calendar.ts";
+import { TaskSlots } from "../tasks/slots.ts";
 import { task, controlTask } from "../tasks/index.ts";
-import { fire, post, step } from "../behavior/execute.ts";
+import { fire, post } from "../behavior/execute.ts";
 import { recover } from "./recovery.ts";
 import { Search } from "../tools/web.ts";
 import { Store } from "../storage/index.ts";
-import { migrateProjects } from "../storage/migrate.ts";
 import { initializeDefaultProject } from "../permissions/defaultProject.ts";
 import { Memory } from "../memory/index.ts";
 import { Chats } from "../context/index.ts";
@@ -23,7 +24,9 @@ import { Runtimes } from "../runtimes/index.ts";
 import { Connectors } from "../tools/mcp.ts";
 export { err } from "./problem.ts";
 import { ProjectWatcher } from "../scheduler/watch.ts";
-export class Life {
+export abstract class Life {
+  abstract scheduleDrain(): void;
+  taskSlots = new TaskSlots();
   watcher = new ProjectWatcher();
   s: Store;
   memory: Memory;
@@ -44,7 +47,7 @@ export class Life {
   closed = false;
   constructor(home: string) {
     this.s = new Store(home);
-    migrateProjects(this.s);
+    watchLearningSettings(this.s);
     initializeDefaultProject(this.s);
     this.memory = new Memory(this.s);
     this.chats = new Chats(this.s, this.memory);
@@ -65,12 +68,9 @@ export class Life {
   decide = decide;
   poll = poll;
   schedule = schedule;
-  meeting = meeting;
-  meetings = meetings;
   task = task;
   controlTask = controlTask;
   fire = fire;
   post = post;
-  step = step;
   recover = recover;
 }

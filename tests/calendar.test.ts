@@ -126,31 +126,18 @@ test("calendar ownership is derived from the caller and deletion keeps the lates
   assert.equal(core.s.byStatus("schedule", "deleted").length, 50);
 });
 
-test("a morning brief is delivered once and the timeline keeps sleep and active runs", async (t) => {
+test("timeline keeps sleep intervals, completed checks, and active runs", async (t) => {
   const { core } = fixture(t);
   const { s } = core;
   s.patch("preferences", { values: { ...s.prefs(), timezone: zone } });
   const now = at("2030-03-08T08:15");
   heartbeat(s, now - 3600000);
   heartbeat(s, now);
-  core.schedule("main", "morning walk", now + 3600000, "daily", zone);
   s.put("run", { chat: "main", status: "running" });
-  s.put("usage", { cost: 0.0123 });
   s.put("check", { status: "completed", outcome: "tests pass" });
-  s.put("approval", {
-    status: "pending",
-    title: "publish",
-    expires: now + 300000,
-  });
-  s.put("learningReport", { status: "completed", summary: "新建 2 个技能" });
   await core.poll(now);
-  await core.poll(now + 60000);
   const view = core.snapshot();
-  assert.match(view.morning?.body, /morning walk/);
-  for (const entry of ["1 次检查", "新建 2 个技能", "$0.0123", "publish"])
-    assert.ok(view.morning?.body.includes(entry), entry);
   assert.ok(view.timeline.some((row) => row.outcome === "tests pass"));
-  assert.equal(s.all("inbox").filter((r) => r.title === "早晨摘要").length, 1);
   assert.ok(view.timeline.some((r) => r.kind === "sleep" && r.until === now));
   assert.ok(view.timeline.some((r) => r.kind === "run" && !r.until));
 });

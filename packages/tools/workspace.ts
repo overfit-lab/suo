@@ -14,12 +14,10 @@ import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
 import type { Expose } from "./index.ts";
+import { fileHash, filePath, readOffset } from "./fields.ts";
 
-const file = z.string().min(1).max(1000);
-const hash = z
-  .string()
-  .regex(/^[a-f0-9]{64}$/)
-  .describe("Hash from read; needed to overwrite or edit");
+const file = filePath;
+const hash = fileHash;
 const folder = file.default(".");
 
 async function save(
@@ -35,13 +33,18 @@ async function save(
   const bytes = Buffer.byteLength(content);
   ensure(
     bytes <= 2_000_000 && !content.includes("\0"),
-    "文件过大或包含二进制数据",
+    "File is too large or contains binary data",
   );
   checkWorkspaceGrowth(store, workspace, bytes - (prior?.bytes ?? 0));
   const finish = track(path);
-  const result = await host.writeText(root, path, content, prior);
-  finish?.();
-  return result;
+  let completed = false;
+  try {
+    const result = await host.writeText(root, path, content, prior);
+    completed = true;
+    return result;
+  } finally {
+    finish?.(completed);
+  }
 }
 
 async function* entries(
@@ -56,7 +59,7 @@ async function* entries(
     const dir = queue.shift()!;
     await locate(host, root, dir);
     for (const item of await host.readdir(root, dir)) {
-      ensure(--budget >= 0, "目录过大，请缩小查找范围");
+      ensure(--budget >= 0, "Directory is too large; narrow the search");
       if (
         sensitivePath.test(item.name) ||
         /[\\:\x00-\x1f]|[. ]$/.test(item.name)
@@ -87,13 +90,7 @@ export function workspaceTools(
   }
   const page = {
     path: folder.describe("Directory path"),
-    offset: z
-      .number()
-      .int()
-      .min(0)
-      .max(5000)
-      .default(0)
-      .describe("Page offset"),
+    offset: readOffset(5000),
   };
   for (const name of ["ls", "find", "grep"]) {
     expose(
@@ -105,7 +102,18 @@ export function workspaceTools(
       }[name]!,
       name === "ls"
         ? page
-        : { ...page, query: z.string().min(1).max(300).describe("Match text") },
+        : {
+            ...page,
+            query: z
+              .string()
+              .min(1)
+              .max(300)
+              .describe(
+                name === "find"
+                  ? "File name substring"
+                  : "Literal text to search",
+              ),
+          },
       async (a, active) => {
         let { host, root } = await open();
         const items = [];
@@ -128,7 +136,7 @@ export function workspaceTools(
               continue;
             }
             bytes += Buffer.byteLength(txt);
-            ensure(bytes <= 24_000_000, "文本过多，请缩小目录");
+            ensure(bytes <= 24_000_000, "Too much text; narrow the directory");
             let line = 0;
             for (const text of txt.split(/\r?\n/)) {
               line++;
@@ -171,7 +179,7 @@ export function workspaceTools(
     "Read a workspace UTF-8 file; returns hash and next offset.",
     {
       path: file,
-      offset: z.number().int().nonnegative().default(0).describe("Read offset"),
+      offset: readOffset(),
     },
     async (a) => {
       const { host, root } = await open();
@@ -219,12 +227,12 @@ export function workspaceTools(
       if (!a.hash) {
         ensure(
           !(await host.lstat(root, a.path)).exists,
-          "文件已存在，先读取并提供 hash",
+          "File already exists; read it and provide hash first",
         );
         return save(store, workspace, host, root, a.path, track, a.content);
       }
       const prior = await host.readText(root, a.path);
-      ensure(a.hash === prior.hash, "文件已变更，请重新读取", 409);
+      ensure(a.hash === prior.hash, "File changed; read it again", 409);
       return save(
         store,
         workspace,
@@ -254,11 +262,11 @@ export function workspaceTools(
     async (a) => {
       const { host, root } = await writablePath(a.path);
       const prior = await host.readText(root, a.path);
-      ensure(prior.hash === a.hash, "文件已变更，请重新读取", 409);
+      ensure(prior.hash === a.hash, "File changed; read it again", 409);
       const pos = prior.content.indexOf(a.oldText);
       ensure(
         pos !== -1 && prior.content.lastIndexOf(a.oldText) === pos,
-        "原文必须恰好匹配一处",
+        "oldText must match exactly once",
       );
       return save(
         store,

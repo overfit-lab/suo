@@ -10,7 +10,7 @@ export function relativeParts(path: string): string[] {
   ensure(
     path === "." ||
       (!isAbsolute(path) && !invalidPathCharacters.test(path) && !/[:\\\x00-\x1f]/.test(path)),
-    "只接受工作区相对路径",
+    "Only workspace-relative paths are accepted",
   );
   if (path === ".") return [];
   return path.split(/[\\/]/);
@@ -21,7 +21,7 @@ export function checkRelative(path: string): string[] {
   for (const part of parts)
     ensure(
       part && !sensitivePath.test(part) && !/[. ]$/.test(part),
-      "禁止访问隐藏路径或凭据",
+      "Hidden paths and credentials are not accessible",
       403,
     );
   return parts;
@@ -34,7 +34,7 @@ export function checkSshFolder(folder: string) {
       folder !== "/" &&
       !invalidPathCharacters.test(folder) &&
       !folder.split("/").some((part) => part && sensitivePath.test(part)),
-    "请填写 SSH 主机上的独立目录绝对路径",
+    "Enter an absolute path to a dedicated directory on the SSH host",
     403,
   );
   return folder;
@@ -61,7 +61,7 @@ export async function locate(
       stat.exists &&
         !stat.symlink &&
         (stat.directory || (stat.file && stat.nlink === 1)),
-      "路径不存在或类型不允许",
+      "Path does not exist or its type is not allowed",
       403,
     );
   }

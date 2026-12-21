@@ -119,7 +119,7 @@ export async function createServer(home: string, dev = false) {
     const tools = core.runtime.bridges.get(
       req.headers.authorization?.replace(/^Bearer /, "") || "",
     );
-    ensure(tools, "授权已失效", 403);
+    ensure(tools, "Authorization expired", 403);
     const body = req.body as any;
     if (body.op === "list") {
       return {
@@ -131,7 +131,7 @@ export async function createServer(home: string, dev = false) {
             schema: t.parameters,
           })),
         resources: [
-          { id: "status", title: "当前执行状态", uri: "suo://current/status" },
+          { id: "status", title: "Current execution status", uri: "status://current" },
         ],
       };
     }
@@ -139,7 +139,7 @@ export async function createServer(home: string, dev = false) {
       return tools.status_get.call({});
     ensure(
       body.op === "call" && Object.hasOwn(tools, body.name),
-      "工具不可用",
+      "Tool unavailable",
       403,
     );
     return tools[body.name].call(body.args);

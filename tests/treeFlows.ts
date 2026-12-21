@@ -18,13 +18,31 @@ export async function treeFlows({
   await button("切换模型").waitFor();
   await page.locator(".pending").waitFor({ state: "hidden" });
   await capture("suo-desktop");
+  await button("探索行为树").click();
+  await page.getByRole("group", { name: "行为树画布" }).waitFor();
+  await button("返回聊天").click();
+  const filter = page.getByRole("textbox", { name: "筛选聊天" });
+  await filter.fill("主对话");
+  await button("搜索历史消息").click();
+  const search = page.getByRole("textbox", { name: "搜索聊天和历史消息" });
+  assert.equal(await search.inputValue(), "主对话");
+  await search.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await message.waitFor();
+  await button("打开设置").click();
+  const category = page.getByRole("searchbox", { name: "查找设置分类" });
+  await category.fill("个性");
+  await category.press("Enter");
+  await page.getByRole("heading", { name: "个性设定" }).waitFor();
+  await button("返回聊天").click();
+  await message.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await capture("suo-mobile");
   await button("更多").click();
   await page.getByRole("menuitem", { name: "搜索" }).click();
   await page.getByPlaceholder("搜索聊天和历史消息").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
-  assert.equal(new URL(page.url()).searchParams.get("view"), "search");
+  assert.equal(new URL(page.url()).pathname, "/search");
   await page.reload();
   await page.getByPlaceholder("搜索聊天和历史消息").waitFor();
   await page.goBack();
@@ -64,6 +82,16 @@ export async function treeFlows({
   const quotas = page.getByRole("group", { name: "运行额度" });
   await quotas.waitFor();
   assert.equal(await quotas.getByPlaceholder("不限").count(), 4);
+  const hints = quotas.getByRole("combobox", { name: "提醒助手剩余调用次数" });
+  await hints.click();
+  await page.getByRole("option", { name: "每次调用" }).click();
+  await hints.filter({ hasText: "每次调用" }).waitFor();
+  const depth = quotas.getByRole("textbox", { name: "最多委派层数" });
+  await depth.fill("1");
+  await depth.press("Enter");
+  const workers = quotas.getByRole("textbox", { name: "目录任务并发上限" });
+  await workers.fill("7");
+  await workers.blur();
   const tokenLimit = quotas.getByRole("textbox", { name: "每轮词元上限" });
   async function changeLimit(value: string) {
     const saved = page.waitForResponse(
@@ -78,6 +106,15 @@ export async function treeFlows({
     assert.equal(await tokenLimit.inputValue(), value);
   }
   await changeLimit("30000");
+  assert.equal(await depth.inputValue(), "1");
+  assert.equal(await workers.inputValue(), "7");
+  await workers.fill("");
+  await workers.blur();
+  await hints.filter({ hasText: "每次调用" }).waitFor();
+  await hints.click();
+  await page.getByRole("option", { name: "关闭", exact: true }).click();
+  await depth.fill("");
+  await depth.blur();
   await changeLimit("");
   await tokenLimit.scrollIntoViewIfNeeded();
   await capture("suo-usage-settings");
@@ -104,12 +141,9 @@ export async function treeFlows({
   await capture("suo-reply");
   await page.setViewportSize({ width: 1366, height: 900 });
   await button("切换模型").click();
-  await page.getByPlaceholder("搜索模型").fill("gpt-4.1");
-  await page.getByRole("option", { name: "GPT-4.1", exact: true }).waitFor();
-  assert.doesNotMatch(
-    await page.getByRole("listbox").innerText(),
-    /连接|恢复|查找|刷新|助手|Fixture/,
-  );
+  await page.getByRole("menuitem", { name: /^模型/ }).hover();
+  await page.getByPlaceholder("筛选模型…").fill("gpt-4.1");
+  await page.getByRole("menuitemradio", { name: "GPT-4.1", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await assistantSettings();
   await button("重新查找").click();
@@ -163,19 +197,19 @@ export async function treeFlows({
   assert.equal(await button("打开自动化").count(), 0);
   await button("打开行为树").click();
   const canvas = page.getByRole("group", { name: "行为树画布" });
-  await canvas.getByRole("button", { name: "消息分发", exact: true }).click();
-  assert.equal(new URL(page.url()).searchParams.get("view"), "tree");
+  await canvas.getByRole("button", { name: "事件调度", exact: true }).click();
+  assert.equal(new URL(page.url()).pathname, "/tree");
   await button("添加子节点").click();
   const details = page.getByRole("complementary", { name: "节点详情" });
   await details
     .getByLabel("名称", { exact: true })
-    .fill("开会前提醒我准备资料");
-  await details.getByLabel("触发时机").selectOption("calendar.meeting_soon");
+    .fill("日程到期提醒我准备资料");
+  await details.getByLabel("触发时机").selectOption("schedule.due");
   await details.getByLabel("适用范围").selectOption("");
-  await details.getByLabel("提醒内容").fill("会议即将开始，请准备参会。");
+  await details.getByLabel("提醒内容").fill("日程即将开始，请准备资料。");
   await button("创建节点").click();
   await details
-    .getByRole("switch", { name: "开会前提醒我准备资料", checked: true })
+    .getByRole("switch", { name: "日程到期提醒我准备资料", checked: true })
     .waitFor();
   await page.reload();
   await page.getByRole("heading", { name: "行为树", exact: true }).waitFor();
@@ -183,7 +217,12 @@ export async function treeFlows({
   await button("返回聊天").click();
   await message.fill("报销发票");
   await message.press("Enter");
-  await page.getByText("记得保留发票原件", { exact: true }).waitFor();
+  await page.getByText("发票已登记", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByText("记得保留发票原件", { exact: true }).count(),
+    0,
+  );
+  assert.ok(core.s.all("inbox").some((r) => r.body === "记得保留发票原件"));
   await message.fill("/rule list");
   await message.press("Enter");
   const branch = canvas.getByRole("button", { name: "报销提示", exact: true });
@@ -194,37 +233,30 @@ export async function treeFlows({
   await branch.waitFor({ state: "hidden" });
   await button("返回聊天").click();
   await switchAssistant(/^Fixture$/);
-  await button("推理强度").waitFor();
   await button("切换模型").click();
+  await page.getByRole("menuitem", { name: /^模型/ }).hover();
   assert.deepEqual(await page.getByRole("menuitemradio").allTextContents(), [
     "light",
     "pro",
   ]);
-  assert.equal(await page.getByRole("menuitem").count(), 0);
   await page.getByRole("menuitemradio", { name: "pro", exact: true }).click();
   await button("切换模型").filter({ hasText: "pro" }).waitFor();
-  await button("推理强度").click();
-  const radioRows = page.getByRole("menuitemradio");
+  await button("切换模型").click();
+  await page.getByRole("menuitem", { name: /^思考强度/ }).hover();
   await page.getByRole("menuitemradio", { name: "高", exact: true }).waitFor();
   await page.waitForTimeout(200);
   assert.equal(
     await page.getByRole("menuitemradio", { checked: true }).count(),
     1,
   );
-  const indents = await radioRows.evaluateAll((rows) =>
-    rows.map(
-      (row) => row.querySelector(".radio-label")!.getBoundingClientRect().left,
-    ),
-  );
-  assert.equal(new Set(indents).size, 1);
   await capture("suo-effort");
   await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
-  await button("推理强度").filter({ hasText: "高" }).waitFor();
+  await button("切换模型").filter({ hasText: "高" }).waitFor();
   await button("权限模式").click();
   await page.getByRole("menuitemradio", { name: "Plan" }).click();
   await button("权限模式").filter({ hasText: "Plan" }).waitFor();
   await page.reload();
-  await button("推理强度").filter({ hasText: "高" }).waitFor();
+  await button("切换模型").filter({ hasText: "高" }).waitFor();
   await capture("suo-composer");
   await page.setViewportSize({ width: 320, height: 720 });
   assert.ok(

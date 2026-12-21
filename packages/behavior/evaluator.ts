@@ -1,14 +1,20 @@
 import {
+  guardSchema,
+  isComparisonId,
+  providerIds,
+  type Comparison,
+  type Guard,
+} from "../contracts/tree.ts";
+import {
   actionsFor,
   branches,
   modifiers,
-  branchNames,
-  phaseNames,
+  branchIds,
+  phaseIds,
   defaultParent,
+  isStopTargetId,
   parentsFor,
-  stopTargets,
   type Phase,
-  type Parent,
 } from "../contracts/behavior.ts";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
@@ -25,7 +31,7 @@ export function read(facts: Facts, path: string): unknown {
 }
 const leaf = Object.values(actionsFor).flat();
 const combos = [...branches, ...modifiers];
-const operators: Record<string, (left: any, right: any) => boolean> = {
+const operators: Record<Comparison, (left: any, right: any) => boolean> = {
   eq: (v, w) => v === w,
   ne: (v, w) => v !== w,
   gt: (v, w) => v > w,
@@ -41,8 +47,8 @@ export const conditionOperators = Object.keys(operators);
 export const ruleSchema = z
   .object({
     on: z.string().regex(/^[\w.:-]{1,100}$/),
-    phase: z.enum(Object.keys(phaseNames) as Phase[]).default("event"),
-    parent: z.enum(Object.keys(branchNames) as Parent[]).optional(),
+    phase: z.enum(phaseIds).default("event"),
+    parent: z.enum(branchIds).optional(),
     scope: z
       .object({
         projectId: z.string().min(1).optional(),
@@ -70,6 +76,31 @@ export function validateTree(root: Node, phase = "event") {
     ensure(depth <= 12 && ++count <= 128, "规则超过深度或节点限制");
     ensure(node && typeof node.type === "string", "节点缺少类型");
     ensure(
+      ![
+        "id",
+        "phase",
+        "on",
+        "rule",
+        "optional",
+        "arbitrate",
+        "priority",
+        "enabled",
+        "builtin",
+        "operation",
+        "locked",
+        "mount",
+        "lockedPosition",
+        "requires",
+        "failOnError",
+        "wrapper",
+        "rulesWhen",
+        "sharedRulesWhen",
+      ].some((key) => Object.hasOwn(node, key)),
+      "请使用可编辑的规则节点字段",
+    );
+    if (node.when) guardSchema.parse(node.when);
+    ensure(!node.providers || node.type === "inject", "资料来源只能用于补充资料节点");
+    ensure(
       node.label === undefined || typeof node.label === "string",
       "请用文字填写节点名称",
     );
@@ -85,7 +116,7 @@ export function validateTree(root: Node, phase = "event") {
       ensure(
         phase !== "before_action" &&
           typeof node.target === "string" &&
-          Object.hasOwn(stopTargets, node.target),
+          isStopTargetId(node.target),
         "请选择有效的停止范围",
       );
     if (node.type === "parallel")
@@ -135,10 +166,18 @@ export function validateTree(root: Node, phase = "event") {
       ensure(
         typeof node.path === "string" &&
           node.path.trim() &&
-          Object.hasOwn(operators, node.op),
+          isComparisonId(node.op),
         "条件路径或操作符无效",
       );
-      ensure(node.op !== "in" || Array.isArray(node.value), "请填写备选值列表");
+      ensure(
+        node.ref === undefined ||
+          (typeof node.ref === "string" && node.ref.trim()),
+        "请填写比较字段",
+      );
+      ensure(
+        node.op !== "in" || node.ref || Array.isArray(node.value),
+        "请填写备选值列表",
+      );
     } else {
       ensure(leaf.includes(node.type), "不支持的叶节点");
       ensure(
@@ -151,18 +190,52 @@ export function validateTree(root: Node, phase = "event") {
           node.skillId && Number.isSafeInteger(node.version),
           "技能节点必须锁定版本",
         );
+      if (node.type === "inject" && node.providers)
+        z.array(z.enum(providerIds))
+          .min(1)
+          .max(providerIds.length)
+          .parse(node.providers);
+      if (node.titleTemplate !== undefined)
+        ensure(
+          node.type === "remind" && typeof node.titleTemplate === "string",
+          "请填写提醒标题",
+        );
       if (node.type === "inject" && node.memory)
         z.array(z.string().min(1).max(350)).min(1).max(24).parse(node.memory);
-      else if (["inject", "remind"].includes(node.type))
+      else if (
+        node.type === "remind" ||
+        node.type === "message" ||
+        (node.type === "inject" && !node.providers)
+      )
         ensure(typeof node.template === "string", "缺少内容模板");
     }
   }
   walk(root, 1);
   return agents;
 }
-export function condition(node: Node, facts: Facts) {
-  const value = read(facts, node.path);
+export function matches(guard: Guard, facts: Facts): boolean | undefined {
+  if ("path" in guard) return condition(guard, facts);
+  if ("not" in guard) {
+    const value = matches(guard.not, facts);
+    return value === undefined ? undefined : !value;
+  }
+  const all = "all" in guard;
+  let missing = false;
+  for (const child of all ? guard.all : guard.any) {
+    const value = matches(child, facts);
+    if (value === !all) return !all;
+    if (value === undefined) missing = true;
+  }
+  return missing ? undefined : all;
+}
+export function condition(
+  node: Node | { path?: string; op?: string; value?: unknown; ref?: string },
+  facts: Facts,
+) {
+  const value = read(facts, node.path!);
   if (value === undefined && node.op !== "exists") return undefined;
-  return operators[node.op](value, node.value);
+  const right = node.ref ? read(facts, node.ref) : node.value;
+  if (node.ref && right === undefined) return undefined;
+  return operators[node.op as Comparison](value, right);
 }
 export { tick } from "./machine.ts";

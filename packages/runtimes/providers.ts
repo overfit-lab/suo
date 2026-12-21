@@ -22,6 +22,7 @@ import { minimaxCnProvider } from "@earendil-works/pi-ai/providers/minimax-cn";
 import { zaiProvider } from "@earendil-works/pi-ai/providers/zai";
 import { ensure, uid, type Store } from "../storage/index.ts";
 import { apiKey, Credentials } from "../storage/credentials.ts";
+import { inferContextWindow } from "../context/usage.ts";
 const presets = [
   [openaiProvider, "OPENAI_API_KEY"],
   [anthropicProvider, "ANTHROPIC_API_KEY"],
@@ -56,7 +57,7 @@ const customSchema = z
             (url.protocol === "http:" &&
               ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
         );
-      }, "请使用 HTTPS 或本机地址，并去掉凭据和查询参数")
+      }, "Use an HTTPS or localhost URL without credentials or query parameters")
       .transform((value) => value.replace(/\/+$/, "")),
     api: z.enum([
       "openai-completions",
@@ -75,6 +76,7 @@ const customSchema = z
       .min(1)
       .max(100),
     reasoning: z.boolean().default(false),
+    contextWindow: z.number().int().min(1024).max(10_000_000).default(128_000),
   })
   .strict();
 export class Providers {
@@ -96,7 +98,7 @@ export class Providers {
         this.register(row.id, customSchema.parse(row.definition));
   }
   private register(id: string, definition: z.infer<typeof customSchema>) {
-    const { name, api, baseUrl, models, reasoning } = definition;
+    const { name, api, baseUrl, models, reasoning, contextWindow } = definition;
     this.catalog.setProvider(
       createProvider({
         id,
@@ -118,7 +120,7 @@ export class Providers {
           reasoning,
           input: ["text"],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 32768,
+          contextWindow: inferContextWindow(model) ?? contextWindow,
           maxTokens: 4096,
         })),
       }),
@@ -136,9 +138,9 @@ export class Providers {
       .strict()
       .parse(input);
     const provider = id || uid("custom");
-    if (id) ensure(this.custom.has(id), "未找到自定义服务");
+    if (id) ensure(this.custom.has(id), "Custom provider not found");
     if (remove) {
-      ensure(id && this.store, "未指定服务");
+      ensure(id && this.store, "No provider specified");
       const store = this.store;
       store.tx(() => {
         store.patch(id, { enabled: false });
@@ -148,7 +150,7 @@ export class Providers {
       this.catalog.deleteProvider(id);
       return { id };
     }
-    ensure(definition && this.store, "请填写服务配置");
+    ensure(definition && this.store, "Fill in the provider configuration");
     const previous = this.custom.get(provider);
     ensure(
       !this.catalog
@@ -158,7 +160,7 @@ export class Providers {
             row.id !== provider &&
             row.name.toLowerCase() === definition.name.toLowerCase(),
         ),
-      "服务名称已存在",
+      "Provider name already exists",
     );
     const store = this.store;
     store.tx(() => {
@@ -171,7 +173,7 @@ export class Providers {
     return { id: provider };
   }
   setKey(id: string, key: string) {
-    ensure(this.catalog.getProvider(id), "未知供应商");
+    ensure(this.catalog.getProvider(id), "Unknown provider");
     this.credentials.set(id, key, this.custom.get(id)?.baseUrl);
     this.store?.emit("provider.updated", "", id);
   }
@@ -217,7 +219,7 @@ export class Providers {
   piModel(backend: string) {
     const [, name, ...path] = backend.split("/");
     const model = this.catalog.getModel(name, path.join("/"));
-    ensure(model, "模型未注册，请在设置里重新选择");
+    ensure(model, "Model is not registered; choose it again in settings");
     return {
       name,
       model,

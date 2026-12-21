@@ -33,7 +33,7 @@ export class RemoteConnection {
       .stdout!.setEncoding("utf8")
       .on("data", (chunk: string) => this.receive(chunk));
     proc.once("error", (error) =>
-      this.fail(new Problem(`SSH 连接失败：${error.message}`)),
+      this.fail(new Problem(`SSH connection failed: ${error.message}`)),
     );
     proc.once("close", (code) => {
       const error = sshConnectionError(this.stderr, code);
@@ -65,7 +65,7 @@ export class RemoteConnection {
       if (message.error)
         pending.reject(
           new Problem(
-            message.error.message || "远端代理错误",
+            message.error.message || "Remote agent error",
             message.error.status || 400,
           ),
         );
@@ -87,21 +87,21 @@ export class RemoteConnection {
     timeoutMs = 0,
   ): Promise<any> {
     if (!this.alive || this.proc.stdin?.destroyed)
-      return Promise.reject(new Problem("SSH 连接已关闭", 503));
+      return Promise.reject(new Problem("SSH connection closed", 503));
     const id = this.next++;
     return new Promise((resolve, reject) => {
       const entry: Pending = { resolve, reject };
       if (timeoutMs)
         entry.timer = setTimeout(() => {
           if (!this.pending.delete(id)) return;
-          reject(new Problem("SSH 远端代理响应超时", 503));
+          reject(new Problem("SSH remote agent response timed out", 503));
         }, timeoutMs);
       this.pending.set(id, entry);
       try {
         this.proc.stdin!.write(JSON.stringify({ id, op, params }) + "\n");
       } catch (error) {
         this.pending.delete(id);
-        reject(new Problem(`SSH 连接失败：${(error as Error).message}`));
+        reject(new Problem(`SSH connection failed: ${(error as Error).message}`));
       }
     });
   }
@@ -109,7 +109,7 @@ export class RemoteConnection {
   close() {
     if (!this.alive) return;
     this.alive = false;
-    this.fail(new Problem("SSH 连接已关闭", 503));
+    this.fail(new Problem("SSH connection closed", 503));
     try {
       this.proc.stdin?.end();
     } catch {}

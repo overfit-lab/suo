@@ -63,11 +63,13 @@ export function SampleFields({
           type={typeof value === "number" ? "number" : "text"}
           step="any"
           defaultValue={String(value)}
-          onChange={(event) =>
+          onValueChange={(nextValue) =>
             edit(
               typeof value === "number"
-                ? event.target.valueAsNumber
-                : event.target.value,
+                ? nextValue === ""
+                  ? NaN
+                  : Number(nextValue)
+                : nextValue,
             )
           }
         />

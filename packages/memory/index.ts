@@ -15,9 +15,11 @@ import {
 import { SearchIndex } from "./search.ts";
 import { enqueue } from "../events/index.ts";
 import { retract } from "./retract.ts";
+import { rememberChange } from "../learning/state.ts";
 
 const priority = { scoped: 4, project: 3, private: 2, chat: 1 };
-import { hotView } from "./context.ts";
+import { hotView, type MemoryUsage } from "./context.ts";
+import { includeArchive, readOffset } from "../tools/fields.ts";
 export const memoryInput = {
   title: bodySchema,
   key: keySchema.optional(),
@@ -30,8 +32,8 @@ export const queryInput = {
     .max(500)
     .default("")
     .describe("Keywords; empty lists index"),
-  includeArchive: z.boolean().default(true).describe("Include archived"),
-  offset: z.number().int().nonnegative().default(0),
+  includeArchive,
+  offset: readOffset(),
   limit: z.number().int().min(1).max(100).default(20),
 };
 const clock = () => Date.now() / 1000;
@@ -48,7 +50,7 @@ export class Memory {
     ensure(
       scope !== "project" ||
         (project && this.store.get(project)?.kind === "project"),
-      "请先关联项目",
+      "Link a project first",
     );
     return {
       scope,
@@ -82,7 +84,22 @@ export class Memory {
   private status(row: Entry) {
     return row.archived ? "archived" : row.status;
   }
-  private view(r: Entry, includeBody = true, shared = false): Item {
+  private view(
+    r: Entry,
+    includeBody = true,
+    shared = false,
+    hotIds?: ReadonlySet<string>,
+  ): Item {
+    const use = this.store.get("use_" + r.id);
+    const tier = r.archived
+      ? "archived"
+      : r.scope === "scoped"
+        ? "scoped"
+        : r.pinned && (!hotIds || hotIds.has(r.id))
+          ? "pinned"
+          : hotIds?.has(r.id)
+            ? "hot"
+            : "cold";
     return {
       id: r.id,
       kind: "memory",
@@ -93,6 +110,9 @@ export class Memory {
       project: r.project,
       chat: r.chat || "",
       status: this.status(r),
+      pinned: !!r.pinned,
+      tier,
+      recallCount: use?.recallCount ?? 0,
       revision: r.revision,
       updated: r.updated * 1000,
       created: (r.recorded_at ?? r.updated) * 1000,
@@ -124,9 +144,17 @@ export class Memory {
       })
       .parse(query);
     const shared = !!this.store.need(chat, "chat").shared;
-    const rows = this.rows(chat, true, true).filter(
-      (row) => !status || this.status(row) === status,
+    const allVisible = this.rows(chat, true, true);
+    const confirmed = allVisible.filter((r) => r.status === "confirmed");
+    const hotIds = new Set(
+      hotView(this.files, confirmed, shared, this.usageMap(confirmed)).kept.keys(),
     );
+    const rows = allVisible
+      .filter((row) => !status || this.status(row) === status)
+      .sort(
+        (a, b) =>
+          Number(!!b.pinned) - Number(!!a.pinned) || b.updated - a.updated,
+      );
     const result = term
       ? rows.filter((row) =>
           [row.key, this.files.text(row, shared)].some((t) =>
@@ -138,7 +166,7 @@ export class Memory {
       total: result.length,
       items: result
         .slice(offset, offset + limit)
-        .map((r) => this.view(r, true, shared)),
+        .map((r) => this.view(r, true, shared, hotIds)),
       invalidFiles: this.files.errors.length,
     };
   }
@@ -146,11 +174,47 @@ export class Memory {
     const shared = !!this.store.need(chat, "chat").shared;
     return this.rows(chat, true, true).map((r) => this.view(r, false, shared));
   }
-  private usage(r: Entry, via: string) {
+  private usage(r: Entry, via: "hot" | "recall" | "inject") {
     const key = "use_" + r.id;
     const old = this.store.get(key);
-    if (!old || old.updated < Date.now() - 3600000)
-      this.store.put("memoryUse", { via, count: (old?.count || 0) + 1 }, key);
+    const now = Date.now();
+    if (via === "hot") {
+      if (!old || old.updated < now - 3600000)
+        this.store.put(
+          "memoryUse",
+          {
+            via,
+            count: (old?.count || 0) + 1,
+            recallCount: old?.recallCount || 0,
+            lastRecalled: old?.lastRecalled,
+          },
+          key,
+        );
+      return;
+    }
+    this.store.put(
+      "memoryUse",
+      {
+        via,
+        count: (old?.count || 0) + 1,
+        recallCount: (old?.recallCount || 0) + 1,
+        lastRecalled: now,
+      },
+      key,
+    );
+  }
+  private usageMap(rows: Entry[]) {
+    const map = new Map<string, MemoryUsage>();
+    for (const row of rows) {
+      const use = this.store.get("use_" + row.id);
+      if (use)
+        map.set(row.id, {
+          count: use.count,
+          recallCount: use.recallCount,
+          lastRecalled: use.lastRecalled,
+        });
+    }
+    return map;
   }
   recall(chat: string, args: unknown) {
     const { query, offset, limit, includeArchive } = z
@@ -190,12 +254,12 @@ export class Memory {
   get(chat: string, ref: string, includeArchive = false) {
     this.files.refresh();
     const row = this.resolve(chat, ref, includeArchive);
-    ensure(row, "请选择可用的记忆", 404);
+    ensure(row, "Select an available memory", 404);
     this.usage(row, "recall");
     return this.view(row, true, !!this.store.need(chat, "chat").shared);
   }
   add(chat: string, input: unknown, runId?: string) {
-    ensure(!this.store.need(chat, "chat").shared, "请在私人聊天管理记忆");
+    ensure(!this.store.need(chat, "chat").shared, "Manage memories in a private chat");
     const args = z.object(memoryInput).parse(input);
     const now = clock();
     const key = args.key || digest(args.title).slice(0, 16);
@@ -207,7 +271,7 @@ export class Memory {
         this.visible(chat, old) &&
           !old.archived &&
           this.files.read(old).body === args.title,
-        "记忆已存在，请核对后更新",
+        "Memory already exists; check it before updating",
         409,
       );
       if (!runId && old.status === "proposed") {
@@ -237,6 +301,8 @@ export class Memory {
   private changed(chat: string, row: Entry, confirmed = true) {
     this.store.tx(() => {
       this.store.emit("memory.updated", chat, row.id);
+      if (row.status === "confirmed" && !row.archived)
+        rememberChange(this.store, chat, row.id);
       if (confirmed && row.status === "confirmed" && !row.archived)
         enqueue(this.store, chat, {
           kind: "memory.confirmed",
@@ -250,14 +316,14 @@ export class Memory {
   change(chat: string, op: string, args: any) {
     this.files.refresh();
     const r = this.files.entries.get(args.id);
-    ensure(r && this.visible(chat, r), "请选择当前范围内的记忆");
+    ensure(r && this.visible(chat, r), "Select a memory in the current scope");
     ensure(
       args.expectedRevision === undefined ||
         r.revision === args.expectedRevision,
-      "记忆已更新，请刷新",
+      "Memory changed; refresh",
       409,
     );
-    ensure(!this.store.need(chat, "chat").shared, "请在私人聊天管理记忆");
+    ensure(!this.store.need(chat, "chat").shared, "Manage memories in a private chat");
     const { head, body } = this.files.read(r);
     if (op === "forget") {
       this.store.tx(() => {
@@ -278,24 +344,35 @@ export class Memory {
     const next = { ...head, id: r.id, revision: r.revision + 1, updated: now };
     let text = body;
     if (op === "confirm") {
-      ensure(r.status === "proposed", "请选择待确认的记忆");
+      ensure(r.status === "proposed", "Select a proposed memory");
       Object.assign(next, {
         status: "confirmed",
         provenance: "owner_verified",
         approved_at: now,
         approved_by: "owner",
       });
-    } else if (op === "archive") next.archived_at = now;
-    else if (op === "restore") delete next.archived_at;
+    } else if (op === "archive") {
+      next.archived_at = now;
+      delete next.pinned;
+    } else if (op === "restore") delete next.archived_at;
+    else if (op === "pin") {
+      ensure(
+        r.status === "confirmed" && !r.archived && r.scope !== "scoped",
+        "仅已确认的常用记忆可设为常驻",
+      );
+      next.pinned = true;
+    } else if (op === "unpin") delete next.pinned;
     else if (op === "update") text = bodySchema.parse(args.title);
     else if (op === "move") {
-      Object.assign(next, this.location(chat, scopes.parse(args.scope)), {
+      const targetScope = scopes.parse(args.scope);
+      Object.assign(next, this.location(chat, targetScope), {
         key: keySchema.parse(args.key ?? r.key),
         generated_key: args.key ? false : r.generated_key,
       });
+      if (targetScope === "scoped") delete next.pinned;
       const conflict = this.files.byAddress.get(address(next));
-      ensure(!conflict || conflict.id === r.id, "目标已有同名记忆", 409);
-    } else throw new Error("请选择记忆操作");
+      ensure(!conflict || conflict.id === r.id, "A memory with that key already exists at the destination", 409);
+    } else throw new Error("Select a memory operation");
     return this.changed(
       chat,
       this.files.write(next, text, r),
@@ -308,20 +385,26 @@ export class Memory {
     const current = this.store.need(chat, "chat");
     return {
       count: rows.filter((r) => changed.has(r.id)).length,
-      pressure: hotView(this.files, rows, !!current.shared).pressure,
+      pressure: hotView(this.files, rows, !!current.shared, this.usageMap(rows))
+        .pressure,
     };
   }
   hot(chat: string, refs: string[] = []) {
     const rows = this.rows(chat, true);
     const current = this.store.need(chat, "chat");
-    const { kept, memoryIndex } = hotView(this.files, rows, !!current.shared);
+    const { kept, memoryIndex } = hotView(
+      this.files,
+      rows,
+      !!current.shared,
+      this.usageMap(rows),
+    );
     for (const id of kept.keys())
       this.usage(this.files.entries.get(id)!, "hot");
     const unavailable: string[] = [];
     for (const ref of new Set(refs)) {
       const row = this.resolve(chat, ref);
       if (!row) {
-        unavailable.push(this.store.get(chat)?.shared ? "记忆暂不可用" : ref);
+        unavailable.push(this.store.get(chat)?.shared ? "Memory unavailable" : ref);
         continue;
       }
       if (kept.has(row.id)) continue;

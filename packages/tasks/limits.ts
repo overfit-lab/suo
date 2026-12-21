@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { delegationSettings } from "../contracts/policies.ts";
 import type { Item } from "../contracts/index.ts";
-import { ensure, type Store } from "../storage/index.ts";
+import { ensure, Problem, type Store } from "../storage/index.ts";
 
 const calls = z.number().int().positive();
 export const delegationBudget = z.union([
@@ -13,24 +14,69 @@ export const delegationBudget = z.union([
     })
     .strict(),
 ]);
+export class TaskLimit extends Problem {
+  status: "budget_exhausted" | "cost_exhausted" | "wall_time_exhausted";
+  constructor(status: TaskLimit["status"], message: string) {
+    super(message, 429);
+    this.status = status;
+  }
+}
+
+export function canDelegate(s: Store, parent?: Item) {
+  return (
+    (parent?.depth ?? 0) <
+    Number(s.prefs().delegationDepth || delegationSettings.depth)
+  );
+}
+
+export function newTurn(task: Item) {
+  return { deadline: null, callsAtStart: task.spent?.calls ?? 0 };
+}
+
+function remaining(task: Item, now = Date.now()) {
+  return {
+    calls:
+      (task.budget?.calls ?? Infinity) -
+      ((task.spent?.calls ?? 0) - (task.callsAtStart ?? 0)),
+    cost: (task.budget?.cost ?? Infinity) - (task.spent?.cost ?? 0),
+    seconds: task.deadline
+      ? (task.deadline - now) / 1000
+      : (task.budget?.seconds ?? Infinity),
+  };
+}
+
+function check(task: Item, calls: number) {
+  ensure(task.status !== "cancelled", "Task was cancelled", 409);
+  const left = remaining(task);
+  if (left.seconds <= 0) throw timeLimit();
+  if (left.cost <= 0)
+    throw new TaskLimit("cost_exhausted", "Task cost limit reached");
+  if (left.calls < calls)
+    throw new TaskLimit(
+      "budget_exhausted",
+      `Model call limit reached for this turn (${task.budget.calls})`,
+    );
+  return left;
+}
+
+const timeLimit = () => new TaskLimit("wall_time_exhausted", "Task time limit reached");
+
 export function limits(budget: unknown, parent?: Item) {
   const input = delegationBudget.parse(budget ?? {});
   const requested = typeof input === "number" ? { calls: input } : input;
+  const available = parent && check(parent, 1);
   const result: Record<string, number> = {};
   for (const key of ["calls", "cost", "seconds"] as const) {
-    const remaining =
-      key === "seconds"
-        ? ((parent?.deadline ?? Infinity) - Date.now()) / 1000
-        : (parent?.budget?.[key] ?? Infinity) - (parent?.spent?.[key] ?? 0);
-    const value = Math.min(requested[key] ?? Infinity, remaining);
-    ensure(value > 0, "父任务的预算已用完", 429);
+    const value = Math.min(
+      requested[key] ?? Infinity,
+      available?.[key] ?? Infinity,
+    );
     if (Number.isFinite(value)) result[key] = value;
   }
   return {
     budget: result,
     spent: { calls: 0, cost: 0 },
     parentTask: parent?.id,
-    depth: (parent?.depth ?? -1) + 1,
   };
 }
 export function selectModel(backend: string, model?: string) {
@@ -39,7 +85,7 @@ export function selectModel(backend: string, model?: string) {
   const [, provider] = backend.split("/");
   ensure(
     provider && !model.includes("/"),
-    "请填写当前模型服务中的模型名称，或完整模型编号",
+    "Enter a model name from the current provider or a full model identifier",
   );
   return `pi/${provider}/${model}`;
 }
@@ -51,41 +97,40 @@ function* lineage(s: Store, id: string) {
   }
 }
 export function charge(s: Store, id: string, calls: number, cost: number) {
-  s.tx(() => {
+  return s.tx(() => {
+    let available = Infinity;
     for (const row of lineage(s, id)) {
-      const spent = {
-        calls: (row.spent?.calls ?? 0) + calls,
-        cost: (row.spent?.cost ?? 0) + cost,
-      };
-      if (calls) {
-        ensure(
-          row.status !== "cancelled" && (row.deadline ?? Infinity) > Date.now(),
-          "任务已结束或超过时限",
-          429,
-        );
-        ensure(
-          spent.calls <= (row.budget?.calls ?? Infinity) &&
-            spent.cost < (row.budget?.cost ?? Infinity),
-          "委派预算已用完",
-          429,
-        );
-      }
-      s.patch(row.id, { spent });
+      if (calls) available = Math.min(available, check(row, calls).calls);
+      s.patch(row.id, {
+        spent: {
+          calls: (row.spent?.calls ?? 0) + calls,
+          cost: (row.spent?.cost ?? 0) + cost,
+        },
+      });
     }
+    return available;
   });
 }
+
+export function checkContinuation(s: Store, task: Item) {
+  for (const row of lineage(s, task.id)) {
+    if (row.id === task.id) check({ ...row, ...newTurn(row) }, 0);
+    else check(row, 1);
+  }
+}
+
 export function beginBudget(s: Store, task: Item, ctrl: AbortController) {
   const parent = task.parentTask ? s.need(task.parentTask, "task") : undefined;
   const deadline = Math.min(
     task.deadline ?? Date.now() + (task.budget?.seconds ?? Infinity) * 1000,
     parent?.deadline ?? Infinity,
   );
-  ensure(!parent || parent.status !== "cancelled", "父任务已取消", 409);
+  ensure(!parent || parent.status !== "cancelled", "Parent task was cancelled", 409);
   if (!Number.isFinite(deadline)) return;
-  ensure(deadline > Date.now(), "任务已超过时限", 429);
+  if (deadline <= Date.now()) throw timeLimit();
   s.patch(task.id, { deadline });
   const timer = setTimeout(
-    () => ctrl.abort(new Error("任务已超过时限")),
+    () => ctrl.abort(timeLimit()),
     deadline - Date.now(),
   );
   ctrl.signal.addEventListener("abort", () => clearTimeout(timer), {

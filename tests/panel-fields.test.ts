@@ -30,7 +30,7 @@ test("task panel renders execution fields as Markdown and keeps other fields pla
 });
 
 test("other panels keep every field as plain text", () => {
-  for (const panel of ["话题", "项目", "日程", "已归档", "文件"]) {
+  for (const panel of ["项目", "日程", "已归档", "文件"]) {
     const fields = panelFields(panel, row);
     assert.equal(
       fields.some(({ markdown }) => markdown),

@@ -1,3 +1,4 @@
+import type { TreeEdit } from "../../../packages/contracts/tree";
 import { useEffect, useMemo, useState } from "react";
 import type { Node } from "../../../packages/behavior/index.ts";
 import { actionsFor, parentsFor } from "../../../packages/contracts/behavior";
@@ -6,6 +7,7 @@ import { action, flash } from "./api";
 import { confirmChoice } from "./components/Decision";
 import { createNode, nodeTypes } from "./TreeNodes";
 import {
+  LIFE_CHAT,
   newBranch,
   saveBranch,
   triggerDefaults,
@@ -21,29 +23,25 @@ import {
 } from "./treeModel";
 import { at, moveNode, prune, setNode } from "./treeEdits";
 
-function insert(
-  parent: TreeItem,
-  chat: string,
-  name = "",
-  previous?: Node,
-): Edit {
+function insert(parent: TreeItem, name = "", previous?: Node): Edit {
   const trigger = parent.draft?.spec ?? triggerDefaults(parent.group!);
-  const { phase } = trigger;
+  const { phase, on } = trigger;
   const node =
     previous && Object.hasOwn(nodeTypes(phase), previous.type)
       ? previous
-      : createNode(actionsFor[phase][0], phase);
+      : createNode(actionsFor[phase][0], phase, undefined, on);
   const path = parent.path ? [...parent.path, parent.children!.length] : [];
   const draft = parent.draft
     ? setRoot(
         parent.draft,
         setNode(parent.draft.spec.root, path, { ...node, label: name }),
       )
-    : newBranch(name, trigger, chat, node);
+    : newBranch(name, trigger, node);
   const last = parent.children?.findLast((child) => child.draft);
   if (!parent.draft && last) draft.spec.order = last.draft!.spec.order + 100;
   return { draft, path, under: parent.id, creating: true };
 }
+
 function setRoot(draft: Draft, root: Node): Draft {
   return { ...draft, spec: { ...draft.spec, root } };
 }
@@ -70,22 +68,30 @@ function preview(edit: Edit): Edit {
 }
 
 export function useTreeEditor(
-  { chat, data, unsaved }: Workspace,
+  { data, unsaved }: Pick<Workspace, "data" | "unsaved">,
   definition: Definition,
   reload: () => Promise<unknown>,
 ) {
   const [selected, selectId] = useState("");
   const [edit, change] = useState<Edit>();
+  const [addingEntry, setAddingEntry] = useState<string>();
   const [open, show] = useState(false);
   const [busy, lock] = useState(false);
+  const resources = useMemo(
+    () => ({ schedules: data.schedules, projects: data.projects }),
+    [data.schedules, data.projects],
+  );
   const original = useMemo(
-    () => buildTree(definition, data.skills),
-    [definition, data.skills],
+    () => buildTree(definition, data.skills, undefined, resources),
+    [definition, data.skills, resources],
   );
   const pending = useMemo(() => edit && preview(edit), [edit]);
   const model = useMemo(
-    () => (pending ? buildTree(definition, data.skills, pending) : original),
-    [pending, original],
+    () =>
+      pending
+        ? buildTree(definition, data.skills, pending, resources)
+        : original,
+    [pending, original, definition, data.skills, resources],
   );
   const active = edit ? nodeId(edit.draft, edit.path) : selected;
   const item = model.byId.get(active);
@@ -104,44 +110,52 @@ export function useTreeEditor(
     !!edit?.draft.id &&
     original.byId.get(edit.draft.id)?.draft?.revision !== edit.draft.revision;
   const parents = [...original.byId.values()].filter(acceptsChildren);
+
   useEffect(() => {
-    unsaved.current = !!edit;
+    unsaved.current = !!edit || !!addingEntry;
     return () => {
       unsaved.current = false;
     };
-  }, [edit, unsaved]);
+  }, [edit, addingEntry, unsaved]);
+
   function focus(id: string) {
     change(undefined);
+    setAddingEntry(undefined);
     selectId(id);
     show(!!id);
   }
+
   async function leave() {
     return (
       !busy &&
-      (!edit ||
+      ((!edit && !addingEntry) ||
         (await confirmChoice("放弃当前节点的修改？", { accept: "放弃修改" })))
     );
   }
+
   async function select(next: TreeItem) {
     if (next.id === active) return show(true);
     if (await leave()) focus(next.id);
   }
+
   async function add(target?: TreeItem) {
     if (!(await leave())) return;
     const picked = original.byId.get(target?.id ?? selected);
-    change(
-      insert(
-        picked && acceptsChildren(picked) ? picked : original.root,
-        chat.id,
-      ),
-    );
+    if (picked?.entry && !picked.group && acceptsChildren(picked)) {
+      focus(picked.id);
+      setAddingEntry(picked.id);
+      return;
+    }
+    change(insert(picked && acceptsChildren(picked) ? picked : original.root));
     show(true);
   }
+
   function update(draft: Draft) {
     if (current) change({ ...current, draft });
   }
+
   function stage(draft: Draft) {
-    const spec = { ...draft.spec, scope: { conversationId: chat.id } };
+    const spec = { ...draft.spec, scope: {} };
     change({
       draft: { title: draft.title, spec },
       creating: true,
@@ -150,6 +164,7 @@ export function useTreeEditor(
     });
     show(true);
   }
+
   function replace(next: Node) {
     if (current)
       update(
@@ -159,14 +174,13 @@ export function useTreeEditor(
         ),
       );
   }
+
   function reparent(parentId: string) {
     if (!current || !node) return;
     const parent = original.byId.get(parentId)!;
     const { draft, path } = current;
     if (current.creating && (path.length || parent.draft)) {
-      change(
-        insert(parent, chat.id, path.length ? node.label : draft.title, node),
-      );
+      change(insert(parent, path.length ? node.label : draft.title, node));
       return;
     }
     const group = parent.group!;
@@ -178,6 +192,7 @@ export function useTreeEditor(
       spec.root = createNode(actionsFor[spec.phase][0], spec.phase);
     change({ ...current, under: parentId, draft: { ...draft, spec } });
   }
+
   async function run(write: () => Promise<string>, message?: string) {
     if (busy) return;
     lock(true);
@@ -192,34 +207,36 @@ export function useTreeEditor(
       lock(false);
     }
   }
+
   function save() {
     if (!pending || stale) return;
     return run(
-      async () =>
-        nodeId(await saveBranch(chat.id, pending.draft), pending.path),
+      async () => nodeId(await saveBranch(pending.draft), pending.path),
       pending.creating ? "已创建节点" : "已保存",
     );
   }
+
   function toggle(enabled: boolean) {
     if (!item) return;
     return run(async () => {
       if (item.entry)
-        await action(chat.id, "tree.toggle", {
+        await action(LIFE_CHAT, "tree.toggle", {
           id: active,
           expectedRevision: definition.revision,
           enabled,
         });
       else
-        await action(chat.id, enabled ? "rule.enable" : "rule.disable", {
+        await action(LIFE_CHAT, enabled ? "rule.enable" : "rule.disable", {
           id: active,
           expectedRevision: current!.draft.revision,
         });
       return active;
     });
   }
+
   function agent(value?: string) {
     return run(async () => {
-      await action(chat.id, "tree.agent", {
+      await action(LIFE_CHAT, "tree.agent", {
         id: active,
         agent: value ?? null,
         expectedRevision: definition.revision,
@@ -227,6 +244,7 @@ export function useTreeEditor(
       return active;
     });
   }
+
   async function remove() {
     if (!item || !current || edit) return;
     const { draft, path } = current;
@@ -248,15 +266,16 @@ export function useTreeEditor(
     )
       return;
     return run(async () => {
-      if (next) await saveBranch(chat.id, setRoot(draft, next.root));
+      if (next) await saveBranch(setRoot(draft, next.root));
       else
-        await action(chat.id, "rule.delete", {
+        await action(LIFE_CHAT, "rule.delete", {
           id: draft.id,
           expectedRevision: draft.revision,
         });
       return parent;
     }, "已删除节点");
   }
+
   function move(
     source: TreeItem,
     target: TreeItem,
@@ -290,7 +309,7 @@ export function useTreeEditor(
         return flash("相邻节点的执行顺序相同，请先在详情中调整执行顺序");
       if (parent === draft.spec.parent && order === draft.spec.order) return;
       return run(async () => {
-        await saveBranch(chat.id, {
+        await saveBranch({
           ...draft,
           spec: { ...draft.spec, parent, order },
         });
@@ -302,13 +321,13 @@ export function useTreeEditor(
     const result = moveNode(draft.spec.root, path, target.path, mode);
     if (!result) return;
     return run(async () => {
-      await saveBranch(chat.id, setRoot(draft, result.root));
+      await saveBranch(setRoot(draft, result.root));
       return nodeId(draft, result.path);
     });
   }
+
   return {
     data,
-    chat,
     item,
     model,
     original,
@@ -330,6 +349,50 @@ export function useTreeEditor(
     reparent,
     save,
     toggle,
+    revision: definition.revision,
+    limits: definition.limits,
+    addingEntry,
+    startAddEntry: (id: string) => setAddingEntry(id),
+    cancelAddEntry: () => setAddingEntry(undefined),
+    policy: (editOp: TreeEdit) =>
+      run(
+        async () => {
+          const result = await action(LIFE_CHAT, "tree.edit", {
+            id: active,
+            edit: editOp,
+            expectedRevision: definition.revision,
+          });
+          setAddingEntry(undefined);
+          return (
+            result?.nodeId ??
+            (editOp.op === "unwrap"
+              ? (item?.children?.[0]?.id ?? "root")
+              : active)
+          );
+        },
+        editOp.op === "add"
+          ? "已添加节点"
+          : editOp.op === "remove"
+            ? "已删除节点"
+            : "已保存",
+      ),
+    saveLimits: (limits: Record<string, number>) =>
+      run(async () => {
+        await action(LIFE_CHAT, "tree.learning", {
+          limits,
+          expectedRevision: definition.revision,
+        });
+        return active;
+      }, "已保存"),
+    reorderEntry: (id: string, parent: string, index: number) =>
+      run(async () => {
+        await action(LIFE_CHAT, "tree.edit", {
+          id,
+          edit: { op: "move", parent, index },
+          expectedRevision: definition.revision,
+        });
+        return id;
+      }),
     agent,
     remove,
     move,
@@ -338,4 +401,5 @@ export function useTreeEditor(
     setKeyword: (keyword: string) => edit && change({ ...edit, keyword }),
   };
 }
+
 export type TreeEditor = ReturnType<typeof useTreeEditor>;

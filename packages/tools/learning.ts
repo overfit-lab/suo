@@ -1,11 +1,28 @@
+import { preview } from "../behavior/replay.ts";
+import { treeEdit } from "../contracts/tree.ts";
 import { validateSkills } from "../behavior/skillNodes.ts";
-import { eventNames, learningCapabilities } from "../contracts/policies.ts";
-import { ruleGuide, tick, validateTree } from "../behavior/index.ts";
-import { skillSchema } from "../skills/index.ts";
+import { thresholds } from "../contracts/learning.ts";
+import { learningCapabilities } from "../contracts/policies.ts";
+import { ruleGuide, validateTree } from "../behavior/index.ts";
+import {
+  modelApprovalTypeNames,
+  modelBranchNames,
+  modelComparisonNames,
+  modelConversationListNames,
+  modelEventNames,
+  modelLearningNodeNames,
+  modelOperationNames,
+  modelProviderNames,
+  modelStopTargetNames,
+} from "../behavior/modelNames.ts";
+import { ruleForAgent } from "../behavior/root.ts";
+import { skillSummaryForAgent } from "../context/agentView.ts";
+import { skillGuide, skillSchema } from "../skills/definition.ts";
 import { z } from "zod";
 import type { Life } from "../core/life.ts";
 import { ensure } from "../storage/index.ts";
 import { type Expose, text, id, obj } from "./index.ts";
+
 export function learningTools(
   work: Life,
   chat: string,
@@ -15,28 +32,87 @@ export function learningTools(
   const { s } = work;
   expose(
     "tree_get",
-    "View suo's behavior tree, built-in events and rules visible to this chat.",
+    "View the behavior tree, built-in events and rules visible to this chat.",
     {},
     () => ({
       ...work.tree.forAgent(chat),
-      events: eventNames,
+      events: modelEventNames,
+      operations: modelOperationNames,
+      branches: modelBranchNames,
+      stopTargets: modelStopTargetNames,
+      lists: modelConversationListNames,
+      providers: modelProviderNames,
+      comparisons: modelComparisonNames,
+      learningNodes: modelLearningNodeNames,
+      approvalTypes: modelApprovalTypeNames,
       guide: ruleGuide,
     }),
     { read: true },
   );
   expose(
     "rule_simulate",
-    "Simulate the behavior tree with a sample root and event; no side effects.",
-    { root: obj, event: obj },
-    (a) => {
-      validateTree(a.root, "simulation");
-      validateSkills(s, a.root);
-      return tick(a.root, { event: a.event });
+    "Preview a rule in the full tree with sample event facts. Supply definition or root (on defaults to event.kind or message.received), optionally the ID of a rule to replace, and event facts; returns the simulated result, before and after traces, and whether effects changed.",
+    {
+      definition: obj.optional(),
+      root: obj.optional(),
+      id: id.optional(),
+      event: obj,
     },
+    (a) =>
+      preview(
+        s,
+        chat,
+        a.definition ?? {
+          on: a.event.kind ?? "message.received",
+          root: a.root,
+        },
+        { event: a.event, action: a.event.action },
+        a.id,
+      ),
     { read: true },
   );
   const learning = learningCapabilities(s.prefs()["learning.mode"]);
   if (learning.author) {
+    if (chat === "main" && learning.execute)
+      expose(
+        "tree_edit",
+        "Edit any editable behavior tree node with the current root revision from tree_get.",
+        {
+          id,
+          revision: z.number().int().nonnegative(),
+          edit: obj.describe(
+            "guard (when), update (node fields/type/when), add (node under composite), remove, wrap (type and title), unwrap, or move (parent and index)",
+          ),
+        },
+        (args) => {
+          const current = learningCapabilities(s.prefs()["learning.mode"]);
+          ensure(current.author && current.execute, "Enable automatic learning first");
+          const result = work.tree.edit(
+            args.id,
+            treeEdit.parse(args.edit),
+            args.revision,
+            chat,
+          );
+          return { revision: result.version, nodeId: result.nodeId };
+        },
+        { effect: "send", approval: "更改所有聊天的行为树分支或触发条件" },
+      );
+
+    if (chat === "main")
+      expose(
+        "tree_set_learning",
+        "Set shared learning thresholds using all limits and the root revision from tree_get.",
+        { revision: z.number().int().nonnegative(), limits: thresholds },
+        (a) => {
+          ensure(
+            learningCapabilities(s.prefs()["learning.mode"]).author,
+            "Learning is paused",
+          );
+          const result = work.tree.setLimits(a.limits, a.revision);
+          return { revision: result.version, limits: result.limits };
+        },
+        { approval: "更改所有聊天的经验整理和规则提炼条件" },
+      );
     if (chat === "main" && learning.execute)
       expose(
         "tree_set_agent",
@@ -52,8 +128,9 @@ export function learningTools(
         },
         (args) => {
           const current = learningCapabilities(s.prefs()["learning.mode"]);
-          ensure(current.author && current.execute, "请开启自动学习");
-          return work.tree.setAgent(args.id, args.agent, args.revision);
+          ensure(current.author && current.execute, "Enable automatic learning first");
+          const result = work.tree.setAgent(args.id, args.agent, args.revision);
+          return { revision: result.version };
         },
         {
           effect: "send",
@@ -71,7 +148,9 @@ export function learningTools(
         revision: z.number().optional().describe("Rule revision"),
       },
       (a) =>
-        work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
+        ruleForAgent(
+          work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
+        ),
       {
         approval: (args) => {
           const agents = validateTree(args.definition.root, "simulation");
@@ -104,7 +183,7 @@ export function learningTools(
       (a) => {
         ensure(
           learningCapabilities(s.prefs()["learning.mode"]).author,
-          "学习已暂停",
+          "Learning is paused",
         );
         return work.skills.remove(a.id, a.revision);
       },
@@ -118,14 +197,19 @@ export function learningTools(
     );
     expose(
       "skill_learn",
-      'Submit an instruction or JavaScript program skill. Program skills need program and test: program exports main(input) returning {status: "ok"|"escalate"|"needs_input"|"failed"}; test exports main() returning true or {ok:true}; optional check exports main({input, result}) returning true; program may also export named helper functions. Test and check may use named imports only from ./program.mjs, e.g. import { main as run, classify } from "./program.mjs". Each file must export main. No default exports, dynamic imports, top-level await, Node.js, fetch or external modules. Invalid modules return file, line and column before a version is saved. Each program version requires user review before execution, including tests. Skills are shared across chats. Use the Code Mode tool interface await tools.<name>(args) in the calling chat. examples: {input, expected}.',
-      { ...skillSchema.shape, priorId: id.optional() },
-      (a) => work.skills.learn(chat, a, a.priorId, runId),
+      `Submit an instruction or program skill. ${skillGuide} Use priorId to create a new version of an existing skill.`,
+      {
+        ...skillSchema.shape,
+        priorId: id
+          .optional()
+          .describe("Existing skill version ID to create a new version for"),
+      },
+      (a) => skillSummaryForAgent(work.skills.learn(chat, a, a.priorId, runId)),
     );
   }
   if (!learning.execute) return;
-  expose("skill_test", "Run a skill's test.", { id }, (a, active) =>
-    work.skills.test(chat, a.id, active),
+  expose("skill_test", "Run a skill's test.", { id }, async (a, active) =>
+    skillSummaryForAgent(await work.skills.test(chat, a.id, active)),
   );
   expose(
     "skill_run",
@@ -133,7 +217,8 @@ export function learningTools(
     { id, input: obj },
     (a, active) =>
       work.skills.execute(chat, a.id, a.input, active, {
-        trial: true,
+        trial: !s.need(a.id, "skill").enabled,
+        runId,
       }),
   );
   expose(

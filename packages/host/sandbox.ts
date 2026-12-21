@@ -9,7 +9,7 @@ function gitMounts(view: GitView) {
   const { common, worktree } = view;
   ensure(
     dirname(worktree) === join(common, "worktrees"),
-    "请检查隔离副本的 Git 目录",
+    "Check the Git directory of the isolated copy",
     409,
   );
   const files = [
@@ -26,7 +26,7 @@ function gitMounts(view: GitView) {
       if (!existsSync(file)) return [];
       ensure(
         realpathSync(file) === file,
-        "Git 目录已变化，请检查隔离副本",
+        "Git directory changed; check the isolated copy",
         409,
       );
       return ["--ro-bind", file, file];
@@ -43,7 +43,7 @@ export function invocation(
   if (!isolated) return ["bash", ...bash.slice(1)];
   ensure(
     remote || (process.platform === "linux" && existsSync("/usr/bin/bwrap")),
-    "运行隔离命令需要 Linux 和 Bubblewrap",
+    "Isolated commands require Linux and Bubblewrap",
     403,
   );
   const runtime = [

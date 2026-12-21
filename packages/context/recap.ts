@@ -1,24 +1,21 @@
-import type { historyScope } from "./topics.ts";
 import { textTokens } from "./tokens.ts";
 import { createHash } from "node:crypto";
 import { digest, type Store } from "../storage/index.ts";
 import type { Message } from "../contracts/index.ts";
 
 // A rolling fingerprint of exactly the rows visible to the model, including
-// resolved references. Rewinds, topic moves and withdrawals invalidate it.
+// resolved references. Rewinds and withdrawals invalidate it.
 export function historyFor<T extends { id: string }>(
   s: Store,
   current: Message,
-  scope: ReturnType<typeof historyScope>,
   after: number,
   render: (row: Message) => T,
   window?: number,
 ) {
   const { chat, id } = current;
-  const key = "recap_" + digest([chat, scope.key]);
+  const key = "recap_" + digest([chat, "all"]);
   function* read(from: number, through?: number, exclude = id) {
-    for (const row of s.history(chat, exclude, from, through))
-      if (scope.includes(row.meta.topic)) yield row;
+    yield* s.history(chat, exclude, from, through);
   }
   const signature = (through: number, exclude = id, steerRun?: string) => {
     const hash = createHash("sha256");
@@ -77,7 +74,7 @@ export function historyFor<T extends { id: string }>(
   };
   return {
     timeline: {
-      scope: scope.key,
+      scope: "all",
       signature,
       positions,
       after: cached?.through ?? after,

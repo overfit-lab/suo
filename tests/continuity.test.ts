@@ -75,12 +75,11 @@ test("model-facing chat, task and history queries expose useful data without exe
     reply([
       {
         name: "tool_search",
-        args: { query: "chat_get,task_list,message_get,agent_status" },
+        args: { query: "chat_get,task_list,message_get,task_get" },
       },
     ]),
     reply([
       { name: "chat_get", args: { id: "main" } },
-      { name: "agent_status", args: { id: task.id } },
       { name: "task_get", args: { id: task.id } },
       { name: "task_list" },
       { name: "history_search", args: { query: "确认代号青橙" } },
@@ -93,14 +92,14 @@ test("model-facing chat, task and history queries expose useful data without exe
     .filter((row) => row.role === "tool")
     .map((row) => JSON.parse(row.content));
   assert.equal(results[0].id, "main");
-  for (const result of [results[1], results[2], results[3][0]]) {
+  for (const result of [results[1], results[2][0]]) {
     assert.equal(result.id, task.id);
     assert.equal(result.status, task.status);
     assert.equal(result.goal, task.goal);
   }
-  assert.equal(results[4][0].text, answer.text);
-  assert.equal(results[5].text, answer.text);
-  assert.ok(results[6].tools.includes("agent_status"));
+  assert.equal(results[3][0].text, answer.text);
+  assert.equal(results[4].text, answer.text);
+  assert.ok(results[5].tools.includes("task_get"));
   assert.doesNotMatch(
     JSON.stringify(results),
     /"(permission|agentRevision|permissionRevision|runId|binding|backend|meta)":/,
@@ -133,7 +132,6 @@ test("ordinary project wording and short follow-ups retain the earlier decision 
     "继续",
   ]) {
     const { messages } = await send(question);
-    assert.equal(core.s.all("topic").length, 0);
     assert.deepEqual(
       messages.slice(0, 3).map((m) => m.role),
       ["system", "user", "assistant"],
@@ -143,18 +141,6 @@ test("ordinary project wording and short follow-ups retain the earlier decision 
     assert.doesNotMatch(messages.at(-1)!.content, /青梨/);
     assert.ok(messages.at(-1)!.content.endsWith(question));
   }
-});
-
-test("automatic project labels keep the conversation continuous, explicit isolation stays scoped", async (ctx) => {
-  const { core, send } = conversation(ctx);
-  await send("前面定下的代号是青梨。");
-  await send("项目 A，安排周三交付");
-  const { messages } = await send("项目 B，沿用前面的代号");
-  assert.match(JSON.stringify(messages), /青梨/);
-  core.chats.change("main", { fixed: true });
-  const focused = await send("继续");
-  assert.doesNotMatch(JSON.stringify(focused.messages), /青梨|周三交付/);
-  assert.match(JSON.stringify(focused.messages), /沿用前面的代号/);
 });
 
 test("prior actions survive restart as bounded receipts without raw arguments, and disappear on rewind", async (ctx) => {
@@ -254,7 +240,6 @@ test("read-only and limited turns only advertise operations available on this re
     "project_list",
     "task_get",
     "tree_get",
-    "topic_update",
   ])
     assert.ok(names(interactive).includes(name));
   core.chats.change("main", { permission: "plan" });
@@ -284,20 +269,15 @@ test("read-only and limited turns only advertise operations available on this re
   assert.ok(!names(automated).includes("task_create"));
 });
 
-test("disabled history omits earlier replies and receipts at the provider boundary", async (ctx) => {
+test("disabled personal_context omits memory and personal profile while keeping conversation history", async (ctx) => {
   const { core, send } = conversation(ctx);
-  await send(
-    "处理纸张222",
-    reply([{ name: "time_get" }]),
-    reply("处理完了333"),
-  );
-  core.tree.toggle("history", false, core.tree.root().revision);
+  core.memory.add("main", { key: "代号", title: "秘密记忆888" });
+  await send("处理纸张222", reply("处理完了333"));
+  core.tree.toggle("personal_context", false, core.tree.root().revision);
   const { messages } = await send("继续");
-  assert.deepEqual(
-    messages.map((m) => m.role),
-    ["system", "user"],
-  );
-  assert.doesNotMatch(messages[1].content, /处理纸张222|处理完了333|time_get/);
+  const allText = messages.map((m) => m.content).join("\n");
+  assert.match(allText, /处理纸张222/);
+  assert.doesNotMatch(allText, /秘密记忆888/);
 });
 
 test("a worker has its own instructions and can submit a text answer without creating a fake attachment", async (ctx) => {
@@ -321,21 +301,6 @@ test("a worker has its own instructions and can submit a text answer without cre
   );
   assert.equal(core.s.need(job.id).status, "completed");
   assert.equal(core.s.need(job.id).result, "结果42");
-});
-
-test("topic hints carry tasks across automatic labels while a pinned topic limits progress to its own tasks", async (ctx) => {
-  const { core, send } = conversation(ctx);
-  await send("项目 A，先整理文档");
-  const related = await send("顺便帮我总结上面的安排");
-  assert.match(JSON.stringify(related.messages), /先整理文档/);
-  core.task("main", "整理纪要847");
-  const next = await send("项目 B，另外准备一张表");
-  assert.match(next.messages.at(-1)!.content, /整理纪要847/);
-  core.chats.change("main", { fixed: true });
-  assert.doesNotMatch(
-    JSON.stringify((await send("进度如何？")).messages),
-    /整理纪要847/,
-  );
 });
 
 test("attachment pages preserve escaped text and give a usable continuation offset at the provider", async (ctx) => {

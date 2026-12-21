@@ -1,6 +1,6 @@
 import { Library } from "./Library";
 import { ScrollArea } from "./components/ui/scroll-area";
-import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
+import { ViewTabs } from "./components/ui/tabs";
 import { SearchPage } from "./SearchPage";
 import { lazy, Suspense } from "react";
 import { Skeleton } from "./components/ui/skeleton";
@@ -11,7 +11,6 @@ import { Button } from "./components/ui/button";
 
 import type { Workspace } from "./main";
 import { AdvancedConfiguration, Configuration } from "./Configuration";
-import { Inbox } from "./Inbox";
 import { usePanel } from "./usePanel";
 const Settings = lazy(async () => ({
   default: (await import("./Settings")).Settings,
@@ -22,9 +21,10 @@ const BehaviorTree = lazy(async () => ({
 
 import { PanelForm } from "./PanelForm";
 import { PanelRows } from "./PanelRows";
+import { InboxDetail } from "./InboxDetail";
 export function Panel(work: Workspace) {
   if (work.panel !== "行为树" && work.panel !== "设置")
-    return <Page {...work} />;
+    return <Page key={work.chat.id + ":" + work.panel + ":" + (work.item || "")} {...work} />;
   return (
     <Suspense
       fallback={
@@ -70,6 +70,8 @@ function Page(work: Workspace) {
       <div className="page-content" data-page={panel}>
         {panel === "记忆" ? (
           <Library key={panel + chat.id} {...state} />
+        ) : panel === "收件箱" ? (
+          <InboxDetail {...work} />
         ) : (
           <>
             <h1>{panel}</h1>
@@ -107,14 +109,14 @@ function Page(work: Workspace) {
                 </div>
               )}
               {panel === "搜索" && <SearchPage {...work} />}
-              {panel === "收件箱" && <Inbox {...work} />}
               {panel === "技能" && <Configuration {...work} kind="skill" />}
               {state.submit[panel] && <PanelForm {...state} />}
 
               {group[panel] && (
                 <div className="page-list">
-                  {(panel === "任务" || calendar) && (
-                    <Tabs
+                  {panel === "任务" || calendar ? (
+                    <ViewTabs<string>
+                      label={calendar ? "日程状态" : "任务状态"}
                       value={
                         calendar && state.deleted
                           ? "deleted"
@@ -122,27 +124,21 @@ function Page(work: Workspace) {
                             ? "past"
                             : "active"
                       }
-                      onValueChange={(next) => {
+                      options={{
+                        active: calendar ? "待提醒" : "待处理",
+                        past: "已结束",
+                        ...(calendar ? { deleted: "最近删除" } : {}),
+                      }}
+                      change={(next) => {
                         state.setDeleted(next === "deleted");
                         archive(next === "past");
                       }}
                     >
-                      <TabsList
-                        className="tabs"
-                        variant="line"
-                        aria-label={calendar ? "日程状态" : "任务状态"}
-                      >
-                        <TabsTrigger value="active">
-                          {calendar ? "待提醒" : "待处理"}
-                        </TabsTrigger>
-                        <TabsTrigger value="past">已结束</TabsTrigger>
-                        {calendar && (
-                          <TabsTrigger value="deleted">最近删除</TabsTrigger>
-                        )}
-                      </TabsList>
-                    </Tabs>
+                      <PageRows state={state} />
+                    </ViewTabs>
+                  ) : (
+                    <PageRows state={state} />
                   )}
-                  <PageRows state={state} />
                 </div>
               )}
               {panel === "高级配置" && <AdvancedConfiguration {...work} />}
@@ -155,18 +151,10 @@ function Page(work: Workspace) {
 }
 
 function PageRows({ state }: { state: ReturnType<typeof usePanel> }) {
-  const { panel, edit, chat, rows, calendar, done } = state;
+  const { panel, rows, calendar, done } = state;
   const Icon = destinations.find((item) => item.title === panel)?.icon;
   return (
     <>
-      {panel === "话题" && (
-        <Button
-          variant="outline"
-          onClick={() => edit({ fixed: false, focus: null })}
-        >
-          自动识别话题{!chat.fixed ? " ✓" : ""}
-        </Button>
-      )}
       {!rows.length && (
         <Empty className="empty">
           {Icon && <Icon aria-hidden="true" />}

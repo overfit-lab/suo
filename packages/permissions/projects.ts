@@ -26,7 +26,7 @@ export function directoryTarget(store: Store, input: string): Directory {
   checkDirectory(store, target.directory);
   ensure(
     !overlaps(target.directory, defaultProject(store).directory),
-    "请选择与默认项目相互独立的项目目录",
+    "Choose a project directory independent of the default project",
     403,
   );
   return target;
@@ -34,7 +34,7 @@ export function directoryTarget(store: Store, input: string): Directory {
 
 export function verifyDirectory(s: Store, target: Directory) {
   const now = directoryTarget(s, target.directory);
-  ensure(sameDirectory(now, target), "目录已变化，请重新授权", 409);
+  ensure(sameDirectory(now, target), "Directory changed; authorize again", 409);
   return now.directory;
 }
 
@@ -103,7 +103,7 @@ export function projectLookup(s: Store, namespace?: string) {
 
 export function currentWorkspace(store: Store, chat: string) {
   const grant = chatWorkspace(store, chat);
-  ensure(grant, "请先连接项目目录", 403);
+  ensure(grant, "Connect a project directory first", 403);
   return grant;
 }
 
@@ -114,7 +114,7 @@ export function workspaceContext(store: Store, workspace: Workspace) {
   return {
     title: workspace.ssh
       ? sshLabel(workspace.ssh)
-      : (project?.title ?? "临时授权目录"),
+      : (project?.title ?? "Temporary directory"),
     directory: workspace.directory,
     projectId: workspace.projectId,
     ...(workspace.ssh ? { ssh: true } : {}),
@@ -152,7 +152,7 @@ export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
       owner.copy &&
         sameDirectory(owner.copy, grant) &&
         sameDirectory(inspectDirectory(grant.directory), grant),
-      "隔离副本已变化",
+      "Isolated copy changed",
       409,
     );
     return grant.directory;
@@ -164,14 +164,14 @@ export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
         current.binding === grant.binding &&
         sameDirectory(current, grant) &&
         current.namespace === grant.namespace,
-      "工作区授权已改变，请重新确认项目目录",
+      "Workspace authorization changed; confirm the project directory again",
       403,
     );
     if (grant.ssh) return grant.directory;
     if (grant.projectId === defaultProjectId) {
       ensure(
         sameDirectory(inspectDirectory(grant.directory), grant),
-        "默认项目目录已变化，请重新确认",
+        "Default project directory changed; confirm again",
         409,
       );
       return grant.directory;
@@ -183,14 +183,14 @@ export function verifyWorkspace(s: Store, chat: string, grant: Workspace) {
 export function assertWritable(s: Store, chat: string, grant: Workspace) {
   verifyWorkspace(s, chat, grant);
   const owner = projectLookup(s, grant.namespace)(grant.directory);
-  ensure(!owner || owner.binding === grant.binding, "请在对应项目中操作", 403);
+  ensure(!owner || owner.binding === grant.binding, "Operate in the corresponding project", 403);
 }
 export function createProject(
   s: Store,
   title: string,
   projectKind: ProjectKind,
 ) {
-  ensure(title?.trim(), "请输入项目名称");
+  ensure(title?.trim(), "Enter a project name");
   return s.put("project", {
     title: title.trim(),
     ...projectDefaults(projectKind),
@@ -204,7 +204,7 @@ export function clearProjectAccess(s: Store, id: string) {
 }
 
 export function unbindProject(s: Store, id: string) {
-  ensure(id !== defaultProjectId, "请通过默认项目设置更改目录");
+  ensure(id !== defaultProjectId, "Change the directory in default project settings");
   return s.tx(() =>
     s.patch(id, {
       ...clearProjectAccess(s, id),
@@ -229,16 +229,16 @@ export function bindProject(s: Store, project: Item, target: Directory) {
             p.directory === target.directory &&
             (p.namespace || undefined) === (target.namespace || undefined),
         ),
-      "该目录已连接，请选择已有项目",
+      "This directory is already connected; choose an existing project",
       409,
     );
     ensure(
       s.need(project.id, "project").revision === project.revision,
-      "项目已更新，请重新确认",
+      "Project updated; confirm again",
       409,
     );
     const same = project.binding && sameDirectory(project, target);
-    ensure(!project.binding || same, "请先解除当前授权", 409);
+    ensure(!project.binding || same, "Remove the current authorization first", 409);
     if (!same) invalidateProjectSessions(s, project.id);
     return s.patch(project.id, {
       ...target,

@@ -1,35 +1,97 @@
-// The Harness memory_context uses newest-first prefix packing and lends
-// remaining space to project entries first. Explicit references are separate.
 import type { Entry, Files } from "./files.ts";
+
 const budget = 2000;
+const pinnedCap = budget;
 const indexBudget = 1000;
 const noticeLimit = 8;
-export function hotView(files: Files, rows: Entry[], shared: boolean) {
+const recallBoostMs = 6 * 3600_000;
+const maxRecallBoost = 20;
+
+export type MemoryUsage = {
+  count?: number;
+  recallCount?: number;
+  lastRecalled?: number;
+};
+
+function hotRank(row: Entry, use?: MemoryUsage) {
+  const recency = Math.max(row.updated * 1000, use?.lastRecalled ?? 0);
+  const boost = Math.min(use?.recallCount ?? 0, maxRecallBoost) * recallBoostMs;
+  return recency + boost;
+}
+
+export function hotView(
+  files: Files,
+  rows: Entry[],
+  shared: boolean,
+  usage: ReadonlyMap<string, MemoryUsage> = new Map(),
+) {
   const active = rows.filter((r) => !r.archived && r.scope !== "scoped");
-  const project = active.filter((r) => r.scope === "project");
-  const other = active.filter((r) => r.scope !== "project");
+  const pinned = active
+    .filter((r) => r.pinned)
+    .sort((a, b) => b.updated - a.updated);
+  const dynamic = active
+    .filter((r) => !r.pinned)
+    .sort(
+      (a, b) =>
+        hotRank(b, usage.get(b.id)) - hotRank(a, usage.get(a.id)) ||
+        b.updated - a.updated,
+    );
+
   const kept = new Map<string, string>();
   let used = 0;
+  let globalLeft = budget;
+  let projectLeft = budget;
+  let pinnedLeft = pinnedCap;
+
+  function format(row: Entry) {
+    let text = files.text(row, shared);
+    if (row.provenance === "peer")
+      text = `[From ${row.source_project || "another participant"}, reference only] ${text}`;
+    return {
+      line: `[${row.address}] ${text}`,
+      cost: [...row.key].length + [...text].length + 8,
+    };
+  }
+
+  // Tier 1: Pinned memories get first claim up to pinnedCap, leaving room for dynamic entries.
+  const pinnedOverflow: Entry[] = [];
+  for (const row of pinned) {
+    const { line, cost } = format(row);
+    const laneLeft = row.scope === "project" ? projectLeft : globalLeft;
+    if (cost > pinnedLeft || cost > laneLeft) {
+      pinnedOverflow.push(row);
+      continue;
+    }
+    pinnedLeft -= cost;
+    if (row.scope === "project") projectLeft -= cost;
+    else globalLeft -= cost;
+    used += cost;
+    kept.set(row.id, line);
+  }
+
+  // Tier 2: Dynamic entries (plus any pinned overflow) compete by recency + active recall.
+  const restPool = [...pinnedOverflow, ...dynamic];
+  const project = restPool.filter((r) => r.scope === "project");
+  const other = restPool.filter((r) => r.scope !== "project");
   function pack(source: Entry[], space: number) {
     let count = 0;
     for (const row of source) {
-      let text = files.text(row, shared);
-      if (row.provenance === "peer")
-        text = `[From ${row.source_project || "another participant"}, reference only] ${text}`;
-      const cost = [...row.key].length + [...text].length + 8;
+      const { line, cost } = format(row);
       if (cost > space) break;
       space -= cost;
       used += cost;
-      kept.set(row.id, `[${row.address}] ${text}`);
+      kept.set(row.id, line);
       count++;
     }
     source.splice(0, count);
     return space;
   }
-  const spare = pack(other, budget);
-  const rest = pack(project, budget) + spare;
+  const spare = pack(other, globalLeft);
+  const rest = pack(project, projectLeft) + spare;
   pack(other, pack(project, rest));
-  const overflow = active.filter((row) => !kept.has(row.id));
+
+  // Tier 3: Overflow entries remain discoverable via memoryIndex + FTS5 recall.
+  const overflow = [...pinned, ...dynamic].filter((row) => !kept.has(row.id));
   const availableViaRecall: string[] = [];
   let left = indexBudget;
   for (const row of overflow.slice(0, noticeLimit)) {

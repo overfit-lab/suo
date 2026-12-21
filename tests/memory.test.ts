@@ -58,6 +58,72 @@ test("long term entries stay searchable when global and project context budgets 
   assert.throws(() => memory.add("main", { title: "字".repeat(2001) }));
 });
 
+test("actively recalled memories rise into the hot zone ahead of stale entries", (ctx) => {
+  const { core } = fixture(ctx);
+  const { memory } = core;
+  const old = memory.add("main", {
+    scope: "private",
+    key: "core-pref",
+    title: "核心偏好 " + "甲".repeat(1600),
+  });
+  memory.add("main", {
+    scope: "private",
+    key: "recent-1",
+    title: "近期笔记一 " + "乙".repeat(1600),
+  });
+  memory.add("main", {
+    scope: "private",
+    key: "recent-2",
+    title: "近期笔记二 " + "丙".repeat(1600),
+  });
+
+  const before = memory.hot("main");
+  assert.ok(!before.memory.some((line) => line.includes("核心偏好")));
+
+  const found = memory.recall("main", { query: "核心偏好" });
+  assert.equal(found.total, 1);
+  assert.equal(found.items[0].id, old.id);
+
+  const after = memory.hot("main");
+  assert.ok(after.memory.some((line) => line.includes("核心偏好")));
+});
+
+test("pinned memories stay in the hot zone ahead of newer entries and clear pin on archive or scoped move", async (ctx) => {
+  const { core, restart } = fixture(ctx);
+  const { memory } = core;
+  const pinned = memory.add("main", {
+    scope: "private",
+    key: "always-cn",
+    title: "始终使用中文回复 " + "甲".repeat(800),
+  });
+  memory.change("main", "pin", pinned);
+  for (let i = 1; i <= 3; i++) {
+    memory.add("main", {
+      scope: "private",
+      key: `note-${i}`,
+      title: `近期记录${i} ` + "乙".repeat(1200),
+    });
+  }
+
+  const next = await restart();
+  const hot = next.memory.hot("main");
+  assert.ok(hot.memory.some((line) => line.includes("始终使用中文回复")));
+  assert.ok(hot.memory.length >= 2);
+
+  const page = next.memory.page("main", {});
+  assert.equal(page.items[0].id, pinned.id);
+  assert.equal(page.items[0].pinned, true);
+  assert.equal(page.items[0].tier, "pinned");
+
+  const moved = next.memory.change("main", "move", {
+    id: pinned.id,
+    expectedRevision: page.items[0].revision,
+    scope: "scoped",
+  });
+  assert.equal("pinned" in moved && moved.pinned, false);
+  assert.throws(() => next.memory.change("main", "pin", moved));
+});
+
 test("markdown edits update multilingual recall and malformed entries stay isolated across restarts", async (ctx) => {
   const { core, home, restart } = fixture(ctx);
   const dir = join(home, "memory");

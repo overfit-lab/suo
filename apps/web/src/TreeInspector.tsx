@@ -1,254 +1,94 @@
-import { Plus, Trash2, LockKeyhole } from "lucide-react";
-import { actionsFor, parentsFor } from "../../../packages/contracts/behavior";
-import { AgentField } from "./AgentField";
-import { useMemoryCatalog } from "./MemoryList";
+import { useState } from "react";
+import { LockKeyhole, Plus } from "lucide-react";
+import {
+  isLearningNodeId,
+  thresholdFields,
+  thresholdsByNode,
+  type Limits,
+  type Threshold,
+} from "../../../packages/contracts/learning";
+import type { BuiltinSkill } from "../../../packages/contracts/tree";
+import {
+  builtinSkillNames,
+  providerNames,
+  thresholdNames,
+} from "./treeNames";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "./components/ui/native-select";
 import { Switch } from "./components/ui/switch";
-import { confirmChoice } from "./components/Decision";
-import { ScopeField, TriggerField } from "./BranchFields";
-import {
-  branches,
-  createNode,
-  kinds,
-  modifiers,
-  nodeTypes,
-  NodeFields,
-  options,
-} from "./TreeNodes";
-import { availableSkills, triggerDefaults, type Draft } from "./treeDraft";
+import { TreeAddEntryForm, TreeEntryForm } from "./TreeEntryForm";
+import { TreeNodeForm } from "./TreeNodeForm";
+import { TriggerConditions } from "./TreePolicy";
+import { nodeKinds } from "./treeKinds";
+import { TreeNodeIcon } from "./TreeSymbols";
 import { activityText } from "./treeActivity";
-import { acceptsChildren, ancestors, type TreeItem } from "./treeModel";
+import { acceptsChildren, isHardNode, type TreeItem } from "./treeModel";
 import type { TreeEditor } from "./useTreeEditor";
 
-function NodeForm({ editor }: { editor: TreeEditor }) {
-  const {
-    current,
-    node,
-    update,
-    replace,
-    data,
-    chat,
-    edit,
-    parents,
-    reparent,
-    original,
-    stale,
-  } = editor;
-  const { draft, path, creating, under } = current!;
-  const { spec } = draft;
-  const { phase, on, parent } = spec;
-  const value = node!;
-  const scope = spec.scope?.conversationId || chat.id;
-  const { data: catalog = [] } = useMemoryCatalog(
-    scope,
-    data.cursor,
-    value.type === "inject",
+function LearningLimitsSection({
+  fields,
+  limits,
+  onSave,
+}: {
+  fields: readonly Threshold[];
+  limits: Limits;
+  onSave: (next: Record<string, number>) => Promise<unknown>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(fields.map((key) => [key, String(limits[key])])),
   );
-  const setSpec = (fields: Partial<Draft["spec"]>) =>
-    update({ ...draft, spec: { ...spec, ...fields } });
-  const patch = (fields: Record<string, unknown>) =>
-    replace({ ...value, ...fields });
-  const top = !path.length;
-  const name = top ? draft.title : (value.label ?? "");
-  const ready =
-    draft.title.trim() &&
-    on.trim() &&
-    (value.type !== "skill" || value.skillId) &&
-    (!["inject", "remind"].includes(value.type) ||
-      value.memory?.length ||
-      value.template?.trim());
+  const dirty = fields.some((key) => Number(values[key]) !== limits[key]);
+  const valid = fields.every((key) => {
+    const n = Number(values[key]);
+    const { min, max } = thresholdFields[key];
+    return Number.isFinite(n) && n >= min && n <= max;
+  });
+
+  function save() {
+    if (!valid) return;
+    const next = { ...limits };
+    for (const key of fields) next[key] = Number(values[key]);
+    void onSave(next);
+  }
+
   return (
-    <form
-      className="bt-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (ready) editor.save();
-      }}
-    >
-      {top && draft.disabledReason && <p role="status">{draft.disabledReason}</p>}
-      <Label>
-        名称
-        <Input
-          autoFocus={creating}
-          value={name}
-          maxLength={120}
-          required={top}
-          placeholder={top ? "节点名称" : kinds[value.type][0]}
-          onChange={(event) =>
-            top
-              ? update({ ...draft, title: event.target.value })
-              : patch({ label: event.target.value })
-          }
-        />
-      </Label>
-      {(creating || top) && (
-        <Label>
-          上级节点
-          <NativeSelect
-            value={under}
-            onChange={(event) => reparent(event.target.value)}
+    <section className="bt-section" data-suo-slot="learning-limits">
+      <div className="bt-heading">
+        <h3>触发门槛</h3>
+        {dirty && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!valid}
+            onClick={save}
           >
-            {parents
-              .filter(
-                (item) =>
-                  creating ||
-                  (item.group && parentsFor(phase).includes(item.group)),
-              )
-              .map((item) => (
-                <NativeSelectOption key={item.id} value={item.id}>
-                  {Array.from(ancestors(original, item.id))
-                    .reverse()
-                    .map((id) => original.byId.get(id)?.title)
-                    .join(" › ")}
-                </NativeSelectOption>
-              ))}
-          </NativeSelect>
-        </Label>
-      )}
-      {top && (
-        <>
-          <TriggerField
-            parent={parent}
-            phase={phase}
-            on={on}
-            change={(on) => setSpec({ on, dedupeBy: undefined })}
-            changePhase={async (next, event) => {
-              const config = triggerDefaults(parent, next);
-              if (event !== undefined) config.on = event;
-              if (phase.includes("action") && next.includes("action"))
-                config.on = on;
-              if (actionsFor[phase] !== actionsFor[next]) {
-                if (
-                  !creating &&
-                  !(await confirmChoice(
-                    "切换触发时机会替换当前节点和子节点。",
-                    { accept: "切换" },
-                  ))
-                )
-                  return;
-                setSpec({
-                  ...config,
-                  root: createNode(actionsFor[next][0], next),
-                });
-              } else setSpec(config);
-            }}
-          />
-          {creating && phase === "event" && on === "message.received" && (
-            <Label>
-              消息包含
-              <Input
-                placeholder="留空匹配所有消息"
-                value={edit?.keyword ?? ""}
-                onChange={(event) => editor.setKeyword(event.target.value)}
-              />
-            </Label>
-          )}
-          <ScopeField
-            chats={data.chats}
-            value={spec.scope?.conversationId}
-            change={(conversationId) =>
-              setSpec({ scope: { ...spec.scope, conversationId } })
-            }
-          />
-        </>
-      )}
-      <Label>
-        节点类型
-        <NativeSelect
-          value={value.type}
-          onChange={async (event) => {
-            const next = event.target.value;
-            if (
-              value.children &&
-              !creating &&
-              !branches.includes(next) &&
-              !modifiers.includes(next) &&
-              !(await confirmChoice("替换后将移除全部子节点。", {
-                accept: "替换",
-              }))
-            )
-              return;
-            const updated = createNode(
-              next,
-              phase,
-              creating && !value.children ? undefined : value,
-            );
-            if (!top && name) updated.label = name;
-            replace(updated);
-          }}
-        >
-          {options(nodeTypes(phase))}
-        </NativeSelect>
-      </Label>
-      {value.type === "inject" && (
-        <Label>
-          引用记忆
-          <NativeSelect
-            value={value.memory?.[0] || ""}
-            onChange={(event) =>
-              patch({
-                memory: event.target.value ? [event.target.value] : undefined,
-              })
-            }
-          >
-            <NativeSelectOption value="">仅使用文字</NativeSelectOption>
-            {catalog
-              .filter((entry) => entry.status === "confirmed")
-              .map((entry) => (
-                <NativeSelectOption key={entry.id} value={entry.id}>
-                  {entry.title}
-                </NativeSelectOption>
-              ))}
-          </NativeSelect>
-        </Label>
-      )}
-      <NodeFields
-        node={value}
-        phase={phase}
-        trigger={on}
-        skills={availableSkills(data.skills)}
-        patch={patch}
-      />
-      {top && (
-        <Label>
-          执行顺序
-          <Input
-            type="number"
-            step="any"
-            value={spec.order}
-            onChange={(event) => setSpec({ order: Number(event.target.value) })}
-          />
-        </Label>
-      )}
-      {modifiers.includes(value.type) && !creating && (
-        <Button variant="outline" onClick={() => replace(value.children![0])}>
-          移除此层，保留子节点
-        </Button>
-      )}
-      {stale && <div role="alert">节点已有更新，请取消修改后重新选择。</div>}
-      <div className="bt-actions">
-        <Button type="submit" disabled={!edit || !ready || stale}>
-          {creating ? "创建节点" : "保存修改"}
-        </Button>
-        {edit && (
-          <Button variant="ghost" onClick={editor.cancel}>
-            取消
-          </Button>
-        )}
-        {!edit && (
-          <Button variant="ghost" className="red" onClick={editor.remove}>
-            <Trash2 />
-            删除节点
+            保存条件
           </Button>
         )}
       </div>
-    </form>
+      <div className="bt-limit-list">
+        {fields.map((key) => {
+          const { min, max } = thresholdFields[key];
+          return (
+            <Label key={key} className="bt-limit-row">
+              <span>{thresholdNames[key]}</span>
+              <Input
+                type="number"
+                name={key}
+                min={min}
+                max={max}
+                required
+                value={values[key] ?? ""}
+                onValueChange={(nextValue) =>
+                  setValues((prev) => ({ ...prev, [key]: nextValue }))
+                }
+              />
+            </Label>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -262,12 +102,98 @@ export function TreeInspector({
   add: (node: TreeItem) => void;
 }) {
   const { entry, draft } = item;
-  const creating = editor.edit?.creating;
-  const switchable = (entry && !entry.locked) || (draft && !item.path?.length);
+  const addingChild = editor.addingEntry === item.id;
+  const hard = isHardNode(item);
+  const type = editor.node?.type ?? item.type;
+  const kind = nodeKinds[type].name;
+  const stage =
+    entry?.builtin && isLearningNodeId(entry.builtin)
+      ? entry.builtin
+      : undefined;
+  const fields = stage ? (thresholdsByNode[stage] ?? []) : [];
+  const creating = editor.edit?.creating || addingChild;
+  const switchable = (entry && !hard) || (draft && !item.path?.length);
+
+  const limitsSection =
+    fields.length > 0 ? (
+      <LearningLimitsSection
+        key={`${item.id}-${JSON.stringify(editor.limits)}`}
+        fields={fields}
+        limits={editor.limits}
+        onSave={editor.saveLimits}
+      />
+    ) : null;
+
+  const childrenSection =
+    !editor.edit &&
+    !addingChild &&
+    (acceptsChildren(item) || !!item.children?.length) ? (
+      <section className="bt-section" data-suo-slot="tree-children">
+        <div className="bt-heading">
+          <h3>
+            子节点 <span>{item.children?.length ?? 0}</span>
+          </h3>
+          {acceptsChildren(item) && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                entry && !item.group
+                  ? editor.startAddEntry(item.id)
+                  : add(item)
+              }
+            >
+              <Plus size={13} aria-hidden="true" />
+              添加子节点
+            </Button>
+          )}
+        </div>
+        <div className="bt-children-list">
+          {item.children?.map((child) => (
+            <Button
+              key={child.id}
+              size="sm"
+              variant="ghost"
+              data-suo-slot="tree-child"
+              data-suo-tree-tone={nodeKinds[child.type].tone}
+              aria-description={nodeKinds[child.type].name}
+              onClick={() => editor.select(child)}
+            >
+              <TreeNodeIcon type={child.type} size={15} />
+              <span className="truncate">
+                {child.title}
+                {child.type === "condition" && ` · ${child.detail}`}
+              </span>
+              {child.enabled === false && <small>停用</small>}
+              {child.order && <small>{child.order}</small>}
+            </Button>
+          ))}
+        </div>
+      </section>
+    ) : null;
+
   return (
-    <fieldset className="bt-form" disabled={editor.busy}>
-      <div className="bt-heading">
-        <h2>{creating ? "新建行为树节点" : item.title}</h2>
+    <fieldset className="bt-form bt-inspector" disabled={editor.busy}>
+      <div
+        data-suo-slot="tree-identity"
+        data-suo-tree-tone={nodeKinds[type].tone}
+        role="group"
+        aria-label="节点概览"
+      >
+        <TreeNodeIcon type={type} size={20} />
+        <div className="bt-identity-text">
+          <h2>{creating ? "新建行为树节点" : item.title}</h2>
+          <div data-suo-slot="tree-meta">
+            {(creating || kind !== item.title) && <span>{kind}</span>}
+            {!creating && (
+              <span>
+                {item.subtree
+                  ? `${item.subtree.total} 个节点 · ${item.subtree.uses} 次触发`
+                  : activityText(item.stats, item.type === "condition")}
+              </span>
+            )}
+          </div>
+        </div>
         {!creating &&
           (switchable ? (
             <Switch
@@ -277,48 +203,60 @@ export function TreeInspector({
               onCheckedChange={editor.toggle}
             />
           ) : (
-            entry?.locked && <LockKeyhole size={16} aria-label="固定节点" />
+            hard && (
+              <span className="bt-lock-badge" title="固定节点">
+                <LockKeyhole size={14} aria-label="固定节点" />
+              </span>
+            )
           ))}
       </div>
-      {!creating && (
-        <small>
-          {item.subtree
-            ? `${item.subtree.total} 个节点 · ${item.subtree.uses} 次触发`
-            : activityText(item.stats, item.type === "condition")}
-        </small>
+
+      {!addingChild && !creating && entry && item.detail && (
+        <p className="bt-identity-desc">{item.detail}</p>
       )}
-      {!draft && <p>{item.detail}</p>}
-      {entry?.node && (
-        <Label>
-          执行助手
-          <AgentField
-            shared
-            title={`执行助手 · ${item.title}`}
-            trigger={entry.trigger}
-            value={entry.node.agent}
-            change={editor.agent}
-          />
-        </Label>
+
+      {addingChild && <TreeAddEntryForm editor={editor} parent={item} />}
+
+      {!addingChild && entry && hard && (
+        <>
+          <TriggerConditions editor={editor} value={entry.when} />
+          {(entry.providers?.length || entry.builtin) && (
+            <section className="bt-section">
+              <h3>执行内容</h3>
+              {entry.providers?.length && (
+                <p>
+                  资料来源：
+                  {entry.providers
+                    .map((id) => providerNames[id] ?? id)
+                    .join("、")}
+                </p>
+              )}
+              {entry.builtin && (
+                <p>
+                  内置能力：
+                  {builtinSkillNames[entry.builtin as BuiltinSkill] ??
+                    entry.builtin}
+                </p>
+              )}
+            </section>
+          )}
+          {childrenSection}
+        </>
       )}
-      {acceptsChildren(item) && !editor.edit && (
-        <Button variant="outline" onClick={() => add(item)}>
-          <Plus />
-          添加子节点
-        </Button>
+
+      {!addingChild && entry && !hard && (
+        <TreeEntryForm
+          key={`${item.id}-${editor.revision}`}
+          editor={editor}
+          item={item}
+          extraConfig={limitsSection}
+          childrenSection={childrenSection}
+        />
       )}
-      {draft && <NodeForm editor={editor} />}
-      {!editor.edit &&
-        item.children?.map((child) => (
-          <Button
-            key={child.id}
-            size="sm"
-            variant="ghost"
-            className="justify-start"
-            onClick={() => editor.select(child)}
-          >
-            <span className="truncate">{child.title}</span>
-          </Button>
-        ))}
+
+      {draft && (
+        <TreeNodeForm editor={editor} childrenSection={childrenSection} />
+      )}
     </fieldset>
   );
 }

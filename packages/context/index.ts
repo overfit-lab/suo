@@ -1,6 +1,5 @@
 import { messageProject } from "../context/projectScope.ts";
 import { canChooseProject, defaultProjectId } from "../contracts/project.ts";
-import { resolveTopic } from "./topics.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { createCopy } from "../tasks/copy.ts";
 import { chatWorkspace } from "../permissions/projects.ts";
@@ -49,9 +48,6 @@ const chatChanges = z
     model: z.string().min(1).max(300).nullable(),
     effort: z.string().min(1).max(100).nullable(),
     permission: z.string().min(1).max(180).nullable(),
-
-    fixed: z.boolean(),
-    focus: z.string().nullable(),
     expectedRevision: z.number(),
     expectedAgentRevision: z.number().int().nonnegative(),
   })
@@ -75,27 +71,27 @@ export class Chats {
       throughSeq,
       backend,
     } = opts;
-    ensure(!!parentId === (relation === "sub"), "请指定正确的父聊天");
+    ensure(!!parentId === (relation === "sub"), "Specify the correct parent chat");
     const parent = parentId ? this.s.need(parentId, "chat") : undefined;
     if (parent) {
       ensure(
         !parent.archived && !parent.parentId,
-        "只能在可用的顶层聊天开子窗口",
+        "Sub-chats can only be opened from an available top-level chat",
       );
     }
     let projectId = opts.work_in ?? parent?.projectId ?? defaultProjectId;
     let snapshot: Message[] = [];
     if (mode === "fork") {
-      ensure(sourceConversationId && throughSeq, "请选择分支起点");
+      ensure(sourceConversationId && throughSeq, "Choose a branch starting point");
       const source = this.s.need(sourceConversationId, "chat");
       projectId = opts.work_in ?? source.projectId;
-      ensure(throughSeq <= source.lastSeq, "分支起点无效");
+      ensure(throughSeq <= source.lastSeq, "Invalid branch starting point");
       snapshot = this.s
         .messages(source.id, throughSeq + 1, 24)
         .filter((row) => row.status === "done" && !row.meta.suppressed)
         .map((m) => ({ ...m, text: short(m.text), meta: {} }));
-    } else ensure(!sourceConversationId && !throughSeq, "空白聊天不带历史记录");
-    ensure(this.s.need(projectId, "project").binding, "请选择已连接的项目");
+    } else ensure(!sourceConversationId && !throughSeq, "A blank chat cannot include history");
+    ensure(this.s.need(projectId, "project").binding, "Select a connected project");
     return this.s.tx(() => {
       const chat = this.s.put("chat", {
         title: title || "新聊天",
@@ -104,11 +100,10 @@ export class Chats {
         mode,
         parentId,
         projectId,
-        backend: backend || this.s.prefs()["agent.default"],
+        ...(backend ? { backend } : {}),
         sourceConversationId,
         throughSeq,
         snapshot,
-        focusRevision: 0,
         by,
       });
       if (opts.workspace === "new")
@@ -132,12 +127,12 @@ export class Chats {
       .parse(input);
     return this.s.tx(() => {
       const chat = this.s.need(id, "chat");
-      ensure(canChooseProject(chat), "请在新聊天中选择项目", 409);
+      ensure(canChooseProject(chat), "Choose a project in a new chat", 409);
       const project = this.s.need(projectId, "project");
-      ensure(project.binding, "请先连接项目", 409);
+      ensure(project.binding, "Connect a project first", 409);
       ensure(
         workspace === "share" || project.projectKind === "folder",
-        "请选择本机目录来创建隔离副本",
+        "Select a local directory to create an isolated copy",
       );
       const copies = { ...chat.savedCopies };
       if (chat.copy) copies[chat.copy.source.binding] = chat.copy;
@@ -166,11 +161,11 @@ export class Chats {
     if (expectedAgentRevision !== undefined) {
       ensure(
         keys.every((key) => agentFields.includes(key)),
-        "请单独更新助手设置",
+        "Update assistant settings separately",
       );
       ensure(
         expectedAgentRevision === (chat.agentRevision ?? 0),
-        "助手设置已更新，请刷新后再试",
+        "Assistant settings updated; refresh and try again",
         409,
       );
     }
@@ -181,38 +176,47 @@ export class Chats {
     if (changes.permission)
       ensure(
         permissionValues.includes(changes.permission),
-        "请选择可用的权限模式",
+        "Choose an available permission mode",
       );
     if ("model" in changes && changes.model !== chat.model)
       changes.effort ??= null;
-    ensure(!(id === "main" && changes.archived), "主对话不可归档");
-    if (changes.focus)
-      ensure(
-        this.s.need(changes.focus, "topic").chat === id,
-        "话题不属于这个聊天",
-      );
+    ensure(!(id === "main" && changes.archived), "The main chat cannot be archived");
+    const switchedModel =
+      ("backend" in changes && changes.backend !== chat.backend) ||
+      ("model" in changes && changes.model !== chat.model);
     const updated = this.s.patch(
       id,
       {
         ...changes,
+        ...(switchedModel ? { contextUsage: null } : {}),
         ...(keys.some((key) => agentFields.includes(key))
           ? { agentRevision: (chat.agentRevision ?? 0) + 1 }
           : {}),
         ...(changes.title ? { named: true, titleSource: null } : {}),
-        ...("focus" in changes
-          ? { focusRevision: chat.focusRevision + 1 }
-          : {}),
       },
       expectedRevision,
     );
     if (updated.archived) invalidateSessions(this.s, id);
+    if (
+      chat.delegatedTask &&
+      ("backend" in changes || "model" in changes || "effort" in changes)
+    ) {
+      const linked = this.s.get(chat.delegatedTask);
+      if (linked?.kind === "task") {
+        this.s.patch(linked.id, {
+          ...(updated.backend !== undefined ? { backend: updated.backend } : {}),
+          model: updated.model ?? undefined,
+          effort: updated.effort ?? undefined,
+        });
+      }
+    }
     return updated;
   }
   remove(id: string, rev?: number) {
     const c = this.s.need(id, "chat");
-    ensure(id !== "main", "此聊天不可删除", 409);
+    ensure(id !== "main", "This chat cannot be deleted", 409);
 
-    ensure(!rev || rev === c.revision, "记录已变化", 409);
+    ensure(!rev || rev === c.revision, "Item changed", 409);
     ensure(
       !this.s
         .all("task", id)
@@ -226,7 +230,7 @@ export class Chats {
         ![...this.s.queue(), ...this.s.queue("running")].some(
           (m) => m.chat === id,
         ),
-      "存在未结束的任务、审批、操作或消息",
+      "There are unfinished tasks, approvals, operations or messages",
       409,
     );
     ensure(
@@ -234,7 +238,7 @@ export class Chats {
         .all("task")
         .some((row) => row.targetChat === id && row.status === "running") &&
         !this.s.all("execution", id).some((row) => row.status === "running"),
-      "请先停止执行中的任务",
+      "Stop running tasks first",
       409,
     );
     const files = this.s.all("file", id);
@@ -268,7 +272,7 @@ export class Chats {
   }
   file(chat: string, name: string, bytes: Buffer, generated = false) {
     this.s.need(chat, "chat");
-    ensure(bytes.length <= 20 * 1024 * 1024, "单个附件不能超过 20 MiB");
+    ensure(bytes.length <= 20 * 1024 * 1024, "A single attachment cannot exceed 20 MiB");
     const id = uid("file");
     writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" });
     return this.s.put(
@@ -287,7 +291,7 @@ export class Chats {
   }
   copyFile(id: string, from: string, to: string) {
     const file = this.s.need(id, "file");
-    ensure(file.chat === from, "附件不属于这个聊天", 403);
+    ensure(file.chat === from, "Attachment does not belong to this chat", 403);
     return this.file(
       to,
       file.title,
@@ -297,78 +301,9 @@ export class Chats {
   }
   readFile(id: string, chat: string) {
     const file = this.s.need(id, "file");
-    ensure(file.chat === chat, "文件不属于这个聊天", 403);
-    ensure(file.size <= 2 * 1024 * 1024, "文件过大，请先分段");
+    ensure(file.chat === chat, "File does not belong to this chat", 403);
+    ensure(file.size <= 2 * 1024 * 1024, "File is too large; split it into parts first");
     return readFileSync(this.path(id), "utf8");
-  }
-  topic(chat: string, title: string, update: Record<string, any> = {}) {
-    const old = this.s.all("topic", chat).find((t) => t.title === title);
-    return this.s.put("topic", { chat, title, ...update }, old?.id);
-  }
-  link(chat: string, messageId: string, topic: string) {
-    const m = this.s.msg(messageId);
-    ensure(
-      m.chat === chat && this.s.need(topic, "topic").chat === chat,
-      "无法跨聊天改动话题",
-    );
-    if (m.meta.topic === topic) return;
-    this.s.tx(() => {
-      const old = m.meta.topic && this.s.get(m.meta.topic);
-      const target = this.s.need(topic, "topic");
-      const affected = new Set([messageId]);
-      this.s.updateMessage(messageId, m.status, { topic });
-      for (const reply of this.s.db
-        .prepare(
-          `SELECT id,status FROM messages WHERE chat=? AND json_extract(meta,'$.replyTo')=? AND role!='user'`,
-        )
-        .all(chat, messageId)) {
-        this.s.updateMessage(String(reply.id), String(reply.status), { topic });
-        affected.add(String(reply.id));
-      }
-      if (old) {
-        const moved = (old.decisions || []).filter(
-          (decision: any) => decision.source === messageId,
-        );
-        const remaining = (old.decisions || []).filter(
-          (decision: any) => decision.source !== messageId,
-        );
-        if (moved.length || old.source === messageId) {
-          this.s.patch(old.id, {
-            decisions: remaining,
-            checkpoint: remaining
-              .slice(-8)
-              .map((row: any) => row.text)
-              .join("\n\n"),
-            source: remaining.at(-1)?.source,
-          });
-          this.s.patch(topic, {
-            decisions: [...(target.decisions || []), ...moved],
-            checkpoint: [
-              target.checkpoint,
-              ...moved.map((row: any) => row.text),
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-          });
-        }
-      }
-      for (const kind of ["task"])
-        for (const row of this.s.all(kind, chat))
-          if (affected.has(row.source)) this.s.patch(row.id, { topic });
-      const current = this.s.need(chat, "chat");
-      if (current.compact)
-        this.s.patch(chat, {
-          compact: current.compact.map((row: Message) =>
-            affected.has(row.id) ? { ...row, meta: { topic } } : row,
-          ),
-        });
-      this.s.put("topicCorrection", {
-        chat,
-        messageId,
-        topic,
-        previous: m.meta.topic,
-      });
-    });
   }
   send(
     id: string,
@@ -379,51 +314,29 @@ export class Chats {
     const body = postMessage.parse(input);
     return this.s.once("msg:" + id + ":" + body.clientMessageId, body, () => {
       const chat = this.s.need(id, "chat");
-      ensure(!chat.archived, "请先恢复已归档的聊天", 409);
+      ensure(!chat.archived, "Restore the archived chat first", 409);
       ensure(
         body.historyRevision === undefined ||
           body.historyRevision === (chat.historyRevision || 0),
-        "聊天已回退，请核对上下文后再发送",
+        "Chat was rewound; check the context before sending",
         409,
       );
       const selection = messageProject(this.s, chat, source, body.projectId);
       const quote = body.replyTo ? this.s.msg(body.replyTo) : null;
-      ensure(!quote || quote.chat === id, "引用不属于此聊天");
+      ensure(!quote || quote.chat === id, "Quote does not belong to this chat");
       for (const file of body.attachmentIds)
-        ensure(this.s.need(file, "file").chat === id, "附件不属于这个聊天");
-      const { topic, candidates, separate } = resolveTopic(
-        this,
-        chat,
-        body,
-        quote,
-        source,
-      );
-      if (
-        topic &&
-        !quote &&
-        topic !== chat.focus &&
-        source !== "automation" &&
-        (body.focusRevision === undefined ||
-          chat.focusRevision === body.focusRevision)
-      )
-        this.change(id, { focus: topic });
+        ensure(this.s.need(file, "file").chat === id, "Attachment does not belong to this chat");
       const m = this.s.add(
         id,
         "user",
         body.text,
         {
-          topic,
-          candidates:
-            candidates.length > 1 ? candidates.map((row) => row.id) : undefined,
-          separate,
           files: body.attachmentIds,
           replyTo: body.replyTo,
           clientMessageId: body.clientMessageId,
           waitForTurn: body.mode === "queue",
           ...selection,
           ...origin,
-          focusBefore: chat.focus ?? null,
-          focusRevision: chat.focusRevision,
         },
         source,
         "queued",

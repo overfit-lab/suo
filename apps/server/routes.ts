@@ -1,3 +1,4 @@
+import { learningFacts } from "../../packages/learning/schedule.ts";
 import {
   projectWorkspace,
   verifyWorkspace,
@@ -20,8 +21,8 @@ import {
   type Node,
 } from "../../packages/behavior/evaluator.ts";
 import { blackboard } from "../../packages/autonomy/index.ts";
-import { phaseNames, type Phase } from "../../packages/contracts/behavior.ts";
-import { inboxPage } from "../../packages/core/inbox.ts";
+import { phaseIds } from "../../packages/contracts/behavior.ts";
+import { inboxItem, inboxPage } from "../../packages/core/inbox.ts";
 import { readProfile, writeProfile } from "../../packages/storage/profile.ts";
 import { searchService } from "../../packages/tools/web.ts";
 import { z } from "zod";
@@ -34,6 +35,9 @@ import {
   workspaceDirectory,
 } from "../../packages/contracts/index.ts";
 import { sanitize } from "../../packages/context/index.ts";
+import { contextUsage } from "../../packages/context/usage.ts";
+import { resolveChatModel } from "../../packages/context/modelSettings.ts";
+import { transport } from "../../packages/runtimes/capabilities.ts";
 import { apiKey } from "../../packages/storage/credentials.ts";
 import { ledger } from "../../packages/memory/ledger.ts";
 import type { FastifyInstance } from "fastify";
@@ -120,6 +124,7 @@ export function registerRoutes({
   route("GET", "/profile/:id", (id) => readProfile(s, id));
   route("PATCH", "/profile/:id", (id, body) => writeProfile(s, id, body));
   route("GET", "/inbox", (_, __, q) => inboxPage(s, q.filter, q.before));
+  route("GET", "/inbox/:id", (id) => inboxItem(s, id));
   route("GET", "/bootstrap", () => core.snapshot());
   route("POST", "/assistants/refresh", () => core.runtime.installed(true));
   route("GET", "/health", () => ({ ok: true, web: dev || existsSync(ui) }));
@@ -176,10 +181,10 @@ export function registerRoutes({
   });
   route("GET", "/conversations/:id/options", (id) => {
     const chat = s.need(id, "chat");
-    const name = chat.backend || s.prefs()["agent.default"];
-    if (!name) return {};
-    backend(core, name);
-    return core.runtime.options(name, chat.model);
+    const resolved = resolveChatModel(s.prefs(), chat);
+    if (!resolved.backend) return {};
+    backend(core, resolved.backend);
+    return core.runtime.options(resolved.backend, resolved.model || undefined);
   });
   route("PATCH", "/conversations/:id", (id, args) => {
     if (args.backend) backend(core, args.backend);
@@ -205,10 +210,16 @@ export function registerRoutes({
       id,
       Number(q.beforeSeq) || undefined,
       Math.min(250, Math.max(1, +q.limit || 100)),
-      q.topicId,
     );
     const live = core.live.get(id);
     const turns = activityFor(s, id, messages, live?.id);
+    const resolved = resolveChatModel(s.prefs(), c);
+    const activeBackend = resolved.backend;
+    const external = !!activeBackend && transport(activeBackend) === "acp";
+    let contextWindow: number | undefined;
+    try {
+      contextWindow = core.runtime.window(activeBackend);
+    } catch {}
     return {
       messages: messages.map((row) => ({
         ...row,
@@ -216,6 +227,11 @@ export function registerRoutes({
         activity: turns.get(activityId(row) ?? ""),
       })),
       live: live ? { ...live, activity: turns.get(live.id) } : null,
+      context: contextUsage(s, id, {
+        window: contextWindow,
+        external,
+        model: resolved.model,
+      }),
       cursor: s.cursor(),
       historyRevision: c.historyRevision || 0,
       revision: c.revision,
@@ -272,6 +288,10 @@ export function registerRoutes({
     core.scheduleDrain();
     return result;
   });
+  route("GET", "/learning/:id", (id) => {
+    s.need(id, "chat");
+    return s.all("learningReport", id, 30);
+  });
   route("GET", "/memory/:id/index", (id) => core.memory.catalog(id));
   route("GET", "/memory/:id", (id, _, q) =>
     core.memory.page(id, {
@@ -318,18 +338,22 @@ export function registerRoutes({
     const { chat, phase, on, facts } = z
       .object({
         chat: z.string(),
-        phase: z.enum(Object.keys(phaseNames) as Phase[]),
+        phase: z.enum([...phaseIds, "approval"]),
         on: z.string().min(1),
         facts: z.record(z.string(), z.unknown()),
       })
       .parse(args);
+    const now = typeof facts.now === "number" ? facts.now : Date.now();
+    const defaults =
+      phase === "event" && on === "clock.tick" ? learningFacts(core, now) : {};
     const { run } = program(
       core.tree,
       phase,
       on,
       chat,
       {
-        ...blackboard(s, chat, Date.now(), core.live.has(chat)),
+        ...blackboard(s, chat, now, core.live.has(chat)),
+        ...defaults,
         ...facts,
       },
       false,
@@ -352,7 +376,7 @@ export function registerRoutes({
   route("GET", "/skills/:id/versions", (id) =>
     s.all("skill").filter((r) => r.skillId === s.need(id, "skill").skillId),
   );
-  for (const kind of ["topic", "task", "run", "skill", "connector", "approval"])
+  for (const kind of ["task", "run", "skill", "connector", "approval"])
     route("GET", `/${kind}s/:id`, (id) => s.need(id, kind));
   route("GET", "/tasks/:id/activity", (id) => taskActivity(s, id));
   route("GET", "/context/:id", (id) => s.need(id, "run").context || {});

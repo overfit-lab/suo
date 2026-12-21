@@ -14,14 +14,12 @@ import {
 interface PendingOptions {
   chatId: string;
   messages: Message[];
-  focusRevision?: number;
   historyRevision?: number;
 }
 
 export function usePendingMessages({
   chatId,
   messages,
-  focusRevision,
   historyRevision,
 }: PendingOptions) {
   const [items, setItems] = useState<PendingMessage[]>([]);
@@ -89,7 +87,6 @@ export function usePendingMessages({
       createdAt: Date.now(),
       state: "sending",
       request: createRequest(draft, clientMessageId, {
-        focusRevision,
         historyRevision,
       }),
     };
@@ -135,7 +132,6 @@ export function usePendingMessages({
       state: "sending",
       failure: undefined,
       request: createRequest(draft, nextId, {
-        focusRevision,
         historyRevision,
       }),
     };

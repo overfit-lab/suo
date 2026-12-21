@@ -157,7 +157,6 @@ test("Web help explains chat management and lists commands available in the curr
   assert.equal(response.status, 200);
   const { text } = (await response.json()) as { text: string };
   assert.match(text, /\/chat rename <聊天> <新标题>/);
-  assert.match(text, /\/topic move <消息编号> <话题>/);
   assert.doesNotMatch(text, /\/exit|npm stop/);
 });
 

@@ -6,10 +6,13 @@ export function installAssistant(core: Suo) {
     values: { ...core.s.prefs(), "agent.default": testModel },
   });
   const original = core.runtime.run.bind(core.runtime);
+  const reflect = core.runtime.reflect.bind(core.runtime);
+  core.runtime.reflect = async (request) =>
+    request.backend === testModel ? "{}" : reflect(request);
   core.runtime.run = async (request) => {
     if (request.backend !== testModel) return original(request);
     const { tools, input } = request;
-    const { topic, files = [] } = request.context;
+    const { files = [] } = request.context;
     if (tools.result_submit) {
       const contents = [];
       for (const { id } of files)
@@ -36,16 +39,6 @@ export function installAssistant(core: Suo) {
         auto: !!files.length,
       });
       return `已添加待办「${title}」。`;
-    }
-    if (topic) {
-      const checkpoint = [topic.checkpoint, input].filter(Boolean).join(" ");
-      await tools.topic_update.call({
-        id: topic.id,
-        checkpoint,
-        decision: input,
-        expectedRevision: topic.revision,
-      });
-      return checkpoint + " 还没有相关任务";
     }
     return input;
   };

@@ -26,30 +26,37 @@ export function formatCurrentTime(
       ? DateTime.fromMillis(instant, { zone })
       : DateTime.fromISO(instant, { zone, setZone: true }).setZone(zone);
   if (!time.isValid) return;
-  const local = time.setLocale("zh-CN");
+  const local = time.setLocale("en-US");
   return `${local.toFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZZ")} ${local.toFormat("cccc")} ${local.zoneName ?? zone}`;
 }
 
+const units = (value: number, unit: string) =>
+  `${value} ${unit}${value === 1 ? "" : "s"}`;
+
 function formatDuration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 60) return units(seconds, "second");
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分钟`;
+  if (minutes < 60) return units(minutes, "minute");
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
     const rest = minutes % 60;
-    return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+    return rest
+      ? `${units(hours, "hour")} ${units(rest, "minute")}`
+      : units(hours, "hour");
   }
   const days = Math.floor(hours / 24);
   const rest = hours % 24;
-  return rest ? `${days} 天 ${rest} 小时` : `${days} 天`;
+  return rest
+    ? `${units(days, "day")} ${units(rest, "hour")}`
+    : units(days, "day");
 }
 
 export function formatAgo(then: number, now = Date.now()) {
   const elapsed = now - then;
-  return elapsed < 60000 ? "刚刚" : `${formatDuration(elapsed)}前`;
+  return elapsed < 60000 ? "just now" : `${formatDuration(elapsed)} ago`;
 }
 
 export function formatRunningFor(start: number, now = Date.now()) {
-  return `已运行 ${formatDuration(Math.max(0, now - start))}`;
+  return `Running for ${formatDuration(Math.max(0, now - start))}`;
 }

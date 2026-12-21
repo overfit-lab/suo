@@ -21,12 +21,12 @@ export function saveEntry(
   const title = (args.title ?? old?.title)?.trim();
   const repeat = args.repeat ?? old?.repeat ?? "once";
   const zone = args.zone ?? old?.zone ?? s.prefs().timezone;
-  ensure(title && repeats.includes(repeat), "请填写标题并选择重复周期");
-  ensure(IANAZone.isValidZone(zone) || zone === "UTC", "时区无效");
+  ensure(title && repeats.includes(repeat), "Enter a title and choose a repeat interval");
+  ensure(IANAZone.isValidZone(zone) || zone === "UTC", "Invalid time zone");
   const start = calendarTime(args.at ?? old?.start, zone);
   const moved =
     old?.start !== start || old.zone !== zone || old.repeat !== repeat;
-  ensure(Number.isFinite(start), "请填写有效的开始时间");
+  ensure(Number.isFinite(start), "Enter a valid start time");
   const until =
     args.until === undefined
       ? old?.until
@@ -37,10 +37,10 @@ export function saveEntry(
         : calendarTime(args.until, zone);
   ensure(
     until === undefined || (Number.isFinite(until) && until > start),
-    "结束时间应晚于开始时间",
+    "End time must be later than start time",
   );
   const note = args.note ?? old?.note ?? "";
-  ensure(typeof note === "string" && note.length <= 8192, "备注最多 8192 字");
+  ensure(typeof note === "string" && note.length <= 8192, "Note must be at most 8192 characters");
   const row = {
     chat,
     title,
@@ -51,11 +51,6 @@ export function saveEntry(
     note,
     by: old?.by ?? by,
   };
-  if (old?.meeting)
-    ensure(
-      repeat === "once" && until && until - start <= 86400000,
-      "会议时长应在一天内",
-    );
   const now = Date.now();
   const missed = start < now - 1000 ? latestOccurrence(row, now) : undefined;
   const next = nextOccurrence(row, missed ?? start - 1);
@@ -72,13 +67,6 @@ export function saveEntry(
             last: undefined,
           }
         : {}),
-      ...(old?.meeting
-        ? {
-            duration: (until! - start) / 60000,
-            soon: start - 600000,
-            notified: moved ? undefined : old.notified,
-          }
-        : {}),
     },
     old?.id,
     old?.revision,
@@ -87,10 +75,10 @@ export function saveEntry(
 function authorize(row: Item, chat: string, by: Actor) {
   ensure(
     by === "owner" || (row.by === "agent" && row.chat === chat),
-    "助手只能修改自己在本聊天创建的日程",
+    "Assistants can only modify schedules they created in this chat",
     403,
   );
-  ensure(row.status !== "deleted", "请先恢复日程", 409);
+  ensure(row.status !== "deleted", "Restore the schedule first", 409);
 }
 export function removeEntry(s: Store, row: Item, chat: string, by: Actor) {
   authorize(row, chat, by);
@@ -121,7 +109,7 @@ export function trimDeleted(s: Store) {
   }
 }
 export function restoreEntry(s: Store, row: Item) {
-  ensure(row.status === "deleted", "请选择已删除的日程");
+  ensure(row.status === "deleted", "Select a deleted schedule");
   return s.patch(
     row.id,
     {
@@ -146,9 +134,9 @@ export function recordOutcome(
   authorize(row, chat, by);
   ensure(
     Number.isFinite(at) && occurrences(row, at, at + 1).next().value === at,
-    "请选择本日程的有效日期",
+    "Choose a valid occurrence for this schedule",
   );
-  ensure(outcome?.trim() && outcome.length <= 8192, "请填写结果，最多 8192 字");
+  ensure(outcome?.trim() && outcome.length <= 8192, "Enter an outcome of up to 8192 characters");
   const id = occurrenceId(row, at);
   return s.put(
     "occurrence",
@@ -179,6 +167,7 @@ export function queueDue(s: Store, row: Item, now: number) {
           at,
           title: row.title,
           note: row.note,
+          repeat: row.repeat,
         },
         occurrenceId(row, at),
       );

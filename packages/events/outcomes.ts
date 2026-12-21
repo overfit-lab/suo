@@ -1,7 +1,11 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
 import { enqueue } from "./index.ts";
-import { taskReport } from "../tasks/reports.ts";
+import {
+  taskChatMessage,
+  taskNotice,
+  taskReport,
+} from "../tasks/reports.ts";
 
 export function finishAction(
   s: Store,
@@ -44,6 +48,9 @@ export function finishTask(
       source: "task",
       taskId: id,
       taskReport: taskReport(s, task),
+      notice: taskNotice(s, task),
+      chatMessage: taskChatMessage(s, task),
+      files: task.artifacts,
       title: task.title,
       correlationId: id,
     });

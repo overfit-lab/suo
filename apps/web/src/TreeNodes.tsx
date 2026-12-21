@@ -1,8 +1,15 @@
+import type { Limits } from "../../../packages/contracts/learning";
+import { stopTargetNames } from "./treeNames";
+import {
+  fields,
+  describeGuard,
+  type ConditionResources,
+} from "./treeConditions";
 import {
   branches,
   modifiers,
-  stopTargets,
   actionsFor,
+  stopTargetIds,
   type Phase,
 } from "../../../packages/contracts/behavior";
 export { branches, modifiers };
@@ -13,97 +20,55 @@ import {
 import { Label } from "./components/ui/label";
 import { Textarea } from "./components/ui/textarea";
 import { Input } from "./components/ui/input";
-import {
-  Bell,
-  Blocks,
-  ArrowRight,
-  CircleHelp,
-  ArrowRightLeft,
-  CircleStop,
-  CheckCheck,
-  Clock3,
-  Filter,
-  ChevronsRight,
-  RefreshCw,
-  MessageSquareText,
-  Sparkles,
-  CircleMinus,
-  type LucideIcon,
-} from "lucide-react";
+import { nodeKinds } from "./treeKinds";
 import type { Node } from "../../../packages/behavior/index.ts";
 import { type Item } from "./api";
 import { AgentField, agentTitle } from "./AgentField";
-export const kinds: Record<string, [string, LucideIcon, string]> = {
-  selector: ["择一执行", CircleHelp, "依次尝试，首个成功即结束"],
-  sequence: ["顺序执行", ArrowRight, "依次执行，任一步失败即结束"],
-  parallel: ["并行执行", ChevronsRight, "同时运行各分支"],
-  timeout: ["执行限时", Clock3, "超时后停止当前分支"],
-  inverter: ["反转结果", ArrowRightLeft, "将成功与失败互换"],
-  retry: ["失败重试", RefreshCw, "动作失败后重新尝试"],
-  cooldown: ["冷却时间", Clock3, "暂时跳过重复触发"],
-  force_success: ["忽略失败", CheckCheck, "继续执行后续步骤"],
-  condition: ["条件判断", Filter, "根据输入选择分支"],
-  remind: ["发送提醒", Bell, "发送到当前聊天和收件箱"],
-  agent: ["交给助手", Sparkles, "选择处理这一步的助手"],
-  inject: ["补充资料", MessageSquareText, "为本轮对话提供资料"],
-  skill: ["运行技能", Blocks, "使用已保存的技能版本"],
-  ask: ["请求审批", CheckCheck, "等待你确认后再执行"],
-  stop: ["停止执行", CircleStop, "停止本次执行"],
-  nothing: ["不执行操作", CircleMinus, "直接返回成功"],
-};
+import { ConditionLeafEditor } from "./TreeConditionLeaf";
 export function nodeTypes(phase: Phase) {
   return Object.fromEntries(
     [...branches, ...modifiers, "condition", ...actionsFor[phase]].map(
-      (type) => [type, kinds[type][0]],
+      (type) => [type, nodeKinds[type].name],
     ),
   );
 }
-export const operations: Record<string, string> = {
-  eq: "等于",
-  ne: "不等于",
-  contains: "包含",
-  in: "属于",
-  exists: "存在",
-  gt: "大于",
-  lt: "小于",
-  gte: "至少",
-  lte: "至多",
-};
-export const fields: Record<string, string> = {
-  quiet: "处于免打扰时段",
-  remaining: "剩余自动唤醒次数",
-  pendingTasks: "等待补充的任务数",
-  activeIntentions: "待跟进事项数",
-  "event.conflict": "日程冲突",
-  "event.text": "消息内容",
-  "event.title": "标题",
-  "event.source": "消息来源",
-  "action.name": "操作名称",
-  "action.status": "操作状态",
-  busy: "助手忙碌",
-};
 export const states: Record<string, string> = {
   cancelled: "已停止",
   success: "通过",
   failure: "未通过",
   unknown: "缺少信息",
 };
-export const options = (dict: Record<string, string>) =>
-  Object.entries(dict).map(([value, label]) => (
+export const options = (
+  names: Record<string, string>,
+  ids: readonly string[] = Object.keys(names),
+) =>
+  ids.map((value) => (
     <NativeSelectOption key={value} value={value}>
-      {label}
+      {names[value] ?? value}
     </NativeSelectOption>
   ));
-export const stringify = (value: any) =>
-  value === true ? "是" : value === false ? "否" : String(value ?? "");
-export function summary(node: Node, skills: Item[]) {
+export function summary(
+  node: Node,
+  skills: Item[],
+  limits: Limits,
+  resources?: ConditionResources,
+) {
   if (node.type === "stop" && node.target === "branch")
-    return stopTargets.branch;
+    return stopTargetNames.branch;
   if (node.type === "agent" && node.agent)
     return [agentTitle(node.agent), node.reason].filter(Boolean).join(" · ");
   switch (node.type) {
     case "condition":
-      return `${fields[node.path] || node.path} ${operations[node.op]} ${node.op === "exists" ? "" : stringify(node.value)}`;
+      return describeGuard(
+        {
+          path: node.path,
+          op: node.op,
+          value: node.value,
+          ref: node.ref,
+        },
+        limits,
+        resources,
+      );
     case "parallel":
       return node.policy === "any"
         ? "至少一个通过"
@@ -121,21 +86,31 @@ export function summary(node: Node, skills: Item[]) {
       );
     default:
       return String(
-        node.template || node.reason || kinds[node.type][2],
+        node.template || node.reason || nodeKinds[node.type].description,
       ).replace(
         /{{(event\.title|event\.text)}}/g,
         (_, key) => `「${fields[key]}」`,
       );
   }
 }
-export function createNode(type: string, phase: string, previous?: Node): Node {
+export function createNode(
+  type: string,
+  phase: string,
+  previous?: Node,
+  trigger?: string,
+): Node {
+  const conditionDefault =
+    trigger === "schedule.due"
+      ? { path: "event.scheduleId", op: "eq", value: "" }
+      : trigger === "clock.tick"
+        ? { path: "busy", op: "eq", value: false }
+        : phase.includes("action")
+          ? { path: "action.name", op: "eq", value: "" }
+          : { path: "event.text", op: "contains", value: "" };
   const defaults: Record<string, object> = {
-    condition: {
-      path: phase.includes("action") ? "action.name" : "event.text",
-      op: "contains",
-      value: "",
-    },
+    condition: conditionDefault,
     remind: { template: "" },
+    message: { template: "" },
     inject: { template: "" },
     agent: { reason: "" },
     parallel: { policy: "all" },
@@ -149,7 +124,7 @@ export function createNode(type: string, phase: string, previous?: Node): Node {
       ? branches.includes(type) && branches.includes(previous.type)
         ? previous.children
         : [previous]
-      : [createNode("condition", phase)];
+      : [createNode("condition", phase, undefined, trigger)];
   return node;
 }
 export function NodeFields({
@@ -157,24 +132,33 @@ export function NodeFields({
   phase,
   trigger,
   skills,
+  resources,
   patch,
+  hideAgent = false,
 }: {
   node: Node;
   phase: string;
   trigger: string;
   skills: Item[];
+  resources?: ConditionResources;
   patch: (changes: Record<string, unknown>) => void;
+  hideAgent?: boolean;
 }) {
   const output = (
-    <Label>
-      结果名称（选填）
-      <Input
-        placeholder="供后续节点引用"
-        value={node.output ?? ""}
-        onChange={(event) => patch({ output: event.target.value || undefined })}
-      />
-      {node.output && <small>{`引用方式 {{results.${node.output}}}`}</small>}
-    </Label>
+    <details className="bt-disclosure" open={!!node.output}>
+      <summary>保存输出供后续步骤引用</summary>
+      <Label>
+        结果名称
+        <Input
+          placeholder="如 summary"
+          value={node.output ?? ""}
+          onValueChange={(nextValue) =>
+            patch({ output: nextValue || undefined })
+          }
+        />
+        {node.output && <small>{`引用方式 {{results.${node.output}}}`}</small>}
+      </Label>
+    </details>
   );
   switch (node.type) {
     case "stop":
@@ -188,7 +172,7 @@ export function NodeFields({
               value={node.target ?? "run"}
               onChange={(event) => patch({ target: event.target.value })}
             >
-              {options(stopTargets)}
+              {options(stopTargetNames, stopTargetIds)}
             </NativeSelect>
           </Label>
           <p>
@@ -202,126 +186,24 @@ export function NodeFields({
       );
     case "condition":
       return (
-        <>
-          <Label>
-            判断字段
-            <NativeSelect
-              value={fields[node.path] ? node.path : ""}
-              onChange={(event) =>
-                patch({
-                  path: event.target.value,
-                  value:
-                    node.op === "in"
-                      ? []
-                      : ["event.conflict", "busy", "quiet"].includes(
-                            event.target.value,
-                          )
-                        ? true
-                        : [
-                              "pendingTasks",
-                              "remaining",
-                              "activeIntentions",
-                            ].includes(event.target.value)
-                          ? 0
-                          : "",
-                })
-              }
-            >
-              {options(fields)}
-              <NativeSelectOption value="">自定义字段</NativeSelectOption>
-            </NativeSelect>
-          </Label>
-          {!fields[node.path] && (
-            <Input
-              aria-label="字段路径"
-              value={node.path}
-              onChange={(event) => patch({ path: event.target.value })}
-            />
-          )}
-          <Label>
-            判断方式
-            <NativeSelect
-              value={node.op}
-              onChange={(event) =>
-                patch({
-                  op: event.target.value,
-                  value:
-                    event.target.value === "in"
-                      ? []
-                      : Array.isArray(node.value)
-                        ? ""
-                        : node.value,
-                })
-              }
-            >
-              {options(operations)}
-            </NativeSelect>
-          </Label>
-          {node.op !== "exists" &&
-            (node.op === "in" ? (
-              <Label>
-                备选值，用逗号分隔
-                <Input
-                  value={Array.isArray(node.value) ? node.value.join(",") : ""}
-                  onChange={(event) =>
-                    patch({ value: event.target.value.split(/[,，]/) })
-                  }
-                />
-              </Label>
-            ) : (
-              <>
-                <Label>
-                  值类型
-                  <NativeSelect
-                    value={typeof node.value}
-                    onChange={(event) =>
-                      patch({
-                        value:
-                          event.target.value === "number"
-                            ? 0
-                            : event.target.value === "boolean"
-                              ? true
-                              : "",
-                      })
-                    }
-                  >
-                    <NativeSelectOption value="string">文字</NativeSelectOption>
-                    <NativeSelectOption value="number">数字</NativeSelectOption>
-                    <NativeSelectOption value="boolean">
-                      是或否
-                    </NativeSelectOption>
-                  </NativeSelect>
-                </Label>
-                <Label>
-                  比较值
-                  {typeof node.value === "boolean" ? (
-                    <NativeSelect
-                      value={String(node.value)}
-                      onChange={(event) =>
-                        patch({ value: event.target.value === "true" })
-                      }
-                    >
-                      <NativeSelectOption value="true">是</NativeSelectOption>
-                      <NativeSelectOption value="false">否</NativeSelectOption>
-                    </NativeSelect>
-                  ) : (
-                    <Input
-                      type={typeof node.value === "number" ? "number" : "text"}
-                      value={node.value ?? ""}
-                      onChange={(event) =>
-                        patch({
-                          value:
-                            typeof node.value === "number"
-                              ? Number(event.target.value)
-                              : event.target.value,
-                        })
-                      }
-                    />
-                  )}
-                </Label>
-              </>
-            ))}
-        </>
+        <ConditionLeafEditor
+          standalone
+          value={{
+            path: node.path ?? "",
+            op: node.op ?? "eq",
+            value: node.value,
+            ref: node.ref,
+          }}
+          resources={resources}
+          change={(next) =>
+            patch({
+              path: next.path,
+              op: next.op,
+              value: next.value,
+              ref: next.ref,
+            })
+          }
+        />
       );
     case "parallel":
       return (
@@ -355,15 +237,12 @@ export function NodeFields({
             type="number"
             min={1}
             max={retry ? 3 : undefined}
-            value={node[key] ?? (retry ? 1 : 60)}
-            onChange={(event) =>
+            value={String(node[key] ?? (retry ? 1 : 60))}
+            onValueChange={(nextValue) =>
               patch({
                 [key]: Math.max(
                   1,
-                  Math.min(
-                    retry ? 3 : Infinity,
-                    Math.floor(Number(event.target.value)),
-                  ),
+                  Math.min(retry ? 3 : Infinity, Math.floor(Number(nextValue))),
                 ),
               })
             }
@@ -402,11 +281,12 @@ export function NodeFields({
       );
     case "inject":
     case "remind":
+    case "message":
     case "agent": {
       const key = node.type === "agent" ? "reason" : "template";
       return (
         <>
-          {node.type === "agent" && (
+          {node.type === "agent" && !hideAgent && (
             <Label>
               执行助手
               <AgentField
@@ -417,16 +297,31 @@ export function NodeFields({
               />
             </Label>
           )}
+          {node.type === "remind" && (
+            <Label>
+              提醒标题（选填）
+              <Input
+                value={node.titleTemplate ?? ""}
+                placeholder="默认使用规则名称"
+                onValueChange={(titleTemplate) =>
+                  patch({ titleTemplate: titleTemplate || undefined })
+                }
+              />
+            </Label>
+          )}
           <Label>
-            {node.type === "agent"
-              ? "交给助手的要求"
-              : node.type === "inject"
-                ? "补充资料"
-                : "提醒内容"}
+            {
+              {
+                agent: "交给助手的要求",
+                inject: "补充资料",
+                remind: "提醒内容",
+                message: "消息内容",
+              }[node.type]
+            }
             <Textarea
               rows={3}
               value={node[key] || ""}
-              onChange={(event) => patch({ [key]: event.target.value })}
+              onValueChange={(nextValue) => patch({ [key]: nextValue })}
             />
           </Label>
           {node.type === "agent" && output}

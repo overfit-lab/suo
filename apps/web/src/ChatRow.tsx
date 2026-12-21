@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Undo2,
   CircleCheckBig,
-  ChevronDown,
   Copy,
   FileText,
   GitBranch,
@@ -23,7 +22,7 @@ import {
 } from "lucide-react";
 import { Reply } from "./Reply";
 import { action, flash, download, timestamp, type Message } from "./api";
-import { Dropdown, IconButton, RadioMenu } from "./components/Actions";
+import { Dropdown, IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { askValue, confirmChoice } from "./components/Decision";
 import { stateLabels } from "../../../packages/contracts/labels.ts";
@@ -76,7 +75,6 @@ export function renderMessage(
       (["web", "cli", "qq"].includes(source.source) &&
         !source.meta.suppressed));
   const editHere = editing?.id === row.id;
-  const linkedTopic = data.topics.find((topic) => topic.id === row.meta.topic);
   const tasks = data.tasks.filter(
     (task) =>
       task.source === row.id || (!task.source && task.id === row.meta.task),
@@ -126,15 +124,14 @@ export function renderMessage(
               )}
               {row.reference === null && <small>引用来源已不可用</small>}
               {row.reference && (
-                <Button
-                  variant="plain"
-                  size="plain"
+                <button
+                  type="button"
                   onClick={() => go(row.reference!.chat, row.reference!.id)}
                 >
                   <blockquote className="text-left">
                     {row.reference.text}
                   </blockquote>
-                </Button>
+                </button>
               )}
               {quoted && <blockquote>{quoted.text.slice(0, 120)}</blockquote>}
               {row.meta.files?.map((id: string) => (
@@ -169,8 +166,8 @@ export function renderMessage(
                         block: "nearest",
                       });
                     }}
-                    onChange={(event) =>
-                      setEditing({ ...editing, text: event.target.value })
+                    onValueChange={(nextValue) =>
+                      setEditing({ ...editing, text: nextValue })
                     }
                     onKeyDown={(event) => {
                       if (event.nativeEvent.isComposing) return;
@@ -212,70 +209,30 @@ export function renderMessage(
                 </form>
               ) : user ? (
                 <div className="user-text">{row.text}</div>
-              ) : row.meta.batchResult ? (
-                <details>
-                  <summary>已完成 · {row.meta.batchResult}</summary>
-                  <Reply text={row.text} />
-                </details>
               ) : (
                 <Reply text={row.text} error={row.meta.error} />
               )}
               {tasks.map((task) => (
                 <div key={task.id}>
-                  <Button
-                    variant="plain"
-                    size="plain"
+                  <button
+                    type="button"
                     className="task-card"
                     onClick={() => openChild("任务", task.id)}
                   >
                     <CircleCheckBig />
                     <span className="truncate">{task.title}</span>
                     <small>{stateLabels[task.status]}</small>
-                  </Button>
+                  </button>
                   {task.status === "running" && task.chat === row.chat && (
                     <TaskProgress task={task} data={data} current />
                   )}
                 </div>
               ))}
               {row.role === "user" &&
-                (linkedTopic ||
-                  row.source === "cli" ||
-                  row.source === "qq") && (
+                (row.source === "cli" || row.source === "qq") && (
                   <div className="flex justify-end items-center gap-2 mt-1">
                     {row.source === "cli" && <small>来自终端</small>}
                     {row.source === "qq" && <small>来自 QQ</small>}
-                    {linkedTopic && (
-                      <RadioMenu
-                        label="所属话题"
-                        value={linkedTopic.id}
-                        align="end"
-                        options={data.topics
-                          .filter((topic) => topic.chat === chat.id)
-                          .map((topic) => ({
-                            label: topic.title,
-                            value: topic.id,
-                          }))}
-                        change={async (id) => {
-                          await action(chat.id, "topic.move", {
-                            messageId: row.id,
-                            id,
-                          });
-                          flash("已更正话题");
-                        }}
-                      >
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 min-w-0 max-w-full shrink"
-                          title={linkedTopic.title}
-                        >
-                          <span className="truncate">
-                            # {linkedTopic.title}
-                          </span>
-                          <ChevronDown />
-                        </Button>
-                      </RadioMenu>
-                    )}
                   </div>
                 )}
               {optimistic && pending?.state === "sending" && (
@@ -363,8 +320,8 @@ export function renderMessage(
               )}
             </BubbleContent>
           </Bubble>
-          {!editHere && !optimistic && (
-            <MessageFooter className="message-actions">
+          {!editHere && !optimistic && (() => {
+            const timeEl = (
               <time
                 title={timestamp(row.created, data.preferences.timezone)}
                 dateTime={new Date(row.created).toISOString()}
@@ -373,110 +330,127 @@ export function renderMessage(
                   `${data.projects.find((p) => p.id === row.meta.projectId)?.title ?? "项目"} · `}
                 {clock.format(row.created)}
               </time>
-              <Usage usage={row.activity?.usage} />
-              {own && writable && (
-                <IconButton
-                  label="修改"
-                  disabled={!revisable || !!editing}
-                  onClick={() => {
-                    follow.current = false;
-                    setEditing({
-                      id: row.id,
-                      text: row.text,
-                      tail: tail!.id,
-                    });
-                  }}
-                >
-                  <Pencil />
-                </IconButton>
-              )}
-              {canRetry && writable && (
-                <IconButton
-                  label="重新生成"
-                  disabled={!revisable || !!editing}
-                  onClick={() => revise(row, "retry")}
-                >
-                  <RotateCcw />
-                </IconButton>
-              )}
-              <IconButton
-                label="复制"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(row.text);
-                  flash("已复制");
-                }}
+            );
+            return (
+              <MessageFooter
+                className="message-actions"
+                data-latest={row.id === tail?.id || undefined}
               >
-                <Copy />
-              </IconButton>
-              <IconButton
-                label="引用"
-                onClick={() => {
-                  quote(row);
-                  textarea.current?.focus();
-                }}
-              >
-                <ReplyIcon />
-              </IconButton>
-              {row.status === "done" &&
-                data.chats.some(
-                  (item) => !item.archived && item.id !== chat.id,
-                ) && (
-                  <Dropdown
-                    items={data.chats
-                      .filter((item) => !item.archived && item.id !== chat.id)
-                      .map((item) => ({
-                        id: item.id,
-                        label: item.title,
-                        onClick: async () => {
-                          if (
-                            !(await confirmChoice(
-                              `在「${item.title}」中引用这条消息？`,
-                              { accept: "引用" },
-                            ))
-                          )
-                            return;
-                          await action(chat.id, "chat.reference", {
-                            messageId: row.id,
-                            id: item.id,
-                          });
-                          go(item.id);
-                        },
-                      }))}
-                  >
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label="引用到聊天"
-                      title="引用到聊天"
+                {!user && timeEl}
+                <div className="message-actions-primary">
+                  {own && writable && (
+                    <IconButton
+                      label="修改"
+                      disabled={!revisable || !!editing}
+                      onClick={() => {
+                        follow.current = false;
+                        setEditing({
+                          id: row.id,
+                          text: row.text,
+                          tail: tail!.id,
+                        });
+                      }}
                     >
-                      <Forward />
-                    </Button>
-                  </Dropdown>
-                )}
-              {writable &&
-                (own || (row.role === "assistant" && row.id !== tail?.id)) && (
+                      <Pencil />
+                    </IconButton>
+                  )}
                   <IconButton
-                    label="回退到这里"
-                    disabled={!revisable || !!editing}
-                    onClick={() => revise(row, "rewind")}
+                    label="复制"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(row.text);
+                      flash("已复制");
+                    }}
                   >
-                    <Undo2 />
+                    <Copy />
                   </IconButton>
-                )}
-              <IconButton
-                label="从这里创建分支"
-                onClick={() =>
-                  create({
-                    mode: "fork",
-                    sourceConversationId: chat.id,
-                    throughSeq: row.seq,
-                  })
-                }
-              >
-                <GitBranch />
-              </IconButton>
-            </MessageFooter>
-          )}
+                  {canRetry && writable && (
+                    <IconButton
+                      label="重新生成"
+                      disabled={!revisable || !!editing}
+                      onClick={() => revise(row, "retry")}
+                    >
+                      <RotateCcw />
+                    </IconButton>
+                  )}
+                  <Usage usage={row.activity?.usage} />
+                </div>
+                <div className="message-actions-secondary">
+                  <span className="action-sep" aria-hidden="true" />
+                  <IconButton
+                    label="引用"
+                    onClick={() => {
+                      quote(row);
+                      textarea.current?.focus();
+                    }}
+                  >
+                    <ReplyIcon />
+                  </IconButton>
+                  {row.status === "done" &&
+                    data.chats.some(
+                      (item) => !item.archived && item.id !== chat.id,
+                    ) && (
+                      <Dropdown
+                        items={data.chats
+                          .filter(
+                            (item) => !item.archived && item.id !== chat.id,
+                          )
+                          .map((item) => ({
+                            id: item.id,
+                            label: item.title,
+                            onClick: async () => {
+                              if (
+                                !(await confirmChoice(
+                                  `在「${item.title}」中引用这条消息？`,
+                                  { accept: "引用" },
+                                ))
+                              )
+                                return;
+                              await action(chat.id, "chat.reference", {
+                                messageId: row.id,
+                                id: item.id,
+                              });
+                              go(item.id);
+                            },
+                          }))}
+                      >
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label="引用到聊天"
+                          title="引用到聊天"
+                        >
+                          <Forward />
+                        </Button>
+                      </Dropdown>
+                    )}
+                  {writable &&
+                    (own ||
+                      (row.role === "assistant" && row.id !== tail?.id)) && (
+                      <IconButton
+                        label="回退到这里"
+                        disabled={!revisable || !!editing}
+                        onClick={() => revise(row, "rewind")}
+                      >
+                        <Undo2 />
+                      </IconButton>
+                    )}
+                  <IconButton
+                    label="从这里创建分支"
+                    onClick={() =>
+                      create({
+                        mode: "fork",
+                        sourceConversationId: chat.id,
+                        throughSeq: row.seq,
+                      })
+                    }
+                  >
+                    <GitBranch />
+                  </IconButton>
+                </div>
+                {user && timeEl}
+              </MessageFooter>
+            );
+          })()}
         </MessageContent>
       </ChatMessage>
     </article>

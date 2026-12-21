@@ -11,11 +11,11 @@ export async function runProgram(
   signal: AbortSignal,
   timeout?: number,
 ): Promise<any> {
-  ensure(skill.program && skill[entry], "没有对应的可执行程序");
+  ensure(skill.program && skill[entry], "No executable program for this entry");
   signal.throwIfAborted();
   ensure(
     Buffer.byteLength(JSON.stringify({ input })) <= 2097152,
-    "技能输入超过 2 MiB",
+    "Skill input exceeds 2 MiB",
   );
   const module = compileSkill(skill, entry)[entry];
   return new CodeMode().run(

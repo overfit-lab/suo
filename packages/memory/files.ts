@@ -29,7 +29,7 @@ export const bodySchema = z
   .min(1)
   .refine(
     (text) => Array.from(text).length <= entryChars,
-    `记忆最长 ${entryChars} 字`,
+    `Memory must be at most ${entryChars} characters`,
   );
 const header = z
   .object({
@@ -52,6 +52,7 @@ const header = z
     archive_reason: z.string().optional(),
     outline: z.string().optional(),
     sealed_payload: z.string().optional(),
+    pinned: z.boolean().optional(),
     revision: z.number().int().positive().default(1),
     id: z
       .string()
@@ -114,7 +115,7 @@ function parse(data: string) {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
     data.replaceAll("\r\n", "\n"),
   );
-  ensure(match, "请检查记忆文件格式");
+  ensure(match, "Check the memory file format");
   const meta = memoryMetadata(match[1]);
   return { head: header.parse(meta), body: bodySchema.parse(match[2]) };
 }
@@ -138,7 +139,7 @@ export class Files {
     this.dir = join(home, "memory");
     for (const path of [this.dir, join(this.dir, "archive")]) {
       mkdirSync(path, { recursive: true, mode: 0o700 });
-      ensure(lstatSync(path).isDirectory(), "请检查记忆目录");
+      ensure(lstatSync(path).isDirectory(), "Check the memory directory");
     }
     this.finishMove();
     this.loadCache();
@@ -174,7 +175,7 @@ export class Files {
     for (const name of [from, to])
       ensure(
         typeof name === "string" && /^(archive\/)?[^/\\]+\.md$/.test(name),
-        "请检查记忆移动记录",
+        "Check the memory move record",
       );
     const dest = join(this.dir, to);
     if (existsSync(dest) && digest(readFileSync(dest)) === hash)
@@ -186,14 +187,14 @@ export class Files {
     const errors: string[] = [];
     for (const prefix of ["", "archive/"]) {
       const dir = join(this.dir, prefix);
-      ensure(lstatSync(dir).isDirectory(), "请检查记忆目录");
+      ensure(lstatSync(dir).isDirectory(), "Check the memory directory");
       for (const name of readdirSync(dir).sort()) {
         if (!name.endsWith(".md")) continue;
         const file = prefix + name;
         const path = join(this.dir, file);
         try {
           const stat = lstatSync(path, { bigint: true });
-          ensure(stat.isFile() && stat.size < 1000000n, "记忆文件无效");
+          ensure(stat.isFile() && stat.size < 1000000n, "Invalid memory file");
           const stamp = [stat.ctimeNs, stat.mtimeNs, stat.size].join("-");
           const cached = this.stamps.get(file);
           if (cached?.stamp === stamp) {
@@ -260,9 +261,9 @@ export class Files {
   private indexDigest = "";
   read(row: Entry) {
     const path = join(this.dir, row.file);
-    ensure(lstatSync(path).isFile(), "请检查记忆文件");
+    ensure(lstatSync(path).isFile(), "Check the memory file");
     const data = parse(readFileSync(path, "utf8"));
-    ensure(address(data.head) === row.address, "记忆已更新，请刷新", 409);
+    ensure(address(data.head) === row.address, "Memory changed; refresh", 409);
     return data;
   }
   text(row: Entry, shared = false) {
@@ -271,7 +272,7 @@ export class Files {
     if (shared) {
       ensure(
         head.visibility === "shared" && !head.sealed_payload,
-        "请选择公开记忆",
+        "Select a public memory",
       );
       return body;
     }
@@ -289,7 +290,7 @@ export class Files {
         ? prior.file.split("/").at(-1)!
         : filename(head));
     const path = join(this.dir, file);
-    ensure(prior?.file === file || !existsSync(path), "同名记忆已存在", 409);
+    ensure(prior?.file === file || !existsSync(path), "A memory with that key already exists", 409);
     const data =
       "---\n" +
       Object.entries(head)

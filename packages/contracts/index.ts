@@ -49,7 +49,6 @@ export interface Message {
 export interface Snapshot {
   chats: Item[];
   tasks: Item[];
-  topics: Item[];
   files: Item[];
   memoryErrors: number;
   intentions: Item[];
@@ -66,7 +65,6 @@ export interface Snapshot {
     until?: number;
     status: string;
   }[];
-  morning?: Item;
   snapshots: {
     id: string;
     projectId: string;
@@ -109,14 +107,12 @@ export const postMessage = z
     text: z.string().trim().max(65536).default(""),
     clientMessageId: idSchema,
     attachmentIds: z.array(idSchema).max(12).default([]),
-    topicHint: idSchema.optional(),
-    focusRevision: z.number().int().optional(),
     historyRevision: z.number().int().nonnegative().optional(),
     replyTo: idSchema.optional(),
     mode: z.enum(["now", "queue", "steer"]).default("now"),
   })
   .strict()
-  .refine((d) => d.text || d.attachmentIds.length, "消息不能为空");
+  .refine((d) => d.text || d.attachmentIds.length, "Message cannot be empty");
 const rewindTarget = z.object({
   messageId: idSchema,
   lastMessageId: idSchema,

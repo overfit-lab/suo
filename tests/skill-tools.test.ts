@@ -59,8 +59,8 @@ test("nested skill checks require their own review and reject circular calls", a
   await authorizeSkill(core, outer.id);
   const check = (id: string) =>
     core.skills.run("main", outer.id, "program", { id });
-  await assert.rejects(check(inner.id), /授权/);
+  await assert.rejects(check(inner.id), /[Aa]uthoriz/);
   await authorizeSkill(core, inner.id);
   assert.equal(await check(inner.id), true);
-  await assert.rejects(check(outer.id), /循环/);
+  await assert.rejects(check(outer.id), /cycle/);
 });

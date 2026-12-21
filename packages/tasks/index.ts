@@ -1,6 +1,15 @@
+import { invalidateSessions } from "../runtimes/session.ts";
+import { turnLimitReached } from "../contracts/policies.ts";
 import { executionChat } from "../context/projectScope.ts";
+import { resolveTaskModel } from "../context/modelSettings.ts";
 import { sourceAuthority } from "../permissions/authority.ts";
-import { limits, selectModel } from "./limits.ts";
+import {
+  canDelegate,
+  checkContinuation,
+  limits,
+  newTurn,
+  selectModel,
+} from "./limits.ts";
 import { taskWorkspace, verifyWorkspace } from "../permissions/projects.ts";
 import type { Workspace } from "../permissions/directories.ts";
 import { finishTask } from "../events/outcomes.ts";
@@ -29,7 +38,7 @@ export function planTask(
   if (access.workspace === "none") {
     ensure(
       args.projectId === undefined && args.directory === undefined,
-      "请指定目录访问权限",
+      "Specify directory access",
     );
     return;
   }
@@ -52,22 +61,22 @@ export function task(
   permissionRevision?: number,
   parent?: Item,
 ) {
-  ensure(title.trim(), "请填写任务");
+  ensure(title.trim(), "Enter a task");
   const row = executionChat(this.s, chat);
+  const depth = (parent?.depth ?? 0) + Number(!!opts.delegated);
   ensure(
-    !parent ||
-      (parent.chat === chat && parent.status === "running" && parent.depth < 8),
-    "请检查父任务状态和委派深度",
+    !parent || (parent.chat === chat && parent.status === "running"),
+    "Parent task has ended",
   );
+  if (opts.delegated) ensure(canDelegate(this.s, parent), "Delegation depth limit reached");
   ensure(
     !opts.workspace || ["new", "share"].includes(opts.workspace),
-    "请选择有效的工作区",
+    "Select a valid workspace mode",
   );
-  const model = opts.model || parent?.model;
-  const backend = selectModel(
-    opts.backend || row.backend || this.s.prefs()["agent.default"],
-    model,
-  );
+  const resolved = resolveTaskModel(this.s.prefs(), row, opts, parent);
+  const model = resolved.model || undefined;
+  const effort = resolved.effort || undefined;
+  const backend = selectModel(resolved.backend, model);
   const access = requestedTaskAccess(opts);
   const plan = authorized
     ? { grant: authorized }
@@ -75,16 +84,16 @@ export function task(
   const workspace = plan && "grant" in plan ? plan.grant : undefined;
   const workspaceRequest = plan && "request" in plan ? plan.request : undefined;
   if (workspace?.ssh)
-    ensure(opts.workspace !== "new", "SSH 目录请使用共享工作区");
+    ensure(opts.workspace !== "new", "Use the shared workspace for SSH directories");
   if (parent)
     ensure(
       access.workspace === "none" || !!workspace,
-      "请先确认父任务的工作区",
+      "Confirm the parent task workspace first",
       403,
     );
   const status = opts.auto ? "queued" : "pending_dispatch";
   const relation = opts.relation ?? "worker";
-  ensure(["sub", "new", "worker"].includes(relation), "请选择有效的任务类型");
+  ensure(["sub", "new", "worker"].includes(relation), "Select a valid task relation");
   const notify =
     opts.notify ??
     (relation === "sub"
@@ -94,7 +103,7 @@ export function task(
         : "on_done");
   const files = opts.files || [];
   for (const f of files)
-    ensure(this.s.need(f, "file").chat === chat, "附件无权访问");
+    ensure(this.s.need(f, "file").chat === chat, "No access to the attachment");
   return this.s.put("task", {
     chat,
     title,
@@ -102,8 +111,11 @@ export function task(
     status,
     goal: opts.goal || title,
     model,
+    effort,
     workspace: opts.workspace ?? "share",
     ...limits(opts.budget, parent),
+    delegated: !!opts.delegated,
+    depth,
     inheritedCopy: workspace?.copy ? workspace : undefined,
     access,
     workspaceRequest,
@@ -127,11 +139,17 @@ export function task(
     due: opts.due || null,
     notify,
     batchId: notify === "on_all_done" ? opts.batchId : undefined,
-    topic: Object.hasOwn(opts, "topic") ? opts.topic : row.focus,
     source: parent?.source ?? opts.source,
     authority: parent?.authority ?? sourceAuthority(this.s, chat, opts.source),
   });
 }
+function canContinue(task: Item) {
+  return (
+    turnLimitReached(task.status) ||
+    (task.delegated && ["completed", "waiting_input"].includes(task.status))
+  );
+}
+
 export function controlTask(
   this: Life,
   id: string,
@@ -142,13 +160,20 @@ export function controlTask(
   ensure(
     patch.expectedRevision === undefined ||
       patch.expectedRevision === old.revision,
-    "任务已变化，请刷新",
+    "Task changed; refresh",
     409,
   );
+  ensure(!old.closed, "Subtask has ended", 409);
   const changes: Record<string, any> = {};
+  if (op === "retry" && turnLimitReached(old.status)) op = "continue";
   if (op === "send") {
     const note = patch.note?.trim();
-    ensure(note && note.length <= 16000, "请填写补充要求，最多 16000 字");
+    ensure(note && note.length <= 16000, "Enter a follow-up requirement of up to 16000 characters");
+    if (canContinue(old))
+      return controlTask.call(this, id, "continue", {
+        note,
+        expectedRevision: old.revision,
+      });
     if (old.status === "waiting_input")
       return controlTask.call(this, id, "retry", {
         note,
@@ -156,16 +181,16 @@ export function controlTask(
       });
     ensure(
       ["queued", "running"].includes(old.status),
-      "请选择执行中或等待补充的任务",
+      "Select a queued, running or waiting task",
       409,
     );
     ensure(
       !old.temporaryWorkspace && !old.workspaceRequest,
-      "请在任务授权范围确定后重新交办",
+      "Reassign the task after its authorization scope is settled",
       403,
     );
     const next = this.s.patch(id, {
-      goal: `${old.goal}\n\n补充要求：${note}`,
+      goal: `${old.goal}\n\nFollow-up requirement: ${note}`,
     });
     if (old.status === "running") {
       this.steering.get(old.runId)?.(note, () => {
@@ -181,52 +206,69 @@ export function controlTask(
     return next;
   }
   if (
-    ["start", "resume", "retry"].includes(op) &&
+    ["start", "resume", "retry", "continue"].includes(op) &&
     old.access.workspace !== "none" &&
     !old.workspaceRequest
   ) {
     const grant = taskWorkspace(this.s, old);
     ensure(
       grant && grant.binding === old.binding,
-      "目录授权已失效，请重新交办任务",
+      "Directory authorization expired; assign the task again",
       403,
     );
     verifyWorkspace(this.s, old.chat, grant);
     if (old.temporaryWorkspace)
       ensure(
         !patch.note && (!patch.backend || patch.backend === old.backend),
-        "变更任务后请重新申请目录权限",
+        "Request directory access again after changing the task",
         403,
       );
   }
-  if (op === "cancel") {
+  if (op === "continue") {
+    ensure(canContinue(old), "Select a task that can continue");
+    checkContinuation(this.s, old);
+    const note = patch.note?.trim() || "Continue from the existing progress and report the result.";
+    ensure(note.length <= 16000, "Follow-up requirement must be at most 16000 characters");
+    changes.status = "queued";
+    changes.error = "";
+    changes.goal = `${old.goal}\n\n${note}`;
+    changes.continuationAt = old.goal.length;
+    changes.previousResult = old.question || old.result || old.previousResult;
+    changes.previousArtifacts = old.artifacts;
+    changes.files = [...new Set([...old.files, ...(old.artifacts ?? [])])];
+  } else if (op === "cancel") {
     ensure(
-      !["completed", "cancelled", "needs_review"].includes(old.status),
-      "当前状态无法直接取消",
+      (old.delegated && old.status === "completed") ||
+        !["completed", "cancelled", "needs_review"].includes(old.status),
+      "Cannot cancel in the current state",
     );
     for (const child of this.s.all("task", old.chat))
       if (
         child.parentTask === id &&
-        ["queued", "running", "waiting_input", "pending_dispatch"].includes(
-          child.status,
-        )
+        !child.closed &&
+        (canContinue(child) ||
+          ["queued", "running", "waiting_input", "pending_dispatch"].includes(
+            child.status,
+          ))
       )
         this.controlTask(child.id, "cancel");
     this.active.get(id)?.abort();
+    invalidateSessions(this.s, old.chat, id);
+    if (old.status === "completed") return this.s.patch(id, { closed: true });
     changes.status = "cancelled";
   } else if (op === "complete") {
     ensure(
       ["pending_dispatch", "waiting_input", "needs_review"].includes(
         old.status,
       ),
-      "请先核对任务",
+      "Review the task first",
     );
     changes.status = "completed";
-    changes.result = "用户确认完成";
+    changes.result = "Confirmed complete by the user";
   } else if (op === "resume") {
     ensure(
       old.status === "needs_review" && patch.confirmed === true,
-      "请先核对已执行的操作",
+      "Review the executed operations first",
     );
     changes.status = "queued";
     changes.error = "";
@@ -235,7 +277,7 @@ export function controlTask(
       ["failed", "blocked", "pending_dispatch", "waiting_input"].includes(
         old.status,
       ),
-      "当前状态不允许派遣",
+      "Cannot dispatch in the current state",
     );
     changes.status = "queued";
     changes.error = "";
@@ -243,16 +285,16 @@ export function controlTask(
     if (patch.files) {
       ensure(
         Array.isArray(patch.files) && patch.files.length <= 12,
-        "附件数量无效",
+        "Invalid attachment count",
       );
       for (const file of patch.files)
-        ensure(this.s.need(file, "file").chat === old.chat, "附件不属于此任务");
+        ensure(this.s.need(file, "file").chat === old.chat, "Attachment does not belong to this task");
       changes.files = patch.files;
     }
     if (patch.relation) {
       ensure(
         ["worker", "new", "sub"].includes(patch.relation),
-        "请选择有效的任务类型",
+        "Select a valid task relation",
       );
       changes.relation = patch.relation;
     }
@@ -261,7 +303,7 @@ export function controlTask(
         .filter(Boolean)
         .join("\n");
   } else if (op === "progress") {
-    ensure(old.status === "running", "任务已结束");
+    ensure(old.status === "running", "Task has ended");
     changes.progress = patch.progress;
     changes.checkpoint = {
       completed: patch.progress,
@@ -269,8 +311,9 @@ export function controlTask(
       runId: old.runId,
       at: Date.now(),
     };
-  } else throw new Problem("无效任务操作");
+  } else throw new Problem("Invalid task operation");
   if (op === "complete" || op === "cancel")
     return finishTask(this.s, id, changes.status, changes);
+  if (changes.status === "queued") Object.assign(changes, newTurn(old));
   return this.s.patch(id, changes, patch.expectedRevision);
 }

@@ -23,7 +23,7 @@ export async function projectFlows({
     `正在使用${context.workspace?.title}`;
   try {
     await page.setViewportSize({ width: 1366, height: 900 });
-    await page.goto(url + "/?chat=main");
+    await page.goto(url + "/");
     const count = core.s.all("chat").length;
     const select = (name: string) =>
       page.getByRole("menuitem", { name }).click();
@@ -31,7 +31,7 @@ export async function projectFlows({
     await select("添加项目");
     await page.getByLabel("项目名称").fill("写作");
     await page.getByLabel("本机目录", { exact: true }).fill(directory);
-    await button("添加并绑定目录").click();
+    await button("创建项目").click();
     await button("解除绑定").waitFor();
     await capture("suo-projects");
     const project = core.s
@@ -81,7 +81,7 @@ export async function projectFlows({
     await message.fill("请在副本中整理");
     await message.press("Enter");
     await button("聊天项目 · 写作").waitFor();
-    const id = new URL(page.url()).searchParams.get("chat")!;
+    const id = new URL(page.url()).pathname.replace(/^\/chats\//, "");
     const chat = core.s.need(id);
     assert.equal(chat.projectId, project.id);
     assert.notEqual(chat.copy.directory, directory);
@@ -99,7 +99,7 @@ export async function projectFlows({
     await button("选择项目 · 默认项目").waitFor();
     assert.equal(core.s.need(id).projectId, project.id);
     assert.equal(core.s.all("chat").length, count + 1);
-    await page.goto(url + "/?chat=main");
+    await page.goto(url + "/");
     await page.setViewportSize({ width: 320, height: 720 });
     await button("本次消息的项目 · 默认项目").waitFor();
     await capture("suo-project-main-mobile");

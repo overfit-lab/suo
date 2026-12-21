@@ -1,5 +1,4 @@
 import { defaultProjectSettings } from "../contracts/project.ts";
-import { migrateProjects } from "./migrate.ts";
 import { profileFiles } from "../contracts/profile.ts";
 import { userInstructionFiles } from "../contracts/workspace.ts";
 import { canonical, containsPath } from "../permissions/directories.ts";
@@ -226,7 +225,6 @@ export async function restoreHome(src: string, dest: string, pass: string) {
         store.db.prepare("PRAGMA quick_check").get()?.quick_check === "ok",
         "数据库校验失败",
       );
-      migrateProjects(store);
       store.tx(() => {
         store.db
           .prepare("DELETE FROM items WHERE kind IN ('nativeSession','norm')")
@@ -286,6 +284,11 @@ export async function restoreHome(src: string, dest: string, pass: string) {
           values: {
             ...store.prefs(),
             "agent.default": "",
+            "agent.model": "",
+            "agent.effort": "",
+            "agent.worker": "",
+            "agent.workerModel": "",
+            "agent.workerEffort": "",
             "learning.mode": "frozen",
             "qq.enabled": "off",
           },

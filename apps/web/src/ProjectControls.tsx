@@ -18,6 +18,25 @@ import { askValue, confirmAction } from "./components/Decision";
 import { action, type Item } from "./api";
 import type { Workspace } from "./main";
 import { stateLabels } from "../../../packages/contracts/labels";
+import { Choice, SettingRow } from "./SettingsParts";
+
+const backgroundModes = [
+  {
+    value: "off",
+    label: "仅响应对话",
+    note: "只在你发送消息时回复，后台保持静默。",
+  },
+  {
+    value: "learn",
+    label: "自动复盘学习",
+    note: "空闲时自动提炼该项目的记忆与技能，仅限只读操作。",
+  },
+  {
+    value: "do",
+    label: "自动学习并跟进",
+    note: "空闲时自动复盘学习，并允许按约定或目录变动主动跟进。",
+  },
+] as const;
 
 export function ProjectControls({
   row,
@@ -33,8 +52,11 @@ export function ProjectControls({
   const args = { id: row.id, expectedRevision: row.revision };
   const snapshots = data.snapshots.filter((item) => item.projectId === row.id);
   const norms = data.norms.filter((item) => item.projectId === row.id);
+  const currentMode =
+    backgroundModes.find((mode) => mode.value === row.proactive) ??
+    backgroundModes[0];
   return (
-    <div data-suo-slot="project-controls" className="grid w-full min-w-0 gap-2">
+    <div data-suo-slot="project-controls" className="grid w-full min-w-0 gap-3">
       {!folder && !row.binding && (
         <Button
           size="sm"
@@ -57,7 +79,7 @@ export function ProjectControls({
             })
           }
         >
-          绑定 SSH 目录
+          连接 SSH 目录
         </Button>
       )}
       {!row.directory && row.projectKind === "folder" && (
@@ -65,9 +87,9 @@ export function ProjectControls({
           size="sm"
           variant="outline"
           onClick={async () => {
-            const directory = await askValue("绑定项目目录", "", {
-              message: "输入本机目录的绝对路径，连接后可以在此新建聊天。",
-              accept: "绑定",
+            const directory = await askValue("关联项目目录", "", {
+              message: "输入本机目录的绝对路径，关联后即可在此新建聊天。",
+              accept: "关联目录",
             });
             if (directory)
               await action(chat.id, "project.bind", {
@@ -77,26 +99,25 @@ export function ProjectControls({
               });
           }}
         >
-          绑定目录
+          关联目录
         </Button>
       )}
-      <Label>
-        主动策略
-        <NativeSelect
-          aria-label={`${row.title}的主动策略`}
-          value={row.proactive}
-          onChange={(e) =>
+      <SettingRow title="后台行为" note={currentMode.note}>
+        <Choice
+          label={`${row.title}的后台行为`}
+          value={currentMode.value}
+          options={backgroundModes.map(({ value, label }) => ({
+            value,
+            label,
+          }))}
+          change={(proactive) =>
             action(chat.id, "project.configure", {
               ...args,
-              proactive: e.target.value,
+              proactive,
             })
           }
-        >
-          <NativeSelectOption value="off">关闭</NativeSelectOption>
-          <NativeSelectOption value="learn">仅学习</NativeSelectOption>
-          <NativeSelectOption value="do">学习并行动</NativeSelectOption>
-        </NativeSelect>
-      </Label>
+        />
+      </SettingRow>
       {folder && row.binding && (
         <Collapsible>
           <CollapsibleTrigger>
@@ -195,12 +216,12 @@ export function ProjectControls({
           size="sm"
           variant="ghost"
           onClick={() =>
-            confirmAction("解除绑定并撤销该项目的授权？", () =>
+            confirmAction("断开与该项目的连接并撤销持续授权？", () =>
               action(chat.id, "project.unbind", args),
             )
           }
         >
-          解除绑定
+          断开连接
         </Button>
       )}
     </div>

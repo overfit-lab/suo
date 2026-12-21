@@ -59,7 +59,7 @@ export function workspaceAccessTools(
   let controller: AbortController | undefined;
   function mount(grant: Workspace, access: WorkspaceAccess) {
     if (localSkill) {
-      ensure(!grant.ssh, "SSH 工作区不能运行本地技能程序", 403);
+      ensure(!grant.ssh, "Skill programs cannot run in an SSH workspace", 403);
       assertWritable(s, chat, grant);
     }
     if (readOnly) access = "read";
@@ -91,7 +91,6 @@ export function workspaceAccessTools(
       access,
       tools: [...mounted].map(exposedName),
       bound: !!grant.projectId,
-      projectId: grant.projectId,
     };
   }
   if (worker) {
@@ -114,9 +113,11 @@ export function workspaceAccessTools(
   if (readOnly && !planning) return;
   expose(
     "workspace_request",
-    "Switch workspace. projectId picks a connected project, directory another folder, null asks the user. A specified directory or project is read-only by default; omit both to restore this chat's workspace and permissions.",
+    "Switch workspace. projectId selects a connected project, directory selects another folder, and directory: null asks the user to choose a folder. Provide one of projectId, directory or directory: null; omit all three to restore this chat's workspace and permissions.",
     {
-      directory: workspaceDirectory.nullish(),
+      directory: workspaceDirectory
+        .nullish()
+        .describe("Directory path, or null to ask the user"),
       projectId: id.min(1).optional().describe("Connected project ID"),
       reason: z
         .string()
@@ -127,12 +128,10 @@ export function workspaceAccessTools(
       access: (planning
         ? z.literal("read").default("read")
         : workspaceAccess.optional()
-      ).describe(
-        "Access level; read-only by default when directory or project is set",
-      ),
+      ).describe("Access level; defaults to read for a selected folder or project"),
     },
     async (args, _signal, { workspace: grant }) => {
-      ensure(grant, "请先申请目录访问权限", 403);
+      ensure(grant, "Request directory access first", 403);
       verifyWorkspace(s, chat, grant);
       const { guide, ...result } = mount(grant, requestedAccess(args));
       return guide ? withGuide(result, await guide.guide()) : result;
@@ -151,7 +150,7 @@ export function workspaceAccessTools(
         );
         ensure(
           !planning || "grant" in plan,
-          "Plan 模式仅可查阅已授权的目录",
+          "Plan mode can only read authorized directories",
           403,
         );
         return plan;
@@ -171,16 +170,18 @@ export function taskTool(
   const permissionRevision = s.need(chat, "chat").agentRevision ?? 0;
   expose(
     "task_create",
-    "Create a background task.",
+    "Create a task. By default it queues to run in the background when the assistant supports background work; auto=false only records it. access.workspace defaults to none; set it to read, write or shell to grant workspace access, and provide directory or projectId to select a workspace (directory: null asks the user).",
     {
       title: text,
       goal: text.describe("Goal, constraints and acceptance criteria"),
       auto: z.boolean().optional().describe("false records the task only"),
-      access: taskAccess.optional(),
+      access: taskAccess
+        .optional()
+        .describe("Web and workspace access for the task; workspace defaults to none"),
       directory: workspaceDirectory
         .nullish()
         .describe(
-          "Defaults to bound project or default project; null asks the user",
+          "Workspace directory; null asks the user. Omit to use the chat's workspace when access.workspace is set",
         ),
       projectId: id.min(1).optional().describe("Project for this task"),
       files: z.array(id).optional().describe("Attached file IDs"),
@@ -205,7 +206,6 @@ export function taskTool(
           ...a,
           source,
           batchId: runId,
-          topic: source ? s.msg(source).meta.topic : null,
         },
         grant,
         permissionRevision,

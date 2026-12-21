@@ -1,3 +1,4 @@
+import { TaskLimit } from "../tasks/limits.ts";
 import { SkillModuleError } from "../skills/modules.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -41,10 +42,21 @@ function provider(
       while (true) {
         const messages = await guard.prepare(input.messages, overflow);
         req.signal.throwIfAborted();
-        req.budget?.request();
+        const calls = req.budget?.request();
+        const prompt =
+          calls === undefined
+            ? messages
+            : [
+                ...messages,
+                {
+                  role: "system" as const,
+                  content: `Model calls left: ${calls} (including this call). Use the final call to report your findings.`,
+                  timestamp: Date.now(),
+                },
+              ];
         const events = models.streamSimple(
           model,
-          { messages },
+          { messages: prompt },
           { ...options, apiKey },
         );
         let streamed = false;
@@ -62,9 +74,16 @@ function provider(
             overflow = true;
             break;
           }
-          if (event.type === "done") req.budget?.record(event.message.usage);
+          if (event.type === "done") {
+            const u = event.message.usage;
+            req.budget?.record(u);
+            req.budget?.recordContext(
+              (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
+              model.contextWindow,
+            );
+          }
           if (event.type === "error")
-            failure = new Error(event.error.errorMessage || "模型服务异常");
+            failure = new Error(event.error.errorMessage || "Model service error");
           stream.push(event);
         }
         if (!overflow) return;
@@ -91,6 +110,12 @@ function provider(
       apiKey,
     });
     req.budget?.record(answer.usage);
+    req.budget?.recordContext(
+      (answer.usage.input || 0) +
+        (answer.usage.cacheRead || 0) +
+        (answer.usage.cacheWrite || 0),
+      model.contextWindow,
+    );
     if (answer.stopReason === "stop") req.budget?.compact(false);
     return answer;
   };
@@ -111,7 +136,7 @@ function toolsFor(req: Request) {
         execute: async (args) => {
           try {
             const active = req.tools[name];
-            ensure(active, "此工具当前不可用，请使用最新的可用工具列表", 403);
+            ensure(active, "This tool is currently unavailable; use the latest available tools list", 403);
             const data = await active.call(args);
             sync();
             const json = JSON.stringify(data) ?? "null";
@@ -121,7 +146,7 @@ function toolsFor(req: Request) {
                 : JSON.stringify({
                     truncated: true,
                     preview: json.slice(0, 12000),
-                    hint: "Read in segments by offset or filter the results in code",
+                    hint: "Result truncated; narrow the query or filter the results in code",
                   });
             return {
               output: [{ type: "text", text }],
@@ -133,9 +158,12 @@ function toolsFor(req: Request) {
               output: [
                 {
                   type: "text",
-                  text: error instanceof SkillModuleError
-                    ? JSON.stringify(error.diagnostic)
-                    : error instanceof Error ? error.message : "操作失败",
+                  text:
+                    error instanceof SkillModuleError
+                      ? JSON.stringify(error.diagnostic)
+                      : error instanceof Error
+                        ? error.message
+                        : "Operation failed",
                 },
               ],
             };
@@ -162,9 +190,9 @@ function toolsFor(req: Request) {
 export async function runPi(runtime: Runtimes, req: Request) {
   const { models, model, name, levels } = runtime.piModel(req.backend);
   const thinkingLevel = levels.find((level) => level === req.selection?.effort);
-  ensure(!req.selection?.effort || thinkingLevel, "当前模型不支持该推理强度");
+  ensure(!req.selection?.effort || thinkingLevel, "The current model does not support this reasoning effort");
   const key = runtime.key(name);
-  ensure(key, "请在设置中配置模型密钥");
+  ensure(key, "Configure the model API key in settings");
   let output = "";
   const delta = (text: string) => {
     output += text;
@@ -209,7 +237,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
         ensure(
           binding?.previous === String(root.id) &&
             (await root.context(context)).entries.length,
-          "需要重新载入聊天记录",
+          "Chat history must be reloaded",
         );
       return { root, harness, guard, client, current, data };
     } catch (error) {
@@ -247,7 +275,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
       );
     req.signal.throwIfAborted();
     const submission = await root.submit(
-      { type: "input", requestId: req.runId, content: current },
+      { type: "input", content: current },
       context,
     );
     const stop = () => {
@@ -277,10 +305,16 @@ export async function runPi(runtime: Runtimes, req: Request) {
       const result = await submission.wait(context);
       await Promise.all(pending);
       req.signal.throwIfAborted();
-      if (result.status !== "done")
-        throw client.error() ?? new Error(result.reason);
-      ensure(output, "模型没有返回文本");
-      if (binding && result.type === "input") {
+      if (result.status !== "done") {
+        const error = client.error() ?? new Error(result.reason);
+        if (binding && error instanceof TaskLimit)
+          binding.opened(String(root.id));
+        throw error;
+      }
+      ensure(output, "Model returned no text");
+      if (binding && req.context.source === "worker")
+        binding.opened(String(root.id));
+      else if (binding && result.type === "input") {
         const view = await root.context(context);
         const edits = view.entries
           .filter(
@@ -310,6 +344,8 @@ export async function runPi(runtime: Runtimes, req: Request) {
       req.signal.removeEventListener("abort", stop);
     }
   } finally {
+    if (req.signal.reason instanceof TaskLimit)
+      binding?.opened(String(root.id));
     guard.dispose();
     await harness.close(context);
   }

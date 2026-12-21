@@ -87,7 +87,6 @@ export function EntryControls({ row }: { row: Item }) {
               defaultValue={
                 row.until ? format(row.start + row.until - row.at) : ""
               }
-              required={row.meeting}
             />
           </Label>
           <Label>

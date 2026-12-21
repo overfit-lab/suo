@@ -14,7 +14,7 @@ export class CodeMode {
     input?: unknown,
     timeout = 3000,
   ) {
-    ensure(!this.busy, "请依次运行程序");
+    ensure(!this.busy, "Run programs sequentially");
     const names = () =>
       Object.keys(tools).filter((name) => name !== "code_mode");
     const controller = new AbortController();
@@ -22,7 +22,7 @@ export class CodeMode {
     let pending = 0;
     let remaining = timeout;
     let start = performance.now();
-    const interrupt = () => controller.abort(new Problem("程序超时"));
+    const interrupt = () => controller.abort(new Problem("Program timed out"));
     let timer = setTimeout(interrupt, remaining);
     const sandbox = new CodemodeSandbox({
       memoryLimitBytes: 32 * 1024 * 1024,
@@ -32,11 +32,11 @@ export class CodeMode {
           name: "invoke",
           async execute(input, active) {
             const { name, args } = input as { name: string; args: unknown };
-            ensure(names().includes(name), "程序无权调用此工具", 403);
-            ensure(pending < 6, "请同时执行最多 6 个工具调用");
+            ensure(names().includes(name), "Program is not allowed to call this tool", 403);
+            ensure(pending < 6, "Run at most 6 tool calls concurrently");
             ensure(
               Buffer.byteLength(JSON.stringify(input)) <= 300000,
-              "工具参数过大",
+              "Tool arguments are too large",
             );
             if (++pending === 1) {
               clearTimeout(timer);
@@ -57,7 +57,7 @@ export class CodeMode {
               };
               ensure(
                 Buffer.byteLength(JSON.stringify(reply)) <= 512000,
-                "工具返回结果过大",
+                "Tool result is too large",
               );
               return reply;
             } finally {
@@ -97,18 +97,18 @@ export class CodeMode {
       if (!result.ok)
         throw new Problem(
           result.error.kind === "timeout"
-            ? "程序超时"
+            ? "Program timed out"
             : result.error.message.slice(0, 1000),
         );
-      ensure(!pending, "程序结束前请 await 所有工具调用");
+      ensure(!pending, "Await all tool calls before the program ends");
       const state = result.storeWrites.set.state ?? this.state;
       ensure(
         Buffer.byteLength(JSON.stringify(state)) <= 256000,
-        "程序状态超过 256 KB",
+        "Program state exceeds 256 KB",
       );
       ensure(
         Buffer.byteLength(JSON.stringify([state, result.value])) <= 512000,
-        "程序结果和状态合计过大",
+        "Program result and state are too large",
       );
       this.state = state;
       const value = result.value ?? null;

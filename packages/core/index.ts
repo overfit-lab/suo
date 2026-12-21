@@ -6,6 +6,7 @@ import { snapshotList } from "../permissions/snapshots.ts";
 import { visibleNorms } from "../permissions/norms.ts";
 import { timeline, heartbeat } from "../scheduler/timeline.ts";
 import { inboxCounts } from "./inbox.ts";
+import { rememberTurn } from "../learning/state.ts";
 import { background } from "../tasks/background.ts";
 import { reportsFor } from "../tasks/reports.ts";
 import { agentReply, branchReply, replyScope } from "./agent.ts";
@@ -17,7 +18,7 @@ import { sanitize } from "../context/index.ts";
 import type { ChannelRuntime, Message, Snapshot } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 import { closeSshHosts } from "../host/ssh.ts";
-const concurrency = { foreground: 6, background: 2 };
+const foregroundLimit = 6;
 
 export class Suo extends Life {
   channels: Record<string, ChannelRuntime> = {};
@@ -73,14 +74,12 @@ export class Suo extends Life {
     return {
       chats,
       tasks: s.all("task"),
-      topics: s.all("topic"),
       files: s.all("file", undefined, 300),
       memoryErrors: this.memory.files.errors.length,
       inbox: inboxCounts(s),
       schedules: s.all("schedule"),
       occurrences: s.all("occurrence"),
       timeline: timeline(s),
-      morning: s.get("morning"),
       snapshots: snapshotList(s),
       norms: visibleNorms(s),
       projects: s.all("project").map((p) => ({
@@ -132,7 +131,7 @@ export class Suo extends Life {
           Number(!!left.meta.taskReport) - Number(!!right.meta.taskReport),
       );
     for (const msg of queued) {
-      if (foreground >= concurrency.foreground) break;
+      if (foreground >= foregroundLimit) break;
       if (!msg.meta.waitForTurn || !this.live.has(msg.chat)) {
         if (
           msg.meta.taskReport &&
@@ -146,13 +145,11 @@ export class Suo extends Life {
         void this.turn(msg).catch((e) => console.error(err(e)));
       }
     }
-    let active = this.s.byStatus("task", "running").length;
+    const acquire = this.taskSlots.admission(this.s);
     for (const task of this.s.byStatus("task", "queued")) {
-      if (active >= concurrency.background) break;
       if (task.batchId && this.s.get(task.batchId)?.status === "running")
         continue;
-      if (!this.active.has(task.id)) {
-        active++;
+      if (!this.active.has(task.id) && acquire(task)) {
         void this.background(task).catch((e) => console.error(err(e)));
       }
     }
@@ -224,16 +221,15 @@ export class Suo extends Life {
           cause: m.meta.cause,
           correlationId: m.meta.correlationId,
           occurredAt: m.created,
-          ambiguous:
-            m.meta.candidates?.length && !/比较|对比|分别|各自/.test(m.text)
-              ? m.meta.candidates
-                  .map((id: string) => s.get(id)?.title)
-                  .filter(Boolean)
-              : undefined,
           messageId: m.id,
+          standalone:
+            interactive &&
+            !m.meta.separate &&
+            !m.meta.replyTo &&
+            !m.meta.reference &&
+            !m.meta.files?.length,
           text: m.text,
           source: m.source,
-          topic: m.meta.topic,
           files: m.meta.files,
         },
         "event",
@@ -248,6 +244,12 @@ export class Suo extends Life {
             backend: s.need(run.id).response ? s.need(run.id).backend : "tree",
             response: inbound.response,
           });
+          if (
+            interactive &&
+            !readOnly &&
+            chat.projectId === s.need(m.chat).projectId
+          )
+            rememberTurn(s, s.msg(m.id), s.need(run.id));
         });
       }
     } catch (e) {
@@ -310,8 +312,7 @@ export class Suo extends Life {
         !m.meta.steerRun &&
         !body.replyTo &&
         (m.meta.projectId ?? this.s.need(chat).projectId) ===
-          this.s.need(target).projectId &&
-        m.meta.topic === this.s.msg(this.live.get(chat)!.messageId).meta.topic
+          this.s.need(target).projectId
       ) {
         const facts = eventFacts(this, chat, {
           id: m.id,
@@ -319,7 +320,6 @@ export class Suo extends Life {
           projectId: m.meta.projectId,
           source: m.source,
           text: m.text,
-          topic: m.meta.topic,
           files: m.meta.files,
           messageId: m.id,
           occurredAt: m.created,
@@ -335,7 +335,6 @@ export class Suo extends Life {
           decision.route === "agent" &&
           this.s.need(target).backend ===
             (decision.agent ?? replyScope(this, m).backend) &&
-          !m.meta.candidates?.length &&
           !this.s
             .byStatus("approval", "pending", chat)
             .some((row) => row.details?.runId === target) &&
@@ -355,7 +354,7 @@ export class Suo extends Life {
           }));
           steer(
             files.length
-              ? `${m.text}\n【本次附件】\n${JSON.stringify(files)}`
+              ? `${m.text}\n[Attachments]\n${JSON.stringify(files)}`
               : m.text,
             () => {
               if (this.s.findMessage(m.id)?.status === "steering")

@@ -27,7 +27,7 @@ export function applicationTools(
           if (project?.connector)
             ensure(
               s.get(project.id)?.binding === project.binding,
-              "项目授权已变化",
+              "Project authorization changed",
               403,
             );
           const current = s.need(conn.id, "connector");
@@ -38,7 +38,7 @@ export function applicationTools(
                 (entry: any) =>
                   entry.name === tool.name && entry.hash === tool.hash,
               ),
-            "外部工具授权已变化",
+            "Connected tool authorization changed",
             403,
           );
           work.mcp.validate(tool.schema, a);

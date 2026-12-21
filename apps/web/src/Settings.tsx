@@ -1,5 +1,7 @@
 import { ProjectSettings } from "./ProjectSettings";
 import { ProfileSettings } from "./ProfileSettings";
+import { useQuery } from "@tanstack/react-query";
+import type { Item } from "../../../packages/contracts/index";
 import { MemoryCount } from "./MemoryList";
 import { ScrollArea } from "./components/ui/scroll-area";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -11,16 +13,15 @@ import {
   Brain,
   Cable,
   Fingerprint,
-  RefreshCw,
   Settings2,
   Timer,
   MessageCircle,
 } from "lucide-react";
-import { labelOf } from "../../../packages/contracts/labels.ts";
-import { action, api, flash, query, refresh } from "./api";
+import { action, api } from "./api";
 import type { Workspace } from "./main";
 import { Configuration } from "./Configuration";
-import { ProviderSettings, useProviders } from "./ProviderSettings";
+import { AssistantSettings } from "./AssistantSettings";
+import { ProviderSettings } from "./ProviderSettings";
 import {
   Choice,
   SettingsGroup,
@@ -30,9 +31,9 @@ import {
 } from "./SettingsParts";
 import { Button } from "./components/ui/button";
 import { Label } from "./components/ui/label";
-import { Separator } from "./components/ui/separator";
-import { RadioGroup, RadioGroupItem } from "./components/ui/radio-group";
-import { confirmChoice } from "./components/Decision";
+import { Input } from "./components/ui/input";
+import { Radio, RadioIndicator, RadioGroup } from "@ui-sdk/react/radio";
+import { RunSettings } from "./RunSettings";
 import { WebSettings } from "./WebSettings";
 import { QqSettings } from "./QqSettings";
 import "./settings.css";
@@ -61,6 +62,47 @@ const learning = [
   { value: "off", label: "关闭" },
 ];
 const zones = Intl.supportedValuesOf("timeZone");
+function LearningHistory({
+  chat,
+  data,
+}: {
+  chat: string;
+  data: Workspace["data"];
+}) {
+  const { data: rows, isError } = useQuery({
+    queryKey: ["learning", chat, data.cursor],
+    queryFn: () => api<Item[]>(`learning/${chat}`),
+  });
+  if (isError) return <p role="alert">学习记录加载失败，请刷新后重试。</p>;
+  if (!rows?.length) return null;
+  const names = new Map(
+    [...data.skills, ...data.rules].map((item) => [item.id, item.title]),
+  );
+  function note(row: Item) {
+    if (!row.summary) return "进行中";
+    const titles = [...(row.result?.skills ?? []), ...(row.result?.rules ?? [])]
+      .map((id) => names.get(id))
+      .filter(Boolean);
+    return [row.summary, ...titles.map((title) => `「${title}」`)].join(" · ");
+  }
+  return (
+    <SettingsGroup title="当前聊天的学习记录">
+      {rows.map((row) => (
+        <SettingRow key={row.id} title={row.title} note={note(row)}>
+          <time
+            data-suo-slot="learning-date"
+            dateTime={new Date(row.created).toISOString()}
+          >
+            {new Date(row.created).toLocaleString("zh-CN", {
+              dateStyle: "short",
+              timeStyle: "short",
+            })}
+          </time>
+        </SettingRow>
+      ))}
+    </SettingsGroup>
+  );
+}
 function General({
   work,
   save,
@@ -79,7 +121,9 @@ function General({
           className="themes"
           aria-labelledby="appearance"
           value={prefs.theme}
-          onValueChange={(value) => save("theme", value)}
+          onValueChange={(value) => {
+            if (value) return save("theme", value);
+          }}
         >
           {themes.map((theme) => (
             <Label key={theme.value} className="theme-choice">
@@ -98,7 +142,9 @@ function General({
                 ))}
               </span>
               <span className="theme-caption">
-                <RadioGroupItem value={theme.value} />
+                <Radio value={theme.value} aria-label={theme.label}>
+                  <RadioIndicator />
+                </Radio>
                 {theme.label}
               </span>
             </Label>
@@ -129,158 +175,24 @@ function General({
     </>
   );
 }
-function Assistants({
-  work,
-  save,
-}: {
-  work: Workspace;
-  save: (key: string, value: string) => Promise<void>;
-}) {
-  const { data, chat, edit } = work;
-  const { data: providers = [] } = useProviders();
-  const names = new Map(
-    providers.map((provider) => [provider.id, provider.name]),
-  );
-  const [searching, setSearching] = useState(false);
-  const defaultAgent = data.preferences["agent.default"];
-  const active = chat.backend || defaultAgent;
-  const available = [
-    ...new Set([
-      ...data.backends,
-      ...providers
-        .filter((provider) => provider.connected)
-        .flatMap((provider) =>
-          provider.models.map((model) => `pi/${provider.id}/${model}`),
-        ),
-    ]),
-  ];
-  const options = [
-    ...new Set([...available, active, defaultAgent].filter(Boolean)),
-  ].map((value) => ({
-    value,
-    label:
-      (value.startsWith("pi/")
-        ? (names.get(value.split("/")[1]) || "内置助手") + " · "
-        : "") +
-      labelOf(value) +
-      (available.includes(value) ? "" : "（不可用）"),
-    disabled: !available.includes(value),
-  }));
-  const choose = async (id: string, isDefault: boolean) => {
-    const scope = isDefault ? "使用默认助手的聊天" : `「${chat.title}」`;
-    if (
-      await confirmChoice(
-        `允许将${scope}的相关内容交给 ${labelOf(id)}？本机助手可能有权访问文件。`,
-        { title: isDefault ? "更改默认助手" : "切换助手", accept: "确认切换" },
-      )
-    ) {
-      if (isDefault) await save("agent.default", id);
-      else await edit({ backend: id });
-    }
-  };
-  const lookup = async () => {
-    setSearching(true);
-    try {
-      const found = await api<string[]>("assistants/refresh", {});
-      refresh();
-      void query.invalidateQueries({ queryKey: ["options"] });
-      flash(found.length ? `找到 ${found.length} 个助手` : "未找到本机助手");
-    } finally {
-      setSearching(false);
-    }
-  };
-  return (
-    <>
-      {!available.length && (
-        <p role="status">
-          在「模型服务」中配置模型，或安装本机助手后点「重新查找」。
-        </p>
-      )}
-      <SettingsGroup title="使用偏好">
-        <SettingRow title="当前聊天" note={chat.title}>
-          <Choice
-            label="当前聊天"
-            value={active}
-            options={options}
-            placeholder="选择助手"
-            searchable
-            change={(id) => choose(id, false)}
-          />
-        </SettingRow>
-        {(chat.model || chat.effort || chat.permission) && (
-          <SettingRow
-            title="当前聊天的偏好"
-            note="恢复助手默认的模型、推理强度和权限模式"
-          >
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                if (
-                  await confirmChoice(
-                    "将重置此聊天的模型、推理强度和权限模式，包括已选择的只读限制。",
-                    { title: "恢复助手默认设置？", accept: "恢复默认" },
-                  )
-                )
-                  await edit({
-                    backend: active,
-                    model: null,
-                    effort: null,
-                    permission: null,
-                  });
-              }}
-            >
-              恢复默认
-            </Button>
-          </SettingRow>
-        )}
-        <SettingRow title="默认助手" note="用于新聊天和未单独指定助手的聊天">
-          <Choice
-            label="默认助手"
-            value={defaultAgent}
-            options={options}
-            placeholder="选择助手"
-            searchable
-            change={(id) => choose(id, true)}
-          />
-        </SettingRow>
-      </SettingsGroup>
-      <SettingsGroup title="本机助手">
-        <SettingRow
-          title="自动发现"
-          note={
-            data.backends
-              .filter((id) => !id.startsWith("pi/"))
-              .map(labelOf)
-              .join("、") || "暂未发现已安装的助手"
-          }
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={searching}
-            onClick={lookup}
-          >
-            <RefreshCw className={searching ? "animate-spin" : ""} />
-            重新查找
-          </Button>
-        </SettingRow>
-      </SettingsGroup>
-    </>
-  );
-}
-import { RunSettings } from "./RunSettings";
 export function Settings(work: Workspace) {
   const { section, provider, show, chat, data } = work;
   const current =
     sections.find((item) => item.value === section) || sections[0];
+  const [keyword, search] = useState("");
+  const matches = sections.filter((item) =>
+    item.label.toLowerCase().includes(keyword.trim().toLowerCase()),
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const listPosition = useRef(0);
   const onServiceList = current.value === "models" && !provider;
   useLayoutEffect(() => {
     viewport.current!.scrollTop = onServiceList ? listPosition.current : 0;
   }, [current.value, provider, onServiceList]);
-  const open = (id: string) => show("设置", id);
+  const open = (id: string) => {
+    search("");
+    return show("设置", id);
+  };
   const save = async (key: string, value: string) => {
     await action(chat.id, "config", { values: { [key]: value } });
   };
@@ -303,9 +215,26 @@ export function Settings(work: Workspace) {
         <aside className="settings-side">
           <h1>设置</h1>
           <nav aria-label="设置分类">
-            {sections.map(({ value, label, icon: Icon }) => (
+            <Input
+              type="search"
+              aria-label="查找设置分类"
+              placeholder="查找设置分类"
+              value={keyword}
+              onValueChange={search}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Escape" && keyword) {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  search("");
+                }
+                if (event.key === "Enter" && matches.length)
+                  open(matches[0].value);
+              }}
+            />
+            {!matches.length && <p role="status">试试其他分类名称</p>}
+            {matches.map(({ value, label, icon: Icon }) => (
               <div key={value}>
-                {value === "learning" && <Separator className="my-3" />}
                 <Button
                   variant="ghost"
                   onClick={() => open(value)}
@@ -339,7 +268,7 @@ export function Settings(work: Workspace) {
             />
           )}
           {current.value === "assistants" && (
-            <Assistants work={work} save={save} />
+            <AssistantSettings work={work} save={save} />
           )}
           {current.value === "models" && <ProviderSettings {...work} />}
           {current.value === "web" && <WebSettings data={data} save={save} />}
@@ -351,7 +280,10 @@ export function Settings(work: Workspace) {
           {current.value === "learning" && (
             <>
               <SettingsGroup title="学习偏好">
-                <SettingRow title="学习新做法" note="控制梭何时学习和复用技能">
+                <SettingRow
+                  title="学习新做法"
+                  note="空闲时复盘对话、整理经验。调用助手计入自动唤醒额度。"
+                >
                   <Choice
                     label="学习新做法"
                     value={data.preferences["learning.mode"]}
@@ -368,6 +300,7 @@ export function Settings(work: Workspace) {
                   onClick={() => work.openChild("记忆")}
                 />
               </SettingsGroup>
+              <LearningHistory chat={chat.id} data={data} />
             </>
           )}
           {current.value === "connections" && (

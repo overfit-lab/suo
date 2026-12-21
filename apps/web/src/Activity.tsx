@@ -11,9 +11,10 @@ import type {
   Activity,
   ActivityStep,
 } from "../../../packages/contracts/activity";
-import { operationNames } from "../../../packages/contracts/behavior";
+import { isOperationId } from "../../../packages/contracts/behavior";
 import { newInputTokens } from "../../../packages/contracts/policies";
 import { stateLabels } from "../../../packages/contracts/labels";
+import { operationNames } from "./treeNames";
 import type { Snapshot } from "./api";
 import { Button } from "./components/ui/button";
 import {
@@ -38,7 +39,7 @@ const nativeNames = new Map(
 const nameOf = (item: ActivityStep) =>
   item.native
     ? nativeNames.get(item.title) || "助手操作"
-    : Object.hasOwn(operationNames, item.title)
+    : isOperationId(item.title)
       ? operationNames[item.title]
       : "调用已连接的应用";
 function duration(ms: number) {
@@ -79,7 +80,6 @@ function result(step: ActivityStep, data: Snapshot) {
       data.files,
       data.tasks,
       data.schedules,
-      data.topics,
       data.rules,
     ]
       .map((list) => list.find((item) => item.id === r.id))
@@ -197,14 +197,16 @@ export function Progress({
   return (
     <div className="activity" data-live={live}>
       {details ? (
-        <button
+        <Button
+          variant="plain"
+          size="plain"
           type="button"
           className="activity-summary"
           aria-expanded={expanded}
           onClick={() => toggle(!expanded)}
         >
           {summary}
-        </button>
+        </Button>
       ) : (
         <div className="activity-summary" role="status">
           {summary}
@@ -241,9 +243,14 @@ export function Progress({
         <ol aria-label="操作进度">
           {short && (
             <li>
-              <button className="previous-steps" onClick={() => reveal(true)}>
+              <Button
+                variant="plain"
+                size="plain"
+                className="previous-steps"
+                onClick={() => reveal(true)}
+              >
                 展开前 {steps.length - 4} 步
-              </button>
+              </Button>
             </li>
           )}
           {steps.slice(short ? -4 : 0).map((step) => {

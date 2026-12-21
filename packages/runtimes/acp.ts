@@ -12,28 +12,30 @@ import {
   ndJsonStream,
   PROTOCOL_VERSION,
 } from "@agentclientprotocol/sdk";
-import type { Request, Runtimes } from "./index.ts";
+import type { Request, Runtimes, Reflection } from "./index.ts";
 
-type Probe = Pick<
-  Request,
-  "runId" | "backend" | "signal" | "selection"
-> & {
+type Probe = Pick<Request, "runId" | "backend" | "signal" | "selection"> & {
   probe: true;
 };
 
 export function runAcp(runtime: Runtimes, req: Probe): Promise<Controls>;
-export function runAcp(runtime: Runtimes, req: Request): Promise<string>;
+export function runAcp(
+  runtime: Runtimes,
+  req: Request | Reflection,
+): Promise<string>;
 export async function runAcp(
   runtime: Runtimes,
-  req: Request | Probe,
+  req: Request | Reflection | Probe,
 ): Promise<string | Controls> {
   const probe = "probe" in req;
+  const reflection = "instruction" in req;
+  const conversation = "context" in req;
   const adapter = runtime.adapters[req.backend];
   ensure(
     Array.isArray(adapter) && adapter.length,
-    "这台设备找不到所选助手，请重新选择。",
+    "This device cannot find the selected assistant; choose another.",
   );
-  const binding = probe ? undefined : req.session;
+  const binding = conversation ? req.session : undefined;
   const remote = "context" in req && !!req.context.workspace?.ssh;
   const temporary = join(runtime.home, "runtime", req.runId);
   const cwd = remote ? temporary : (binding?.directory ?? temporary);
@@ -55,14 +57,14 @@ export async function runAcp(
   const web = webPolicy(
     runtime.store?.prefs() ?? {},
     req.backend,
-    probe ? undefined : req.allowWeb,
+    reflection ? false : probe ? undefined : req.allowWeb,
   );
   if (req.backend === "codex" && web.search !== "native")
     env.CODEX_CONFIG = JSON.stringify({ web_search: "disabled" });
   const disabled = [
     ...(web.search === "native" ? [] : ["WebSearch"]),
     ...(web.browser === "native" ? [] : ["WebFetch"]),
-    ...(remote
+    ...(remote || reflection
       ? [
           "Bash",
           "Edit",
@@ -89,36 +91,43 @@ export async function runAcp(
   });
   proc.stdin.on("error", () => {});
   const token = uid("bridge") + uid("scope");
-  if (!probe) runtime.bridges.set(token, req.tools);
+  if (conversation) runtime.bridges.set(token, req.tools);
   const app = client({ name: "suo" })
     .onNotification("session/update", ({ params }) => {
       if (!sessionId || params.sessionId !== sessionId) return;
       const data = params.update;
       if (
-        !probe &&
+        conversation &&
         (data.sessionUpdate === "tool_call" ||
           data.sessionUpdate === "tool_call_update" ||
           data.sessionUpdate === "plan")
       )
         req.progress?.(data);
       if (
+        data.sessionUpdate === "usage_update" &&
+        conversation
+      ) {
+        const update = data as { used?: number; size?: number };
+        req.budget?.recordContext(update.used, update.size);
+      }
+      if (
         data.sessionUpdate === "agent_message_chunk" &&
         data.content.type === "text"
       ) {
         output += data.content.text;
-        if (!probe) req.delta(data.content.text);
+        if (conversation) req.delta(data.content.text);
       }
     })
     .onRequest("session/request_permission", async ({ params }) => {
       const option = params.options.find((opt) => opt.kind === "allow_once");
       const ok =
-        !probe &&
+        conversation &&
         !remote &&
         sessionId &&
         params.sessionId === sessionId &&
         option &&
         (await req.permission(
-          params.toolCall.title || "外部 Agent 请求权限",
+          params.toolCall.title || "External agent requests permission",
           params.toolCall.rawInput,
         ));
       if (ok)
@@ -153,9 +162,9 @@ export async function runAcp(
       clientCapabilities: {},
       clientInfo: { name: "suo", version: "0.2.1" },
     });
-    ensure(init.protocolVersion === PROTOCOL_VERSION, "不兼容的 ACP 协议");
+    ensure(init.protocolVersion === PROTOCOL_VERSION, "Incompatible ACP protocol");
     const mcpServers =
-      !probe && runtime.url
+      conversation && runtime.url
         ? [
             {
               name: "suo",
@@ -172,14 +181,16 @@ export async function runAcp(
             },
           ]
         : [];
-    const system = probe
-      ? ""
-      : systemPrompt(
-          req.context,
-          mcpServers.length ? req.tools : {},
-          req.backend,
-          web,
-        );
+    const system = reflection
+      ? req.instruction
+      : probe
+        ? ""
+        : systemPrompt(
+            req.context,
+            mcpServers.length ? req.tools : {},
+            req.backend,
+            web,
+          );
     const caps = init.agentCapabilities?.sessionCapabilities as
       { systemPrompt?: object } | undefined;
     const elevated = !!caps?.systemPrompt && !!system;
@@ -239,10 +250,12 @@ export async function runAcp(
           type: "text",
           text: [
             !elevated && !resumed && system,
-            externalTurn(
-              resumed && binding ? binding.delta : req.context,
-              req.input,
-            ),
+            reflection
+              ? req.input
+              : externalTurn(
+                  resumed && binding ? binding.delta : req.context,
+                  req.input,
+                ),
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -250,14 +263,14 @@ export async function runAcp(
       ],
     });
     req.signal.throwIfAborted();
-    ensure(output, "Agent 未回复，请检查认证和运行环境");
+    ensure(output, "Agent returned no reply; check authentication and the runtime environment");
     binding?.opened(sessionId);
     return output;
   } catch (error) {
     if (req.signal.aborted) throw req.signal.reason;
     if (error instanceof Problem) throw error;
     throw new Error(
-      "助手连接失败。请检查应用是否已安装并登录，或切换其他助手。",
+      "Failed to connect to the assistant. Check that the app is installed and signed in, or switch assistants.",
       { cause: error },
     );
   } finally {

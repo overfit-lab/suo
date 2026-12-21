@@ -1,55 +1,49 @@
-import { morning } from "./timeline.ts";
-import { queueDue } from "./entries.ts";
-import { blackboard } from "../autonomy/index.ts";
 import type { Life } from "../core/life.ts";
-import { DateTime } from "luxon";
-
+import { queueDue } from "./entries.ts";
 import { expireApproval } from "../permissions/expire.ts";
-import { deliver } from "../events/index.ts";
-import { canQueueWake } from "../core/budget.ts";
-import { quiet } from "../autonomy/index.ts";
+import { deliver, eventFacts } from "../events/index.ts";
+import { clockTick } from "../behavior/clock.ts";
+import { learningCycle } from "../learning/index.ts";
+
 export async function poll(this: Life, now = Date.now()) {
   if (this.busy || this.closed) return;
   this.busy = true;
   try {
-    for (const a of this.s.byStatus("approval", "pending"))
-      if (
-        a.status === "pending" &&
-        a.expires <= now &&
-        this.tree.decide("maintenance", "timeout", a.chat, {}).expire
-      ) {
+    for (const a of this.s.byStatus("approval", "pending")) {
+      if (a.expires <= now) {
         expireApproval(this.s, a);
         this.waiting.get(a.id)?.(false);
       }
-    await deliver(this);
-    if (this.s.prefs().proactive !== "off" && !quiet(this.s, now)) {
-      for (const r of [
-        ...this.s.byStatus("intention", "active", undefined, now),
-        ...this.s.byStatus("intention", "due"),
-      ]) {
-        if (
-          this.s.need(r.chat, "chat").archived ||
-          !blackboard(this.s, r.chat, now, false).projectCanFollow
-        )
-          continue;
-        if (!["active", "due"].includes(this.s.get(r.id)?.status)) continue;
-        if (!canQueueWake(this.s, now)) break;
-        await this.post(r.chat, {
-          kind: "intention.due",
-          source: "intention",
-          id: r.id,
-          occurredAt: now,
-          title: r.title,
-          cause: r.cause,
-        });
-        if (this.s.get(r.id)?.status !== "cancelled")
-          this.s.patch(r.id, { status: "fired" });
-      }
     }
-    await this.meetings(now);
+    await deliver(this);
+    for (const r of [
+      ...this.s.byStatus("intention", "active", undefined, now),
+      ...this.s.byStatus("intention", "due"),
+    ]) {
+      if (!["active", "due"].includes(this.s.get(r.id)?.status)) continue;
+      const input = {
+        kind: "intention.due",
+        source: "intention",
+        id: r.id,
+        occurredAt: now,
+        title: r.title,
+        cause: r.cause,
+      };
+      const probe = this.tree.decide(
+        "event",
+        "intention.due",
+        r.chat,
+        eventFacts(this, r.chat, input),
+      );
+      if (probe.route === "none") continue;
+      await this.post(r.chat, input);
+      if (this.s.get(r.id)?.status !== "cancelled")
+        this.s.patch(r.id, { status: "fired" });
+    }
     for (const row of this.s.byStatus("schedule", "active", undefined, now))
       queueDue(this.s, row, now);
     for (const row of this.s.byStatus("occurrence", "queued")) {
+      const repeat = row.repeat ?? this.s.get(row.scheduleId)?.repeat;
       await this.post(row.chat, {
         id: row.id,
         kind: "schedule.due",
@@ -59,22 +53,21 @@ export async function poll(this: Life, now = Date.now()) {
         scheduleId: row.scheduleId,
         dueAt: row.at,
         note: row.note,
+        repeat,
         notice: {
           title: row.title,
           schedule: row.scheduleId,
-          body: now - row.at > 60000 ? "已错过的提醒" : "到时间了",
-          message: [`提醒 · ${row.title}`, row.note].filter(Boolean).join("\n"),
+          body: now - row.at > 60000 ? "Missed reminder" : "Reminder due",
         },
+        chatMessage: [`Reminder · ${row.title}`, row.note]
+          .filter(Boolean)
+          .join("\n"),
       });
       if (this.s.get(row.id)?.status === "queued")
         this.s.patch(row.id, { status: "delivered", deliveredAt: now });
     }
     this.watcher.sync(this, now);
-    if (
-      !quiet(this.s, now) &&
-      DateTime.fromMillis(now, { zone: this.s.prefs().timezone }).hour >= 6
-    )
-      morning(this.s, now);
+    await clockTick(this, now, learningCycle(this, now));
   } finally {
     this.busy = false;
   }

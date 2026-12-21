@@ -5,6 +5,21 @@ import { fileURLToPath } from "node:url";
 export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   plugins: [react(), tailwindcss()],
-  build: { chunkSizeWarningLimit: 850 },
+  optimizeDeps: { include: ["@ui-sdk/core"] },
+  build: {
+    chunkSizeWarningLimit: 850,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react",
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: { fs: { allow: ["../.."] } },
 });

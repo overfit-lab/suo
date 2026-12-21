@@ -1,12 +1,14 @@
 import { executionChat, bindProjectCall } from "../context/projectScope.ts";
 import { runAuthority } from "../permissions/authority.ts";
-import { reportTools } from "./reports.ts";
+import { reportTools, taskArtifact } from "./reports.ts";
+import type { ChildTurns } from "../tasks/children.ts";
 import { delegateTools } from "./delegate.ts";
 import { verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { subjectOf } from "../runtimes/progress.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { textPage } from "./pages.ts";
+import { readOffset } from "./fields.ts";
 import { clock } from "../context/assembly.ts";
 import { actionReceipt } from "../context/actions.ts";
 import { applicationTools } from "./applications.ts";
@@ -59,6 +61,7 @@ export type Expose = (
   },
 ) => void;
 export type ToolScope = {
+  children?: ChildTurns;
   skillExecution?: string;
   budget?: Budget;
   worker?: Pick<Item, "id">;
@@ -92,15 +95,19 @@ const primary = new Set([
   "artifact_create",
   "task_create",
   "delegate",
+  "review",
+  "wait_agents",
+  "send_agent",
+  "cancel_agent",
   "note_parent",
   "workspace_request",
   "workspace_guide",
   "workspace_skill",
   "project_list",
+  "chat_open",
   "history_search",
   "memory_search",
   "memory_propose",
-  "topic_update",
   "task_get",
   "tree_get",
   "result_submit",
@@ -118,7 +125,7 @@ export function registry(
   const { s, chats } = work;
   const { limited = false } = scope;
   const worker = scope.worker && s.need(scope.worker.id, "task");
-  if (worker) ensure(worker.chat === chat, "任务与当前聊天不匹配", 403);
+  if (worker) ensure(worker.chat === chat, "Task does not match the current chat", 403);
   const conversation = executionChat(s, chat);
   const project = s.get(conversation.projectId);
   const authority = runAuthority(s, chat, runId, worker?.id);
@@ -144,14 +151,14 @@ export function registry(
       kind === "rule"
         ? work.tree.visible(row, chat)
         : kind === "skill" || row.chat === chat,
-      "不在当前聊天范围",
+      "Outside the current chat scope",
       403,
     );
     return row;
   };
   const expose: Expose = (name, description, shape, fn, policy = {}) => {
     if (readOnly && !policy.read && !(planning && policy.shell)) return;
-    ensure(!tools[name], `重复的工具名称 ${name}`);
+    ensure(!tools[name], `Duplicate tool name ${name}`);
     const schema = z.object(shape).strict();
     let parameters: Tool["parameters"] | undefined;
     tools[name] = {
@@ -276,7 +283,7 @@ export function registry(
     "Find authorized tools and parameters by name or purpose; separate multiple exact names with commas.",
     {
       query: z.string().trim().max(128).default(""),
-      offset: z.number().int().nonnegative().default(0),
+      offset: readOffset(),
     },
     (a) => {
       const terms = (a.query as string)
@@ -308,7 +315,7 @@ export function registry(
     { read: true },
   );
   if (!limited && !readOnly && !scope.skillExecution)
-    delegateTools(work, chat, runId, expose, worker);
+    delegateTools(work, chat, runId, expose, worker, scope.children);
   if (!limited && !worker && !readOnly)
     taskTool(work, chat, runId, expose, capabilities(backend).background);
   if (!limited) {
@@ -316,7 +323,7 @@ export function registry(
       const code = new CodeMode();
       expose(
         "code_mode",
-        "Run an async JS function body with tools and state. Call await tools.<name>(args) with local names (no suo_ prefix); return JSON. state keeps JSON across calls this turn.",
+        "Run an async JS function body with tools and state. Call await tools.<name>(args) with local names; return JSON. state keeps JSON across calls this turn.",
         { code: z.string().min(1).max(64000) },
         (a, active) => code.run(a.code, tools, active),
         { read: true },
@@ -343,13 +350,13 @@ export function registry(
     if (web().search === "suo")
       expose(
         "web_search",
-        "Search public web pages; returns titles, URLs, snippets and sources.",
+        "Search public web pages; returns titles, URLs, snippets and provider.",
         {
           query: z.string().trim().min(1).max(400),
           count: z.number().int().min(1).max(10).default(5),
         },
         (a, active) => {
-          ensure(web().search === "suo", "搜索授权已改变", 403);
+          ensure(web().search === "suo", "Search authorization changed", 403);
           return work.search.query(
             s.prefs()["search.provider"],
             a.query,
@@ -365,15 +372,10 @@ export function registry(
         "Fetch the text and links of a public HTTP(S) page.",
         {
           url: z.string().max(4096),
-          offset: z
-            .number()
-            .int()
-            .nonnegative()
-            .default(0)
-            .describe("Read offset"),
+          offset: readOffset(),
         },
         (a, active) => {
-          ensure(web().fetch, "网页读取已停用", 403);
+          ensure(web().fetch, "Web fetch is disabled", 403);
           return webFetch(a.url, a.offset, active);
         },
         { read: true },
@@ -397,12 +399,10 @@ export function registry(
   });
   expose(
     "status_get",
-    "Check available tools, current chat and task status for this turn.",
+    "Check the current chat and available tools for this turn.",
     {},
     () => ({
       chat,
-      task: worker?.id,
-      status: s.get(runId)?.status,
       tools: Object.keys(tools).map(names.exposed),
     }),
     { read: true },
@@ -422,12 +422,14 @@ export function registry(
     "Read a text attachment by offset.",
     {
       id,
-      offset: z.number().int().nonnegative().default(0).describe("Read offset"),
+      offset: readOffset(),
     },
     (a) => {
       ensure(
-        !worker || worker.files.includes(a.id) || s.get(a.id)?.runId === runId,
-        "不在任务范围",
+        !worker ||
+          worker.files.includes(a.id) ||
+          taskArtifact(s, worker, runId, a.id),
+        "Outside the task scope",
       );
       const data = chats.readFile(a.id, chat);
       const { text: content, nextOffset } = textPage(data, a.offset, 16000);
@@ -440,7 +442,7 @@ export function registry(
     (!worker || (worker.projectId === project?.id && project?.connector))
   )
     applicationTools(work, project, expose);
-  if (worker) reportTools(work, chat, runId, worker, scope, expose);
+  if (worker) reportTools(work, runId, worker, scope, expose);
   else conversationTools(work, chat, runId, expose, own, limited);
   return tools;
 }

@@ -57,11 +57,11 @@ export function directoryPath(input: unknown) {
   const parsed = workspaceDirectory.safeParse(input);
   ensure(
     parsed.success && !invalidPathCharacters.test(parsed.data),
-    "请填写有效的目录路径",
+    "Enter a valid directory path",
   );
   const raw = parsed.data;
   const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
-  ensure(isAbsolute(path), "请填写绝对路径或以 ~/ 开头的目录");
+  ensure(isAbsolute(path), "Enter an absolute path or a path starting with ~/");
   return resolve(path);
 }
 
@@ -86,7 +86,7 @@ export function checkDirectory(store: Store, directory: string) {
       !containsPath(directory, realpathSync(homedir())) &&
       !directory.split(sep).some((part) => sensitivePath.test(part)) &&
       !invalidPathCharacters.test(directory),
-    "该目录受保护，请选择独立的工作目录",
+    "This directory is protected; choose an independent working directory",
     403,
   );
 }
@@ -95,10 +95,10 @@ export function inspectDirectory(path: string): Directory {
   try {
     const directory = realpathSync(path);
     const stat = statSync(directory, { bigint: true });
-    ensure(stat.isDirectory(), "请选择一个目录");
+    ensure(stat.isDirectory(), "Choose a directory");
     return { directory, identity: `${stat.dev}:${stat.ino}` };
   } catch (error) {
     if (error instanceof Problem) throw error;
-    throw new Problem("请检查目录是否存在且可访问");
+    throw new Problem("Check that the directory exists and is accessible");
   }
 }

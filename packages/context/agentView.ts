@@ -6,6 +6,49 @@ import {
   resolveTimezone,
 } from "./time.ts";
 
+export function testedForAgent(tested: any) {
+  if (!tested) return;
+  return { ok: !!tested.ok, reason: tested.reason ?? "" };
+}
+
+export function skillSummaryForAgent(skill: Item) {
+  return {
+    id: skill.id,
+    title: skill.title,
+    description: skill.description,
+    kindName: skill.kindName,
+    version: skill.version,
+    revision: skill.revision,
+    status: skill.status,
+    enabled: !!skill.enabled,
+    executionGranted:
+      !!skill.sharedToolsGrant && skill.sharedToolsGrant === skill.hash,
+    tested: testedForAgent(skill.tested),
+  };
+}
+
+export function skillForAgent(skill: Item) {
+  return {
+    ...skillSummaryForAgent(skill),
+    ...(skill.program !== undefined ? { program: skill.program } : {}),
+    ...(skill.test !== undefined ? { test: skill.test } : {}),
+    ...(skill.check !== undefined ? { check: skill.check } : {}),
+    ...(skill.examples?.length ? { examples: skill.examples } : {}),
+  };
+}
+
+export function memoryForAgent(row: Record<string, any>) {
+  return {
+    id: row.id,
+    address: row.address,
+    key: row.key,
+    scope: row.scope,
+    status: row.status,
+    revision: row.revision,
+    ...(row.title !== undefined ? { title: row.title } : {}),
+  };
+}
+
 export function messageForAgent(row: Message) {
   const { id, seq, created, role, source, text, meta } = row;
   return {
@@ -14,19 +57,8 @@ export function messageForAgent(row: Message) {
     created,
     role,
     source: role === "user" ? source : undefined,
-    text: meta.suppressed ? "[已撤销]" : text,
+    text: meta.suppressed ? "[withdrawn]" : text,
     files: meta.suppressed ? undefined : (meta.files as string[] | undefined),
-  };
-}
-
-export function topicForAgent(topic: Item) {
-  const { id, title, revision, checkpoint, decisions } = topic;
-  return {
-    id,
-    title,
-    revision,
-    checkpoint,
-    decisions: decisions?.map(({ text }: { text: string }) => text),
   };
 }
 
@@ -71,15 +103,7 @@ export function taskForAgent(task: Item, timezone?: string, now = Date.now()) {
     artifacts: task.artifacts,
     access: task.access,
     due: task.due,
-    topic: task.topic,
-    projectId: task.projectId,
-    targetChat: task.targetChat,
-    parentTask: task.parentTask,
-    workspace: task.workspace,
     budget: task.budget,
-    spent: task.spent,
-    relation: task.relation,
-    notify: task.notify,
     ...taskTimes(task, timezone, now),
   };
 }

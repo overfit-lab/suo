@@ -1,0 +1,403 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { action } from "../packages/core/commands.ts";
+import type { Suo } from "../packages/core/index.ts";
+import { thresholds } from "../packages/contracts/learning.ts";
+import { authorizeSkill, fixture, idle, input } from "./fixture.ts";
+import { backend, reply, type Payload } from "./chatStream.ts";
+
+function setup(ctx: TestContext) {
+  const env = fixture(ctx);
+  const { core } = env;
+  core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
+  return env;
+}
+async function turn(core: Suo, text: string, chat = "main") {
+  const { messageId } = core.chats.send(chat, input(text));
+  await core.turn(core.s.msg(messageId));
+  assert.equal(core.s.msg(messageId).status, "done");
+  return messageId;
+}
+async function tick(core: Suo) {
+  await core.poll();
+  await idle(core);
+}
+const draft = {
+  title: "查看构建情况",
+  description: "查看构建是否已经完成",
+  program: `export function main(){return {status:"ok",data:{ready:true}}}`,
+  test: `import {main as run} from './program.mjs'; export function main(){return run().data.ready}`,
+  check: `export function main({result}){return result.data.ready}`,
+};
+
+test("a settled conversation is reviewed privately after restart and proposed programs need an explicit grant", async (t) => {
+  const env = setup(t);
+  const id = await turn(env.core, "修复构建失败后保留可复用的检查步骤");
+  const core = await env.restart();
+  const existing = core.s.messages("main");
+  core.runtime.reflect = async (req) => {
+    assert.match(req.input, /构建失败/);
+    return JSON.stringify({
+      memories: [{ title: "构建结果按平台分组" }],
+      skills: [draft, draft, { title: "不完整" }],
+    });
+  };
+  await tick(core);
+  const reports = core.s.all("learningReport");
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].status, "completed");
+  assert.equal(reports[0].result.rejected, 1);
+  assert.equal(reports[0].messageId, id);
+  const skills = core.s.all("skill");
+  assert.equal(skills.length, 1);
+  assert.equal(skills[0].source, reports[0].id);
+  assert.equal(skills[0].enabled, false);
+  await assert.rejects(core.skills.test("main", skills[0].id), /[Aa]uthoriz/);
+  assert.equal(core.memory.owner("main")[0].status, "proposed");
+  assert.equal(core.memory.owner("main")[0].source, id);
+  assert.deepEqual(core.s.messages("main"), existing);
+  await tick(core);
+  assert.equal(core.s.all("learningReport").length, 1);
+});
+
+test("review requests use a fresh tool-free provider call, respect quota, and cannot accept model-issued actions", async (t) => {
+  const { core } = setup(t);
+  core.runtime.setKey("opencode-go", "fixture");
+  core.s.patch("main", { backend });
+  await action(core, "main", "config", { values: { dailyAutonomous: "1" } });
+  const calls: Payload[] = [];
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = async (url, init) => {
+    const body = (await new Request(url, init).json()) as Payload;
+    calls.push(body);
+    return reply(
+      body.tools?.length
+        ? "已完成核验。"
+        : JSON.stringify({
+            skills: [{ title: "快速筛选", description: "先筛选失败项目" }],
+            rules: [{ title: "越权", root: { type: "agent" } }],
+          }),
+    );
+  };
+  await turn(core, "按上次方式检查结果");
+  await tick(core);
+  assert.equal(calls.length, 2);
+  assert.ok(!calls[1].tools?.length);
+  assert.equal(core.s.all("skill").length, 1);
+  assert.equal(core.s.all("rule").length, 0);
+  const usage = core.s.all("usage").find((u) => u.lane === "autonomous")!;
+  assert.equal(usage.requests, 1);
+  assert.ok(usage.output > 0);
+  await turn(core, "再执行一轮检查并整理结果");
+  await tick(core);
+  assert.equal(calls.length, 3);
+});
+
+test("dreaming counts distinct modified memories, archives exact duplicates by scope and keeps referenced facts", async (t) => {
+  const { core } = setup(t);
+  const memory = (key: string, title: string, scope = "chat") =>
+    core.memory.add("main", { key, title, scope });
+  const first = memory("第一条", "周报每周五提交");
+  for (let i = 0; i < 6; i++)
+    core.memory.change("main", "update", { id: first.id, title: first.title });
+  await tick(core);
+  assert.equal(core.s.all("learningReport").length, 0);
+  const linked = memory("链接", "周报每周五提交");
+  core.tree.save("main", "按需读取", {
+    phase: "context",
+    on: "message",
+    root: { type: "inject", memory: [linked.id] },
+  });
+  const personal = memory("个人", "周报每周五提交", "private");
+  memory("第二条", "周报每周五提交");
+  memory("第三条", "汇总进度");
+  await tick(core);
+  const reports = core.s.all("learningReport");
+  assert.equal(reports[0].stage, "dreaming");
+  assert.equal(core.memory.get("main", linked.id).status, "confirmed");
+  assert.equal(core.memory.get("main", personal.id).status, "confirmed");
+  assert.equal(
+    core.memory.owner("main").filter((m) => m.status === "archived").length,
+    1,
+  );
+  await tick(core);
+  assert.equal(core.s.all("learningReport").length, 1);
+});
+
+test("memory pressure wakes Dreaming once. Review-first preserves every original", async (t) => {
+  const { core } = setup(t);
+  await action(core, "main", "config", {
+    values: { "learning.mode": "review_first" },
+  });
+  for (const key of ["甲", "乙"])
+    core.memory.add("main", { key, title: "记".repeat(1600) });
+  await tick(core);
+  assert.equal(core.s.all("learningReport")[0].result.duplicates.length, 1);
+  assert.equal(
+    core.memory.owner("main").filter((m) => m.status === "confirmed").length,
+    2,
+  );
+  await tick(core);
+  assert.equal(core.s.all("learningReport").length, 1);
+});
+
+test("verified independent invocations become a narrow rule and manual removal survives later consolidation", async (t) => {
+  const { core } = setup(t);
+  const skill = core.skills.learn("main", draft);
+  await authorizeSkill(core, skill.id);
+  await core.skills.test("main", skill.id);
+  await action(core, "main", "skill.enable", { id: skill.id });
+  core.tree.setLimits(thresholds.parse({ turns: 1 }), 0);
+  core.tree.toggle("quiet_review", false, 1);
+  let requests = 0;
+  const runSkill: typeof core.runtime.run = async (req) => {
+    requests++;
+    await req.tools.skill_run.call({ id: skill.id, input: {} });
+    return "已检查";
+  };
+  core.runtime.run = runSkill;
+  await turn(core, draft.title);
+  await tick(core);
+  assert.equal(core.s.all("rule").length, 0);
+  await turn(core, draft.title);
+  await tick(core);
+  const [rule] = core.s.all("rule");
+  assert.ok(rule?.enabled);
+  assert.equal(rule.spec.scope.conversationId, "main");
+  await turn(core, draft.title);
+  assert.equal(requests, 2);
+  await turn(core, draft.title + "并发给我");
+  assert.equal(requests, 3);
+  await action(core, "main", "skill.disable", { id: skill.id });
+  core.runtime.run = async () => {
+    requests++;
+    return "技能已停用，交由助手检查";
+  };
+  await turn(core, draft.title);
+  assert.equal(requests, 4);
+  await action(core, "main", "skill.enable", { id: skill.id });
+  core.tree.remove("main", rule.id, core.s.need(rule.id).revision, true);
+  core.runtime.run = runSkill;
+  for (let i = 0; i < 2; i++) await turn(core, draft.title);
+  await tick(core);
+  assert.equal(core.s.all("rule").length, 0);
+});
+
+test("review respects shared, plan, frozen, quiet, suppressed history and cancellation while active", async (t) => {
+  const { core } = setup(t);
+  const send = () => turn(core, "请帮我处理这个任务");
+  const config = (values: Record<string, string>) =>
+    action(core, "main", "config", { values });
+  core.s.patch("main", { shared: true });
+  await send();
+  core.s.patch("main", { shared: false, permission: "plan" });
+  await send();
+  core.s.patch("main", { permission: "auto" });
+  await config({ "learning.mode": "frozen" });
+  await send();
+  await config({ "learning.mode": "on" });
+  const forgotten = await send();
+  core.s.updateMessage(forgotten, "done", { suppressed: true });
+  await tick(core);
+  assert.equal(core.s.all("learningReport").length, 0);
+  await config({ quiet: "00:00-23:59", timezone: "UTC" });
+  await send();
+  await core.poll(Date.UTC(2030, 1, 1, 12));
+  assert.equal(core.s.all("learningReport").length, 0);
+  await config({ quiet: "" });
+  const pending = Promise.withResolvers<string>();
+  core.runtime.reflect = () => pending.promise;
+  await core.poll();
+  assert.equal(core.s.all("learningReport")[0].status, "running");
+  await config({ "learning.mode": "off" });
+  pending.resolve(JSON.stringify({ skills: [draft] }));
+  await idle(core);
+  assert.equal(core.s.all("learningReport")[0].status, "cancelled");
+  assert.equal(core.s.all("skill").length, 0);
+});
+
+test("an ACP review uses its own read-only session without a bridge or chat output", async (t) => {
+  const { resolve } = await import("node:path");
+  const { core } = setup(t);
+  core.runtime.adapters.reflector = [
+    process.execPath,
+    resolve("tests/acp.mjs"),
+    "--review",
+  ];
+  core.runtime.url = "http://127.0.0.1:1";
+  core.tree.setAgent("quiet_review", "reflector", 0);
+  await turn(core, "汇总测试结果并检查失败用例");
+  await core.poll();
+  await t.waitFor(
+    () => assert.notEqual(core.s.all("learningReport")[0].status, "running"),
+    { timeout: 15000 },
+  );
+  assert.equal(core.s.all("learningReport")[0].status, "completed");
+  assert.equal(core.s.all("skill")[0].title, "整理测试结果");
+  assert.equal(core.s.messages("main").length, 2);
+  assert.equal(core.s.all("approval").length, 0);
+});
+
+test("a changed threshold wakes waiting work, merging only untouched duplicate proposals and keeping rule and memory protections", async (t) => {
+  const { core } = setup(t);
+  core.tree.toggle("quiet_review", false, 0);
+  const duplicate = { title: "统一周报", description: "按项目整理周报" };
+  core.runtime.run = async (req) => {
+    await req.tools.skill_learn.call(duplicate);
+    return "已整理";
+  };
+  for (let i = 0; i < 2; i++) await turn(core, "把项目周报合并一下");
+  await tick(core);
+  assert.equal(core.s.all("skill").length, 2);
+  const fact = core.memory.add("main", {
+    title: "简报先列任务完成度",
+    scope: "scoped",
+  });
+  const id = core.tree.save("main", "简报", {
+    on: "message",
+    phase: "context",
+    scope: { conversationId: "main" },
+    root: { type: "inject", memory: [fact.id] },
+  }).id;
+  const agent = core.tree.save(
+    "main",
+    "同样的简报",
+    {
+      on: "message",
+      phase: "context",
+      root: { type: "inject", memory: [fact.id] },
+    },
+    undefined,
+    undefined,
+    false,
+  );
+  core.tree.setLimits(thresholds.parse({ turns: 2 }), 1);
+  core.runtime.reflect = async () => "invalid response";
+  await tick(core);
+  const report = core.s.all("learningReport")[0];
+  assert.equal(report.stage, "dreaming");
+  assert.equal(report.result.merged.length, 1);
+  assert.equal(core.s.all("skill").length, 1);
+  assert.ok(core.s.need(id).enabled);
+  assert.equal(core.s.need(agent.id).enabled, false);
+  assert.equal(core.memory.get("main", fact.id).status, "confirmed");
+});
+
+test("review reuses confirmed facts in scoped rules, respects review-first and declines restricted skill proposals", async (t) => {
+  const { core } = setup(t);
+  await action(core, "main", "config", {
+    values: { "learning.mode": "review_first" },
+  });
+  const fact = core.memory.add("main", {
+    key: "周报时间",
+    title: "每周三提交",
+    scope: "scoped",
+  });
+  core.tree.save("main", "技能需确认", {
+    on: "skill_learn",
+    phase: "before_action",
+    root: { type: "ask" },
+  });
+  core.runtime.reflect = async (req) => {
+    assert.match(req.input, /周报时间/);
+    assert.doesNotMatch(req.input, /每周三提交/);
+    return JSON.stringify({
+      skills: [draft],
+      rules: [{ title: "周报时间", keyword: "周报", memoryId: fact.id }],
+    });
+  };
+  await turn(core, "下周周报的时间是什么");
+  await tick(core);
+  assert.equal(core.s.all("skill").length, 0);
+  assert.equal(core.s.all("approval").length, 0);
+  const rule = core.s.all("rule").find((r) => r.title === "周报时间")!;
+  assert.equal(rule.enabled, false);
+  await action(core, "main", "rule.enable", { id: rule.id });
+  const matching = core.tree.evaluate("context", "message", "main", {
+    event: { text: "周报" },
+  });
+  assert.deepEqual(matching[0].result.plan[0].memory, [fact.id]);
+  assert.deepEqual(
+    core.tree.evaluate("context", "message", "main", {
+      event: { text: "晚饭" },
+    }),
+    [],
+  );
+});
+
+test("a stalled review yields to a new turn, and the same batch can be reviewed only once", async (t) => {
+  const { core } = setup(t);
+  await turn(core, "从源文件检查具体内容");
+  const wait = Promise.withResolvers<string>();
+  let count = 0;
+  core.runtime.reflect = async ({ signal }) => {
+    count++;
+    signal.addEventListener("abort", () =>
+      wait.resolve(JSON.stringify({ skills: [draft] })),
+    );
+    return wait.promise;
+  };
+  await core.poll();
+  await core.poll();
+  assert.equal(count, 1);
+  await turn(core, "更新一下刚才的要求");
+  await idle(core);
+  assert.equal(core.s.all("skill").length, 0);
+  assert.equal(core.s.all("learningReport")[0].status, "cancelled");
+  core.runtime.reflect = async () => "{}";
+  await tick(core);
+  assert.equal(core.s.all("learningReport")[0].sources.length, 2);
+});
+
+test("Dreaming uses twelve turns in one conversation and proposes a new version without changing the active one", async (t) => {
+  const { core } = setup(t);
+  core.tree.toggle("quiet_review", false, 0);
+  const peer = core.chats.new({ title: "另一个聊天" });
+  const skill = core.skills.learn("main", {
+    title: "每周汇报",
+    description: "列出本周进展",
+  });
+  const other = core.skills.learn(peer.id, {
+    title: "文档检查",
+    description: "检查文档格式",
+  });
+  for (const id of [skill.id, other.id])
+    await action(core, "main", "skill.enable", { id });
+  await turn(core, "仅在另一个聊天出现的要求", peer.id);
+  for (let i = 1; i < 12; i++) await turn(core, `汇报本周进展第${i}次`);
+  await tick(core);
+  assert.equal(core.s.all("learningReport").length, 0);
+  let evidence = "";
+  core.runtime.reflect = async (req) => {
+    evidence = req.input;
+    return JSON.stringify({
+      skills: [
+        {
+          priorId: skill.id,
+          title: skill.title,
+          description: "列出本周进展和风险",
+        },
+        {
+          priorId: other.id,
+          title: other.title,
+          description: "调整其他聊天创建的技能",
+        },
+      ],
+    });
+  };
+  await turn(core, "每周汇报也要列出风险");
+  await tick(core);
+  assert.doesNotMatch(evidence, /另一个聊天出现/);
+  assert.match(evidence, /每周汇报也要列出风险/);
+  const [report] = core.s.all("learningReport");
+  assert.equal(report.stage, "dreaming");
+  assert.equal(report.sources.length, 12);
+  assert.equal(report.result.rejected, 1);
+  const [next] = core.s.all("skill").filter((s) => s.version === 2);
+  assert.equal(next.skillId, skill.skillId);
+  assert.equal(next.enabled, false);
+  assert.equal(core.s.need(skill.id).enabled, true);
+});

@@ -4,13 +4,13 @@
   min-height: 0;
   position: relative;
   overflow: hidden;
-  background-color: var(--paper);
+  background-color: var(--surface);
   background-image: radial-gradient(
     circle at 1px 1px,
     color-mix(in srgb, var(--ink) 9%, transparent) 1px,
     transparent 0
   );
-  background-size: 20px 20px;
+  background-size: 22px 22px;
   container-type: inline-size;
   user-select: none;
 }
@@ -21,76 +21,184 @@
   touch-action: none;
   cursor: grab;
 }
-.bt-stage > svg:active {
+.bt-stage > svg:active,
+.bt-stage[data-dragging],
+.bt-stage[data-dragging] [role="button"] {
   cursor: grabbing;
 }
 .bt-stage [role="button"] {
   cursor: pointer;
   outline: none;
 }
-.bt-atom {
-  color: var(--ink);
-}
+
 .bt-lines {
-  color: color-mix(in srgb, var(--ink) 25%, transparent);
+  color: color-mix(in srgb, var(--ink) 26%, transparent);
   pointer-events: none;
 }
 .bt-lines path {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.35;
+  stroke-width: 1.5;
+  transition:
+    stroke 160ms var(--bt-ease),
+    stroke-width 160ms var(--bt-ease),
+    opacity 160ms var(--bt-ease);
 }
 .bt-lines [data-trail="true"] {
-  color: var(--muted);
+  color: color-mix(in srgb, var(--ink) 74%, transparent);
 }
-.bt-lines text,
-.bt-caption {
-  font:
-    500 11.5px system-ui,
-    sans-serif;
+.bt-lines [data-trail="true"] path {
+  stroke-width: 2.2;
+}
+.bt-lines [data-dimmed="true"] {
+  opacity: 0.3;
+}
+.bt-edge-order circle {
+  fill: var(--paper);
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+.bt-edge-order text {
+  font: 600 10px var(--ui-font-sans);
+  font-variant-numeric: tabular-nums;
   fill: var(--muted);
-  stroke: var(--paper);
+}
+.bt-lines [data-trail="true"] .bt-edge-order text {
+  fill: var(--ink);
+}
+
+.bt-atom {
+  color: var(--ink);
+  transition: opacity 160ms var(--bt-ease);
+}
+.bt-atom[data-muted="true"] {
+  opacity: 0.46;
+}
+.bt-atom[data-dimmed="true"] {
+  opacity: 0.34;
+}
+
+.bt-card-bg {
+  fill: var(--paper);
+  stroke: var(--line);
+  stroke-width: 1.25;
+  filter: drop-shadow(0 2px 6px rgb(15 23 42 / 0.06));
+  transition:
+    fill 160ms var(--bt-ease),
+    stroke 160ms var(--bt-ease),
+    stroke-width 160ms var(--bt-ease);
+}
+:root[data-theme="dark"] .bt-card-bg {
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 0.28));
+}
+.bt-card-accent {
+  fill: var(--node-ink);
+  opacity: 0.85;
+}
+.bt-card-icon-bg {
+  fill: var(--node-fill);
+  stroke: color-mix(in srgb, var(--node-ink) 24%, transparent);
+  stroke-width: 1;
+}
+.bt-card-title {
+  font: 600 13px var(--ui-font-sans);
+  fill: var(--ink);
+}
+.bt-card-sub {
+  font: 450 11px var(--ui-font-sans);
+  fill: var(--muted);
+}
+.bt-card-lock {
+  color: var(--muted);
+  opacity: 0.65;
+}
+
+.bt-card-node:hover .bt-card-bg,
+.bt-card-node[data-match="true"] .bt-card-bg {
+  fill: color-mix(in srgb, var(--node-ink) 5%, var(--paper));
+  stroke: var(--node-border);
+  stroke-width: 1.75;
+}
+.bt-card-node[data-root] .bt-card-bg {
+  fill: color-mix(in srgb, var(--node-ink) 8%, var(--paper));
+  stroke: var(--node-border);
+  stroke-width: 1.75;
+}
+.bt-card-node[data-on="true"] .bt-card-bg {
+  fill: color-mix(in srgb, var(--node-ink) 9%, var(--paper));
+  stroke: var(--node-ink);
+  stroke-width: 2.2;
+}
+.bt-card-node[data-preview="true"] .bt-card-bg {
+  stroke: var(--node-ink);
+  stroke-dasharray: 5 3;
+  stroke-width: 1.8;
+}
+.bt-card-node [role="button"]:focus-visible .bt-card-bg {
+  stroke: var(--signal);
+  stroke-width: 2.4;
+}
+
+.bt-caption {
+  font: 550 13px var(--ui-font-sans);
+  fill: var(--ink);
+  stroke: var(--surface);
   stroke-width: 4px;
   stroke-linejoin: round;
   paint-order: stroke;
 }
-.bt-lines text {
-  font:
-    10px ui-monospace,
-    monospace;
+.bt-atom:not(.bt-card-node) .bt-core {
+  fill: var(--node-fill);
+  stroke: var(--node-border);
+  stroke-width: 1.6;
 }
-.bt-core,
-.bt-fold rect {
-  fill: var(--paper);
-  stroke: color-mix(in srgb, currentColor 28%, var(--line));
-  stroke-width: 1.4;
-}
-.bt-atom:is(:hover, [data-on="true"], [data-match="true"]) .bt-core,
-.bt-atom [role="button"]:focus-visible .bt-core {
-  stroke: currentColor;
+.bt-atom:not(.bt-card-node):is(:hover, [data-match="true"], [data-signal], [data-preview="true"])
+  .bt-core {
+  stroke: var(--node-ink);
   stroke-width: 2.2;
-  fill: var(--side);
+  fill: var(--node-hover);
 }
-.bt-atom:is(:hover, [data-on="true"], [data-match="true"], [data-signal])
-  .bt-caption {
-  fill: currentColor;
+.bt-atom:not(.bt-card-node):is([data-root], [data-on="true"]) .bt-core {
+  stroke: var(--node-ink);
+  fill: var(--node-ink);
 }
-.bt-atom[data-muted="true"] {
-  opacity: 0.45;
+.bt-atom:not(.bt-card-node):is([data-root], [data-on="true"])
+  [data-suo-slot="tree-node-icon"] {
+  color: var(--node-fill);
+}
+.bt-atom:not(.bt-card-node)[data-preview="true"] .bt-core {
+  stroke-dasharray: 4 3;
+}
+.bt-atom:not(.bt-card-node) [role="button"]:focus-visible .bt-core {
+  stroke-dasharray: 5 2;
+  stroke-width: 3;
 }
 .bt-ring {
   fill: none;
-  stroke: currentColor;
-  stroke-opacity: 0.25;
+  stroke: var(--node-ink);
+  stroke-opacity: 0.45;
 }
 .bt-atom[data-folded="true"] .bt-ring {
   stroke-dasharray: 3 3;
 }
+.bt-draft {
+  fill: var(--node-ink);
+  stroke: var(--paper);
+  stroke-width: 1.4;
+}
+
+.bt-fold rect {
+  fill: var(--paper);
+  stroke: var(--control-line);
+  stroke-width: 1.25;
+  transition:
+    fill 140ms var(--bt-ease),
+    stroke 140ms var(--bt-ease);
+}
 .bt-fold text {
-  font:
-    600 10px ui-monospace,
-    monospace;
-  fill: currentColor;
+  font: 600 10px var(--ui-font-sans);
+  font-variant-numeric: tabular-nums;
+  fill: var(--muted);
   pointer-events: none;
 }
 .bt-atom[data-folded="false"]:not(:hover, :focus-within, [data-on="true"])
@@ -98,102 +206,179 @@
   opacity: 0;
 }
 .bt-fold:is(:hover, :focus-visible) rect {
-  fill: currentColor;
+  fill: var(--node-ink);
+  stroke: var(--node-ink);
 }
 .bt-fold:is(:hover, :focus-visible) text {
   fill: var(--paper);
 }
-.bt-shell
-  :is([data-signal="success"], [data-signal="lit"], [data-preview="true"]) {
-  color: var(--accent);
+
+.bt-add-port {
+  opacity: 0;
+  color: var(--muted);
+  transition:
+    opacity 140ms var(--bt-ease),
+    color 140ms var(--bt-ease);
 }
-.bt-shell [data-signal="failure"] {
+.bt-add-port circle {
+  fill: var(--paper);
+  stroke: var(--control-line);
+  stroke-width: 1.25;
+  transition:
+    fill 140ms var(--bt-ease),
+    stroke 140ms var(--bt-ease);
+}
+.bt-atom:is(:hover, :focus-within, [data-on="true"]) .bt-add-port {
+  opacity: 1;
+}
+.bt-add-port:is(:hover, :focus-visible) {
+  color: var(--paper);
+}
+.bt-add-port:is(:hover, :focus-visible) circle {
+  fill: var(--signal);
+  stroke: var(--signal);
+}
+
+.bt-lines [data-signal="success"],
+.bt-lines [data-signal="lit"] {
+  color: var(--signal);
+}
+.bt-lines [data-signal="success"] path,
+.bt-lines [data-signal="lit"] path {
+  stroke-width: 2.4;
+}
+.bt-lines [data-signal="failure"] {
   color: var(--destructive);
 }
-.bt-shell [data-signal="unknown"] {
+.bt-lines [data-signal="unknown"] {
   color: var(--muted);
 }
-.bt-atom:is([data-signal], [data-preview="true"]) .bt-core {
-  stroke: currentColor;
-  fill: color-mix(in srgb, currentColor 10%, var(--paper));
+.bt-card-node:is([data-signal="success"], [data-signal="lit"]) .bt-card-bg {
+  stroke: var(--signal);
   stroke-width: 2;
 }
-.bt-atom[data-preview="true"] .bt-core {
+.bt-card-node[data-signal="failure"] .bt-card-bg {
+  stroke: var(--destructive);
+  stroke-width: 2;
+}
+.bt-card-node[data-signal="unknown"] .bt-card-bg {
+  stroke: var(--muted);
   stroke-dasharray: 4 3;
 }
+.bt-atom:not(.bt-card-node):is([data-signal="failure"], [data-signal="unknown"])
+  .bt-core {
+  stroke: currentColor;
+  stroke-width: 2.5;
+}
+
 .bt-hud,
 .bt-zoom,
 .bt-legend,
-.bt-legend span {
+.bt-legend > span {
   display: flex;
   gap: 6px;
   align-items: center;
 }
 .bt-hud,
-.bt-zoom,
-.bt-legend {
+.bt-legend,
+.bt-zoom {
   position: absolute;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .bt-hud {
-  top: 12px;
+  top: 14px;
   left: 14px;
   pointer-events: none;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
 }
-.bt-hud span,
+.bt-legend {
+  bottom: 14px;
+  left: 14px;
+  gap: 10px;
+}
+.bt-hud,
 .bt-zoom,
 .bt-legend {
-  padding: 4px 9px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--paper) 93%, transparent);
+  padding: 5px 11px;
+  border: 1px solid var(--pill-border);
+  border-radius: 999px;
+  background: var(--pill-bg);
+  box-shadow: var(--pill-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
-.bt-legend {
-  bottom: 12px;
-  left: 14px;
-  gap: 11px;
-  pointer-events: none;
+.bt-hud span + span::before {
+  content: "·";
+  margin-inline-end: 8px;
+  opacity: 0.6;
 }
-.bt-legend span:before {
-  content: "";
-  width: 9px;
-  height: 9px;
-  border: 1px solid currentColor;
-  border-radius: 2px;
+.bt-legend button {
+  margin: -3px -4px;
+  padding-inline: 5px;
+  font: inherit;
+  color: inherit;
 }
-.bt-legend span:first-child:before {
-  border-radius: 50%;
+.bt-legend button[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--hover);
 }
-.bt-legend span:nth-child(3):before {
-  transform: rotate(45deg);
+.bt-legend .bt-core {
+  stroke-width: 5;
+  stroke-linejoin: round;
 }
-.bt-legend span:last-child:before {
-  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
-  background: currentColor;
+[data-suo-slot="tree-action-legend"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+  font-size: 13px;
+}
+[data-suo-slot="tree-action-legend"] li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .bt-zoom {
   right: 14px;
-  bottom: 12px;
+  bottom: 14px;
   gap: 2px;
-  padding: 4px;
-  box-shadow: 0 2px 8px #00000008;
+  padding: 3px 6px;
 }
 .bt-zoom button {
   font-size: 12px;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-@container (width < 520px) {
+.bt-dock-sep {
+  width: 1px;
+  height: 14px;
+  margin-inline: 3px;
+  background: var(--line);
+}
+
+@container (width < 680px) {
   .bt-legend {
     display: none;
   }
+}
+@container (width < 520px) {
   .bt-hud {
-    top: 7px;
-    left: 8px;
+    top: 10px;
+    left: 10px;
   }
   .bt-zoom {
-    bottom: 7px;
-    right: 8px;
+    bottom: 10px;
+    right: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bt-lines path,
+  .bt-atom,
+  .bt-card-bg,
+  .bt-fold rect,
+  .bt-add-port,
+  .bt-add-port circle {
+    transition: none;
   }
 }

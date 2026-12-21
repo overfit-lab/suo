@@ -7,29 +7,9 @@ import { registry } from "../tools/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { isDeepStrictEqual } from "node:util";
-import { z } from "zod";
+import { readyProgram, requireSkillGrant, skillSchema } from "./definition.ts";
 import { ensure, Store, uid, digest } from "../storage/index.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-
-export const skillSchema = z.object({
-  title: z.string().min(1).max(100),
-  description: z.string().min(1).max(16384),
-  program: z.string().max(120000).optional(),
-  test: z.string().max(64000).optional(),
-  check: z.string().max(32000).optional(),
-  examples: z
-    .array(z.object({ input: z.any(), expected: z.any() }))
-    .max(30)
-    .default([]),
-});
-export function requireSkillGrant(skill: import("../contracts/index.ts").Item) {
-  if (skill.kindName === "program")
-    ensure(
-      skill.hash && skill.sharedToolsGrant === skill.hash,
-      "请先在技能详情中授权运行此版本",
-      403,
-    );
-}
 
 export class Skills {
   private calls = new AsyncLocalStorage<string[]>();
@@ -47,7 +27,7 @@ export class Skills {
     ensure(
       skill.revision === revision &&
         versions.every((row) => row.version <= skill.version),
-      "技能已变更，请重新选择最新版本",
+      "Skill changed; select the latest version again",
       409,
     );
     const ids = new Set(versions.map((row) => row.id));
@@ -56,7 +36,7 @@ export class Skills {
       .find((row) => referencesSkill(row.spec.root, ids));
     ensure(
       !rule,
-      "请先移除行为树规则「" + rule?.title + "」对该技能的引用",
+      "Remove the reference to this skill from rule \"" + rule?.title + "\" first",
       409,
     );
     return { skill, ids };
@@ -68,10 +48,45 @@ export class Skills {
       return { id: skill.id, title: skill.title, removed: ids.size };
     });
   }
+  mergeDraft(id: string, into: string) {
+    return this.store.tx(() => {
+      const draft = this.store.need(id, "skill");
+      const kept = this.store.need(into, "skill");
+      // Only pristine, unreferenced proposals have no independent version or grant history.
+      if (
+        draft.id === kept.id ||
+        draft.skillId === kept.skillId ||
+        draft.originChat !== kept.originChat ||
+        draft.hash !== kept.hash ||
+        draft.version !== 1 ||
+        draft.revision !== 1 ||
+        draft.enabled ||
+        draft.status !== "proposed" ||
+        !draft.source ||
+        draft.source === "owner" ||
+        draft.sharedToolsGrant ||
+        this.store
+          .all("skill")
+          .some((row) => row.skillId === draft.skillId && row.id !== id) ||
+        this.store
+          .all("rule")
+          .some((row) => referencesSkill(row.spec.root, new Set([id])))
+      )
+        return false;
+      this.store.patch(kept.id, {
+        mergedSources: [
+          ...(kept.mergedSources ?? []),
+          { id, source: draft.source },
+        ],
+      });
+      this.store.del(id);
+      return true;
+    });
+  }
   learn(chat: string, input: unknown, priorId?: string, source?: string) {
     const draft = skillSchema.parse(input);
     const mode = this.store.prefs()["learning.mode"];
-    ensure(learningCapabilities(mode).author, "学习已暂停");
+    ensure(learningCapabilities(mode).author, "Learning is paused");
     compileSkill(draft);
     const previous = priorId ? this.store.need(priorId, "skill") : undefined;
     const skillId = previous?.skillId || uid("package");
@@ -107,11 +122,11 @@ export class Skills {
     const skill = this.store.need(id, "skill");
     ensure(
       digest(skillSchema.parse(skill)) === skill.hash,
-      "程序版本摘要不匹配，停止执行",
+      "Program version digest mismatch; execution stopped",
     );
     const chain = this.calls.getStore() ?? [];
-    ensure(!chain.includes(id), "技能调用出现循环");
-    ensure(skill.kindName === "program", "请选择程序技能");
+    ensure(!chain.includes(id), "Skill call cycle detected");
+    ensure(skill.kindName === "program", "Select a program skill");
     const controller = new AbortController();
     const active = signal
       ? AbortSignal.any([signal, controller.signal])
@@ -125,7 +140,7 @@ export class Skills {
           !caller.archived &&
           !isReadOnly(caller.permission) &&
           learningCapabilities(this.store.prefs()["learning.mode"]).execute,
-        "请确认当前聊天允许执行命令",
+        "Confirm that this chat allows running commands",
         403,
       );
     };
@@ -155,9 +170,9 @@ export class Skills {
     const skill = this.store.need(id, "skill");
     ensure(
       learningCapabilities(this.store.prefs()["learning.mode"]).execute,
-      "学习已关闭",
+      "Learning is disabled",
     );
-    ensure(skill.program, "说明型技能没有程序可测试");
+    ensure(skill.program, "Instruction skills have no program to test");
     requireSkillGrant(skill);
     let ok = false;
     let reason = "";
@@ -165,11 +180,11 @@ export class Skills {
       const tested = await this.run(chat, id, "test", {}, signal);
       ensure(
         tested === true || tested?.ok === true,
-        "测试 main() 需返回 true 或 {ok:true}",
+        "test main() must return true or {ok:true}",
       );
       for (const sample of skill.examples) {
         const got = await this.run(chat, id, "program", sample.input, signal);
-        ensure(isDeepStrictEqual(got, sample.expected), "回放结果与预期不符");
+        ensure(isDeepStrictEqual(got, sample.expected), "Replay result does not match expected output");
       }
       ok = true;
     } catch (error) {
@@ -188,10 +203,15 @@ export class Skills {
       enabled: ok && skill.enabled,
     });
   }
-  private recordCheck(chat: string, id: string, passed: boolean, proof: string) {
+  private recordCheck(
+    chat: string,
+    id: string,
+    passed: boolean,
+    proof: string,
+  ) {
     const skill = this.store.need(id, "skill");
     requireSkillGrant(skill);
-    ensure(skill.tested?.ok, "请先完成自测");
+    ensure(skill.tested?.ok, "Complete the self-test first");
     const { history, demote } = recentEvidence(skill.history, {
       passed,
       proof,
@@ -200,12 +220,19 @@ export class Skills {
     if (demote)
       this.store.inbox(
         chat,
-        "技能暂停 · " + skill.title,
-        "近期核验未通过，请检查输入与程序版本",
+        "Skill paused · " + skill.title,
+        "Recent verification failed; check the input and program version",
       );
     return this.store.patch(id, {
       history,
-      ...(demote ? {enabled:false, status:"proposed", tested:null} : {}),
+      ...(demote
+        ? {
+            enabled: false,
+            status: "proposed",
+            tested: null,
+            evidence: "proposed",
+          }
+        : {}),
     });
   }
   async execute(
@@ -213,20 +240,27 @@ export class Skills {
     id: string,
     input: any,
     signal?: AbortSignal,
-    { trial = false, receipt = uid("skillRun") } = {},
+    {
+      trial = false,
+      receipt = uid("skillRun"),
+      runId,
+    }: {
+      trial?: boolean;
+      receipt?: string;
+      runId?: string;
+    } = {},
   ) {
     const skill = this.store.need(id, "skill");
     ensure(
       learningCapabilities(this.store.prefs()["learning.mode"]).execute &&
-        skill.tested?.ok &&
-        (trial || (skill.status === "effective" && skill.enabled)),
-      "该版本尚未通过自测或已经停用",
+        (trial ? skill.tested?.ok : readyProgram(skill)),
+      "This version has not passed its test or is disabled",
     );
     const result = await this.run(chat, id, "program", input, signal);
     ensure(
       result &&
         ["ok", "escalate", "needs_input", "failed"].includes(result.status),
-      "技能输出不符合契约",
+      "Skill output does not match the contract",
     );
     const completed = result.status === "ok";
     let checked: boolean | undefined;
@@ -247,6 +281,7 @@ export class Skills {
         {
           chat,
           skill: id,
+          runId,
           hash: skill.hash,
           inputDigest: digest(input),
           resultDigest: digest(result),
@@ -259,7 +294,7 @@ export class Skills {
       );
       if (counted) this.recordCheck(chat, id, checked === true, receipt);
     });
-    ensure(checked !== false, "结果检查未通过");
+    ensure(checked !== false, "Result check failed");
     return result;
   }
 }

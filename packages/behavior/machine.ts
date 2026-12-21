@@ -1,5 +1,6 @@
 import {
   condition,
+  matches,
   read,
   validateTree,
   type Facts,
@@ -21,7 +22,7 @@ type Options = {
   ) => Promise<unknown> | void | "skip";
   stop?: () => void;
   paths?: Map<Node, string>;
-  guard?: (path: string) => boolean;
+  accept?: (node: Node) => boolean;
   cooldowns?: Record<string, number>;
   clock?: () => number;
 };
@@ -31,6 +32,8 @@ type Frame = {
   status: Status;
   error?: unknown;
   missing?: boolean;
+  skipped?: boolean;
+  claimed?: boolean;
   attempts: number;
   task?: AbortController;
   settled?: { value: unknown } | { error: unknown };
@@ -44,6 +47,7 @@ export class BehaviorRun {
   facts: Facts;
   options: Options;
   frames = new Map<string, Frame>();
+  parents = new Map<string, string>();
   touched: Record<string, number> = {};
   wake = () => {};
   steps = 0;
@@ -62,6 +66,7 @@ export class BehaviorRun {
         ({ path }) =>
           !prefix || path === prefix || path.startsWith(prefix + "."),
       )
+      .filter((frame) => !frame.skipped)
       .map(({ path, node, status, missing, attempts }) => ({
         path: prefix ? "root" + path.slice(prefix.length) : path,
         type: node.type,
@@ -72,7 +77,12 @@ export class BehaviorRun {
   }
   private halt(prefix?: string, reset = false) {
     for (const [path, frame] of this.frames) {
-      if (prefix && path !== prefix && !path.startsWith(prefix + ".")) continue;
+      if (prefix) {
+        let ancestor: string | undefined = path;
+        while (ancestor && ancestor !== prefix)
+          ancestor = this.parents.get(ancestor);
+        if (!ancestor) continue;
+      }
       if (frame.status === "running") {
         frame.status = "cancelled";
         clearTimeout(frame.timer);
@@ -140,9 +150,28 @@ export class BehaviorRun {
     this.frames.set(path, frame);
     if (!existing && ++this.steps > 8192)
       throw new Error("本次执行超过节点次数上限");
-    if (!existing && this.options.guard?.(path) === false)
+    if (
+      !existing &&
+      (node.enabled === false ||
+        (node.phase && node.phase !== this.facts.phase) ||
+        (node.on && node.on !== this.facts.on) ||
+        this.options.accept?.(node) === false)
+    ) {
+      frame.skipped = true;
       frame.status = "failure";
-    else frame.status = this.advance(frame);
+      return frame;
+    }
+    if (!existing)
+      for (const guard of [node.requires, node.when]) {
+        if (!guard) continue;
+        const match = matches(guard, this.facts);
+        if (!match) {
+          frame.missing = match === undefined || undefined;
+          frame.status = "failure";
+          return frame;
+        }
+      }
+    frame.status = this.advance(frame);
     if (
       (node.type === "condition" || frame.action) &&
       (!existing || frame.status !== "running")
@@ -171,12 +200,20 @@ export class BehaviorRun {
     if (!node.children) {
       if (!frame.task) {
         const task = (frame.task = new AbortController());
-        const text = String(node.template || node.reason || "")
-          .replace(/{{([\w.]+)}}/g, (_, key) =>
-            String(read(this.facts, key) ?? ""),
-          )
-          .slice(0, 4000);
-        frame.action = { ...node, text };
+        const render = (template: string) =>
+          String(template)
+            .replace(/{{([\w.]+)}}/g, (_, key) =>
+              String(read(this.facts, key) ?? ""),
+            )
+            .slice(0, 4000);
+        const { rule, ...action } = node;
+        frame.action = {
+          ...action,
+          text: render(node.template ?? node.reason ?? ""),
+        };
+        if (node.type === "remind")
+          frame.action.subject = render(node.titleTemplate ?? "");
+        frame.claimed = true;
         try {
           const result = start?.(frame.action, path, task.signal);
           if (result === "skip") {
@@ -208,8 +245,13 @@ export class BehaviorRun {
     const children = node.children;
     const childPath = (index: number) =>
       paths?.get(children[index]) ?? `${path}.${index}`;
-    const child = (index: number) =>
-      this.visit(children[index], childPath(index));
+    const child = (index: number) => {
+      const id = childPath(index);
+      this.parents.set(id, path);
+      const result = this.visit(children[index], id);
+      if (result.claimed) frame.claimed = true;
+      return result;
+    };
     const fail = (source?: Frame): Status => {
       frame.error = source?.error;
       frame.missing = source?.missing;
@@ -222,8 +264,13 @@ export class BehaviorRun {
         if (this.stopAt) return "success";
         if (result.status === "running") return "running";
         if (node.type === "sequence") {
-          if (result.status === "failure") return fail(result);
-        } else if (result.status === "success") return "success";
+          if (
+            result.status === "failure" &&
+            !(children[index].optional && !result.claimed)
+          )
+            return fail(result);
+        } else if (node.failOnError && result.error) return fail(result);
+        else if (result.status === "success") return "success";
         else if (!failed || result.error || (!failed.error && result.missing))
           failed = result;
       }
@@ -231,10 +278,17 @@ export class BehaviorRun {
     }
     if (node.type === "parallel") {
       const results: Frame[] = [];
+      let ceiling = Infinity;
       for (const index of children.keys()) {
-        results.push(child(index));
+        const rank = children[index].priority ?? 0;
+        if (node.arbitrate && rank > ceiling) continue;
+        const result = child(index);
+        if (result.skipped) continue;
+        if (node.arbitrate && result.claimed) ceiling = rank;
+        results.push(result);
         if (this.stopAt) return "success";
       }
+      if (!results.length && !node.arbitrate) return "failure";
       const failures = results.filter((result) => result.status === "failure");
       const failed = failures.find((result) => result.error);
       const any = node.policy === "any";
@@ -245,6 +299,12 @@ export class BehaviorRun {
       if (pending.length && !success && (collect || any || !failures.length))
         return "running";
       for (const result of pending) this.halt(result.path);
+      if (
+        collect &&
+        !node.arbitrate &&
+        !results.some((result) => result.status === "success")
+      )
+        return fail(failed);
       if (collect) return failed ? fail(failed) : "success";
       return (any ? success : !failures.length)
         ? "success"

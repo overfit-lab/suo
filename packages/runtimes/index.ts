@@ -13,6 +13,14 @@ import type { Tools } from "../tools/index.ts";
 import type { Budget } from "../core/budget.ts";
 import { runPi } from "./pi.ts";
 import { runAcp } from "./acp.ts";
+import { contentText } from "@earendil-works/pi-ai";
+export type Reflection = Pick<
+  Request,
+  "backend" | "runId" | "signal" | "input" | "selection"
+> & {
+  instruction: string;
+  budget: Budget;
+};
 interface HarnessAdapter {
   window?: (backend: string) => number;
   scope: (backend: string) => unknown;
@@ -66,10 +74,10 @@ export class Runtimes extends Providers {
     ];
   }
   requireAgent(name: string, background = false) {
-    ensure(this.agents().includes(name), "请选择已连接的助手");
+    ensure(this.agents().includes(name), "Select a connected assistant");
     ensure(
       !background || capabilities(name).background,
-      "请选择支持后台任务的助手",
+      "Select an assistant that supports background tasks",
     );
   }
   window(backend: string) {
@@ -93,8 +101,32 @@ export class Runtimes extends Providers {
   }
   async run(req: Request) {
     req.signal.throwIfAborted();
-    ensure(req.backend, "请先在设置里连接模型服务或选择外部助手。");
+    ensure(req.backend, "Connect a model service or select an external assistant in settings first.");
     return this.drivers[transport(req.backend)].run(req);
+  }
+  async reflect(req: Reflection) {
+    req.signal.throwIfAborted();
+    this.requireAgent(req.backend, true);
+    req.budget.request();
+    if (transport(req.backend) === "acp") return runAcp(this, req);
+    const { models, model, name } = this.piModel(req.backend);
+    const apiKey = this.key(name);
+    ensure(apiKey, "Configure the model API key");
+    const reply = await models.completeSimple(
+      model,
+      {
+        systemPrompt: req.instruction,
+        messages: [{ role: "user", timestamp: Date.now(), content: req.input }],
+      },
+      {
+        apiKey,
+        signal: req.signal,
+        maxTokens: Math.min(model.maxTokens, 8192),
+      },
+    );
+    req.budget.record(reply.usage);
+    ensure(reply.stopReason === "stop", "Review did not complete");
+    return contentText(reply.content);
   }
 
   private drivers: Record<ReturnType<typeof transport>, HarnessAdapter> = {

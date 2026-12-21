@@ -45,7 +45,7 @@ function syntax(entry: Entry, source: string) {
       entry,
       location,
       "SYNTAX",
-      "请检查语法：" + error.message.replace(/ \(\d+:\d+\)$/, ""),
+      "Check syntax: " + error.message.replace(/ \(\d+:\d+\)$/, ""),
     );
   }
 }
@@ -63,7 +63,7 @@ function validateExpressions(entry: Entry, tree: Program) {
         entry,
         node.loc!.start,
         "MODULE_ACCESS",
-        "请使用静态具名导入，来源仅限 ./program.mjs。",
+        "Use static named imports from ./program.mjs only.",
       );
     if (
       top &&
@@ -74,7 +74,7 @@ function validateExpressions(entry: Entry, tree: Program) {
         entry,
         node.loc!.start,
         "TOP_LEVEL_AWAIT",
-        "请将 await 放入异步函数。",
+        "Move await into an async function.",
       );
     const outside =
       top &&
@@ -112,7 +112,7 @@ function compile(entry: Entry, source: string, program?: Module): Module {
         return fail(
           statement,
           "IMPORT_SOURCE",
-          "只有测试和检查器可以从 ./program.mjs 具名导入函数。",
+          "Only test and check scripts can import named functions from ./program.mjs.",
         );
       for (const binding of statement.specifiers) {
         if (
@@ -122,14 +122,14 @@ function compile(entry: Entry, source: string, program?: Module): Module {
           return fail(
             binding,
             "IMPORT_FORM",
-            "请使用具名导入，例如 import { main as run } from './program.mjs'。",
+            "Use named imports, for example import { main as run } from './program.mjs'.",
           );
         const name = binding.imported.name;
         if (!program.names.has(name))
           return fail(
             binding,
             "UNKNOWN_EXPORT",
-            `program.mjs 未导出「${name}」，请检查名称或导出声明。`,
+            `program.mjs does not export "${name}"; check the name or export declaration.`,
           );
         imports.push(`[${JSON.stringify(name)}]:${binding.local.name}`);
       }
@@ -142,19 +142,19 @@ function compile(entry: Entry, source: string, program?: Module): Module {
       return fail(
         statement,
         "EXPORT_FORM",
-        "请使用具名函数导出，例如 export function main() {}。",
+        "Use named function exports, for example export function main() {}.",
       );
     const named = statement.type === "ExportNamedDeclaration";
     if (named) {
       if (statement.source)
-        return fail(statement, "RE_EXPORT", "请直接导出本文件定义的函数。");
+        return fail(statement, "RE_EXPORT", "Export functions defined in this file directly.");
       for (const item of statement.specifiers) {
         if (
           item.local.type !== "Identifier" ||
           item.exported.type !== "Identifier" ||
           item.exported.name === "default"
         )
-          return fail(item, "EXPORT_FORM", "请使用具名函数导出。");
+          return fail(item, "EXPORT_FORM", "Use named function exports.");
         exports.set(item.exported.name, { local: item.local.name, node: item });
       }
     }
@@ -175,10 +175,10 @@ function compile(entry: Entry, source: string, program?: Module): Module {
         )
           register(item.id.name);
         else if (named)
-          return fail(item, "EXPORT_TYPE", "请只导出普通函数或异步函数。");
+          return fail(item, "EXPORT_TYPE", "Export only regular or async functions.");
       }
     } else if (named)
-      return fail(node, "EXPORT_TYPE", "请只导出普通函数或异步函数。");
+      return fail(node, "EXPORT_TYPE", "Export only regular or async functions.");
     body.push(source.slice(node.start, node.end));
   }
   const fields: string[] = [];
@@ -187,12 +187,12 @@ function compile(entry: Entry, source: string, program?: Module): Module {
       return fail(
         node,
         "EXPORT_TYPE",
-        `请将「${local}」定义为普通函数或异步函数。`,
+        `Define "${local}" as a regular or async function.`,
       );
     fields.push(`[${JSON.stringify(name)}]:${local}`);
   }
   if (!exports.has("main"))
-    return fail(tree, "MISSING_MAIN", "缺少入口，请导出 main 函数。");
+    return fail(tree, "MISSING_MAIN", "Missing entry; export a main function.");
   // Evaluate dependencies outside the consumer's lexical scope, exactly once.
   const bindings = imports.length
     ? `const {${imports.join(",")}}=arguments[0];`

@@ -3,13 +3,62 @@ import type { Store } from "../storage/index.ts";
 import { canQueueWake } from "../core/budget.ts";
 import { z } from "zod";
 
+export function generatedFiles(store: Store, task: Item, runId?: string) {
+  return store
+    .all("file", task.chat)
+    .filter((file) =>
+      runId
+        ? file.runId === runId
+        : file.runId && store.get(file.runId)?.parentRun === task.runId,
+    )
+    .map((file) => file.id);
+}
+
 export const reportSchema = z.array(
   z.object({ id: z.string(), attempt: z.number(), status: z.string() }),
 );
 type TaskReport = z.infer<typeof reportSchema>;
 
+export function taskNotification(store: Store, task: Item) {
+  if (task.parentTask) return "none";
+  if (
+    task.delegated &&
+    task.source &&
+    store.findMessage(task.source)?.status === "running"
+  )
+    return "none";
+  return task.notify;
+}
+
+export function taskNotice(store: Store, task: Item) {
+  if (!task.runId) return;
+  const notify = taskNotification(store, task);
+  if (!["on_done", "on_all_done"].includes(notify)) return;
+  if (["completed", "waiting_input", "needs_review"].includes(task.status)) {
+    const body = String(task.question || task.result || "").trim();
+    if (!body) return;
+    return { title: task.title, body: body.slice(0, 500), task: task.id };
+  }
+  if (task.status === "failed") {
+    return {
+      title: "Task incomplete · " + task.title,
+      body: String(task.error || task.title).slice(0, 500),
+      task: task.id,
+    };
+  }
+}
+
+export function taskChatMessage(store: Store, task: Item) {
+  if (!task.runId || taskNotification(store, task) !== "note") return;
+  if (!["completed", "waiting_input", "needs_review"].includes(task.status))
+    return;
+  const body = String(task.question || task.result || "").trim();
+  return body ? `${task.title}\n${body}` : undefined;
+}
+
 export function taskReport(store: Store, task: Item): TaskReport | undefined {
-  if (!["on_done", "on_all_done"].includes(task.notify)) return;
+  if (!["on_done", "on_all_done"].includes(taskNotification(store, task)))
+    return;
   let items = [task];
   if (
     task.notify === "on_all_done" &&
@@ -22,7 +71,6 @@ export function taskReport(store: Store, task: Item): TaskReport | undefined {
         (other) =>
           other.batchId === task.batchId &&
           other.notify === task.notify &&
-          other.topic === task.topic &&
           other.status !== "pending_dispatch",
       );
     if (
@@ -44,16 +92,15 @@ export function reportsFor(store: Store, chat: string, report: TaskReport) {
       task?.kind !== "task" ||
       task.chat !== chat ||
       task.attempt !== ref.attempt ||
+      task.reportedAttempt === ref.attempt ||
       task.status !== ref.status
     )
       return [];
-    const { id, title, topic, status, question, result, error, artifacts } =
-      task;
+    const { id, title, status, question, result, error, artifacts } = task;
     return [
       {
         id,
         title,
-        topic,
         status,
         question,
         result: result?.slice(0, 8000),
@@ -100,7 +147,6 @@ export function queueReport(
           taskReport: report,
           ...selection,
           agent,
-          topic: results[0].topic ?? null,
           separate: true,
         },
         "automation",

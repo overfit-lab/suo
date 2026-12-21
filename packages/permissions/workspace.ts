@@ -52,13 +52,13 @@ export function planWorkspace(
     return { grant };
   };
   if (projectId !== undefined) {
-    ensure(path === undefined, "请单独指定项目或目录");
+    ensure(path === undefined, "Specify either a project or a directory");
     if (workspace && projectId === workspace.projectId)
       return accept(workspace);
     const grant = projectWorkspace(
       visibleProjects(s, chat).find((p) => p.id === projectId),
     );
-    ensure(grant, "请选择已连接的项目", 403);
+    ensure(grant, "Select a connected project", 403);
     return accept(grant);
   }
   if (path === undefined) return accept(currentWorkspace(s, chat));
@@ -70,7 +70,7 @@ export function planWorkspace(
   )
     ensure(
       !path || path === workspace?.directory,
-      "请在新聊天中使用其他目录",
+      "Use another directory in a new chat",
       403,
     );
   const target = path ? directoryTarget(s, path) : undefined;
@@ -121,12 +121,12 @@ export function approveWorkspace(
       current.projectId === request.projectId &&
       chatWorkspace(s, chat)?.binding === request.binding &&
       current.agentRevision === request.agentRevision,
-    "聊天或项目授权已改变，请重新申请",
+    "Chat or project authorization changed; request again",
     409,
   );
   ensure(
     !request.target || choice.directory === undefined,
-    "请核对原申请中的目录",
+    "Use the directory from the original request",
     409,
   );
   const target = request.target || directoryTarget(s, choice.directory || "");
@@ -134,7 +134,7 @@ export function approveWorkspace(
   if (request.path)
     ensure(
       sameDirectory(directoryTarget(s, request.path), target),
-      "目录已变化，请重新申请",
+      "Directory changed; request again",
       409,
     );
   const action = {

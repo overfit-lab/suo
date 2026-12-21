@@ -1,4 +1,5 @@
 import { projectFlows } from "./projectFlows.ts";
+import { uiAgentFlows } from "./uiAgentFlows.ts";
 import { managementFlows } from "./managementFlows.ts";
 import { approvalFlows } from "./approvalFlows.ts";
 import { chatFlows, receiptFlow } from "./chatFlows.ts";
@@ -41,7 +42,7 @@ async function assistantSettings() {
 }
 async function switchAssistant(name: RegExp) {
   await assistantSettings();
-  const current = page.getByRole("combobox", { name: "当前聊天" });
+  const current = page.getByRole("combobox", { name: "默认助手" });
   await current.click();
   await page.getByRole("option", { name }).click();
   await button("确认切换").click();
@@ -146,6 +147,7 @@ const browserFixture = {
 };
 export type BrowserFixture = typeof browserFixture;
 try {
+  await uiAgentFlows(browserFixture);
   await treeFlows(browserFixture);
   await workspaceFlows(browserFixture);
   await chatFlows(browserFixture);

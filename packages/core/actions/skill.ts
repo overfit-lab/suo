@@ -1,4 +1,4 @@
-import { requireSkillGrant } from "../../skills/index.ts";
+import { requireSkillGrant } from "../../skills/definition.ts";
 import { ensure } from "../../storage/index.ts";
 import type { ActionContext, ActionHandler } from "./types.ts";
 

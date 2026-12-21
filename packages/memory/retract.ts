@@ -20,21 +20,4 @@ export function retract(s: Store, source: string) {
         s.patch(chat.id, { [field]: rows.filter((m) => !ids.has(m.id)) });
     }
   }
-  for (const topic of s.all("topic", undefined, -1)) {
-    const decisions: Item[] = (topic.decisions || []).filter(
-      (d: Item) => !ids.has(d.source),
-    );
-    if (
-      ids.has(topic.source) ||
-      decisions.length !== (topic.decisions || []).length
-    )
-      s.patch(topic.id, {
-        decisions,
-        source: decisions.at(-1)?.source,
-        checkpoint: decisions
-          .slice(-8)
-          .map((d) => d.text)
-          .join("\n\n"),
-      });
-  }
 }

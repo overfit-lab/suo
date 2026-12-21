@@ -87,7 +87,7 @@ export async function bindRemote(
       id: project.id,
       confirmed: true,
     }),
-    /审批卡片确认 SSH 主机指纹/,
+    /Confirm the SSH host fingerprint in the inbox approval card/,
   );
   const pending = core.s
     .byStatus("approval", "pending")

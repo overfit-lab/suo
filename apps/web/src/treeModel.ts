@@ -1,10 +1,17 @@
+import {
+  ruleRequirements,
+  type Guard,
+} from "../../../packages/contracts/tree.ts";
 import type { Tree, Node } from "../../../packages/behavior/index.ts";
 import type { Entry } from "../../../packages/behavior/root.ts";
 import type { LeafStats } from "../../../packages/behavior/activity.ts";
 import { branches, type Parent } from "../../../packages/contracts/behavior.ts";
 import type { Item } from "./api";
-import { kinds, summary } from "./TreeNodes";
-import { triggerTitle, type Draft } from "./treeDraft";
+import { nodeKinds } from "./treeKinds";
+import { builtinNodeNames } from "./treeNames";
+import { summary } from "./TreeNodes";
+import type { Draft } from "./treeDraft";
+import { triggerTitle, type ConditionResources } from "./treeConditions";
 import { summarizeTree } from "./treeActivity";
 
 export type Definition = ReturnType<Tree["overview"]>;
@@ -24,6 +31,7 @@ export type TreeItem = {
   group?: Parent;
   customStart?: number;
   entry?: Entry;
+  requires?: Guard;
   draft?: Draft;
   path?: number[];
   children?: TreeItem[];
@@ -36,33 +44,29 @@ export type TreeItem = {
   order?: number;
 };
 const descriptions: Record<Parent, string> = {
-  root: "各子节点独立判断，匹配的自定义节点优先处理事件。",
-  safety: "决定哪些操作需要你的批准。",
-  context_assembly: "选择回复时用到的资料。",
-  dispatch: "按顺序匹配，首个匹配的节点负责处理消息。",
-  self_maintenance: "处理到期事项和操作结果。",
+  root: "优先检查安全与审批、装配增量上下文，接着进行事件调度，空闲时执行自我维护。",
+  safety: "管理权限审批与待审批提醒。",
+  context_assembly: "按场景与隐私边界注入可选资料和工作指引。",
+  dispatch: "按优先级顺序匹配，首个命中的分支负责响应事件。",
+  self_maintenance: "空闲时开展自主学习与操作后维护。",
 };
 
 export function nodeId(draft: Draft, path: number[]) {
   return [draft.id ?? "preview", ...path].join(".");
 }
 
-export function buildTree(definition: Definition, skills: Item[], edit?: Edit) {
+export function buildTree(
+  definition: Definition,
+  skills: Item[],
+  edit?: Edit,
+  resources?: ConditionResources,
+) {
   const byId = new Map<string, TreeItem>();
-  const root: TreeItem = {
-    id: definition.id,
-    type: definition.type,
-    title: definition.title,
-    detail: descriptions.root,
-    group: "root",
-    customStart: definition.customStart,
-    children: [],
-  };
-  function custom(draft: Draft, enabled = true): TreeItem {
+  function custom(draft: Draft, enabled = true, requires?: Guard): TreeItem {
     function build(node: Node, path: number[]): TreeItem {
       const id = nodeId(draft, path);
-      const detail = summary(node, skills);
-      const name = kinds[node.type][0];
+      const detail = summary(node, skills, definition.limits, resources);
+      const name = nodeKinds[node.type].name;
       return {
         id,
         type: node.type,
@@ -74,7 +78,7 @@ export function buildTree(definition: Definition, skills: Item[], edit?: Edit) {
           : draft.title.trim() || "新节点",
         detail: path.length
           ? detail
-          : `${triggerTitle(draft.spec)} · ${name} · ${detail}`,
+          : `${triggerTitle(draft.spec)} · ${detail}`,
         stats: definition.activity[node.leafId],
         preview: edit?.creating && id === nodeId(edit.draft, edit.path),
         children: node.children?.map((child, index) =>
@@ -82,36 +86,33 @@ export function buildTree(definition: Definition, skills: Item[], edit?: Edit) {
         ),
       };
     }
-    return build(draft.spec.root, []);
+    return { ...build(draft.spec.root, []), requires };
   }
   function entryItem(entry: Entry): TreeItem {
     if (entry.rule)
-      return custom(entry.rule as unknown as Draft, entry.enabled);
+      return custom(
+        entry.rule as unknown as Draft,
+        entry.enabled,
+        entry.requires,
+      );
+    const { type, description } = entry;
     return {
       id: entry.id,
-      title: entry.title,
-      detail: entry.description,
-      type: entry.node?.type ?? (entry.fields ? "inject" : entry.id),
+      title: entry.title ?? builtinNodeNames[entry.id as keyof typeof builtinNodeNames] ?? nodeKinds[type].name,
+      detail:
+        description ||
+        (entry.mount ? descriptions[entry.mount] : nodeKinds[type].description),
+      type,
+      group: entry.mount,
+      customStart: entry.customStart,
+      children: entry.children?.map(entryItem),
       entry,
+      requires: entry.requires,
       enabled: entry.enabled,
       stats: definition.activity[entry.id],
     };
   }
-  for (const branch of definition.children) {
-    root.children!.push(
-      branch.kind === "custom"
-        ? entryItem(branch)
-        : {
-            id: branch.id,
-            type: branch.type,
-            title: branch.title,
-            detail: descriptions[branch.id],
-            group: branch.id,
-            customStart: branch.customStart,
-            children: branch.children.map(entryItem),
-          },
-    );
-  }
+  const root = entryItem(definition);
   if (edit) {
     const { draft } = edit;
     const groups = [root, ...root.children!.filter((item) => item.group)];
@@ -121,7 +122,11 @@ export function buildTree(definition: Definition, skills: Item[], edit?: Edit) {
     const parent = groups.find((group) => group.id === draft.spec.parent)!;
     const old = source?.children!.find((item) => item.id === draft.id);
     const siblings = parent.children!;
-    const preview = custom(draft, old?.enabled);
+    const preview = custom(
+      draft,
+      old?.enabled,
+      ruleRequirements(definition, parent.entry!, draft.spec.phase),
+    );
     if (source === parent && old?.draft?.spec.order === draft.spec.order) {
       siblings[siblings.indexOf(old!)] = preview;
     } else {
@@ -161,8 +166,15 @@ export function ancestors(model: Model, id?: string) {
   }
   return ids;
 }
+export function isHardNode(item: TreeItem) {
+  return !!item.entry && (item.entry.invariant === "hard" || !!item.entry.locked);
+}
 export function acceptsChildren(item: TreeItem) {
-  return !!item.group || (!!item.draft && branches.includes(item.type));
+  return (
+    !!item.group ||
+    (!!item.entry && !isHardNode(item) && branches.includes(item.type)) ||
+    (!!item.draft && branches.includes(item.type))
+  );
 }
 export function projectTree(
   model: Model,
@@ -175,7 +187,7 @@ export function projectTree(
   function project(item: TreeItem): TreeItem | undefined {
     const match =
       !!query &&
-      `${item.title} ${item.detail} ${item.draft?.spec.on ?? ""}`
+      `${item.title} ${nodeKinds[item.type].name} ${item.detail} ${item.draft?.spec.on ?? ""}`
         .toLowerCase()
         .includes(query);
     const children = item.children?.map(project).filter((child) => !!child);

@@ -50,7 +50,7 @@ test("a background summary covers only earlier work, keeps late instructions and
     (round) => {
       if (round === 1)
         return reply([
-          { name: "tool_search", args: { query: "topic_create" } },
+          { name: "tool_search", args: { query: "schedule_create" } },
         ]);
       if (round === 2) return reply([timeCall], Math.floor(window * 0.6));
       if (round === 3) {
@@ -69,12 +69,12 @@ test("a background summary covers only earlier work, keeps late instructions and
   assert.equal(result, answer);
   assert.equal(summaries.length, 1);
   assert.equal(summaries[0].model, requests[0].model);
-  assert.match(JSON.stringify(summaries[0].messages), /topic_create/);
+  assert.match(JSON.stringify(summaries[0].messages), /schedule_create/);
   assert.doesNotMatch(JSON.stringify(requests[2].messages), new RegExp(brief));
   const last = requests.at(-1)!;
   for (const expected of [question, brief, "追加要求，给出表格"])
     assert.ok(JSON.stringify(last.messages).includes(expected));
-  assert.ok(last.tools?.some((t) => t.function.name === "topic_create"));
+  assert.ok(last.tools?.some((t) => t.function.name === "schedule_create"));
   const calls = last.messages.flatMap(
     (m) => m.tool_calls?.map((c) => c.id) ?? [],
   );
@@ -120,7 +120,7 @@ test("the retry allowance applies to overflows only, and a persistent overflow g
   const { run, requests, core } = conversation(ctx);
   const result = await run(() => failure());
   assert.equal(requests.length, 3);
-  assert.match(result, /分段/);
+  assert.match(result, /smaller parts/);
   assert.equal(core.s.all("usage")[0].recoveries, 2);
   assert.ok(
     requests.every((r) => JSON.stringify(r.messages).includes(question)),
@@ -185,7 +185,7 @@ test("consecutive tool calls are recorded without saving arguments, blocking exe
   assert.equal(core.s.all("operation").filter((op) => op.repeated).length, 1);
 });
 
-test("a long conversation reuses the history summary and excludes withdrawn messages and other topics", async (ctx) => {
+test("a long conversation reuses the history summary and excludes withdrawn messages", async (ctx) => {
   const { core, requests, run, summaries } = conversation(ctx);
   const custom = core.runtime.save({
     key: "fixture",
@@ -202,13 +202,12 @@ test("a long conversation reuses the history summary and excludes withdrawn mess
   for (let i = 0; i < 28; i++)
     s.add("main", "assistant", "梭".repeat(920) + `尾部${i}`);
   s.add("main", "user", "最后一条必须原样保留");
-  s.add("main", "assistant", "其他话题的内容", { topic: "elsewhere" });
   assert.equal(await run(() => reply(answer)), answer);
   const firstBatch = summaries.length;
   assert.ok(firstBatch > 0);
   const material = JSON.stringify(summaries);
   assert.match(material, /第一条重要决策/);
-  assert.doesNotMatch(material, /其他话题的内容|最后一条必须原样保留/);
+  assert.doesNotMatch(material, /最后一条必须原样保留/);
   assert.equal(await run(() => reply(answer)), answer);
   assert.equal(summaries.length, firstBatch);
   for (const request of requests) {
@@ -216,7 +215,6 @@ test("a long conversation reuses the history summary and excludes withdrawn mess
     assert.ok(text.includes(brief));
     assert.match(text, /最后一条必须原样保留/);
     assert.match(text, /尾部27/);
-    assert.doesNotMatch(text, /其他话题的内容/);
   }
   assert.equal(s.msg(old.id).text, "第一条重要决策");
   s.updateMessage(old.id, "done", { suppressed: true });

@@ -40,16 +40,6 @@
     flex-basis: 100%;
   }
 }
-@media (max-width: 1180px) {
-  .details-sheet {
-    width: min(92%, 310px);
-    padding: 0;
-  }
-  .details-sheet .details {
-    height: 100%;
-    width: 100%;
-  }
-}
 @container (max-width: 760px) {
   .timeline {
     display: none;
@@ -67,12 +57,10 @@
     max-width: 44%;
   }
   .toolbar .permission-picker svg:last-child,
-  .toolbar .effort-picker svg:last-child,
   .toolbar .assistant-picker .model-symbol {
     display: none;
   }
   .toolbar .permission-picker,
-  .toolbar .effort-picker,
   .toolbar .assistant-picker {
     gap: 3px;
     padding-inline: 4px;

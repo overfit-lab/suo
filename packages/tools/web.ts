@@ -37,7 +37,7 @@ export class Search {
   provider(setting: string) {
     if (setting === "auto")
       return searchService.options.find((name) => this.key(name)) ?? "exa";
-    ensure(setting !== "off", "网络搜索已停用", 403);
+    ensure(setting !== "off", "Web search is disabled", 403);
     return searchService.parse(setting);
   }
   async query(
@@ -48,7 +48,7 @@ export class Search {
   ) {
     const service = this.provider(setting);
     const key = this.key(service);
-    ensure(key || service === "exa", `请在联网设置中填写 ${service} 密钥`);
+    ensure(key || service === "exa", "Configure a search service key in web settings");
     const headers: Record<string, string> = { Accept: "application/json" };
     let endpoint: string, body: unknown;
     if (service === "tavily") {
@@ -91,9 +91,9 @@ export class Search {
     });
     if (!res.ok) {
       await res.body?.cancel();
-      throw new Problem(`${service} 搜索失败（HTTP ${res.status}）`);
+      throw new Problem(`Web search failed (HTTP ${res.status})`);
     }
-    ensure(res.body, "搜索无响应");
+    ensure(res.body, "No response from the search service");
     const raw = (await collect(res.body)).toString();
     let rows: any[];
     if (service === "exa" && !key) {
@@ -106,13 +106,13 @@ export class Search {
             )
             .at(-1)
             ?.slice(5);
-      ensure(frame, "Exa 没有返回有效结果");
+      ensure(frame, "The search service returned no valid results");
       const payload = JSON.parse(frame);
       ensure(
         !payload.error &&
           !payload.result?.isError &&
           Array.isArray(payload.result?.content),
-        "Exa 暂时不可用，请稍后重试或设置密钥",
+        "The search service is unavailable; retry later or configure a key",
       );
       rows = payload.result.content.flatMap((part: any) =>
         String(part.text || "")
@@ -131,7 +131,7 @@ export class Search {
       rows =
         service === "brave" ? (payload.web?.results ?? []) : payload.results;
     }
-    ensure(Array.isArray(rows), "搜索服务响应异常");
+    ensure(Array.isArray(rows), "Unexpected search service response");
     const seen = new Set<string>();
     const results = [];
     for (const row of rows) {
@@ -165,13 +165,13 @@ async function collect(source: AsyncIterable<Uint8Array>) {
   let total = 0;
   for await (const chunk of source) {
     total += chunk.length;
-    ensure(total <= 4 * 1024 * 1024, "网页响应超过 4 MiB");
+    ensure(total <= 4 * 1024 * 1024, "Web response exceeds 4 MiB");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
 }
 export function publicUrl(raw: string) {
-  ensure(URL.canParse(raw), "无效网址");
+  ensure(URL.canParse(raw), "Invalid URL");
   const url = new URL(raw);
   ensure(
     ["https:", "http:"].includes(url.protocol) &&
@@ -179,7 +179,7 @@ export function publicUrl(raw: string) {
       !url.password &&
       !url.port &&
       url.href.length <= 4096,
-    "只允许标准端口的公开 HTTP(S) 地址",
+    "Only public HTTP(S) URLs on standard ports are allowed",
     403,
   );
   return url;
@@ -201,7 +201,7 @@ export async function requestPage(
           (ip.kind() === "ipv4" || (ip.toByteArray()[0] & 224) === 32)
         );
       }),
-    "禁止访问本机、内网或保留地址",
+    "Local, private and reserved addresses are not allowed",
     403,
   );
   signal.throwIfAborted();
@@ -246,13 +246,13 @@ export async function webFetch(
       url = publicUrl(new URL(headers.location, url).href);
       continue;
     }
-    ensure(status >= 200 && status < 300, `网页返回 HTTP ${status}`);
+    ensure(status >= 200 && status < 300, `Web page returned HTTP ${status}`);
     const type = headers["content-type"] ?? "";
     ensure(
       /^(?:text\/|application\/(?:[\w.-]+\+)?(?:json|xml|javascript|xhtml\+xml))/i.test(
         type,
       ),
-      "只支持文本网页",
+      "Only text web pages are supported",
     );
     const charset = type.match(/charset=["']?([\w.-]+)/i)?.[1] ?? "utf-8";
     let text = new TextDecoder(charset).decode(body);
@@ -290,7 +290,7 @@ export async function webFetch(
       links.pop();
     return { ...metadata, ...textPage(text, offset, 9000, metadata) };
   }
-  throw new Problem("网页重定向过多");
+  throw new Problem("Too many redirects");
 }
 
 // Native capabilities are controlled by each ACP adapter. Never fall back to

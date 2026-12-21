@@ -23,6 +23,17 @@ export const labelOf = (b: string) =>
     .replace(/-acp$/, "")
     .replace(/^gpt-/i, "GPT-")
     .replace(/^./, (letter) => letter.toUpperCase());
+export const effortLabels: Record<string, string> = {
+  off: "关闭",
+  none: "关闭",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+  auto: "自动",
+};
 export const stateLabels: Record<string, string> = {
   unreported: "助手未报告结果",
   queued: "排队中",
@@ -30,6 +41,9 @@ export const stateLabels: Record<string, string> = {
   running: "运行中",
   completed: "已完成",
   waiting_input: "等待补充",
+  budget_exhausted: "本轮调用次数已用完",
+  cost_exhausted: "已达到费用上限",
+  wall_time_exhausted: "已达到时限",
   waiting_approval: "待审批",
   cancelled: "已取消",
   failed: "失败",

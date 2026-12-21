@@ -24,11 +24,7 @@ export async function followChat(
       return;
     seq = message.seq;
     const runId = message.meta.runId;
-    console.log(
-      message.meta.batchResult
-        ? `已完成 · ${message.meta.batchResult}  /task show ${message.meta.task}`
-        : message.text.slice(printed.get(runId) ?? 0),
-    );
+    console.log(message.text.slice(printed.get(runId) ?? 0));
     printed.delete(runId);
     redraw();
   }

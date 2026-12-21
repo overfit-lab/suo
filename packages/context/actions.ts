@@ -43,7 +43,6 @@ export function actionReceipt(name: string, result: unknown) {
     case "task_create":
     case "schedule_create":
     case "intention_create":
-    case "topic_create":
     case "tree_evolve":
     case "memory_propose":
       return { receipt: { id: row.id, status: row.status } };
@@ -86,7 +85,7 @@ export function actionsFor(
     if (previous) previous.count++;
     else if (items.size < 24)
       items.set(key, {
-        turn: runs.indexOf(runId) - runs.length,
+        turn: runs.length - runs.indexOf(runId),
         tool: title,
         outcome: status,
         count: 1,

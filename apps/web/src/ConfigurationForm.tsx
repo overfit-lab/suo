@@ -83,7 +83,7 @@ export function ConfigurationForm({
           spellCheck={false}
           rows={13}
           value={draft.source}
-          onChange={(event) => edit({ ...draft, source: event.target.value })}
+          onValueChange={(nextValue) => edit({ ...draft, source: nextValue })}
         />
       ) : (
         <Label>

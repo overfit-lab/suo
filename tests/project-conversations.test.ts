@@ -142,7 +142,7 @@ test("nested delegation charges model usage to every ancestor and shares a selec
         cacheWrite: 0,
         cost: { total: 0.2 },
       });
-      assert.throws(() => req.budget!.request(), /预算/);
+      assert.throws(() => req.budget!.request(), { status: "budget_exhausted" });
       await req.tools.write.call({ path: "child", content: "shared" });
       await req.tools.note_parent.call({ note: "child progress" });
     }
@@ -205,10 +205,10 @@ test("unbinding invalidates live grants and queued tasks, program rules can deny
     id: project.id,
     programs: [{ glob: "tou*", level: "deny" }],
   });
-  await assert.rejects(live.bash.call({ command: "touch x" }), /停用/);
+  await assert.rejects(live.bash.call({ command: "touch x" }), /disabled/);
   const task = await live.delegate.call({ task: "write", workspace: "share" });
   await action(core, chat, "project.unbind", { id: project.id });
-  await assert.rejects(live.read.call({ path: "note" }), /授权/);
+  await assert.rejects(live.read.call({ path: "note" }), /authoriz/);
   assert.equal(tools(chat).write, undefined);
   await core.background(core.s.need(task.id));
   assert.equal(core.s.need(task.id).status, "failed");
@@ -243,7 +243,7 @@ test("manual snapshots and chat rewind restore file changes, preserving subseque
       clientMessageId: uid(),
     });
   writeFileSync(file, "someone else");
-  assert.throws(rewind, /其他操作/);
+  assert.throws(rewind, /another operation/);
   assert.equal(core.s.msg(messageId).text, "edit");
   writeFileSync(file, "changed");
   rewind();

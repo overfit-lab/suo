@@ -7,26 +7,23 @@ const home = mkdtempSync(join(tmpdir(), "suo-bench-"));
 const core = new Suo(home);
 const { s } = core;
 try {
-  const topics = Array.from({ length: 1000 }, (_, index) =>
-    core.chats.topic("main", "项目 P" + index),
-  );
   const insert = s.db.prepare("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)");
   s.tx(() => {
     for (let seq = 1; seq <= 100000; seq++) {
-      const topic = topics[seq % topics.length];
       insert.run(
         uid("m"),
         "main",
         seq,
         "user",
-        topic.title +
+        "项目 P" +
+          (seq % 1000) +
           " 的计划，保留所有决定与断点，跟进第 " +
           seq +
           " 次讨论。",
         "web",
         Date.now(),
         "done",
-        JSON.stringify({ topic: topic.id }),
+        "{}",
       );
     }
     s.patch("main", { lastSeq: 100000 });

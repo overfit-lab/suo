@@ -1,6 +1,6 @@
 import { SkillLibrary } from "./SkillLibrary";
 import { useState } from "react";
-import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs";
+import { ViewTabs } from "./components/ui/tabs";
 import {
   Empty,
   EmptyHeader,
@@ -29,21 +29,9 @@ const tabs: Record<ConfigurationKind, string> = {
 export function AdvancedConfiguration(work: Workspace) {
   const [kind, select] = useState<ConfigurationKind>("rule");
   return (
-    <>
-      <Tabs
-        value={kind}
-        onValueChange={(value) => select(value as ConfigurationKind)}
-      >
-        <TabsList className="tabs" variant="line" aria-label={work.panel}>
-          {Object.entries(tabs).map(([value, label]) => (
-            <TabsTrigger key={value} value={value}>
-              {label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+    <ViewTabs label={work.panel} value={kind} options={tabs} change={select}>
       <Configuration {...work} key={kind} kind={kind} />
-    </>
+    </ViewTabs>
   );
 }
 
@@ -52,31 +40,24 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
   const { chat, advanced, kind, draft, edit, result, rows } = state;
   return (
     <>
-      {!advanced && (
+      {!advanced && kind !== "skill" && (
         <div className="settings-heading">
-          <h2>{kind === "skill" ? "技能" : "应用连接"}</h2>
-          {!draft &&
-            (kind === "mcp" ? (
-              <Button size="sm" variant="outline" onClick={() => edit({})}>
-                <Plus />
-                添加应用
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" onClick={() => work.show("")}>
-                回聊天教梭新技能
-              </Button>
-            ))}
+          <h2>应用连接</h2>
+          {!draft && kind === "mcp" && (
+            <Button size="sm" variant="outline" onClick={() => edit({})}>
+              <Plus />
+              添加应用
+            </Button>
+          )}
         </div>
       )}
-      {(advanced || rows.length > 0 || draft) && (
+      {kind !== "skill" && (advanced || rows.length > 0 || draft) && (
         <p>
-          {kind === "skill"
-            ? "所有聊天共享技能。当前运行位置 · " + chat.title
-            : kind === "mcp"
-              ? advanced
-                ? "全局连接 · 仅测试可信的本机命令或 HTTPS 服务"
-                : "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。"
-              : chat.title}
+          {kind === "mcp"
+            ? advanced
+              ? "全局连接 · 仅测试可信的本机命令或 HTTPS 服务"
+              : "选择助手可使用的应用功能。需要确认时，可在聊天或收件箱中审批。"
+            : chat.title}
         </p>
       )}
       <ConfigurationForm {...state} />
@@ -116,7 +97,7 @@ export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
           </Empty>
         ))}
       {kind === "skill" ? (
-        <SkillLibrary {...state} key={chat.id} />
+        <SkillLibrary {...state} />
       ) : (
         <ConfigurationList {...state} />
       )}

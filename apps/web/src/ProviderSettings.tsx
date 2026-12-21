@@ -182,6 +182,9 @@ function ProviderForm({
     : entry.models;
   const model = models.includes(chosen) ? chosen : models[0] || "";
   const [reasoning, setReasoning] = useState(!!definition?.reasoning);
+  const [contextWindow, setContextWindow] = useState(
+    String(definition?.contextWindow ?? 128000),
+  );
   const [makeDefault, setDefault] = useState(!agent);
   const dirty = () => {
     work.unsaved.current = true;
@@ -194,7 +197,7 @@ function ProviderForm({
   );
   async function sync() {
     await Promise.all(
-      ["providers", "models", "options", "snapshot"].map((key) =>
+      ["providers", "models", "options", "snapshot", "messages"].map((key) =>
         query.invalidateQueries({ queryKey: [key] }),
       ),
     );
@@ -222,6 +225,15 @@ function ProviderForm({
     try {
       let id = provider;
       if (custom) {
+        const parsedWindow = Number(contextWindow.trim());
+        if (
+          !Number.isInteger(parsedWindow) ||
+          parsedWindow < 1024 ||
+          parsedWindow > 10_000_000
+        ) {
+          flash("请填写 1024 至 10000000 之间的上下文窗口大小");
+          return;
+        }
         const result = await api("providers", {
           id: entry?.id,
           key,
@@ -231,6 +243,7 @@ function ProviderForm({
             baseUrl: url,
             models,
             reasoning,
+            contextWindow: parsedWindow,
           },
         });
         id = result.id;
@@ -334,7 +347,7 @@ function ProviderForm({
                     name="url"
                     placeholder="https://example.com/v1"
                     value={address}
-                    onChange={(event) => setAddress(event.target.value)}
+                    onValueChange={setAddress}
                   />
                 </SettingRow>
               </>
@@ -374,7 +387,7 @@ function ProviderForm({
                   required
                   placeholder="输入模型 ID"
                   value={modelText}
-                  onChange={(e) => setModelText(e.target.value)}
+                  onValueChange={setModelText}
                 />
               </SettingRow>
             )}
@@ -392,16 +405,34 @@ function ProviderForm({
               />
             </SettingRow>
             {custom && (
-              <SettingRow title="支持调整推理强度">
-                <Switch
-                  aria-label="支持调整推理强度"
-                  checked={reasoning}
-                  onCheckedChange={(value) => {
-                    dirty();
-                    setReasoning(value);
-                  }}
-                />
-              </SettingRow>
+              <>
+                <SettingRow
+                  title="上下文窗口"
+                  note="单位为 tokens，如 128000、200000、1000000"
+                >
+                  <Input
+                    aria-label="上下文窗口"
+                    type="number"
+                    min={1024}
+                    max={10000000}
+                    step={1024}
+                    required
+                    value={contextWindow}
+                    onValueChange={setContextWindow}
+                    placeholder="128000"
+                  />
+                </SettingRow>
+                <SettingRow title="支持调整推理强度">
+                  <Switch
+                    aria-label="支持调整推理强度"
+                    checked={reasoning}
+                    onCheckedChange={(value) => {
+                      dirty();
+                      setReasoning(value);
+                    }}
+                  />
+                </SettingRow>
+              </>
             )}
             <SettingRow
               title="同时设为默认助手"

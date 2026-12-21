@@ -1,3 +1,5 @@
+import { setRuleState } from "./versions.ts";
+import { readyProgram } from "../skills/definition.ts";
 import { recentEvidence } from "../skills/evidence.ts";
 import type { Item } from "../contracts/index.ts";
 import { ensure, type Store } from "../storage/index.ts";
@@ -14,10 +16,26 @@ function resolve(store: Store, node: Node) {
     : undefined;
 }
 
-function broken(store: Store, node: Node): boolean {
-  return node.type === "skill"
-    ? !resolve(store, node)
-    : !!node.children?.some((child) => broken(store, child));
+function broken(store: Store, node: Node, requireReady = false): boolean {
+  if (node.type === "skill" && !node.builtin) {
+    const skill = resolve(store, node);
+    return !skill || (requireReady && !readyProgram(skill));
+  }
+  return !!node.children?.some((child) => broken(store, child, requireReady));
+}
+
+// A compiled shortcut may only replace the assistant while its exact version is usable.
+export function shortcutAvailable(
+  store: Store,
+  rule: Item,
+  projectId?: string,
+) {
+  if (!rule.source || rule.origin !== "agent" || rule.spec.phase !== "event")
+    return true;
+  return (
+    (rule.spec.scope.projectId ?? null) === (projectId ?? null) &&
+    !broken(store, rule.spec.root, true)
+  );
 }
 
 const reason = "请为技能节点选择有效的程序版本。说明型技能供助手参考。";
@@ -39,15 +57,14 @@ function learnedRule(store: Store, rule: Item) {
 
 function demote(store: Store, rule: Item, message = reason) {
   if (!learnedRule(store, rule)) return;
-  store.patch(rule.id, {
-    enabled: false,
+  setRuleState(store, rule, false, {
     evidence: "proposed",
     disabledReason: message,
   });
 }
 
-export function auditSkills(store: Store) {
-  for (const rule of store.all("rule"))
+export function auditSkills(store: Store, rules = store.all("rule")) {
+  for (const rule of rules)
     if (
       rule.enabled &&
       rule.origin === "agent" &&
@@ -56,9 +73,9 @@ export function auditSkills(store: Store) {
       demote(store, rule);
 }
 
-export function resolveSkill(store: Store, rule: Item, node: Node) {
+export function resolveSkill(store: Store, rule: Item | undefined, node: Node) {
   const skill = resolve(store, node);
-  if (!skill) demote(store, rule);
+  if (!skill && rule) demote(store, rule);
   ensure(skill, reason);
   return skill;
 }

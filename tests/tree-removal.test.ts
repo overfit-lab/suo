@@ -32,7 +32,7 @@ test("deleting a root subtree and a one-node rule preserves siblings, execution 
         {
           type: "cooldown",
           seconds: 10,
-          children: [{ type: "remind", template: "留好发票" }],
+          children: [{ type: "message", template: "留好发票" }],
         },
       ],
     },
@@ -40,7 +40,7 @@ test("deleting a root subtree and a one-node rule preserves siblings, execution 
   const leaf = core.tree.save("main", "临时探测", single);
   const other = core.tree.save("main", "报销", {
     ...single,
-    root: { type: "remind", template: "后续提醒" },
+    root: { type: "message", template: "后续提醒" },
   });
   core.submit("main", input("报销"), "web");
   await idle(core);
@@ -111,7 +111,7 @@ test("agent removal requires approval for that version of a local rule and rejec
   }
   const denied = tools.tree_remove.call(ref(local));
   await respond(false);
-  await assert.rejects(denied, /授权/);
+  await assert.rejects(denied, /[Aa]uthoriz/);
   const stale = tools.tree_remove.call(ref(local));
   const changed = core.tree.save(
     "main",
@@ -136,7 +136,7 @@ test("a running branch finishes its remaining steps before the owner removes it"
     on: "message.received",
     root: {
       type: "sequence",
-      children: [{ type: "agent" }, { type: "remind", template: "已结束" }],
+      children: [{ type: "agent" }, { type: "message", template: "已结束" }],
     },
   });
   const controller = new AbortController();

@@ -1,36 +1,62 @@
-import { useState, useDeferredValue } from "react";
-import { Plus, Search, X } from "lucide-react";
+import { useEffect, useState, useDeferredValue } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { NotebookPen, Plus, Search, X } from "lucide-react";
 import { stateLabels } from "../../../packages/contracts/labels";
+import { api, type Item } from "./api";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import { PanelForm } from "./PanelForm";
-import { MemoryList } from "./MemoryList";
+import { Empty, EmptyDescription } from "./components/ui/empty";
+import { MemoryEditor } from "./MemoryEditor";
+import { MemoryCard } from "./MemoryDetail";
 import type { PanelState } from "./usePanel";
 import "./library.css";
 
 export function Library(state: PanelState) {
   const { panel, chat, work } = state;
-  const [adding, toggle] = useState<boolean | null>(null);
+  const { data } = work;
   const [term, setTerm] = useState("");
   const search = useDeferredValue(term.trim());
-  const [status, filter] = useState("");
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(0);
+  const [creating, setCreating] = useState(false);
+
+  const size = 20;
+  const { data: result, isError } = useQuery({
+    queryKey: ["memory", chat.id, data.cursor, search, status, page],
+    queryFn: () =>
+      api<{ total: number; items: Item[]; invalidFiles: number }>(
+        `memory/${chat.id}?q=${encodeURIComponent(search)}${status ? "&status=" + status : ""}&offset=${page * size}&limit=${size}`,
+      ),
+  });
+
+  useEffect(() => {
+    setPage(0);
+  }, [search, status]);
+
+  useEffect(() => {
+    if (result && page && page * size >= result.total)
+      setPage(Math.max(0, Math.ceil(result.total / size) - 1));
+  }, [result, page]);
+
+  const items = result?.items ?? [];
   const options = ["proposed", "confirmed", "archived"].map((key) => [
     key,
     stateLabels[key],
   ]);
+
   return (
-    <div className="library">
-      <header>
-        <div>
+    <div className="library" data-suo-slot="library">
+      <header className="library-header">
+        <div className="library-heading">
           <h1>{panel}</h1>
           <small>当前聊天 · {chat.title}</small>
         </div>
         <Button
-          aria-expanded={!!adding}
-          variant={adding ? "outline" : "default"}
-          onClick={() => toggle(!adding)}
+          aria-expanded={creating}
+          variant={creating ? "outline" : "default"}
+          onClick={() => setCreating((open) => !open)}
         >
-          {adding ? (
+          {creating ? (
             <>
               <X />
               收起
@@ -43,50 +69,107 @@ export function Library(state: PanelState) {
           )}
         </Button>
       </header>
-      <div hidden={!adding}>
-        {adding !== null ? (
-          <PanelForm
-            {...state}
+
+      {creating && (
+        <div className="memory-editor-card">
+          <MemoryEditor
+            chat={chat}
+            onCancel={() => setCreating(false)}
             onSaved={() => {
-              toggle(null);
+              setCreating(false);
               setTerm("");
-              filter("");
+              setStatus("");
             }}
           />
-        ) : null}
-      </div>
+        </div>
+      )}
+
       <div className="library-tools">
         <div className="library-search">
-          <Search />
+          <Search aria-hidden="true" />
           <Input
             type="search"
             maxLength={500}
             aria-label={"查找" + panel}
             placeholder="查找名称或内容"
             value={term}
-            onChange={(event) => setTerm(event.target.value)}
+            onValueChange={setTerm}
           />
         </div>
-        <div role="group" aria-label={panel + "状态"}>
+        <div
+          className="library-filter-group"
+          role="group"
+          aria-label={panel + "状态"}
+        >
           {[["", "全部"], ...options].map(([key, label]) => (
             <Button
               key={key}
               size="sm"
               variant="ghost"
               aria-pressed={status === key}
-              onClick={() => filter(key)}
+              onClick={() => setStatus(key)}
             >
               {label}
             </Button>
           ))}
         </div>
       </div>
-      <MemoryList
-        key={JSON.stringify([search, status])}
-        {...work}
-        search={search}
-        status={status}
-      />
+
+      {result && result.invalidFiles > 0 && (
+        <p className="memory-warning" role="alert">
+          有 {result.invalidFiles} 个记忆文件需要检查格式。
+        </p>
+      )}
+
+      {!result && !isError && <small role="status">正在读取记忆…</small>}
+      {isError && <p role="alert">读取记忆失败，请刷新后重试。</p>}
+
+      {result && result.total === 0 && !creating && (
+        <Empty className="library-empty">
+          <NotebookPen aria-hidden="true" />
+          <EmptyDescription>
+            {search || status
+              ? "没有匹配的记忆，试试其他关键词或状态。"
+              : "记录你的长期偏好、项目约束或常用背景，支持完整 Markdown。"}
+          </EmptyDescription>
+        </Empty>
+      )}
+
+      {result && result.total > 0 && (
+        <div className="memory-feed" data-suo-slot="memory-feed">
+          <div className="memory-summary">
+            <small>共 {result.total} 条</small>
+            <div className="memory-pager">
+              {page > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPage(page - 1)}
+                >
+                  上一页
+                </Button>
+              )}
+              {result.total > (page + 1) * size && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPage(page + 1)}
+                >
+                  下一页
+                </Button>
+              )}
+            </div>
+          </div>
+          {items.map((row) => (
+            <MemoryCard
+              key={row.id}
+              chat={chat}
+              row={row}
+              timezone={data.preferences.timezone}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

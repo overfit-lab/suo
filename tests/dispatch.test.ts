@@ -170,7 +170,7 @@ test("a persisted outcome reaches a rule once after restart, replay only compare
   await next.poll();
   const { s } = next;
   assert.equal(s.all("inbox").length, 1);
-  assert.match(s.messages("main").at(-1)!.text, /status_get/);
+  assert.match(s.all("inbox")[0].body, /status_get/);
   const cursor = s.cursor();
   assert.deepEqual(replay(s, "main", spec), {
     total: 1,

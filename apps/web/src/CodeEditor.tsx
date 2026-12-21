@@ -8,14 +8,9 @@ import {
   keymap,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import {
-  HighlightStyle,
-  StreamLanguage,
-  syntaxHighlighting,
-} from "@codemirror/language";
-import { shell } from "@codemirror/legacy-modes/mode/shell";
-import { javascript } from "@codemirror/legacy-modes/mode/javascript";
-import { tags } from "@lezer/highlight";
+import { syntaxHighlighting } from "@codemirror/language";
+import { classHighlighter } from "@lezer/highlight";
+import { languages } from "./codeLanguages";
 import "./codeEditor.css";
 
 const theme = EditorView.theme({
@@ -37,23 +32,12 @@ const theme = EditorView.theme({
   ".cm-line": { padding: "0" },
   "&.cm-focused": { outline: "none" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-    { backgroundColor: "var(--mint)" },
+    { backgroundColor: "var(--selected)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--ink)" },
   ".cm-placeholder": { color: "var(--muted)" },
 });
 
-const highlight = HighlightStyle.define([
-  { tag: tags.comment, color: "var(--muted)", fontStyle: "italic" },
-  { tag: tags.keyword, color: "var(--accent)", fontWeight: "600" },
-  { tag: [tags.string, tags.special(tags.string)], color: "var(--accent)" },
-  { tag: [tags.number, tags.bool, tags.atom], color: "var(--accent)" },
-  { tag: [tags.variableName, tags.definition(tags.variableName)], color: "var(--ink)" },
-  { tag: [tags.propertyName, tags.attributeName], color: "var(--ink)" },
-  { tag: tags.operator, color: "var(--muted)" },
-  { tag: tags.meta, color: "var(--muted)" },
-]);
-
-type CodeLanguage = "shell" | "javascript" | "text";
+type CodeLanguage = keyof typeof languages | "text";
 
 export function CodeEditor({
   value,
@@ -91,12 +75,8 @@ export function CodeEditor({
       EditorState.readOnly.of(readOnly),
       EditorView.editable.of(!readOnly),
       theme,
-      syntaxHighlighting(highlight),
-      language === "shell"
-        ? StreamLanguage.define(shell)
-        : language === "javascript"
-          ? StreamLanguage.define(javascript)
-          : [],
+      syntaxHighlighting(classHighlighter),
+      language === "text" ? [] : languages[language],
       EditorView.contentAttributes.of({
         ...(label ? { "aria-label": label } : {}),
         "aria-readonly": String(readOnly),
@@ -138,6 +118,7 @@ export function CodeEditor({
     <div
       ref={host}
       className={"code-editor" + (className ? " " + className : "")}
+      data-suo-slot="syntax"
       data-readonly={readOnly || undefined}
       data-language={language}
       dir={dir}

@@ -18,7 +18,6 @@ import { action, flash } from "./api";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
-import { MemoryFields } from "./MemoryControls";
 import { Textarea } from "./components/ui/textarea";
 export function PanelForm({
   onSaved,
@@ -54,7 +53,6 @@ export function PanelForm({
         const args = Object.fromEntries(fields);
         await action(chat.id, submit[panel], {
           ...args,
-          ...(panel === "记忆" ? { key: args.key || undefined } : {}),
           files: fields.getAll("file"),
           auto: args.auto === "on",
           ...(panel === "任务"
@@ -88,33 +86,19 @@ export function PanelForm({
         当前聊天 · {chat.title}
         {panel === "日程" ? " · " + preferences.timezone : ""}
       </small>
-      {panel === "记忆" ? (
-        <Textarea
-          autoFocus
+      <div className="row">
+        <Input
+          autoFocus={!!onSaved}
           required
           name="title"
-          aria-label="记忆内容"
-          placeholder="添加记忆"
+          aria-label={panel + "名称"}
+          placeholder={"添加" + panel}
           value={value}
-          onChange={(event) => set(event.target.value)}
+          onValueChange={set}
           maxLength={4000}
         />
-      ) : (
-        <div className="row">
-          <Input
-            autoFocus={!!onSaved}
-            required
-            name="title"
-            aria-label={panel + "名称"}
-            placeholder={"添加" + panel}
-            value={value}
-            onChange={(event) => set(event.target.value)}
-            maxLength={4000}
-          />
-          {!onSaved && <Button type="submit">添加</Button>}
-        </div>
-      )}
-      {panel === "记忆" && <MemoryFields chat={chat} />}
+        {!onSaved && <Button type="submit">添加</Button>}
+      </div>
       {panel === "日程" && (
         <>
           <div className="row">
@@ -137,7 +121,7 @@ export function PanelForm({
             </NativeSelect>
           </div>
           <Collapsible>
-            <CollapsibleTrigger>结束时间、备注和会议选项</CollapsibleTrigger>
+            <CollapsibleTrigger>结束时间与备注</CollapsibleTrigger>
             <CollapsibleContent keepMounted>
               <Label>
                 结束时间
@@ -146,20 +130,6 @@ export function PanelForm({
               <Label>
                 备注
                 <Textarea name="note" maxLength={8192} />
-              </Label>
-              <Label>
-                <Checkbox name="meeting" />
-                设为单次会议，提前十分钟检查冲突
-              </Label>
-              <Label>
-                时长（分钟）
-                <Input
-                  type="number"
-                  defaultValue="30"
-                  name="duration"
-                  min={1}
-                  max={1440}
-                />
               </Label>
             </CollapsibleContent>
           </Collapsible>

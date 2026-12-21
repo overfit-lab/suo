@@ -3,7 +3,7 @@ import { ensure } from "../storage/index.ts";
 import type { Suo } from "./index.ts";
 import { ruleActions } from "./actions/rule.ts";
 import { skillActions } from "./actions/skill.ts";
-import { topicActions } from "./actions/topic.ts";
+import { chatActions } from "./actions/chat.ts";
 import { taskActions } from "./actions/task.ts";
 import { inboxActions } from "./actions/inbox.ts";
 import { memoryActions } from "./actions/memory.ts";
@@ -18,7 +18,7 @@ export { backend } from "./actions/backend.ts";
 const handlers: Record<string, ActionHandler> = {
   ...ruleActions,
   ...skillActions,
-  ...topicActions,
+  ...chatActions,
   ...taskActions,
   ...inboxActions,
   ...memoryActions,

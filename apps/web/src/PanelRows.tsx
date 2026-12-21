@@ -10,6 +10,7 @@ import { askValue, confirmAction, confirmChoice } from "./components/Decision";
 import { Download } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { action, download, type Item, type Snapshot } from "./api";
+import { turnLimitReached } from "../../../packages/contracts/policies.ts";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
 import { Reply } from "./Reply";
 import { Values } from "./Values";
@@ -39,7 +40,6 @@ export function PanelRows({
   go,
   panel,
   edit,
-  show,
   done,
   rows,
   title,
@@ -70,7 +70,10 @@ export function PanelRows({
           >
             <div className="row">
               <strong>{row.title}</strong>
-              <small>
+              <small
+                data-suo-slot="row-status"
+                data-status={row.status || undefined}
+              >
                 {panel === "日程"
                   ? (
                       {
@@ -167,19 +170,6 @@ export function PanelRows({
               </Collapsible>
             )}
             <div className="actions">
-              {panel === "话题" && (
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    await edit({ focus: row.id, fixed: true });
-                    show("");
-                  }}
-                >
-                  {chat.fixed && chat.focus === row.id
-                    ? "已固定"
-                    : "切换并固定"}
-                </Button>
-              )}
               {panel === "任务" && (
                 <>
                   {["queued", "running"].includes(row.status) &&
@@ -242,6 +232,11 @@ export function PanelRows({
                       }}
                     >
                       交给助手
+                    </Button>
+                  )}
+                  {turnLimitReached(row.status) && (
+                    <Button size="sm" onClick={() => control("continue")}>
+                      继续执行
                     </Button>
                   )}
                   {row.status === "needs_review" && row.checkpoint && (

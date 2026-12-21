@@ -4,7 +4,6 @@ import { rewindNotice } from "../../../packages/contracts/workspace";
 import { assistantName } from "../../../packages/contracts/profile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, CalendarDays, ListChecks, NotebookPen } from "lucide-react";
 import { api, flash, query, refresh, type Item, type Message } from "./api";
 import { confirmChoice } from "./components/Decision";
 import {
@@ -78,7 +77,6 @@ export function useChat({
   const pendingApi = usePendingMessages({
     chatId: chat.id,
     messages,
-    focusRevision: chat.focusRevision,
     historyRevision: feed?.historyRevision,
   });
   const pending = pendingApi.pending;
@@ -426,12 +424,6 @@ export function useChat({
     upload,
     chat,
   });
-  const shortcuts = [
-    ["查看日程", CalendarDays, "今天有什么安排？"],
-    ["添加待办", ListChecks, "待办 "],
-    ["设置提醒", Bell, "明早 9 点提醒我"],
-    ["记下想法", NotebookPen, "记住 "],
-  ] as const;
 
   return {
     name: data.preferences.persona || assistantName,
@@ -470,6 +462,7 @@ export function useChat({
     log,
     follow,
     messages,
+    contextUsage: feed?.context,
     timeline,
     pending,
     empty,
@@ -489,7 +482,6 @@ export function useChat({
     discardPending,
     revise,
     add,
-    shortcuts,
   };
 }
 export type ChatState = ReturnType<typeof useChat>;

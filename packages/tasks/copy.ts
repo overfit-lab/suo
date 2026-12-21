@@ -39,7 +39,7 @@ export function prepareCopy(s: Store, task: Item) {
   return createCopy(s, task, taskWorkspace(s, task));
 }
 export function createCopy(s: Store, owner: Item, source?: Workspace) {
-  ensure(source && !source.ssh, "请选择已连接的本机目录创建隔离副本", 403);
+  ensure(source && !source.ssh, "Select a connected local directory for an isolated copy", 403);
   const root = verifyWorkspace(s, owner.chat || owner.id, source);
   const base = join(s.home, "copies");
   mkdirSync(base, { recursive: true, mode: 0o700 });

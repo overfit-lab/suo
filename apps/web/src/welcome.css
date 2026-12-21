@@ -1,0 +1,126 @@
+.welcome {
+  overflow: auto;
+  padding: 16px 0 max(8dvh, env(safe-area-inset-bottom));
+}
+.greeting {
+  flex: none;
+  margin: auto auto clamp(24px, 3.8dvh, 40px);
+  width: min(90%, 680px);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.world-tree {
+  display: block;
+  position: relative;
+  width: min(88%, 42dvh, 410px);
+  margin: 0 auto 14px;
+  border-radius: 24px;
+}
+.world-tree img {
+  display: block;
+  width: 100%;
+  height: auto;
+  mix-blend-mode: multiply;
+  transition: transform 0.3s ease;
+}
+.world-tree span {
+  position: absolute;
+  right: 7%;
+  bottom: 9%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: var(--pill-shadow);
+  font-size: 12px;
+  color: var(--ink);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.world-tree span svg {
+  width: 13px;
+  height: 13px;
+}
+.world-tree:is(:hover, :focus-visible) span {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .world-tree:is(:hover, :focus-visible) img {
+    transform: translateY(-3px);
+  }
+}
+:root[data-theme="dark"] .world-tree img {
+  filter: invert(1);
+  mix-blend-mode: screen;
+}
+:root[data-theme="dark"] img[src="/mark.svg"] {
+  filter: invert(1);
+}
+.greeting h1 {
+  font-size: clamp(26px, 3.2cqw, 34px);
+  font-weight: 590;
+  letter-spacing: -0.03em;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.greeting p {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.setup-link {
+  margin-top: 14px;
+  border-radius: 999px;
+}
+.welcome .compose-area {
+  margin-bottom: auto;
+  padding: 0;
+  background: none;
+}
+.welcome .composer textarea {
+  min-height: clamp(54px, 7.5dvh, 72px);
+}
+@container (width < 640px) {
+  .world-tree {
+    width: min(94%, 320px);
+  }
+  .world-tree span {
+    display: none;
+  }
+  .greeting p {
+    font-size: 14px;
+  }
+  .greeting {
+    margin-bottom: 22px;
+  }
+  .welcome {
+    padding-bottom: max(30px, 9dvh);
+  }
+}
+@media (max-height: 635px) {
+  .world-tree {
+    width: min(70%, 34dvh);
+    margin-bottom: 6px;
+  }
+  .greeting {
+    margin-bottom: 16px;
+  }
+  .greeting h1 {
+    font-size: 24px;
+  }
+  .welcome {
+    padding: 10px 0 24px;
+  }
+  .welcome .composer textarea {
+    min-height: 36px;
+  }
+}
+@media (max-height: 450px) {
+  .world-tree,
+  .greeting p {
+    display: none;
+  }
+}

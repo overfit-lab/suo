@@ -234,7 +234,7 @@ for (const remote of [false, true]) {
     }
     await assert.rejects(tools.workspace_guide.call({ path: ".." }));
     await action(core, "main", "project.unbind", { id: projectId });
-    await assert.rejects(fetch("SKILL.md"), /授权/);
+    await assert.rejects(fetch("SKILL.md"), /[Aa]uthoriz/);
   });
 }
 

@@ -25,7 +25,11 @@ function fit(svg: SVGSVGElement, layout: Layout) {
     (svg.clientWidth - 32) / layout.width,
     (svg.clientHeight - 68) / layout.height,
   );
-  return { ...point, scale: Math.max(0.05, scale) };
+  return anchorAt(
+    { ...point, scale: Math.max(0.05, scale) },
+    { x: 0, y: 0 },
+    layout.center,
+  );
 }
 function local(
   svg: SVGSVGElement,
@@ -60,27 +64,24 @@ export function useTreeViewport(
   const zoom = (factor: number, point = center(svg.current!)) =>
     move((current) => zoomAt(current, current.scale * factor, point));
   useLayoutEffect(() => {
-    const element = svg.current!;
     const previous = prior.current;
     const id = anchor.current;
     const before = previous?.nodes.get(id);
     const after = layout.nodes.get(id);
     if (before && after) move((current) => anchorAt(current, before, after));
-    else if (
-      previous?.width !== layout.width ||
-      previous.height !== layout.height ||
-      previous.nodes.size !== layout.nodes.size
-    )
-      reset();
+    else if (previous?.nodes.size !== layout.nodes.size) reset();
     prior.current = layout;
     anchor.current = "";
+  }, [layout]);
+  useLayoutEffect(() => {
+    const element = svg.current!;
     function wheel(event: WheelEvent) {
       event.preventDefault();
       zoom(event.deltaY < 0 ? 1.14 : 0.88, local(element, event));
     }
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
-  }, [layout]);
+  }, [svg]);
   useLayoutEffect(() => {
     const element = svg.current!;
     reset();

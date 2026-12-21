@@ -1,6 +1,7 @@
 import { withProject } from "../context/projectScope.ts";
+import { generatedFiles } from "./reports.ts";
 import { prepareCopy } from "./copy.ts";
-import { beginBudget } from "./limits.ts";
+import { beginBudget, newTurn, TaskLimit } from "./limits.ts";
 import { runTaskChat } from "./delegation.ts";
 import { verifyTask } from "../permissions/task.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
@@ -25,7 +26,7 @@ async function prepareTask(work: Suo, task: Item, signal: AbortSignal) {
     { workspace: { request } },
   );
   signal.throwIfAborted();
-  ensure(workspace, "请先授权项目目录", 403);
+  ensure(workspace, "Authorize the project directory first", 403);
   return work.s.patch(task.id, {
     projectId: workspace.projectId,
     workspaceRequest: null,
@@ -51,7 +52,7 @@ async function runBackground(this: Suo, task: Item) {
       status: "running",
       runId,
       attempt: task.attempt + 1,
-      progress: task.workspaceRequest ? "等待目录授权" : "准备输入",
+      progress: task.workspaceRequest ? "Waiting for directory authorization" : "Preparing input",
       result: null,
       artifacts: [],
       question: null,
@@ -84,6 +85,7 @@ async function runBackground(this: Suo, task: Item) {
       files: string[];
       question?: string;
       submitted: boolean;
+      limit?: TaskLimit;
     }[] = [];
     await this.fire(
       target,
@@ -104,7 +106,7 @@ async function runBackground(this: Suo, task: Item) {
           s.patch(runId, { backend });
           ensure(
             capabilities(backend).background,
-            "这位助手暂时无法在后台执行任务，请更换助手。",
+            "This assistant cannot run background tasks right now; choose another assistant.",
           );
           signal.throwIfAborted();
           task = s.need(task.id, "task");
@@ -126,6 +128,8 @@ async function runBackground(this: Suo, task: Item) {
                   ).id;
             s.patch(target, {
               origin: task.chat,
+              ...(task.model ? { model: task.model } : {}),
+              ...(task.effort ? { effort: task.effort } : {}),
               parentId:
                 task.relation === "new"
                   ? undefined
@@ -138,7 +142,7 @@ async function runBackground(this: Suo, task: Item) {
           task = s.patch(task.id, {
             targetChat: target,
             receivedLength: task.goal.length,
-            progress: "执行中",
+            progress: "Running",
           });
           const result = await runTaskChat(
             this,
@@ -171,6 +175,20 @@ async function runBackground(this: Suo, task: Item) {
       const files = [
         ...new Set([...(latest.previousArtifacts ?? []), ...generated]),
       ];
+      const limit = outputs.find((item) => item.limit)?.limit;
+      if (
+        limit &&
+        (latest.goal.length <= latest.receivedLength ||
+          limit.status === "cost_exhausted")
+      ) {
+        finishTask(s, task.id, limit.status, {
+          progress: latest.checkpoint?.completed || "",
+          result: delivery || null,
+          artifacts: files,
+          error: limit.message,
+        });
+        return;
+      }
       if (latest.goal.length > latest.receivedLength) {
         const previousResult = question || delivery;
         s.tx(() => {
@@ -181,11 +199,12 @@ async function runBackground(this: Suo, task: Item) {
           });
           s.patch(task.id, {
             status: "queued",
+            ...newTurn(latest),
             previousResult,
             previousArtifacts: files,
             files: [...new Set([...latest.files, ...files])],
             continuationAt: latest.receivedLength,
-            progress: "继续处理补充要求",
+            progress: "Continuing with the follow-up requirement",
           });
         });
         return;
@@ -211,44 +230,45 @@ async function runBackground(this: Suo, task: Item) {
         )
           this.chats.change(target, { archived: true });
         const body = question || delivery;
-        const batchResult =
-          task.notify === "on_all_done" && status === "completed"
-            ? task.title
-            : undefined;
-        if (task.notify !== "none")
+        if (task.parentTask && task.notify !== "none")
           s.add(
-            task.parentTask ? s.need(task.parentTask).targetChat : task.chat,
+            s.need(task.parentTask).targetChat,
             "system",
-            batchResult ? body : `${task.title}\n${body}`,
+            `${task.title}\n${body}`,
             {
               task: task.id,
-              batchResult,
-              topic: task.topic,
               files,
             },
           );
-        if (task.notify !== "none" && task.notify !== "note")
-          s.inbox(task.chat, task.title, body.slice(0, 500), {
-            task: task.id,
-          });
       });
     } else if (s.need(task.id).status === "running")
       finishTask(s, task.id, "needs_review", {
-        progress: "已交由规则处理，请核对结果",
+        progress: "Handled by a rule; check the result",
       });
   } catch (e) {
     if (s.need(task.id).status === "running") {
-      if (e instanceof Error && e.name === "AbortError") {
+      const problem = ctrl.signal.aborted ? ctrl.signal.reason : e;
+      if (problem instanceof TaskLimit) {
+        const current = s.need(task.id);
+        finishTask(s, task.id, problem.status, {
+          error: problem.message,
+          progress: current.checkpoint?.completed || "",
+          artifacts: [
+            ...new Set([
+              ...(current.previousArtifacts ?? []),
+              ...generatedFiles(s, current),
+            ]),
+          ],
+        });
+        return;
+      }
+      if (problem instanceof Error && problem.name === "AbortError") {
         finishTask(s, task.id, "cancelled");
         return;
       }
       finishTask(s, task.id, "failed", { error: err(e) });
       if (target !== task.chat)
         s.add(target, "system", err(e), { task: task.id, error: true });
-      if (task.notify !== "none")
-        s.inbox(task.chat, "任务未完成 · " + task.title, err(e), {
-          task: task.id,
-        });
     }
   } finally {
     ctrl.abort();

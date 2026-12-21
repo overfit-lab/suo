@@ -208,7 +208,7 @@ test("a retry re-enters its subtree, the selector handles failure and the sequen
     root: {
       type: "sequence",
       children: [
-        { type: "remind", template: "开始" },
+        { type: "message", template: "开始" },
         {
           type: "selector",
           children: [
@@ -221,7 +221,7 @@ test("a retry re-enters its subtree, the selector handles failure and the sequen
           ],
         },
         { type: "condition", path: "results.answer", op: "eq", value: "收到" },
-        { type: "remind", template: "结束 · {{results.answer}}" },
+        { type: "message", template: "结束 · {{results.answer}}" },
       ],
     },
   });
@@ -309,7 +309,7 @@ test(
             type: "sequence",
             children: [
               { type: "agent", reason: "慢" },
-              { type: "remind", template: "迟到" },
+              { type: "message", template: "迟到" },
             ],
           },
           { type: "agent", reason: "快" },
@@ -346,7 +346,7 @@ test("a timeout aborts only its child, allowing the fallback to run", async (con
       type: "selector",
       children: [
         { type: "timeout", seconds: 0.025, children: [{ type: "agent" }] },
-        { type: "remind", template: "稍后处理" },
+        { type: "message", template: "稍后处理" },
       ],
     },
   });

@@ -1,10 +1,12 @@
 import { executionChat } from "../context/projectScope.ts";
+import { saveTreeCooldowns, ruleCooldownId } from "./cooldowns.ts";
 import { auditSkills, validateSkills } from "./skillNodes.ts";
+import { thresholds } from "../contracts/learning.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import { decide } from "./program.ts";
+import { decide, type evaluation } from "./program.ts";
 import { assignLeafIds, TreeActivity } from "./activity.ts";
 import { ensure, Store, uid } from "../storage/index.ts";
-import { recordRevision } from "./versions.ts";
+import { recordRevision, recordRule } from "./versions.ts";
 import type { Item } from "../contracts/index.ts";
 import {
   ruleSchema,
@@ -14,7 +16,8 @@ import {
 } from "./evaluator.ts";
 export * from "./evaluator.ts";
 export { ruleGuide } from "./guide.ts";
-import { rootOf, type Entry } from "./root.ts";
+import { rootOf, initializeTree, treeForAgent } from "./root.ts";
+import { changeTree, configurable, editTree } from "./topology.ts";
 import type { Memory } from "../memory/index.ts";
 export class Tree {
   memory: Memory;
@@ -30,11 +33,12 @@ export class Tree {
     this.store = store;
     this.requireAgent = requireAgent;
     this.activity = new TreeActivity(store);
+    initializeTree(store);
     auditSkills(store);
   }
   overview() {
     const root = this.root();
-    const recent = this.store.all("decision", undefined, 1)[0];
+    const recent = this.store.get("last_tree_trace");
     const lit: string[] =
       recent?.treeRevision === root.revision &&
       recent.trace &&
@@ -52,9 +56,7 @@ export class Tree {
   visible(rule: Item, chat: string) {
     const { conversationId, projectId } = rule.spec.scope;
     if (conversationId && conversationId !== chat) return false;
-    return (
-      !projectId || executionChat(this.store, chat).projectId === projectId
-    );
+    return !projectId || executionChat(this.store,chat).projectId === projectId;
   }
   visibleRules(chat: string) {
     return this.store
@@ -62,35 +64,39 @@ export class Tree {
       .filter((rule) => this.visible(rule, chat));
   }
   forAgent(chat: string) {
-    return rootOf(this.store, this.visibleRules(chat));
+    return treeForAgent(rootOf(this.store, this.visibleRules(chat)));
   }
   hasEventOverride(chat: string, trigger: string) {
-    return this.forAgent(chat).children.some((branch) => {
-      const entries: Entry[] =
-        branch.kind === "custom" ? [branch] : branch.children;
-      return entries.some(
-        (entry) =>
-          entry.enabled &&
-          entry.phase === "event" &&
-          (entry.rule?.spec.on === trigger ||
-            (entry.trigger === trigger && entry.node?.agent)),
-      );
-    });
+    const choice = decide(
+      this,
+      "event",
+      trigger,
+      chat,
+      { event: { kind: trigger } },
+      false,
+    );
+    return !!choice.agent || choice.selected.length > 0;
   }
-  private cooldownId(rule: Item, chat: string) {
-    return `cooldown_${rule.id}_${chat}`;
-  }
-  cooldowns(rule: Item, chat: string) {
-    const state = this.store.get(this.cooldownId(rule, chat));
-    return state?.version === rule.version ? state?.values : {};
-  }
-  recordCooldowns(rule: Item, chat: string, touched: Record<string, number>) {
-    if (!Object.keys(touched).length) return;
-    const values = { ...this.cooldowns(rule, chat), ...touched };
+  recordTrace(
+    { run, entries, revision }: ReturnType<typeof evaluation>,
+    chat: string,
+  ) {
+    const versions: Record<string, number> = {};
+    const trace = run.trace();
+    for (const { path } of trace) {
+      const rule = entries.get(path)?.rule;
+      if (rule) versions[path] = rule.version;
+    }
+    const values = Object.fromEntries(
+      Object.entries(run.touched).filter(
+        ([id]) => entries.has(id) && !entries.get(id)?.rule,
+      ),
+    );
+    saveTreeCooldowns(this.store, chat, revision, values);
     this.store.put(
-      "ruleCooldown",
-      { chat, version: rule.version, values },
-      this.cooldownId(rule, chat),
+      "treeTrace",
+      { trace, treeRevision: revision, versions, chat, phase: run.facts.phase },
+      "last_tree_trace",
     );
   }
   private checkEdit(
@@ -104,9 +110,9 @@ export class Tree {
     if (!byOwner) {
       ensure(learningCapabilities(mode).author, "学习已暂停");
       if (rule) {
-        const { conversationId, projectId } = rule.spec.scope;
         ensure(
-          conversationId === origin && this.visible(rule, origin),
+          rule.spec.scope.conversationId === origin &&
+            this.visible(rule, origin),
           "助手只能修改当前聊天的规则",
           403,
         );
@@ -145,7 +151,7 @@ export class Tree {
     return this.store.tx(() => {
       const rule = this.deletionTarget(origin, id, revision, byOwner);
       for (const row of this.store.all("ruleCooldown")) {
-        if (row.id === this.cooldownId(rule, row.chat)) this.store.del(row.id);
+        if (row.id === ruleCooldownId(rule, row.chat)) this.store.del(row.id);
       }
       this.activity.clear(rule.id);
       this.store.del(rule.id);
@@ -174,7 +180,7 @@ export class Tree {
     if (spec.scope.projectId) {
       const project = this.store.need(spec.scope.projectId, "project");
       ensure(
-        byOwner || executionChat(this.store, origin).projectId === project.id,
+        byOwner || executionChat(this.store,origin).projectId === project.id,
         "项目不在当前聊天范围",
         403,
       );
@@ -220,10 +226,15 @@ export class Tree {
     );
     const ruleId = old?.id || uid("rule");
     const version = (old?.version || 0) + 1;
-    const commit = recordRevision(this.store.home, ruleId, {
+    const enabled =
+      old && byOwner
+        ? old.enabled
+        : byOwner || (mode === "on" && (old?.enabled ?? true));
+    const commit = recordRule(this.store, ruleId, {
       title,
       version,
-      ...spec,
+      enabled,
+      spec,
     });
     this.store.put("ruleVersion", {
       ruleId,
@@ -239,10 +250,7 @@ export class Tree {
         spec,
         version,
         commit,
-        enabled:
-          old && byOwner
-            ? old.enabled
-            : byOwner || (mode === "on" && (old?.enabled ?? true)),
+        enabled,
         origin: byOwner ? "owner" : (old?.origin ?? "agent"),
         skillOutcomes: {},
         disabledReason: null,
@@ -252,37 +260,87 @@ export class Tree {
       ruleId,
     );
   }
+  learn(
+    chat: string,
+    title: string,
+    definition: unknown,
+    key: string,
+    source: string,
+  ) {
+    // Retain the admission key when a rule is removed or edited by its owner.
+    const id = "admitted_" + key;
+    if (
+      this.store.get(id) ||
+      this.visibleRules(chat).some((row) => row.title === title)
+    )
+      return;
+    return this.store.tx(() => {
+      const rule = this.save(
+        chat,
+        title,
+        definition,
+        undefined,
+        undefined,
+        false,
+      );
+      this.store.put("admission", { chat, rule: rule.id }, id);
+      return this.store.patch(rule.id, { source });
+    });
+  }
   root() {
     return rootOf(this.store);
   }
-  private editable(revision: number) {
-    const root = this.root();
-    ensure(root.revision === revision, "行为树已变更，请刷新", 409);
-    return root.children
-      .flatMap((branch) => (branch.kind === "builtin" ? branch.children : []))
-      .filter((entry) => !entry.rule && !entry.locked);
-  }
   setAgent(id: string, agent: string | null, revision: number) {
-    const entry = this.editable(revision).find((item) => item.id === id);
-    ensure(entry?.node?.type === "agent", "请选择助手节点");
-    const agents = { ...this.store.get("bot_tree")?.agents };
-    if (agent === null) delete agents[id];
-    else {
-      this.requireAgent(agent, entry.trigger !== "message.received");
-      agents[id] = agent;
-    }
-    return this.store.put("treeSettings", { agents }, "bot_tree");
+    return changeTree(this.store, revision, (root) => {
+      const node = configurable(root, id);
+      ensure(
+        node.type === "agent" ||
+          (node.type === "skill" &&
+            !!node.builtin &&
+            ["quiet_review", "dreaming"].includes(node.builtin)),
+        "请选择助手节点",
+      );
+      if (agent === null) delete node.agent;
+      else {
+        this.requireAgent(agent, node.on !== "message.received");
+        node.agent = agent;
+      }
+      return id;
+    });
+  }
+  setLimits(values: unknown, revision: number) {
+    return changeTree(this.store, revision, (_, state) => {
+      state.limits = thresholds.parse(values);
+      return "learning_evolution";
+    });
   }
   toggle(id: string, enabled: boolean, revision: number) {
-    const entries = this.editable(revision);
-    ensure(
-      entries.some((entry) => entry.id === id) && typeof enabled === "boolean",
-      "该节点不可更改",
+    ensure(typeof enabled === "boolean", "请选择启用状态");
+    return changeTree(this.store, revision, (root) => {
+      configurable(root, id).enabled = enabled;
+      return id;
+    });
+  }
+  edit(id: string, input: unknown, revision: number, origin = "main") {
+    return changeTree(this.store, revision, (root, settings) =>
+      editTree(
+        root,
+        id,
+        input,
+        {
+          store: this.store,
+          requireAgent: this.requireAgent,
+          activity: this.activity,
+          resolveMemory: (ref) => {
+            this.memory.files.refresh();
+            const row = this.memory.resolve(origin, ref);
+            ensure(row, "请选择当前范围内已确认的记忆");
+            return row.id;
+          },
+        },
+        settings,
+      ),
     );
-    const disabled = entries
-      .filter((entry) => (entry.id === id ? !enabled : !entry.enabled))
-      .map((entry) => entry.id);
-    return this.store.put("treeSettings", { disabled }, "bot_tree");
   }
   decide(phase: string, on: string, chat: string, facts: Facts) {
     return decide(this, phase, on, chat, facts);

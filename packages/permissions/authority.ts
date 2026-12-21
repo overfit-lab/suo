@@ -35,17 +35,17 @@ export function requireAuthority(
   effect?: string,
 ) {
   if (!effect) return;
-  ensure(level !== "other", "请由所有者发起项目操作", 403);
+  ensure(level !== "other", "Ask the owner to start project operations", 403);
   ensure(
     effect !== "credentials" || level === "owner",
-    "访问凭据需要所有者发起请求",
+    "Credential access requires the owner to start the request",
     403,
   );
   if (level === "own" && project)
     ensure(
       project.proactive === "do" ||
         (project.proactive === "learn" && effect === "read"),
-      "请检查项目的主动策略",
+      "Check the project proactive policy",
       403,
     );
 }

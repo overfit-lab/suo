@@ -14,6 +14,7 @@ import { shellTargets } from "../permissions/shell.ts";
 import type { Store } from "../storage/index.ts";
 import type { Tools, Expose } from "./index.ts";
 import { textPage } from "./pages.ts";
+import { readOffset } from "./fields.ts";
 
 function directories(folder: string) {
   const parts = checkRelative(folder);
@@ -85,7 +86,7 @@ function createGuide(
     verify();
     return guideText(rules, index);
   }
-  const offset = z.number().int().nonnegative().default(0);
+  const offset = readOffset();
   expose(
     "workspace_guide",
     "Read current workspace instructions and skill index. Set path to a directory to include its nested instructions before editing.",

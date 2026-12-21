@@ -1,4 +1,9 @@
-import { quotaFields, eventNames } from "../../../packages/contracts/policies";
+import {
+  delegationSettings,
+  workspaceLimits,
+  quotaFields,
+} from "../../../packages/contracts/policies";
+import { eventNames } from "./treeNames";
 import { action, type Snapshot, type Item, timestamp } from "./api";
 import {
   PreferenceInput,
@@ -66,7 +71,7 @@ export function RunSettings({
               note={
                 row.at
                   ? timestamp(row.at, prefs.timezone)
-                  : eventNames[row.on] || row.on
+                  : (eventNames as Record<string, string>)[row.on] || row.on
               }
             >
               <Button
@@ -84,6 +89,26 @@ export function RunSettings({
           ))}
       </SettingsGroup>
       <SettingsGroup title="运行额度">
+        {Object.entries(workspaceLimits).map(([key, { title, note }]) =>
+          field(key, title, "0", note),
+        )}
+        {field(
+          "delegationDepth",
+          "最多委派层数",
+          delegationSettings.depth,
+          "填 0 暂停委派，填 1 允许助手直接分配子任务。",
+        )}
+        <SettingRow title="提醒助手剩余调用次数">
+          <Choice
+            label="提醒助手剩余调用次数"
+            value={prefs.tellBudget || delegationSettings.tellBudget}
+            options={[
+              { value: "never", label: "关闭" },
+              { value: "always", label: "每次调用" },
+            ]}
+            change={(value) => save("tellBudget", value)}
+          />
+        </SettingRow>
         {Object.entries(quotaFields).map(([key, { title, note, period }]) =>
           field(
             key,

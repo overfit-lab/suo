@@ -69,7 +69,7 @@ export function processTools(
       ensure(
         [...jobs.values()].filter((job) => job.state.status === "running")
           .length < 4,
-        "最多同时运行四个进程",
+        "At most four processes can run at once",
       );
       if (!jobs.size) {
         store.events.on("event", revoke);
@@ -81,13 +81,19 @@ export function processTools(
       }
       const id = uid("process");
       const finish = grant.effect === "read" ? undefined : track();
-      const job = host.exec(
-        root,
-        a.command,
-        a.timeout,
-        a.background ? signal : AbortSignal.any([signal, active]),
-        workspace.copy?.git ?? workspace.isolated,
-      );
+      let job: HostJob;
+      try {
+        job = host.exec(
+          root,
+          a.command,
+          a.timeout,
+          a.background ? signal : AbortSignal.any([signal, active]),
+          workspace.copy?.git ?? workspace.isolated,
+        );
+      } catch (error) {
+        finish?.(false);
+        throw error;
+      }
       if (finish) job.done = job.done.finally(finish);
       jobs.set(id, job);
       if (!a.background) await job.done;
@@ -125,7 +131,7 @@ export function processTools(
           exitCode: job.state.exitCode,
         }));
       const job = jobs.get(a.id);
-      ensure(job, "当前运行没有此进程");
+      ensure(job, "No such process in this run");
       if (a.action === "stop" && job.state.status === "running") {
         job.cancel();
         await job.done;

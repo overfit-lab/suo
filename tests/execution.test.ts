@@ -12,6 +12,7 @@ import {
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
+import { testModel } from "./assistant.ts";
 import { Suo } from "../packages/core/index.ts";
 import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
@@ -119,7 +120,7 @@ test("After interrupting a cell, a long sequence of nested tools can finish in t
   const r = tools();
   await assert.rejects(
     r.code_mode.call({ code: "while(true){}" }),
-    /interrupted|超时/,
+    /interrupted|timed out/,
   );
   const result = await r.code_mode.call({
     code: `const results = []; for (let i=0;i<40;i++) results.push((await tools.time_get()).now); return results`,
@@ -163,8 +164,8 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   const other = tools({ backend: "codex" });
   assert.equal(other.web_search, undefined);
   assert.equal(other.code_mode, undefined);
-  const found = await other.tool_search.call({ query: "suo_topic_get" });
-  assert.equal(found.items[0].name, "suo_topic_get");
+  const found = await other.tool_search.call({ query: "suo_schedule_get" });
+  assert.equal(found.items[0].name, "suo_schedule_get");
   core.runtime.adapters.fixture = [process.execPath];
   await action(core, "main", "config", {
     values: { "web.fixture.search": "suo", "web.fixture.browser": "suo" },
@@ -177,7 +178,7 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   assert.equal(tools().web_search, undefined);
   assert.equal(tools().browser, undefined);
   assert.ok(tools().web_fetch);
-  await assert.rejects(routed.web_search.call({ query: "test" }), /授权/);
+  await assert.rejects(routed.web_search.call({ query: "test" }), /authoriz/);
 });
 test("Bound paths, recursive matching, user decisions, stale edits and binding revocation", async (t) => {
   const { core, bind, tools, project, decide, root } = setup(t);
@@ -208,7 +209,7 @@ test("Bound paths, recursive matching, user decisions, stale edits and binding r
   const file = join(project, path);
   const rejected = assert.rejects(
     r.write.call({ path, content: "bad" }),
-    /授权/,
+    /authoriz/,
   );
   await decide(false, "write");
   await rejected;
@@ -229,7 +230,7 @@ test("Bound paths, recursive matching, user decisions, stale edits and binding r
   assert.equal(readFileSync(file, "utf8"), "edited");
   const stale = assert.rejects(
     r.write.call({ path, hash, content: "stale" }),
-    /变更/,
+    /changed/,
   );
   await decide(true, "write");
   await stale;
@@ -240,7 +241,7 @@ test("Bound paths, recursive matching, user decisions, stale edits and binding r
   });
   const revoked = assert.rejects(
     r.write.call({ path: "future.txt", content: "bad" }),
-    /授权/,
+    /authoriz/,
   );
   await action(core, "main", "project.unbind", { id });
   await decide(true, "write");
@@ -251,7 +252,7 @@ test("Bound paths, recursive matching, user decisions, stale edits and binding r
     directory: project,
   });
   assert.equal(tools({ worker: task }).read, undefined);
-  await assert.rejects(r.read.call({ path }), /授权/);
+  await assert.rejects(r.read.call({ path }), /authoriz/);
   assert.ok(!existsSync(join(project, "future.txt")));
 });
 test("Commands require approval, return real exit codes and clean up process groups", async (t) => {
@@ -345,7 +346,7 @@ test("A delegated Pi run reads only its assigned directory and delivers the comp
   writeFileSync(join(project, "amounts.txt"), "12\n15\n");
   const task = core.task("main", "汇总", {
     projectId,
-    backend: "pi/fixture",
+    backend: testModel,
     auto: true,
     access: { workspace: "read" },
   });
@@ -376,7 +377,7 @@ test(
     const r = setup(t).tools();
     await assert.rejects(
       r.code_mode.call({ code: `while (true) await Promise.resolve()` }),
-      /interrupted|超时/,
+      /interrupted|timed out/,
     );
     assert.equal(await r.code_mode.call({ code: `return 42` }), 42);
   },

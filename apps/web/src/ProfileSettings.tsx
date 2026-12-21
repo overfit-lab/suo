@@ -126,7 +126,9 @@ function ProfileEditor({
               autoFocus
               aria-label={title}
               value={draft.text}
-              onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+              onValueChange={(nextValue) =>
+                setDraft({ ...draft, text: nextValue })
+              }
               placeholder={hint}
               maxLength={profileLimit}
               disabled={save.isPending}

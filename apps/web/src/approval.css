@@ -12,7 +12,7 @@
   border: 1px solid var(--control-line);
   border-radius: 16px;
   background: var(--paper);
-  box-shadow: 0 3px 12px #122f2108;
+  box-shadow: 0 3px 12px #00000008;
 }
 .approval-card small {
   font-size: 13px;
@@ -29,7 +29,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 0.75rem;
-  background: var(--mint);
+  background: var(--selected);
   border-radius: 10px;
   font-size: 13px;
   user-select: text;

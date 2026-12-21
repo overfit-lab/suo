@@ -23,19 +23,7 @@ export const taskActions: Record<string, ActionHandler> = {
     if (args.backend) backend(core, args.backend);
     return core.controlTask(id, args.operation, args);
   },
-  remind: ({ core, chat, args }) => {
-    if (args.meeting)
-      return core.meeting(
-        chat,
-        args.title,
-        args.at,
-        Number(args.duration ?? 30),
-        args.zone,
-        args.note,
-        args.until,
-      );
-    return saveEntry(core.s, chat, args, "owner");
-  },
+  remind: ({ core, chat, args }) => saveEntry(core.s, chat, args, "owner"),
   "schedule.update": ({ core, need, args }) => {
     const row = need("schedule");
     return saveEntry(core.s, row.chat, args, "owner", row);

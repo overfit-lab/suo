@@ -2,7 +2,7 @@ import { Input } from "./components/ui/input";
 import { useId, useState, type ReactNode } from "react";
 import { Circle, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { Card } from "./components/ui/card";
+
 import {
   Select,
   SelectContent,
@@ -34,7 +34,7 @@ export function SettingsGroup({
   return (
     <div className="settings-group" role="group" aria-labelledby={heading}>
       <h3 id={heading}>{title}</h3>
-      <Card className="settings-card gap-0 py-0 shadow-none">{children}</Card>
+      <div className="settings-card">{children}</div>
     </div>
   );
 }

@@ -1,55 +1,70 @@
+import { startTransition, useEffect, useRef, useState } from "react";
 import { confirmChoice } from "./components/Decision";
-import { useEffect, useState, useRef } from "react";
+import {
+  buildUrl,
+  parseLocation,
+  viewIdForTitle,
+  viewTitleForId,
+  type ParsedRoute,
+} from "./routes";
 
-import { destinations } from "./destinations";
+const LAST_CHAT_KEY = "suo:lastChat";
 
-const address = () => new URLSearchParams(location.search);
-const page = (route: URLSearchParams) =>
-  destinations.find(({ id }) => id === route.get("view"))?.title || "";
 type Entry = {
   index: number;
-  depth: number;
-  chatBelow?: boolean;
   parent?: string;
+  returnTo?: string;
   initialSearch?: string;
 };
-const readEntry = (): Entry => history.state ?? { index: 0, depth: 0 };
-const url = (params: URLSearchParams) =>
-  location.pathname + (params.size ? "?" + params : "");
-function pageParams(
-  route: URLSearchParams,
-  name: string,
-  section?: string,
-  provider?: string,
-) {
-  const params = new URLSearchParams(route);
-  const view = destinations.find(({ title }) => title === name)?.id;
-  params.delete("item");
-  params.delete("filter");
-  if (view) params.set("view", view);
-  else params.delete("view");
-  if (section) params.set("section", section);
-  else params.delete("section");
-  if (provider) params.set("provider", provider);
-  else params.delete("provider");
-  return params;
+
+function readEntry(): Entry {
+  return history.state && typeof history.state.index === "number"
+    ? (history.state as Entry)
+    : { index: 0 };
 }
+
+function readLastChat() {
+  try {
+    return sessionStorage.getItem(LAST_CHAT_KEY) || "main";
+  } catch {
+    return "main";
+  }
+}
+
+function saveLastChat(chatId: string) {
+  if (!chatId || chatId === "new") return;
+  try {
+    sessionStorage.setItem(LAST_CHAT_KEY, chatId);
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function readLocation(): ParsedRoute {
+  const parsed = parseLocation(location.pathname, location.search);
+  if (parsed.chatId) saveLastChat(parsed.chatId);
+  return parsed;
+}
+
+function currentUrl() {
+  return location.pathname + location.search;
+}
+
 export function useNavigation(reset: () => void) {
   const [{ route, entry }, setPage] = useState(() => ({
-    route: address(),
+    route: readLocation(),
     entry: readEntry(),
   }));
   const unsaved = useRef(false);
-  const replacement = useRef<URLSearchParams>(null);
   const index = useRef(entry.index);
-  const panel = page(route);
+  const panel = viewTitleForId(route.view);
+  const chatId = route.chatId ?? readLastChat();
   const service =
-    panel === "设置" &&
-    route.get("section") === "models" &&
-    route.has("provider");
+    panel === "设置" && route.section === "models" && !!route.provider;
   const backLabel = service
     ? "返回模型服务"
     : "返回" + (entry.parent || "聊天");
+
   async function allowDeparture() {
     if (!unsaved.current) return true;
     if (!(await confirmChoice("放弃尚未保存的修改？", { accept: "放弃修改" })))
@@ -57,87 +72,110 @@ export function useNavigation(reset: () => void) {
     unsaved.current = false;
     return true;
   }
+
   function sync() {
-    const entry = readEntry();
-    index.current = entry.index;
-    setPage({ entry, route: address() });
-    reset();
+    const nextEntry = readEntry();
+    const nextRoute = readLocation();
+    index.current = nextEntry.index;
+    startTransition(() => {
+      setPage({ entry: nextEntry, route: nextRoute });
+      reset();
+    });
   }
-  function replace(params: URLSearchParams) {
-    history.replaceState(readEntry(), "", url(params));
+
+  function replace(nextUrl: string, nextEntry: Entry = readEntry()) {
+    history.replaceState(nextEntry, "", nextUrl);
     sync();
   }
+
   async function push(
-    params: URLSearchParams,
-    child = false,
-    initialSearch?: string,
+    nextUrl: string,
+    opts: { parent?: string; returnTo?: string; initialSearch?: string } = {},
   ) {
     if (unsaved.current && !(await allowDeparture())) return;
-    const depth = child && panel ? entry.depth + 1 : 0;
-    const chatBelow = child && (!panel || entry.chatBelow);
-    history.pushState(
-      {
-        index: entry.index + 1,
-        depth,
-        chatBelow,
-        initialSearch,
-        parent: child ? panel : undefined,
-      },
-      "",
-      url(params),
-    );
+    const nextEntry: Entry = {
+      index: index.current + 1,
+      parent: opts.parent,
+      returnTo: opts.returnTo,
+      initialSearch: opts.initialSearch,
+    };
+    history.pushState(nextEntry, "", nextUrl);
     sync();
   }
+
   async function back() {
-    if (entry.parent !== undefined) {
+    if (entry.parent) {
       history.back();
       return;
     }
     if (unsaved.current && !(await allowDeparture())) return;
-    replace(
-      pageParams(route, service ? "设置" : "", service ? "models" : undefined),
-    );
+    if (service) {
+      replace(buildUrl({ view: "settings", section: "models" }), {
+        ...entry,
+        parent: undefined,
+      });
+      return;
+    }
+    const target = entry.returnTo || buildUrl({ chatId });
+    replace(target, { index: index.current });
   }
+
   async function show(name: string, section?: string, provider?: string) {
     if (service && section === "models" && !provider) {
-      back();
+      await back();
       return;
     }
-    const params = pageParams(route, name, section, provider);
-    if (params.toString() === route.toString()) {
+    const view = viewIdForTitle(name);
+    const nextUrl = view
+      ? buildUrl({ view, section, provider })
+      : buildUrl({ chatId });
+    if (nextUrl === currentUrl()) {
       reset();
       return;
     }
-    if (!panel || provider) return push(params, true);
+    if (!panel) {
+      return push(nextUrl, { returnTo: currentUrl() });
+    }
+    if (provider) {
+      return push(nextUrl, { parent: "模型服务", returnTo: entry.returnTo });
+    }
     if (unsaved.current && !(await allowDeparture())) return;
-    // A top-level page switch replaces the previous page, including its
-    // nested details. Browser Back and the header then share one parent.
-    const levels = name ? entry.depth : entry.depth + (entry.chatBelow ? 1 : 0);
-    if (levels) {
-      replacement.current = params;
-      history.go(-levels);
-    } else replace(params);
+    replace(nextUrl, {
+      index: index.current,
+      returnTo: view ? entry.returnTo : undefined,
+    });
   }
+
   function openChild(name: string, item?: string) {
-    const params = pageParams(route, name);
-    if (item) params.set("item", item);
-    return push(params, true);
+    const view = viewIdForTitle(name);
+    const nextUrl = buildUrl({ view, item });
+    return push(nextUrl, {
+      parent: panel || undefined,
+      returnTo: panel ? entry.returnTo : currentUrl(),
+    });
   }
+
   function selectFilter(filter: string) {
-    const params = new URLSearchParams(route);
-    if (filter === "active") params.delete("filter");
-    else params.set("filter", filter);
-    replace(params);
+    const nextUrl = buildUrl({
+      view: route.view,
+      section: route.section,
+      provider: route.provider,
+      item: route.item,
+      filter,
+    });
+    replace(nextUrl);
   }
-  function go(chat: string, message = "") {
-    const params = new URLSearchParams({ chat });
-    if (message) params.set("message", message);
-    if (params.toString() === route.toString()) {
+
+  function go(targetChat: string, message = "") {
+    saveLastChat(targetChat);
+    const nextUrl = buildUrl({ chatId: targetChat, message });
+    if (nextUrl === currentUrl()) {
       reset();
       return;
     }
-    return push(params);
+    return push(nextUrl);
   }
+
   useEffect(() => {
     let restoring = false;
     const pop = async () => {
@@ -153,11 +191,7 @@ export function useNavigation(reset: () => void) {
         }
         return;
       }
-      if (replacement.current) {
-        const params = replacement.current;
-        replacement.current = null;
-        replace(params);
-      } else sync();
+      sync();
     };
     const unload = (event: BeforeUnloadEvent) => {
       if (unsaved.current) event.preventDefault();
@@ -165,29 +199,38 @@ export function useNavigation(reset: () => void) {
     addEventListener("beforeunload", unload);
     addEventListener("popstate", pop);
     return () => {
-      removeEventListener("popstate", pop);
       removeEventListener("beforeunload", unload);
+      removeEventListener("popstate", pop);
     };
   }, []);
+
   return {
     route,
+    chatId,
     initialSearch: entry.initialSearch ?? "",
     searchHistory: (term: string) =>
-      push(pageParams(route, "搜索"), true, term),
+      push(buildUrl({ view: "search" }), {
+        parent: panel || undefined,
+        returnTo: panel ? entry.returnTo : currentUrl(),
+        initialSearch: term,
+      }),
     panel,
     show,
     go,
     back,
     backLabel,
     openChild,
-    openProjects: (item?: string) => {
-      const params = pageParams(route, "设置", "projects");
-      if (item) params.set("item", item);
-      return push(params, true);
+    openProjects: (item?: string) =>
+      push(buildUrl({ view: "settings", section: "projects", item }), {
+        parent: panel || undefined,
+        returnTo: panel ? entry.returnTo : currentUrl(),
+      }),
+    finishDraft: (id: string) => {
+      saveLastChat(id);
+      replace(buildUrl({ chatId: id }), { index: index.current });
     },
-    finishDraft: (id: string) => replace(new URLSearchParams({ chat: id })),
-    item: route.get("item"),
-    filter: route.get("filter") || "active",
+    item: route.item,
+    filter: route.filter,
     selectFilter,
     unsaved,
   };

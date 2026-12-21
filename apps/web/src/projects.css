@@ -1,7 +1,6 @@
 .project-picker,
 .project-summary,
-.project-search,
-.chat-caption {
+.project-search {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -21,27 +20,32 @@
 .project-picker svg:last-child {
   width: 13px;
 }
-.project-picker.project-composer {
-  max-width: 22%;
-}
-.project-draft {
-  margin: 0 0 8px 4px;
-  flex-wrap: wrap;
-}
-.project-draft button {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  color: var(--ink);
-}
-.project-draft button + button {
-  margin-inline-start: 5px;
+.project-picker.project-composer,
+.project-picker.project-draft {
+  max-width: 34%;
 }
 .project-header {
-  max-width: 32cqw;
+  max-width: 30cqw;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: var(--pill-shadow);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.project-header button {
+  height: 28px;
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 13px;
 }
 .project-header .copy-label {
   font-size: 12px;
+  color: var(--muted);
 }
 .project-menu.menu {
   width: min(315px, 92vw);
@@ -69,25 +73,14 @@
   font-size: 12px;
   font-weight: 400;
 }
-.chat-caption {
-  justify-content: space-between;
-  padding: 15px 4px 6px 10px;
-}
-.chat-caption button {
-  min-width: 0;
-  max-width: 56%;
-  font-size: 12px;
-  gap: 5px;
-}
-.chat-caption button svg {
-  width: 14px;
-}
 .project-summary {
   padding: 12px 14px;
   gap: 12px;
 }
 .project-toggle {
   display: flex;
+  justify-content: flex-start;
+  text-align: left;
   gap: 12px;
   flex: 1;
   min-width: 0;
@@ -158,11 +151,12 @@
   margin: 8px 0;
 }
 @container (width < 675px) {
-  .toolbar:has(.project-composer) {
+  .toolbar:has(.project-composer, .project-draft) {
     flex-wrap: wrap;
     row-gap: 2px;
   }
-  .project-picker.project-composer {
+  .project-picker.project-composer,
+  .project-picker.project-draft {
     order: -1;
     flex-basis: 100%;
     max-width: 100%;

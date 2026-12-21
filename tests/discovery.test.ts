@@ -48,7 +48,7 @@ test("local discovery follows executable precedence, skips missing commands and 
   assert.equal(Object.keys(discoverAdapters([], "{}")).length, 0);
   assert.throws(() => discoverAdapters([dir], '{"local":["custom"]}'));
 });
-test("refresh notices additions and removals without granting background execution", (ctx) => {
+test("refresh notices additions and removals and includes discovered assistants in worker backends", (ctx) => {
   const dir = mkdtempSync(join(tmpdir(), "suo-rescan-"));
   const original = process.env.PATH;
   ctx.after(() => {
@@ -61,7 +61,7 @@ test("refresh notices additions and removals without granting background executi
   assert.ok(!runtime.installed().includes(name));
   writeFileSync(join(dir, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   assert.ok(runtime.installed(true).includes(name));
-  assert.ok(!runtime.workerBackends().includes(name));
+  assert.ok(runtime.workerBackends().includes(name));
   unlinkSync(join(dir, name));
   assert.ok(!runtime.installed(true).includes(name));
 });

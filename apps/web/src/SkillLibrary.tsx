@@ -1,443 +1,147 @@
-import { SkillTrial } from "./SkillTrial";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { FileText, FileCode2 } from "lucide-react";
-import { ApiError, api, action, flash, type Item, timestamp } from "./api";
-import { ConfigurationList } from "./ConfigurationList";
+import { useState } from "react";
+import { FileCode2, FileText, Search } from "lucide-react";
 import { type ConfigurationState } from "./useConfiguration";
-import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "./components/ui/dialog";
-import { CodeEditor } from "./CodeEditor";
-import { commandWarning } from "../../../packages/contracts/permissions";
-import { referencesSkill } from "../../../packages/behavior/skillReferences";
-import { SkillToolbar } from "./SkillToolbar";
-import { stateLabels } from "../../../packages/contracts/labels";
+import { SkillDetail } from "./SkillDetail";
 import "./skills.css";
 
-type PartKey = "program" | "test" | "check";
-type Part = [PartKey, string];
-type Edits = Partial<Record<PartKey, string>>;
-
-const parts: Part[] = [
-  ["program", "程序"],
-  ["test", "测试"],
-  ["check", "检查器"],
-];
-
-function skillPayload(source: Item, edits: Edits) {
-  const value = (key: PartKey) =>
-    edits[key] !== undefined ? edits[key] : source[key];
-  return {
-    title: source.title,
-    description: source.description,
-    program: value("program"),
-    test: value("test"),
-    ...(value("check") !== undefined ? { check: value("check") } : {}),
-    examples: source.examples ?? [],
-  };
-}
-
-function useSkillDraft(chat: string, skill: Item, source?: Item) {
-  const [edits, setEdits] = useState<Edits>({});
-  const [issue, setIssue] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setEdits({}), [skill.id, skill.hash]);
-  useEffect(() => setIssue(""), [edits]);
-  const value = (key: PartKey) => edits[key] ?? String(source?.[key] ?? "");
-  const changed = parts.some(
-    ([key]) => value(key) !== String(source?.[key] ?? ""),
-  );
-  async function submit(done: (target: Item) => void | Promise<void>) {
-    if (!source || busy) return;
-    setBusy(true);
-    try {
-      const target = changed
-        ? await action(chat, "skill.add", {
-            id: skill.id,
-            expectedRevision: skill.revision,
-            title: source.title,
-            skill: skillPayload(source, edits),
-          })
-        : skill;
-      await done(target);
-    } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      setIssue(error.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return { busy, issue, submit, value, changed, setEdits };
-}
-
-function Evidence({ skill, chats }: { skill: Item; chats: Item[] }) {
-  const records = useQuery({
-    queryKey: ["skillEvidence", skill.id, skill.revision],
-    queryFn: () => api<Item[]>("skills/" + skill.id + "/evidence"),
-  });
-  if (!records.data)
-    return <p>{records.isError ? "读取记录失败" : "加载中…"}</p>;
-  if (!records.data.length) return <p>暂无记录</p>;
-  return records.data.map((row) => (
-    <div className="row" key={row.id}>
-      <span>
-        {row.kind === "skillTest" ? "自测" : row.trial ? "试运行" : "执行"} ·{" "}
-        {row.kind === "skillTest"
-          ? row.ok
-            ? "通过"
-            : "失败"
-          : stateLabels[row.status] || "待核对"}
-      </span>
-      <small>
-        {chats.find((chat) => chat.id === row.chat)?.title ?? "历史聊天"} ·{" "}
-        {timestamp(row.created)}
-      </small>
-    </div>
-  ));
-}
-
-function AuthorizeDialog({
-  chat,
-  skill,
-  source,
-  files,
-  onClose,
-  onDone,
-}: {
-  skill: Item;
-  chat: string;
-  source: Item;
-  files: Part[];
-  onClose: () => void;
-  onDone: (skill: Item) => void;
-}) {
-  const [tab, select] = useState(files[0]?.[1] ?? "程序");
-  const { busy, issue, submit, value, changed, setEdits } = useSkillDraft(
-    chat,
-    skill,
-    source,
-  );
-  const file = files.find(([, label]) => label === tab) ?? files[0];
-  function confirm() {
-    if (skill.executionGranted) return submit(onDone);
-    return submit(async (target) => {
-      await action(chat, "skill.authorize", {
-        id: target.id,
-        expectedRevision: target.revision,
-        hash: target.hash,
-        confirmed: true,
-      });
-      if (changed) flash("已保存为版本 v" + target.version + " 并授权运行");
-      onDone(target);
-    });
-  }
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose();
-      }}
-    >
-      <DialogContent className="modal decision wide" showCloseButton={false}>
-        <header>
-          <DialogTitle>
-            {(skill.executionGranted ? "查看源码 · " : "授权运行 · ") +
-              skill.title +
-              " · 版本 " +
-              skill.version}
-          </DialogTitle>
-        </header>
-        <form
-          className="modal-body"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void confirm();
-          }}
-        >
-          <DialogDescription>
-            {commandWarning +
-              " 程序、测试和检查器均可调用工具，读写文件、联网、访问记忆和调用其他技能。授权对所有聊天及自动运行生效，请核对全部源码。"}
-          </DialogDescription>
-          {issue && <p role="alert">{issue}</p>}
-          <div className="skill-tabs">
-            {files.map(([key, label]) => (
-              <button
-                type="button"
-                key={key}
-                aria-pressed={file?.[0] === key}
-                disabled={busy}
-                onClick={() => select(label)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {file && (
-            <CodeEditor
-              key={file[0]}
-              className="skill-code"
-              value={value(file[0])}
-              onChange={(next) =>
-                setEdits((current) => ({ ...current, [file[0]]: next }))
-              }
-              label={file[1] + "代码"}
-              language="javascript"
-              dir="ltr"
-            />
-          )}
-          {changed && (
-            <small className="skill-dirty">
-              修改将保存为新版本，原版本保持不变。
-            </small>
-          )}
-          <div className="flex items-center justify-end gap-2 mt-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={onClose}
-            >
-              取消
-            </Button>
-            {changed && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setEdits({})}
-              >
-                还原
-              </Button>
-            )}
-            {(!skill.executionGranted || changed) && (
-              <Button
-                type="submit"
-                variant={skill.executionGranted ? "default" : "destructive"}
-                disabled={busy}
-              >
-                {skill.executionGranted
-                  ? "保存修改"
-                  : changed
-                    ? "保存并授权新版本"
-                    : "仅授权此版本"}
-              </Button>
-            )}
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function Inspect({
-  skill,
-  state,
-  choose,
-}: {
-  skill: Item;
-  state: ConfigurationState;
-  choose: (id?: string) => void;
-}) {
-  const [review, setReview] = useState(false);
-  const rules = state.data.rules.filter(
-    (rule) =>
-      rule.spec?.root && referencesSkill(rule.spec.root, new Set([skill.id])),
-  );
-  const detail = useQuery({
-    queryKey: ["skill", skill.id, skill.hash],
-    queryFn: () => api<Item>("skills/" + skill.id),
-    enabled: skill.kindName === "program",
-  });
-  useEffect(() => setReview(false), [skill.id, skill.hash]);
-  if (skill.kindName !== "program")
-    return <small>说明型技能 · 供助手参考</small>;
-  if (!detail.data) return <p>{detail.isError ? "读取技能失败" : "加载中…"}</p>;
-  const source = detail.data;
-  const files = parts.filter(([key]) => source[key]);
-  const ready = skill.tested?.ok;
-  const granted = skill.executionGranted;
-  return (
-    <>
-      <div className="skill-access">
-        <div className="skill-primary">
-          {!granted ? (
-            <Button disabled={state.busy} onClick={() => setReview(true)}>
-              审阅并授权运行
-            </Button>
-          ) : (
-            <>
-              <Button
-                disabled={state.busy || (!ready && !skill.enabled)}
-                variant={skill.enabled ? "outline" : "default"}
-                onClick={() =>
-                  state.run(skill.enabled ? "disable" : "enable", skill)
-                }
-              >
-                {skill.enabled ? "停用" : "启用"}
-              </Button>
-              <Button
-                disabled={state.busy}
-                variant={ready ? "outline" : "default"}
-                onClick={() => state.run("test", skill)}
-              >
-                {ready ? "重新自测" : "自测"}
-              </Button>
-              <Button
-                disabled={state.busy}
-                variant="ghost"
-                onClick={() => setReview(true)}
-              >
-                查看源码
-              </Button>
-            </>
-          )}
-        </div>
-        <small>
-          {!granted
-            ? "请先审阅程序、测试和检查器。"
-            : ready
-              ? "自测通过 · " + timestamp(skill.tested.time)
-              : skill.tested
-                ? "自测失败，请检查源码后重试。"
-                : "已授权，通过自测后即可启用。"}
-        </small>
-        {skill.tested?.reason && <p role="alert">{skill.tested.reason}</p>}
-      </div>
-      {granted && ready && (
-        <SkillTrial state={state} skill={skill} examples={source.examples} />
-      )}
-      <details className="skill-fold">
-        <summary>运行记录</summary>
-        <Evidence skill={skill} chats={state.data.chats} />
-      </details>
-      <details className="skill-fold">
-        <summary>关联规则（{rules.length}）</summary>
-        {rules.length ? (
-          rules.map((rule) => (
-            <p key={rule.id}>
-              {rule.title}
-              {rule.enabled ? "" : "（已停用）"}
-            </p>
-          ))
-        ) : (
-          <p>尚未关联规则</p>
-        )}
-      </details>
-      {granted && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="red"
-          disabled={state.busy}
-          onClick={() =>
-            state.run("authorize", skill, {
-              confirmed: true,
-              hash: skill.hash,
-              revoke: true,
-            })
-          }
-        >
-          撤销授权
-        </Button>
-      )}
-      {review && (
-        <AuthorizeDialog
-          chat={state.chat.id}
-          skill={skill}
-          source={source}
-          files={files}
-          onClose={() => setReview(false)}
-          onDone={(saved) => {
-            setReview(false);
-            if (saved.id !== skill.id) choose(saved.id);
-          }}
-        />
-      )}
-    </>
-  );
-}
+type FilterMode = "all" | "enabled" | "inactive";
 
 export function SkillLibrary(state: ConfigurationState) {
-  const [search, filter] = useState("");
+  const [search, setSearch] = useState("");
+  const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [selection, select] = useState<string>();
+
+  if (!state.rows.length) return null;
+
   const groups = Map.groupBy(state.rows, (row) => row.skillId);
   const query = search.trim().toLowerCase();
-  const matches = [...groups.values()]
-    .map((group) => group.sort((left, right) => right.version - left.version))
-    .filter((group) =>
-      group.some((skill) =>
-        (skill.title + " " + skill.description).toLowerCase().includes(query),
-      ),
+  const allGroups = [...groups.values()].map((group) =>
+    group.sort((left, right) => right.version - left.version),
+  );
+  const enabledCount = allGroups.filter((group) =>
+    group.some((skill) => skill.enabled),
+  ).length;
+  const matches = allGroups.filter((group) => {
+    const hasEnabled = group.some((skill) => skill.enabled);
+    if (filterMode === "enabled" && !hasEnabled) return false;
+    if (filterMode === "inactive" && hasEnabled) return false;
+    return group.some((skill) =>
+      (skill.title + " " + skill.description).toLowerCase().includes(query),
     );
+  });
+
   const versions =
     matches.find((group) => group.some((skill) => skill.id === selection)) ??
     matches[0];
   const selected =
     versions?.find((skill) => skill.id === selection) ?? versions?.[0];
+
   function choose(id?: string) {
     select(id);
     state.set(null);
   }
-  if (!state.rows.length) return null;
+
   return (
-    <div className="skill-library">
-      <div className="skill-catalog">
-        <Input
-          type="search"
-          aria-label="搜索技能"
-          placeholder="搜索技能"
-          value={search}
-          disabled={state.busy}
-          onChange={(event) => {
-            filter(event.target.value);
-            choose();
-          }}
-        />
-        <div>
-          {matches.map(([latest, ...older]) => {
-            const Icon = latest.kindName === "program" ? FileCode2 : FileText;
-            const active = [latest, ...older].filter((skill) => skill.enabled);
-            return (
-              <button
-                key={latest.skillId}
-                disabled={state.busy}
-                aria-pressed={latest.skillId === selected?.skillId}
-                onClick={() => choose(latest.id)}
-              >
-                <Icon size={17} />
-                <span>
-                  {latest.title}
-                  <small>
-                    {active.length
-                      ? "已启用 · " +
-                        active.map((skill) => "v" + skill.version).join("、")
-                      : "未启用"}
-                  </small>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      {!selected ? (
-        <p>没有匹配的技能</p>
-      ) : (
-        <div className="skill-detail">
-          <SkillToolbar
-            state={state}
-            versions={versions}
-            selected={selected}
-            choose={choose}
+    <div className="skill-library" data-suo-slot="skill-library">
+      <aside className="skill-catalog" aria-label="技能目录">
+        <div className="skill-search">
+          <Search aria-hidden="true" />
+          <Input
+            type="search"
+            aria-label="搜索技能"
+            placeholder="搜索技能"
+            value={search}
+            disabled={state.busy}
+            onValueChange={(nextValue) => {
+              setSearch(nextValue);
+              choose();
+            }}
           />
-          <ConfigurationList {...state} key={selected.id} rows={[selected]}>
-            <Inspect state={state} skill={selected} choose={choose} />
-          </ConfigurationList>
+        </div>
+        <div className="skill-filters" role="group" aria-label="按状态筛选技能">
+          {(
+            [
+              ["all", `全部 (${allGroups.length})`],
+              ["enabled", `已启用 (${enabledCount})`],
+              ["inactive", `未启用 (${allGroups.length - enabledCount})`],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={filterMode === mode}
+              disabled={state.busy}
+              onClick={() => {
+                setFilterMode(mode);
+                choose();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="skill-catalog-list">
+          {!matches.length ? (
+            <p className="skill-catalog-empty">没有匹配的技能</p>
+          ) : (
+            matches.map(([latest, ...older]) => {
+              const Icon = latest.kindName === "program" ? FileCode2 : FileText;
+              const active = [latest, ...older].filter(
+                (skill) => skill.enabled,
+              );
+              const pendingGrant =
+                !active.length &&
+                latest.kindName === "program" &&
+                !latest.executionGranted;
+              return (
+                <button
+                  type="button"
+                  key={latest.skillId}
+                  className="skill-catalog-item"
+                  disabled={state.busy}
+                  aria-pressed={latest.skillId === selected?.skillId}
+                  onClick={() => choose(latest.id)}
+                >
+                  <Icon aria-hidden="true" />
+                  <span className="skill-catalog-copy">
+                    <span className="truncate">{latest.title}</span>
+                    <small>
+                      <i
+                        className="skill-dot"
+                        data-state={
+                          active.length
+                            ? "active"
+                            : pendingGrant
+                              ? "pending"
+                              : "idle"
+                        }
+                        aria-hidden="true"
+                      />
+                      {active.length
+                        ? "已启用 · " +
+                          active.map((skill) => "v" + skill.version).join("、")
+                        : pendingGrant
+                          ? "待授权"
+                          : "未启用"}
+                    </small>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+      {selected ? (
+        <SkillDetail
+          state={state}
+          versions={versions}
+          skill={selected}
+          choose={choose}
+        />
+      ) : (
+        <div className="skill-detail skill-detail-empty">
+          <p className="skill-muted">没有匹配的技能</p>
         </div>
       )}
     </div>

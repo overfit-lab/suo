@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ensure } from "../storage/index.ts";
 import { publicUrl, requestPage } from "./web.ts";
 import type { Expose } from "./index.ts";
+import { readOffset } from "./fields.ts";
 
 // The function runs inside Chromium. Its result is also checked after consent.
 function describe(el: Element) {
@@ -70,7 +71,7 @@ export function browserTool(
       });
     } catch {
       throw new Error(
-        "浏览器无法启动，请检查 Chromium 及所需系统库（npx playwright install --with-deps chromium）",
+        "Browser failed to start; check Chromium and required system libraries (npx playwright install --with-deps chromium)",
       );
     }
     if (signal.aborted) {
@@ -89,12 +90,12 @@ export function browserTool(
         const method = req.method();
         ensure(
           enabled() && ++requests <= 180 && bytes < 20 * 1024 * 1024,
-          "浏览器请求已停用或超出限额",
+          "Browser requests are disabled or over the limit",
         );
-        ensure(["GET", "HEAD"].includes(method), "浏览器只允许读取请求");
+        ensure(["GET", "HEAD"].includes(method), "Browser only allows read requests");
         ensure(
           !["media", "font", "image"].includes(req.resourceType()),
-          "跳过媒体资源",
+          "Media resources are skipped",
         );
         const headers = await req.allHeaders();
         const response = await requestPage(
@@ -117,7 +118,7 @@ export function browserTool(
           },
         );
         bytes += response.body.length;
-        ensure(bytes <= 20 * 1024 * 1024 && enabled(), "读取已停用或超出限额");
+        ensure(bytes <= 20 * 1024 * 1024 && enabled(), "Reading is disabled or over the limit");
         const safe: Record<string, string> = {};
         for (const [key, value] of Object.entries(response.headers)) {
           if (
@@ -143,7 +144,7 @@ export function browserTool(
         ) {
           ensure(
             req.isNavigationRequest() && req.frame() === page?.mainFrame(),
-            "拒绝子资源重定向",
+            "Subresource redirects are not allowed",
           );
           redirect = publicUrl(
             new URL(response.headers.location, req.url()).href,
@@ -213,16 +214,11 @@ export function browserTool(
         .max(5000)
         .default(500)
         .describe("Wait ms"),
-      offset: z
-        .number()
-        .int()
-        .nonnegative()
-        .default(0)
-        .describe("Read offset"),
+      offset: readOffset(),
     },
     async (a, active) => {
-      ensure(!busy, "请依次操作同一浏览器");
-      ensure(enabled(), "浏览器已关闭", 403);
+      ensure(!busy, "Operate the same browser sequentially");
+      ensure(enabled(), "Browser is closed", 403);
       busy = true;
       const abort = () => void close().catch(() => {});
       active.addEventListener("abort", abort, { once: true });
@@ -235,7 +231,7 @@ export function browserTool(
           redirect = publicUrl(a.url);
           if (!page) await start();
         }
-        ensure(page, "请先打开网页");
+        ensure(page, "Open a web page first");
         if (a.action === "click" || a.action === "fill") {
           const control = controls.get(a.ref);
           ensure(
@@ -243,12 +239,12 @@ export function browserTool(
               control.pageUrl === page.url() &&
               JSON.stringify(await control.handle.evaluate(describe)) ===
                 JSON.stringify(control.info),
-            "页面已改变，请重新读取",
+            "Page changed; read it again",
           );
           if (a.action === "click")
             await control.handle.click({ timeout: 5000 });
           else {
-            ensure(typeof a.text === "string", "请提供输入内容");
+            ensure(typeof a.text === "string", "Provide input text");
             await control.handle.fill(a.text, { timeout: 5000 });
           }
         }
@@ -257,7 +253,7 @@ export function browserTool(
           await page.goBack({ waitUntil: "domcontentloaded" });
         if (a.action === "wait") await page.waitForTimeout(a.ms);
         for (let hop = 0; redirect; hop++) {
-          ensure(hop <= 5, "网页重定向过多");
+          ensure(hop <= 5, "Too many redirects");
           const target: URL = redirect;
           redirect = undefined;
           await page.goto(target.href, {
@@ -311,11 +307,11 @@ export function browserTool(
       approval: (a) => {
         if (a.action !== "click" && a.action !== "fill") return;
         const control = controls.get(a.ref);
-        ensure(control, "请重新读取页面并选择有效编号");
+        ensure(control, "Read the page again and choose a valid ref");
         const { name, role, type, url } = control.info;
         ensure(
           type !== "password" && type !== "file",
-          "不能在浏览器中填写密码或上传文件",
+          "Cannot fill passwords or upload files in the browser",
         );
         return `在 ${control.pageUrl} 中${a.action === "fill" ? "填写" : "点击"}「${name || role}」${url ? " → " + url : ""}`;
       },

@@ -1,3 +1,4 @@
+import { saveRuleCooldowns } from "./cooldowns.ts";
 import { resolveSkill } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { automatedReply, canQueueAgent } from "../core/agent.ts";
@@ -16,7 +17,21 @@ import {
   enqueue,
   repeatedEvent,
 } from "../events/index.ts";
+import type { BuiltinSkill } from "../contracts/tree.ts";
+import type { Facts } from "./evaluator.ts";
 import { program } from "./program.ts";
+import { modelEntryTitle } from "./modelNames.ts";
+import type { Entry } from "./root.ts";
+
+export type Cycle = {
+  controller: AbortController;
+  facts: Facts;
+  exclude?: ReadonlySet<string>;
+  actions: Partial<
+    Record<BuiltinSkill, (signal: AbortSignal) => unknown | Promise<unknown>>
+  >;
+  finish?: (failure?: unknown) => void;
+};
 export type Inbound = {
   readOnly?: boolean;
   response?: string;
@@ -58,22 +73,27 @@ export async function fire(
   inbound?: Inbound,
   started?: () => void,
   owner?: AbortController,
+  cycle?: Cycle,
 ) {
   const facts = {
     ...eventFacts(this, chat, input),
+    ...(cycle?.facts ?? {}),
     readOnly: inbound?.readOnly,
   };
   const { event } = facts;
-  const { run, entries, revision } = program(
+  const plan = program(
     this.tree,
     phase,
     event.kind,
     chat,
     facts,
+    true,
+    cycle?.exclude,
   );
+  const { run, entries, revision } = plan;
   const key = record(this, chat, facts, "none", [], phase, "running");
   if (!key) return 0;
-  const controller = new AbortController();
+  const controller = cycle?.controller ?? new AbortController();
   const signal = inbound
     ? AbortSignal.any([controller.signal, inbound.signal])
     : controller.signal;
@@ -134,17 +154,8 @@ export async function fire(
     active.throwIfAborted();
     const entry = entries.get(path.split(".")[0])!;
     const rule = entry.rule;
-    if (rule) {
-      if (route === "none" && rule.spec.parent !== "self_maintenance")
-        route = "handled";
-      if (!hit(rule)) return "skip";
-      if (node.type === "stop") return;
-      if (node.type !== "agent")
-        return this.step(chat, rule, node, event, active).then((receipt) => {
-          if (receipt && inbound) inbound.response = receipt.id;
-          return receipt?.value;
-        });
-    }
+    if (route === "none") route = "handled";
+    if (rule && !hit(rule)) return "skip";
     if (node.type === "agent") {
       route = "agent";
       const override = rule
@@ -174,21 +185,24 @@ export async function fire(
         );
       });
     }
-    if (entry.id === "default_notice" && event.notice) {
-      route = "notify";
-      const notice = event.notice;
-      this.s.once("notice:" + digest([chat, event.id]), notice, () => {
-        const item = this.s.inbox(chat, notice.title, notice.body, {
-          schedule: notice.schedule,
-        });
-        if (notice.message)
-          this.s.add(chat, "system", notice.message, {
-            schedule: notice.schedule,
-          });
-        return item.id;
-      });
+    if (node.type === "skill" && node.builtin) {
+      const perform = cycle?.actions[node.builtin as keyof Cycle["actions"]];
+      ensure(perform, "当前事件没有处理这个动作的程序");
+      return Promise.resolve(perform(active));
     }
-    if (entry.id === "clarify") route = "clarify";
+    if (node.type === "nothing" || node.type === "stop") return;
+    return executeAction(
+      this,
+      chat,
+      entry,
+      node,
+      event,
+      active,
+      `${key}:${path}`,
+    ).then((receipt) => {
+      if (receipt?.id && inbound) inbound.response = receipt.id;
+      return receipt?.value;
+    });
   };
   let failure: unknown;
   try {
@@ -200,21 +214,21 @@ export async function fire(
         versions,
         treeRevision: revision,
       });
+      this.tree.recordTrace(plan, chat);
       if (run.frames.get("root")?.status === "running") started?.();
     });
     if (
       inbound &&
       event.messageId &&
       event.kind === "message.received" &&
-      ["none", "clarify"].includes(route)
+      route === "none"
     ) {
-      const text =
-        route === "clarify"
-          ? `你指的是${event.ambiguous!.map((title) => `「${title}」`).join("还是")}？请在聊天详情里选择话题，或在消息中写出名称。`
-          : "这条消息未交给模型。可在行为树的消息分发中开启「交给主助手」。";
-      inbound.response = this.s.add(chat, "assistant", text, {
-        replyTo: event.messageId,
-      }).id;
+      inbound.response = this.s.add(
+        chat,
+        "assistant",
+        "这条消息未交给模型。可在行为树的事件调度中开启「交给主助手」。",
+        { replyTo: event.messageId },
+      ).id;
     }
     return hits.size;
   } catch (error) {
@@ -223,6 +237,7 @@ export async function fire(
     return hits.size;
   } finally {
     this.active.delete(key);
+    cycle?.finish?.(failure);
     const stopped = signal.aborted;
     this.s.patch(key, {
       status: stopped ? "cancelled" : failure ? "needs_review" : "completed",
@@ -235,7 +250,7 @@ export async function fire(
       const frame = run.frames.get(id)!;
       const result = run.preview(id);
       const problem = frame.error;
-      this.tree.recordCooldowns(entries.get(id)!.rule!, chat, result.touched);
+      saveRuleCooldowns(this.s, chat, entries.get(id)!.rule!, result.touched);
       this.s.patch(record.id, {
         status:
           frame.status === "cancelled"
@@ -268,63 +283,88 @@ export async function fire(
     }
   }
 }
-export async function step(
-  this: Life,
+
+async function executeAction(
+  work: Life,
   chat: string,
-  rule: Item,
+  entry: Entry,
   node: Node,
   event: AgentEvent,
   signal: AbortSignal,
+  key: string,
 ) {
-  const s = this.s;
-  const text = node.text || rule.title;
-  if (node.type === "nothing") return;
+  const { s } = work;
+  const { rule } = entry;
+  const fallbackTitle = entry.title ?? modelEntryTitle(entry);
+  const text = node.text || fallbackTitle;
   if (node.type === "remind") {
-    await this.checkAction(chat, "notify_owner", { text }, signal);
+    const title = node.subject || fallbackTitle;
+    await work.checkAction(chat, "notify_owner", { title, text }, signal);
     signal.throwIfAborted();
-    s.inbox(chat, rule.title, text, { rule: rule.id });
-    const message = s.add(chat, "system", text, {
-      rule: rule.id,
-      replyTo: event.messageId,
-    });
-    return { id: message.id, value: text };
+    s.once(
+      key,
+      { title, text },
+      () =>
+        s.inbox(chat, title, text, {
+          rule: rule?.id,
+          schedule: event.notice?.schedule,
+          task: event.notice?.task,
+          approval: event.notice?.approval,
+          targetChat: event.notice?.targetChat,
+          ref: event.notice?.ref,
+        }).id,
+    );
+    return;
+  }
+  if (node.type === "message") {
+    await work.checkAction(chat, "message_send", { text }, signal);
+    signal.throwIfAborted();
+    const id = s.once(
+      key,
+      { text },
+      () =>
+        s.add(chat, "system", text, {
+          rule: rule?.id,
+          replyTo: event.messageId,
+          schedule: event.scheduleId,
+          task: event.taskId,
+          files: event.files,
+        }).id,
+    );
+    return { id, value: text };
   }
   if (node.type === "skill") {
     const skill = resolveSkill(s, rule, node);
-    await this.checkAction(chat, "skill_run", { skillId: skill.id }, signal);
+    await work.checkAction(chat, "skill_run", { skillId: skill.id }, signal);
     const input = node.input ?? event;
-    const result = await this.skills.execute(chat, skill.id, input, signal);
+    const result = await work.skills.execute(chat, skill.id, input, signal);
     signal.throwIfAborted();
     ensure(
-      s.need(rule.id).enabled &&
-        s.need(rule.id).version === rule.version &&
+      (!rule ||
+        (s.need(rule.id).enabled &&
+          s.need(rule.id).version === rule.version)) &&
         s.need(skill.id).enabled &&
         learningCapabilities(s.prefs()["learning.mode"]).execute,
       "规则或技能已停用",
     );
     if (result.status !== "ok") {
       const reason = String(result.reason || "缺少数据");
-      const msg = `「${rule.title}」需要核对。${reason}`;
+      const name = rule?.title || entry.title || skill.title;
+      const msg = `「${name}」需要核对。${reason}`;
       if (result.status === "escalate" && event.kind !== "skill.escalated")
         enqueue(s, chat, {
           kind: "skill.escalated",
           skillId: skill.id,
           trigger: event.kind,
           source: "skill",
-          id: digest([rule.id, skill.id, event.id]),
+          id: digest([rule?.id ?? entry.id, skill.id, event.id]),
           cause: event.id,
           correlationId: event.correlationId,
           title: msg,
         });
       throw new Problem(msg);
     }
-    const message = s.add(
-      chat,
-      "system",
-      JSON.stringify(result.data ?? result).slice(0, 6000),
-      { rule: rule.id, replyTo: event.messageId },
-    );
-    return { id: message.id, value: result.data ?? result };
+    return { value: result.data ?? result };
   }
 }
 

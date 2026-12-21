@@ -187,18 +187,18 @@ function AddProject({
           本机目录
           <Input
             aria-label="本机目录"
-            placeholder="输入绝对路径，或稍后绑定"
+            placeholder="输入绝对路径，留空可稍后关联"
             value={directory}
-            onChange={(event) => setDirectory(event.target.value)}
+            onValueChange={setDirectory}
           />
         </Label>
       )}
       <Button
         disabled={busy}
         type="submit"
-        data-agent-confirm={connect ? "绑定项目目录" : undefined}
+        data-agent-confirm={connect ? "关联项目目录" : undefined}
       >
-        {connect ? "添加并绑定目录" : "添加"}
+        创建项目
       </Button>
     </form>
   );
@@ -225,7 +225,7 @@ export function ProjectSettings({ work }: { work: Workspace }) {
           aria-label="查找项目"
           placeholder="查找项目、主机或目录"
           value={term}
-          onChange={(event) => search(event.target.value)}
+          onValueChange={search}
         />
         <Button onClick={() => expand(open === "add" ? null : "add")}>
           {open === "add" ? (
@@ -254,10 +254,9 @@ export function ProjectSettings({ work }: { work: Workspace }) {
         {rows.map((row) => (
           <section key={row.id} aria-label={row.title}>
             <div className="project-summary">
-              <Button
+              <button
+                type="button"
                 className="project-toggle"
-                variant="plain"
-                size="plain"
                 aria-expanded={open === row.id}
                 onClick={() => expand(open === row.id ? null : row.id)}
               >
@@ -266,11 +265,15 @@ export function ProjectSettings({ work }: { work: Workspace }) {
                   {row.title}
                   <small dir="auto">{projectDetail(data, row)}</small>
                 </span>
-                <span className="project-status" data-ready={!!row.binding}>
-                  {row.binding ? "已绑定" : "待绑定"}
-                </span>
+                {!row.binding && (
+                  <span className="project-status" data-ready="false">
+                    {row.projectKind === "folder" && !row.directory
+                      ? "未关联目录"
+                      : "未连接"}
+                  </span>
+                )}
                 <ChevronDown />
-              </Button>
+              </button>
               {row.binding && (
                 <Button
                   variant="outline"

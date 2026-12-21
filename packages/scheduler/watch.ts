@@ -54,8 +54,17 @@ export class ProjectWatcher {
           .catch((error) => {
             if (!state.controller.signal.aborted) {
               state.due = now + 60000;
-              work.s.inbox("main", `${row.title} · 检查失败`, err(error), {
-                ref: row.id,
+              enqueue(work.s, "main", {
+                kind: "project.check_failed",
+                id: `${row.id}_${now}`,
+                source: "project",
+                projectId: row.id,
+                title: row.title,
+                notice: {
+                  title: `${row.title} · Check failed`,
+                  body: err(error),
+                  ref: row.id,
+                },
               });
             }
           })
@@ -91,7 +100,7 @@ export class ProjectWatcher {
     const scan = await run(fingerprint, 20);
     signal.throwIfAborted();
     if (scan.status !== "completed")
-      throw new Error(scan.output || "目录扫描失败");
+      throw new Error(scan.output || "Directory scan failed");
     const baseline = !state.fingerprint;
     if (scan.output === state.fingerprint) return;
     state.fingerprint = scan.output;
@@ -104,7 +113,7 @@ export class ProjectWatcher {
       title: row.title,
       status: row.check ? "running" : "completed",
       at: Date.now(),
-      outcome: row.check ? undefined : "目录已更新",
+      outcome: row.check ? undefined : "Directory updated",
     });
     if (row.check) {
       try {
@@ -118,7 +127,7 @@ export class ProjectWatcher {
           exitCode: result.exitCode,
           outcome:
             result.output.slice(-8192) ||
-            (result.status === "completed" ? "检查通过" : "检查失败"),
+            (result.status === "completed" ? "Check passed" : "Check failed"),
         });
       } catch (error) {
         s.patch(check.id, { status: "failed", outcome: err(error) });

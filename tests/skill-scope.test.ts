@@ -56,11 +56,11 @@ test("shared skills follow the calling project, including discovery, receipts an
   assert.equal(core.s.all("skillTest")[0].chat, chat);
   assert.equal(core.s.need(skill.id).enabled, false);
   const revised = await tools.skill_learn.call({ ...draft, priorId: skill.id });
-  assert.equal(revised.skillId, skill.skillId);
+  assert.equal(core.s.need(revised.id).skillId, skill.skillId);
   assert.equal(revised.version, 2);
   await assert.rejects(
     core.skills.run(chat, revised.id, "program", {}),
-    /授权/,
+    /[Aa]uthoriz/,
   );
 });
 

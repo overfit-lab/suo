@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { ignoredFolders } from "../contracts/workspace.ts";
 import { digest, ensure, type Store, uid } from "../storage/index.ts";
 import { canonical, containsPath, type Workspace } from "./directories.ts";
 import {
@@ -20,8 +21,10 @@ import type { Item } from "../contracts/index.ts";
 
 type Version = { hash: string; mode: number; data: string };
 type Change = { path: string; before?: Version; after?: string };
-import { ignoredFolders } from "../contracts/workspace.ts";
 const ignored = new Set(ignoredFolders);
+function excluded(path: string) {
+  return path.split(/[\\/]/).some((part) => ignored.has(part));
+}
 function read(root: string, path: string) {
   const file = join(root, path);
   ensure(
@@ -29,14 +32,14 @@ function read(root: string, path: string) {
       relative(root, file) === path &&
       containsPath(root, file) &&
       canonical(file) === file,
-    "请检查文件路径",
+    "Check the file path",
     409,
   );
   const info = lstatSync(file, { throwIfNoEntry: false });
   if (!info) return;
   ensure(
     info.isFile() && info.nlink === 1 && info.size <= 8 * 1024 * 1024,
-    "请检查文件大小和类型",
+    "Check the file size and type",
     409,
   );
   const data = readFileSync(file);
@@ -57,7 +60,7 @@ function capture(s: Store, root: string, only?: string) {
     size += version.data.length;
     ensure(
       size <= 90_000_000 && versions.size < 20000,
-      "目录超过快照容量，请缩小项目范围",
+      "Directory exceeds the snapshot limit; narrow the project scope",
       413,
     );
     versions.set(path, version);
@@ -109,20 +112,24 @@ function apply(s: Store, rows: Item[]) {
     { root: string; path: string; current?: Version; value?: Version }
   >();
   for (const row of rows) {
+    const changes = (row.changes as Change[]).filter(
+      ({ path }) => !excluded(path),
+    );
+    if (!changes.length) continue;
     const root = verifyWorkspace(s, row.chat, row.grant);
     const owner = projectLookup(s);
-    for (const { path, before, after } of row.changes as Change[]) {
+    for (const { path, before, after } of changes) {
       const file = join(root, path);
       ensure(
         row.grant.copy || owner(file)?.id === row.grant.projectId,
-        "文件所属项目已变化",
+        "The project that owns the file changed",
         409,
       );
       const entry = pending.get(file);
       const current = entry ? entry.value : read(root, path);
       ensure(
         current?.hash === after,
-        `文件已被其他操作修改，请先核对 ${path}`,
+        `The file was modified by another operation; check ${path} first`,
         409,
       );
       pending.set(file, {
@@ -144,6 +151,7 @@ function apply(s: Store, rows: Item[]) {
       write(step.root, step.path, step.current);
     throw error;
   }
+  return changed.length;
 }
 export function snapshotList(s: Store) {
   return s.db
@@ -165,7 +173,7 @@ export function snapshotList(s: Store) {
 }
 export function checkpoint(s: Store, chat: string, project: Item) {
   const grant = projectWorkspace(project);
-  ensure(grant && !grant.ssh, "请选择已连接的本机目录");
+  ensure(grant && !grant.ssh, "Select a connected local directory");
   const root = verifyWorkspace(s, chat, grant);
   const files = [...capture(s, root)];
   return s.put("snapshot", {
@@ -187,10 +195,31 @@ export function restore(s: Store, row: Item) {
     files: [...current],
     title: row.title,
   });
-  apply(s, [{ ...row, changes }]);
-  return { count: changes.length, backup: backup.id };
+  const count = apply(s, [{ ...row, changes }]);
+  return { count, backup: backup.id };
 }
-export type Track = (path?: string) => (() => void) | undefined;
+type Observation = {
+  scope: string;
+  path?: string;
+  files: Map<string, Version>;
+};
+const active = new WeakMap<Store, Set<Observation>>();
+
+function synchronize(target: Observation, source: Observation) {
+  if (target.scope !== source.scope) return;
+  if (target.path && source.path && target.path !== source.path) return;
+  const path = target.path ?? source.path;
+  if (!path) {
+    target.files = source.files;
+    return;
+  }
+  const version = source.files.get(path);
+  if (version) target.files.set(path, version);
+  else target.files.delete(path);
+}
+
+type Finish = (completed?: boolean) => void;
+export type Track = (path?: string) => Finish | undefined;
 
 // Use the exact grant used for the write. Background jobs close the change set on exit.
 export function fileTracker(
@@ -199,30 +228,49 @@ export function fileTracker(
   source: string | undefined,
   grant: Workspace,
 ): Track {
+  const scope = JSON.stringify([
+    chat,
+    source,
+    grant.directory,
+    grant.identity,
+    grant.projectId,
+    grant.binding,
+    grant.copy?.ownerId,
+  ]);
+  const running = active.get(s) ?? new Set<Observation>();
+  active.set(s, running);
   let notified = false;
   function reportGap() {
     if (notified) return;
     notified = true;
     s.inbox(
       chat,
-      "部分文件需要手动核对",
-      "文件大小、数量或访问权限超出了快照范围。回退这条消息时，请手动核对相关文件。",
+      "Some files need manual review",
+      "File size, count or access permissions are outside the snapshot range. Review the affected files manually when rewinding this message.",
       { source },
     );
   }
   return (path) => {
-    if (!source || grant.ssh) return;
-    let before: Map<string, Version>;
+    if (!source || grant.ssh || (path && excluded(path))) return;
+    const observation: Observation = { scope, path, files: new Map() };
     try {
-      before = capture(s, grant.directory, path);
+      const covered = [...running].some(
+        (other) =>
+          other.scope === scope && (!other.path || other.path === path),
+      );
+      if (!covered) observation.files = capture(s, grant.directory, path);
+      for (const other of running) synchronize(observation, other);
+      running.add(observation);
     } catch {
       reportGap();
       return;
     }
-    return () => {
+    return (completed = true) => {
+      if (!running.delete(observation) || !completed) return;
       try {
         const root = verifyWorkspace(s, chat, grant);
-        const changes = diff(before, capture(s, root, path));
+        const files = capture(s, root, path);
+        const changes = diff(observation.files, files);
         if (changes.length)
           s.put("fileChange", {
             chat,
@@ -231,6 +279,7 @@ export function fileTracker(
             changes,
             order: s.cursor() + 1,
           });
+        for (const other of running) synchronize(other, { scope, path, files });
       } catch {
         reportGap();
       }

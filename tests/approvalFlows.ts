@@ -38,7 +38,7 @@ export async function approvalFlows({
   };
   try {
     await page.setViewportSize({ width: 1280, height: 850 });
-    await page.goto(url + "/?chat=" + chat.id);
+    await page.goto(url + "/chats/" + chat.id);
     const send = async (prompt: string) => {
       await message.fill(prompt);
       await message.press("Enter");
@@ -80,7 +80,7 @@ export async function approvalFlows({
       .find((p) => p.directory === directory)!;
     assert.equal(core.s.need(chat.id).projectId, defaultProjectId);
     const current = core.chats.new({ work_in: project.id, backend: testModel });
-    await page.goto(url + "/?chat=" + current.id);
+    await page.goto(url + "/chats/" + current.id);
     core.runtime.run = async ({ tools, input, context }) => {
       if (context.reports) return context.reports[0].result;
       if (tools.task_create) {
@@ -153,12 +153,13 @@ export async function approvalFlows({
     await ask("新聊天");
     await page.waitForURL(
       (location) =>
-        location.searchParams.has("chat") &&
-        location.searchParams.get("chat") !== "new" &&
-        location.searchParams.get("chat") !== current.id,
+        location.pathname.startsWith("/chats/") &&
+        location.pathname !== "/chats/new" &&
+        location.pathname !== "/chats/" + current.id,
     );
     assert.equal(
-      core.s.need(new URL(page.url()).searchParams.get("chat")!).projectId,
+      core.s.need(new URL(page.url()).pathname.replace(/^\/chats\//, ""))
+        .projectId,
       project.id,
     );
     assert.deepEqual(errors, []);

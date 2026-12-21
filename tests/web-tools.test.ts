@@ -21,9 +21,9 @@ test("Web access rejects private addresses, credentials, unsupported schemes and
     "http://example.org:4433",
     "http://0x7f000001/",
   ]) {
-    await assert.rejects(webFetch(input, 0, t.signal), /本机|公开/);
+    await assert.rejects(webFetch(input, 0, t.signal), /Local, private|Only public/);
   }
-  await assert.rejects(webFetch(url + "/redirect", 0, t.signal), /本机/);
+  await assert.rejects(webFetch(url + "/redirect", 0, t.signal), /Local, private/);
   assert.deepEqual(calls, ["/redirect"]);
   const result = await webFetch(url + "/next", 0, t.signal);
   assert.equal(result.title, "B");
@@ -134,7 +134,7 @@ test("Configured search providers use their own credentials and fail without sil
     async () => new Response("", { status: 429 }),
   );
   await assert.rejects(core.search.query("auto", "test", 1, t.signal), /429/);
-  await assert.rejects(core.search.query("off", "test", 1, t.signal), /停用/);
+  await assert.rejects(core.search.query("off", "test", 1, t.signal), /disabled/);
   assert.equal(requests.mock.callCount(), 4);
   assert.equal(webPolicy({ "search.provider": "off" }, "codex").search, "off");
   assert.equal(

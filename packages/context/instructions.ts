@@ -71,7 +71,7 @@ export async function instructions(
         : `Instructions truncated. Read ${path} for the rest.`,
     );
     remaining = Math.max(0, remaining - bytes);
-    blocks.push(`(from ${user ? "$SUO_HOME/" : ""}${path})\n${text}`);
+    blocks.push(`(from ${path})\n${text}`);
     // Only workspace documents can import files. The application data directory
     // also contains private state that a Markdown reference must never expose.
     if (!user && depth < maxDepth && remaining) {

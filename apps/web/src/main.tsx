@@ -1,5 +1,3 @@
-import { ProjectPicker } from "./ProjectPicker";
-import { canChooseProject } from "../../../packages/contracts/project";
 import { useChatDraft } from "./useChatDraft";
 import { useNavigation } from "./useNavigation";
 import { useEvents } from "./useEvents";
@@ -9,26 +7,24 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { lazy, Suspense, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  PanelLeftOpen,
-  ChevronDown,
-  Ellipsis,
-  PanelRight,
-  SquarePen,
-} from "lucide-react";
-import { Dropdown, IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { api, query, flash, type Item, type Snapshot } from "./api";
 import { Chat } from "./Chat";
 import { DecisionHost } from "./components/Decision";
 import "./styles.css";
 import { navigation } from "./Navigation";
+import { TopBar } from "./TopBar";
+import { useResolvedTheme, type ResolvedTheme } from "./theme";
 
-const Panel = lazy(async () => ({ default: (await import("./Panel")).Panel }));
-const Details = lazy(async () => ({
-  default: (await import("./Details")).Details,
-}));
+const loadPanel = () =>
+  import("./Panel").then((mod) => ({ default: mod.Panel }));
+const Panel = lazy(loadPanel);
+
+function preloadPages() {
+  void loadPanel();
+  void import("./Settings");
+  void import("./BehaviorTree");
+}
 
 export interface Workspace extends Omit<
   ReturnType<typeof useNavigation>,
@@ -36,6 +32,7 @@ export interface Workspace extends Omit<
 > {
   draft: ReturnType<typeof useChatDraft>;
   data: Snapshot;
+  theme: ResolvedTheme;
   inlineApprovals: Item[];
   chat: Item;
   section: string;
@@ -48,32 +45,27 @@ function focusSheet(event: Event) {
   event.preventDefault();
   if (event.target instanceof HTMLElement) event.target.focus();
 }
+
 function App() {
   const { data, error, refetch } = useQuery({
     queryKey: ["snapshot"],
     queryFn: () => api<Snapshot>("bootstrap"),
     refetchInterval: 35000,
   });
-  const [compact, setCompact] = useState(
-      () => matchMedia("(max-width: 1180px)").matches,
-    ),
-    [info, details] = useState(false),
-    [mobile, drawer] = useState(false),
+  const [mobile, drawer] = useState(false),
     [side, setSide] = useState<string | undefined>(localStorage.side),
     [online, connect] = useState(false);
-  const collapsed = side ? side === "closed" : compact;
+  const collapsed = side ? side === "closed" : true;
   const { route, ...nav } = useNavigation(() => {
     drawer(false);
-    details(false);
   });
-  const { panel, go, show, back, backLabel } = nav;
+  const { panel, go, show, back } = nav;
   const draft = useChatDraft(data, go, nav.finishDraft);
   const chat =
-    route.get("chat") === "new"
+    nav.chatId === "new"
       ? draft.chat
-      : route.has("chat")
-        ? data?.chats.find((row) => row.id === route.get("chat"))
-        : data?.chats[0];
+      : data?.chats.find((row) => row.id === nav.chatId) ??
+        (route.chatId ? undefined : data?.chats[0]);
   async function create(opts: any = {}) {
     if (opts.mode !== "fork" && !opts.prompt) return draft.open(opts);
     const row = await api("conversations", opts);
@@ -96,6 +88,13 @@ function App() {
     await refetch();
     if (changes.archived && row.id === chat?.id) go("main");
   }
+  function toggle() {
+    if (matchMedia("(max-width: 760px)").matches) drawer(!mobile);
+    else {
+      localStorage.side = collapsed ? "open" : "closed";
+      setSide(localStorage.side);
+    }
+  }
   useEvents(data, connect, refetch);
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -109,7 +108,6 @@ function App() {
       if (event.key === "Escape") {
         if (mobile) drawer(false);
         else if (panel) back();
-        else details(false);
       }
       if (event.ctrlKey || event.metaKey) {
         if (event.key === "k") {
@@ -120,39 +118,41 @@ function App() {
           event.preventDefault();
           void create();
         }
+        if (event.key === "b") {
+          event.preventDefault();
+          toggle();
+        }
       }
     };
     addEventListener("keydown", keys);
     return () => {
       removeEventListener("keydown", keys);
     };
-  }, [route, mobile]);
+  }, [route, mobile, collapsed]);
   useEffect(() => {
-    const compactView = matchMedia("(max-width: 1180px)");
     const phone = matchMedia("(max-width: 760px)");
     function updateLayout() {
-      setCompact(compactView.matches);
       if (!phone.matches) drawer(false);
     }
-    compactView.addEventListener("change", updateLayout);
     phone.addEventListener("change", updateLayout);
     return () => {
-      compactView.removeEventListener("change", updateLayout);
       phone.removeEventListener("change", updateLayout);
     };
   }, []);
   useEffect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const update = () => {
-      const theme = data?.preferences.theme;
-      document.documentElement.dataset.theme =
-        theme && theme !== "system" ? theme : media.matches ? "dark" : "light";
+    const idle =
+      typeof requestIdleCallback === "function"
+        ? requestIdleCallback(preloadPages)
+        : window.setTimeout(preloadPages, 400);
+    return () => {
+      if (typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+      else clearTimeout(idle);
     };
-    update();
-    media.addEventListener("change", update);
+  }, []);
+  const theme = useResolvedTheme(data?.preferences.theme);
+  useEffect(() => {
     document.title = chat ? (panel || chat.title) + " · 梭" : "梭";
-    return () => media.removeEventListener("change", update);
-  }, [panel, chat?.title, data?.preferences.theme]);
+  }, [panel, chat?.title]);
   if (data && !chat)
     return (
       <div className="app-status">
@@ -180,25 +180,17 @@ function App() {
   const workspace: Workspace = {
     draft,
     data,
+    theme,
     inlineApprovals: data.approvals.filter((row) => row.chat === chat.id),
     chat,
     ...nav,
     edit,
     create,
-    section: route.get("section") || "general",
-    provider: route.get("provider") || "",
-    target: route.get("message") || "",
+    section: route.section,
+    provider: route.provider,
+    target: route.message,
   };
-  function toggle() {
-    if (matchMedia("(max-width: 760px)").matches) drawer(!mobile);
-    else {
-      localStorage.side = collapsed ? "open" : "closed";
-      setSide(localStorage.side);
-    }
-  }
   const { sidebar, pageMenu, menu } = navigation(workspace, toggle);
-  const otherApprovals =
-    data.approvals.length - workspace.inlineApprovals.length;
   return (
     <div
       className={`shell ${collapsed ? "closed" : ""}`}
@@ -221,128 +213,14 @@ function App() {
         sidebar
       )}
       <main className={panel ? "page-mode" : ""}>
-        <header className="topbar">
-          <div className="island switcher">
-            <Button
-              variant="plain"
-              size="plain"
-              aria-label="展开侧栏"
-              title="所有聊天"
-              className="opener"
-              onClick={toggle}
-            >
-              <PanelLeftOpen />
-            </Button>
-            {panel ? (
-              <Dropdown items={pageMenu} align="start">
-                <Button
-                  variant="ghost"
-                  className="chat-title"
-                  aria-label="切换页面"
-                >
-                  {panel}
-                  <ChevronDown />
-                </Button>
-              </Dropdown>
-            ) : chat.id === "new" ? (
-              <span className="chat-title">{chat.title}</span>
-            ) : (
-              <Dropdown items={menu(chat)} align="start">
-                <Button
-                  variant="ghost"
-                  className="chat-title"
-                  aria-label={`当前聊天选项 · ${chat.title}`}
-                >
-                  <span className="truncate">{chat.title}</span>
-                  <ChevronDown />
-                </Button>
-              </Dropdown>
-            )}
-          </div>
-          {!panel && chat.id !== "main" && !canChooseProject(chat) && (
-            <ProjectPicker work={workspace} position="header" />
-          )}
-          {panel ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="back-chat"
-              onClick={back}
-            >
-              <ArrowLeft />
-              {backLabel}
-            </Button>
-          ) : (
-            <>
-              <div className="island tools-bar">
-                <IconButton
-                  label="新建聊天"
-                  className="quick-chat"
-                  onClick={() => create()}
-                >
-                  <SquarePen />
-                </IconButton>
-                {chat.id !== "new" && (
-                  <IconButton
-                    className="details-trigger"
-                    label="聊天详情"
-                    aria-pressed={info}
-                    onClick={() => details(!info)}
-                  >
-                    <PanelRight />
-                  </IconButton>
-                )}
-                <Dropdown
-                  items={
-                    collapsed || compact
-                      ? [
-                          {
-                            label: "新建聊天",
-                            icon: <SquarePen />,
-                            onClick: () => create(),
-                          },
-                          ...pageMenu,
-                          ...(chat.id === "new"
-                            ? []
-                            : [
-                                {
-                                  label: "聊天详情",
-                                  icon: <PanelRight />,
-                                  onClick: () => details(!info),
-                                },
-                              ]),
-                        ]
-                      : pageMenu.filter((item) => item.group === "chat")
-                  }
-                >
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="更多"
-                    title="更多"
-                  >
-                    <Ellipsis />
-                  </Button>
-                </Dropdown>
-              </div>
-            </>
-          )}
-        </header>
-        {!online && (
-          <div role="status" className="pending">
-            正在重新连接…
-          </div>
-        )}
-        {!panel && otherApprovals > 0 && (
-          <Button
-            variant="plain"
-            size="plain"
-            className="pending"
-            onClick={() => show("收件箱")}
-          >
-            有 {otherApprovals} 项操作等待你的批准，前往处理 →
-          </Button>
-        )}
+        <TopBar
+          work={workspace}
+          online={online}
+          collapsed={collapsed}
+          toggle={toggle}
+          pageMenu={pageMenu}
+          chatMenu={menu}
+        />
         <Chat {...workspace} key={chat.id} />
         {panel && (
           <Suspense
@@ -360,30 +238,10 @@ function App() {
                   ? data.chats.find((c) => c.id === "main")!
                   : chat
               }
-              key={chat.id + ":" + panel}
             />
           </Suspense>
         )}
       </main>
-      {info && (
-        <Suspense fallback={null}>
-          {compact ? (
-            <Sheet open onOpenChange={details}>
-              <SheetContent
-                aria-describedby={undefined}
-                className="details-sheet"
-                onOpenAutoFocus={focusSheet}
-                showCloseButton={false}
-              >
-                <SheetTitle className="sr-only">聊天详情</SheetTitle>
-                <Details {...workspace} close={() => details(false)} />
-              </SheetContent>
-            </Sheet>
-          ) : (
-            <Details {...workspace} close={() => details(false)} />
-          )}
-        </Suspense>
-      )}
     </div>
   );
 }

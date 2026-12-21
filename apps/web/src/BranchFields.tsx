@@ -1,11 +1,14 @@
 import {
-  operationNames,
+  eventIds,
+  isEventId,
+  isOperationId,
+  operationIds,
+  phaseIds,
   parentsFor,
-  phaseNames,
   type Phase,
   type Parent,
 } from "../../../packages/contracts/behavior";
-import { eventNames } from "../../../packages/contracts/policies";
+import { eventNames, operationNames, phaseNames } from "./treeNames";
 import { Label } from "./components/ui/label";
 import { Input } from "./components/ui/input";
 import {
@@ -55,13 +58,14 @@ export function TriggerField({
   changePhase: (phase: Phase, event?: string) => void;
 }) {
   const events = parentsFor("event").includes(parent);
-  const phases = (Object.keys(phaseNames) as Phase[]).filter(
+  const phases = phaseIds.filter(
     (item) => item !== "event" && parentsFor(item).includes(parent),
   );
   const event = phase === "event";
-  const custom = event && !Object.hasOwn(eventNames, on);
+  const custom = event && !isEventId(on);
   const action = phase.includes("action");
-  const choices = action && !Object.hasOwn(operationNames, on);
+  const choices = action && !isOperationId(on);
+  const eventChoices = eventIds.filter((id) => id !== "message");
   return (
     <>
       <Label>
@@ -75,7 +79,7 @@ export function TriggerField({
             else changePhase("event", value);
           }}
         >
-          {events && options(eventNames)}
+          {events && options(eventNames, eventChoices)}
           {events && (
             <NativeSelectOption value="">自定义事件</NativeSelectOption>
           )}
@@ -92,7 +96,7 @@ export function TriggerField({
           <Input
             value={on}
             placeholder="填写已接入的事件名称"
-            onChange={(e) => change(e.target.value)}
+            onValueChange={change}
           />
         </Label>
       )}
@@ -103,7 +107,7 @@ export function TriggerField({
             value={choices ? "" : on}
             onChange={(e) => change(e.target.value)}
           >
-            {options(operationNames)}
+            {options(operationNames, operationIds)}
             <NativeSelectOption value="">自定义操作</NativeSelectOption>
           </NativeSelect>
         </Label>
@@ -111,7 +115,7 @@ export function TriggerField({
       {choices && (
         <Label>
           操作名称
-          <Input value={on} onChange={(e) => change(e.target.value)} />
+          <Input value={on} onValueChange={change} />
         </Label>
       )}
     </>

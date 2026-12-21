@@ -1,31 +1,13 @@
-"use client";
+import { Checkbox as Control, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Check } from "lucide-react";
+import type { ComponentProps } from "react";
 
-import * as React from "react";
-import { cn } from "@/lib/utils";
-import { CheckIcon } from "lucide-react";
-import { Checkbox as CheckboxPrimitive } from "radix-ui";
-
-function Checkbox({
-  className,
-  ...props
-}: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+export function Checkbox(props: ComponentProps<typeof Control>) {
   return (
-    <CheckboxPrimitive.Root
-      data-suo-slot="checkbox"
-      className={cn(
-        "peer size-4 shrink-0 rounded-[4px] border border-input shadow-xs transition-shadow outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:bg-input/30 dark:aria-invalid:ring-destructive/40 dark:data-[state=checked]:bg-primary",
-        className,
-      )}
-      {...props}
-    >
-      <CheckboxPrimitive.Indicator
-        data-suo-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-none"
-      >
-        <CheckIcon className="size-3.5" />
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
+    <Control data-suo-slot="checkbox" {...props}>
+      <CheckboxIndicator>
+        <Check aria-hidden="true" />
+      </CheckboxIndicator>
+    </Control>
   );
 }
-
-export { Checkbox };

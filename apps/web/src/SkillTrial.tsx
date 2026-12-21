@@ -1,3 +1,4 @@
+import { Textarea } from "./components/ui/textarea";
 import { useState } from "react";
 import { SampleFields } from "./SampleFields";
 import { Button } from "./components/ui/button";
@@ -45,11 +46,11 @@ export function SkillTrial({
       {structured ? (
         <SampleFields value={input} edit={state.busy ? undefined : change} />
       ) : (
-        <textarea
+        <Textarea
           aria-label="试运行输入 JSON"
           rows={4}
           value={input}
-          onChange={(event) => change(event.target.value)}
+          onValueChange={change}
           disabled={state.busy}
         />
       )}

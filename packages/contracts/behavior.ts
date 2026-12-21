@@ -1,23 +1,31 @@
-export const branchNames = {
-  root: "根节点",
-  safety: "权限审批",
-  context_assembly: "上下文装配",
-  dispatch: "消息分发",
-  self_maintenance: "日常维护",
-} as const;
-export type Parent = keyof typeof branchNames;
-export const phaseNames = {
-  event: "事件触发",
-  context: "准备对话",
-  before_action: "操作前检查",
-  after_action: "操作完成后",
-} as const;
-export type Phase = keyof typeof phaseNames;
+export const branchIds = [
+  "root",
+  "safety",
+  "context_assembly",
+  "dispatch",
+  "self_maintenance",
+] as const;
+export type Parent = (typeof branchIds)[number];
+
+export const phaseIds = [
+  "event",
+  "context",
+  "before_action",
+  "after_action",
+] as const;
+export type Phase = (typeof phaseIds)[number];
+
 export const defaultParent: Record<Phase, Exclude<Parent, "root">> = {
   event: "dispatch",
   context: "context_assembly",
   before_action: "safety",
   after_action: "self_maintenance",
+};
+export const defaultOnForPhase: Record<Phase, string> = {
+  event: "message.received",
+  context: "message",
+  before_action: "task_create",
+  after_action: "task_create",
 };
 export function parentsFor(phase: Phase): Parent[] {
   return [
@@ -26,6 +34,7 @@ export function parentsFor(phase: Phase): Parent[] {
     ...(phase === "event" ? ["self_maintenance" as const] : []),
   ];
 }
+
 export const branches = ["selector", "sequence", "parallel"];
 export const modifiers = [
   "retry",
@@ -34,9 +43,11 @@ export const modifiers = [
   "inverter",
   "force_success",
 ];
-export type AgentNode = { type: "agent"; agent?: string; reason?: string };
-export const stopTargets = { run: "本次执行", branch: "仅当前分支" } as const;
-const effects = ["remind", "agent", "skill", "nothing", "stop"];
+
+export const stopTargetIds = ["run", "branch"] as const;
+export type StopTarget = (typeof stopTargetIds)[number];
+
+const effects = ["remind", "message", "agent", "skill", "nothing", "stop"];
 export const actionsFor: Record<Phase, string[]> = {
   event: effects,
   context: ["inject"],
@@ -44,87 +55,156 @@ export const actionsFor: Record<Phase, string[]> = {
   after_action: effects,
 };
 
-export const conversationLists = {
-  task: "任务",
-  topic: "话题",
-  commitment: "待跟进事项",
-  schedule: "日程",
-  rule: "规则",
-  skill: "技能",
+export const conversationListIds = [
+  "task",
+  "commitment",
+  "schedule",
+  "rule",
+  "skill",
+] as const;
+export type ConversationList = (typeof conversationListIds)[number];
+
+const conversationOperationIds = conversationListIds.flatMap(
+  (kind) => [`${kind}_list`, `${kind}_get`] as const,
+);
+
+export const operationIds = [
+  ...conversationOperationIds,
+  "chat_list",
+  "chat_get",
+  "project_list",
+  "project_get",
+  "agent_list",
+  "intention_list",
+  "history_search",
+  "message_get",
+  "memory_search",
+  "memory_get",
+  "memory_propose",
+  "time_get",
+  "status_get",
+  "artifact_get",
+  "artifact_create",
+  "schedule_create",
+  "schedule_cancel",
+  "schedule_outcome",
+  "delegate",
+  "review",
+  "wait_agents",
+  "send_agent",
+  "cancel_agent",
+  "note_parent",
+  "schedule_update",
+  "task_update",
+  "task_cancel",
+  "intention_create",
+  "intention_cancel",
+  "chat_open",
+  "chat_note",
+  "chat_send",
+  "commitment_set",
+  "commitment_close",
+  "tree_get",
+  "rule_simulate",
+  "skill_check",
+  "skill_test",
+  "skill_remove",
+  "skill_learn",
+  "agent_spawn",
+  "agent_send",
+  "agent_status",
+  "progress_report",
+  "input_request",
+  "result_submit",
+  "task_create",
+  "agent_run",
+  "skill_run",
+  "notify_owner",
+  "message_send",
+  "tree_evolve",
+  "tree_edit",
+  "tree_set_agent",
+  "tree_set_learning",
+  "tree_remove",
+  "read",
+  "write",
+  "edit",
+  "ls",
+  "find",
+  "grep",
+  "code_mode",
+  "bash",
+  "process",
+  "tool_search",
+  "web_fetch",
+  "web_search",
+  "browser",
+  "workspace_request",
+  "workspace_guide",
+  "workspace_skill",
+] as const;
+export type Operation = (typeof operationIds)[number];
+
+export const eventIds = [
+  "clock.tick",
+  "message.received",
+  "schedule.due",
+  "project.changed",
+  "project.check_failed",
+  "agent.requested",
+  "chat.replied",
+  "task.dispatched",
+  "task.completed",
+  "task.waiting_input",
+  "task.failed",
+  "task.budget_exhausted",
+  "task.cost_exhausted",
+  "task.wall_time_exhausted",
+  "task.needs_review",
+  "task.cancelled",
+  "action.completed",
+  "action.needs_review",
+  "action.cancelled",
+  "action.failed",
+  "action.denied",
+  "intention.due",
+  "memory.confirmed",
+  "approval.created",
+  "approval.expired",
+  "skill.failed",
+  "skill.escalated",
+  "message",
+] as const;
+export type EventKind = (typeof eventIds)[number];
+
+export const contextKindIds = [
+  "chat",
+  "automation",
+  "worker",
+  "delegate",
+] as const;
+export type ContextKind = (typeof contextKindIds)[number];
+
+export const approvalTypeIds = ["native", "mcp"] as const;
+export type ApprovalType = (typeof approvalTypeIds)[number];
+
+const idSets = {
+  branch: new Set<string>(branchIds),
+  phase: new Set<string>(phaseIds),
+  stopTarget: new Set<string>(stopTargetIds),
+  conversationList: new Set<string>(conversationListIds),
+  operation: new Set<string>(operationIds),
+  event: new Set<string>(eventIds),
+  approvalType: new Set<string>(approvalTypeIds),
 };
-export const operationNames: Record<string, string> = {
-  ...Object.fromEntries(
-    Object.entries(conversationLists).flatMap(([name, title]) => [
-      [name + "_list", "查看" + title + "列表"],
-      [name + "_get", "查看" + title],
-    ]),
-  ),
-  chat_list: "查看聊天列表",
-  chat_get: "查看聊天",
-  project_list: "查看项目列表",
-  project_get: "查看项目",
-  agent_list: "查看助手列表",
-  intention_list: "查看跟进计划",
-  history_search: "搜索聊天记录",
-  message_get: "阅读消息",
-  memory_search: "搜索记忆",
-  memory_get: "读取记忆",
-  memory_propose: "添加记忆",
-  time_get: "查看时间",
-  status_get: "查看进度",
-  artifact_get: "读取附件",
-  artifact_create: "生成文件",
-  schedule_create: "创建日程",
-  schedule_cancel: "删除日程",
-  schedule_outcome: "记录日程结果",
-  delegate: "委派任务",
-  note_parent: "向父任务汇报",
-  workspace_guide: "查阅工作区指令",
-  workspace_skill: "读取工作区技能",
-  schedule_update: "更新日程",
-  task_update: "更新任务",
-  task_cancel: "取消任务",
-  intention_create: "制定计划",
-  intention_cancel: "取消计划",
-  topic_create: "创建话题",
-  topic_link: "关联话题",
-  topic_update: "更新话题",
-  chat_open: "打开聊天",
-  chat_note: "记录笔记",
-  chat_send: "发送消息",
-  commitment_set: "添加待跟进事项",
-  commitment_close: "完成待跟进事项",
-  tree_get: "查看行为树",
-  rule_simulate: "试运行规则",
-  skill_check: "检查技能",
-  skill_test: "测试技能",
-  skill_remove: "删除技能",
-  skill_learn: "学习技能",
-  agent_spawn: "启动助手",
-  agent_send: "联系助手",
-  agent_status: "查看助手进度",
-  progress_report: "更新进度",
-  input_request: "请求补充信息",
-  result_submit: "提交结果",
-  task_create: "创建任务",
-  agent_run: "启动助手",
-  skill_run: "运行技能",
-  notify_owner: "发送提醒",
-  tree_evolve: "更新行为树",
-  tree_set_agent: "设置节点助手",
-  tree_remove: "删除行为树规则",
-  read: "读取文件",
-  write: "写入文件",
-  edit: "修改文件",
-  ls: "查看目录",
-  find: "查找文件",
-  grep: "检索文件内容",
-  code_mode: "执行程序",
-  bash: "运行命令",
-  process: "查看进程",
-  tool_search: "查找可用工具",
-  web_fetch: "阅读网页",
-  web_search: "搜索网络",
-  browser: "浏览网页",
-  workspace_request: "申请目录权限",
-};
+export const isBranchId = (id: string): id is Parent => idSets.branch.has(id);
+export const isPhaseId = (id: string): id is Phase => idSets.phase.has(id);
+export const isStopTargetId = (id: string): id is StopTarget =>
+  idSets.stopTarget.has(id);
+export const isConversationListId = (id: string): id is ConversationList =>
+  idSets.conversationList.has(id);
+export const isOperationId = (id: string): id is Operation =>
+  idSets.operation.has(id);
+export const isEventId = (id: string): id is EventKind => idSets.event.has(id);
+export const isApprovalTypeId = (id: string): id is ApprovalType =>
+  idSets.approvalType.has(id);

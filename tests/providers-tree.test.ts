@@ -55,7 +55,7 @@ test("approval leaves wait for a decision before effects and deny without execut
     assert.equal(core.s.all("task").length, 0);
     await core.decide(request.id, allow, request.hash, request.revision);
     if (allow) await response;
-    else await assert.rejects(response, /未获得/);
+    else await assert.rejects(response, /not authorized/);
   }
   assert.equal(core.s.all("task").length, 1);
 });
@@ -290,19 +290,10 @@ test("the bot root drives routing and context assembly in every conversation", a
     tree.decide("event", "message.received", other.id, {}).route,
     "none",
   );
-  await assert.rejects(toggle("base_context", false));
+  await assert.rejects(toggle("safety", false));
   assert.throws(() => tree.toggle("owner_message", true, 0));
-  await toggle("memory", false);
-  await toggle("history", false);
-  await toggle("topics", false);
-  await toggle("tasks", false);
-  assert.deepEqual(tree.decide("context", "message", other.id, {}).fields, [
-    "chat",
-    "now",
-    "timezone",
-    "quote",
-    "files",
-  ]);
+  await toggle("personal_context", false);
+  assert.deepEqual(tree.decide("context", "message", other.id, {}).fields, []);
   tree.save("main", "补充", {
     phase: "context",
     on: "message",
@@ -316,15 +307,12 @@ test("the bot root drives routing and context assembly in every conversation", a
   assert.equal(inputs.length, 1);
   assert.deepEqual(inputs[0].extra, ["参考内容"]);
   assert.equal(inputs[0].chat, "main");
+  assert.ok(Array.isArray(inputs[0].history));
   for (const key of [
     "memory",
-    "history",
-    "snapshot",
-    "compact",
-    "topic",
-    "topics",
     "tasks",
     "commitments",
+    "skills",
   ])
     assert.equal(inputs[0][key], undefined);
 });
@@ -337,7 +325,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
     root: {
       type: "cooldown",
       seconds: 60,
-      children: [{ type: "remind", template: "来自 {{event.text}}" }],
+      children: [{ type: "message", template: "来自 {{event.text}}" }],
     },
   });
   const scoped = core.tree.save(first.id, "本聊天", {
@@ -356,7 +344,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
     (await otherTools.rule_list.call({})).map((row: { id: string }) => row.id),
     [shared.id],
   );
-  await assert.rejects(otherTools.rule_get.call({ id: scoped.id }), /聊天范围/);
+  await assert.rejects(otherTools.rule_get.call({ id: scoped.id }), /chat scope/);
   assert.doesNotMatch(
     JSON.stringify(await otherTools.tree_get.call({})),
     /A 资料/,
@@ -402,10 +390,10 @@ test("permission switches never auto-grant and fresh guard decisions cover pendi
   const core = fixture(ctx);
   const pending = core.approval("main", "mcp", "处理", {});
   core.tree.toggle("mcp", false, 0);
-  assert.throws(() => core.approval("main", "mcp", "处理", {}), /拒绝/);
+  assert.throws(() => core.approval("main", "mcp", "处理", {}), /denied/);
   await assert.rejects(
     core.decide(pending.id, true, pending.hash, pending.revision),
-    /拒绝/,
+    /denied/,
   );
   await core.decide(pending.id, false, pending.hash, pending.revision);
   core.tree.toggle("native", false, 1);

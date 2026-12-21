@@ -13,6 +13,7 @@ import {
   type ActionGrant,
 } from "./mode.ts";
 import { expireApproval } from "./expire.ts";
+import { enqueue } from "../events/index.ts";
 import { finishAction } from "../events/outcomes.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
@@ -23,7 +24,7 @@ function checkApproval(work: Life, chat: string, type: string, details: any) {
   ensure(
     work.tree.decide("approval", type, chat, { action: details }).approval ===
       "ask",
-    "行为树已拒绝该权限请求",
+    "Behavior tree denied this permission request",
     403,
   );
 }
@@ -46,6 +47,17 @@ export function approval(
     expires:
       Date.now() +
       (type === "native" || details.source === "code_mode" ? 120000 : 86400000),
+  });
+  enqueue(this.s, chat, {
+    kind: "approval.created",
+    id: row.id,
+    source: "approval",
+    title,
+    notice: {
+      title: `需要审批 · ${title}`,
+      body: title,
+      approval: row.id,
+    },
   });
 
   return row;
@@ -72,7 +84,7 @@ export async function checkAction(
   const effect = evaluateEffect();
   ensure(
     policy.shell !== "read" || effect === "read",
-    policy.mode === "plan" ? "当前仅支持读取和查询" : "当前工作区仅支持查阅",
+    policy.mode === "plan" ? "Only reading and queries are allowed" : "The current workspace is read-only",
     403,
   );
   const scope = actionScope(
@@ -93,7 +105,7 @@ export async function checkAction(
   const checks = this.tree.evaluate("before_action", name, chat, { action });
   if (workspace) {
     if (workspace.task) checkWorkspaceRules(this, chat, action);
-    const declined = "用户已拒绝访问该目录，请停止申请并说明情况";
+    const declined = "The user denied access to this directory; stop requesting and explain the situation";
     ensure(
       !this.s
         .byStatus("approval", "denied", chat)
@@ -118,7 +130,7 @@ export async function checkAction(
     signal.throwIfAborted();
     ensure(
       row.status === "approved" && row.workspaceGrant,
-      row.status === "denied" ? declined : "目录申请已过期",
+      row.status === "denied" ? declined : "Directory request expired",
       403,
     );
     return { workspace: row.workspaceGrant };
@@ -155,7 +167,7 @@ export async function checkAction(
       signal,
     );
     signal.throwIfAborted();
-    ensure(row.status === "approved", "未获得操作授权", 403);
+    ensure(row.status === "approved", "Operation was not authorized", 403);
     const current = actionScope(
       this.s,
       chat,
@@ -167,14 +179,14 @@ export async function checkAction(
       current.authority === scope.authority &&
         current.binding === scope.binding &&
         current.projectId === scope.projectId,
-      "项目授权已更新，请重新确认",
+      "Project authorization updated; confirm again",
       409,
     );
     this.tree.evaluate("before_action", name, chat, { action });
     if (policy.shell)
       ensure(
         evaluateEffect() === effect,
-        "命令涉及的项目已更新，请重新确认",
+        "A project referenced by the command updated; confirm again",
         409,
       );
   }
@@ -268,7 +280,7 @@ export function requestMcp(
       this.waiting.delete(a.id);
       cell.removeEventListener("abort", cancel);
       if (allowed && result !== undefined) resolve(JSON.parse(result));
-      else reject(new Problem(result || "外部工具未获批准", 403));
+      else reject(new Problem(result || "Connected tool was not approved", 403));
     });
     if (cell.aborted) cancel();
     else cell.addEventListener("abort", cancel, { once: true });
@@ -289,7 +301,7 @@ export async function decide(
       a.revision === revision &&
       a.hash === hash &&
       digest(a.details) === hash,
-    "批准已失效或内容改变",
+    "Approval expired or its content changed",
     409,
   );
   const d = a.details;
@@ -302,7 +314,7 @@ export async function decide(
     if (allow && d.projectId && d.binding && (choice.persist || a.type === "mcp"))
       ensure(
         this.s.get(d.projectId)?.binding === d.binding,
-        "项目授权已变化",
+        "Project authorization changed",
         409,
       );
     if (allow && choice.persist) sign(this.s, a);
@@ -321,14 +333,14 @@ export async function decide(
         pending.approval === id &&
           pending.status === "waiting_approval" &&
           pending.chat === a.chat,
-        "审批对应的操作已失效",
+        "The operation for this approval is no longer valid",
         409,
       );
       return allow
         ? this.s.patch(pending.id, { status: "running" })
         : finishAction(this.s, pending, "denied");
     }
-    ensure(!allow || a.type === "native", "缺少执行记录");
+    ensure(!allow || a.type === "native", "Missing execution record");
   });
   if (a.type === "native") {
     this.waiting.get(id)?.(allow);
@@ -336,13 +348,13 @@ export async function decide(
   }
   if (!allow) {
     this.waiting.get(id)?.(false);
-    return this.s.add(a.chat, "system", `已拒绝「${a.title}」`);
+    return this.s.add(a.chat, "system", `Denied "${a.title}"`);
   }
   if (a.type === "mcp") {
-    ensure(operation, "缺少执行记录");
+    ensure(operation, "Missing execution record");
     return { result: await invokeMcp(this, operation, d, a) };
   }
-  throw new Problem("未找到审批类型");
+  throw new Problem("Approval type not found");
 }
 
 export async function invokeMcp(
@@ -364,7 +376,7 @@ export async function invokeMcp(
         work.s.add(
           chat,
           "system",
-          `已执行 ${approval.title}\n${result.slice(0, 3000)}`,
+          `Executed ${approval.title}\n${result.slice(0, 3000)}`,
         );
     });
   } catch (e) {

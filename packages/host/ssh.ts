@@ -53,7 +53,7 @@ export async function scanHostKey(
       if (settled) return;
       settled = true;
       proc.kill("SIGKILL");
-      reject(new Problem("获取 SSH 主机密钥指纹超时", 503));
+      reject(new Problem("Timed out getting the SSH host key fingerprint", 503));
     }, 10000);
     proc.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
@@ -67,7 +67,7 @@ export async function scanHostKey(
       clearTimeout(timer);
       reject(
         error.message.includes("ENOENT")
-          ? new Problem("找不到 ssh-keyscan 命令，请确认已安装 OpenSSH 客户端")
+          ? new Problem("ssh-keyscan not found; install the OpenSSH client")
           : sshConnectionError(error.message, null),
       );
     });
@@ -91,7 +91,7 @@ export async function scanHostKey(
         reject(
           stderr.trim() || code !== 0
             ? sshConnectionError(stderr, code)
-            : new Problem("无法获取 SSH 主机密钥指纹"),
+            : new Problem("Cannot get the SSH host key fingerprint"),
         );
         return;
       }
@@ -130,7 +130,7 @@ export function trustHostKey(
   const existing = trustedHostKey(store, details.target, details.port);
   ensure(
     !existing || existing.fingerprint === details.fingerprint,
-    "远端主机密钥已变化，已拒绝连接",
+    "Remote host key changed; connection refused",
     403,
   );
   return store.put(
@@ -160,7 +160,7 @@ async function ensureTrusted(
   if (existing) {
     ensure(
       existing.fingerprint === scanned.fingerprint,
-      "远端主机密钥已变化，已拒绝连接",
+      "Remote host key changed; connection refused",
       403,
     );
     return {
@@ -180,11 +180,11 @@ async function ensureTrusted(
   if (pending) {
     ensure(
       pending.details.hostKey.fingerprint === scanned.fingerprint,
-      "远端主机密钥已变化，已拒绝连接",
+      "Remote host key changed; connection refused",
       403,
     );
     throw new Problem(
-      "请先在收件箱的审批卡片确认 SSH 主机指纹，再重新连接",
+      "Confirm the SSH host fingerprint in the inbox approval card before reconnecting",
       403,
     );
   }
@@ -200,7 +200,7 @@ async function ensureTrusted(
   };
   store.put("approval", {
     chat,
-    title: `确认 SSH 主机 ${ssh.target}:${ssh.port} 指纹`,
+    title: `Confirm SSH host ${ssh.target}:${ssh.port} fingerprint`,
     type: "native",
     details,
     status: "pending",
@@ -208,7 +208,7 @@ async function ensureTrusted(
     expires: Date.now() + 86400000,
   });
   throw new Problem(
-    "请先在收件箱的审批卡片确认 SSH 主机指纹，再重新连接",
+    "Confirm the SSH host fingerprint in the inbox approval card before reconnecting",
     403,
   );
 }

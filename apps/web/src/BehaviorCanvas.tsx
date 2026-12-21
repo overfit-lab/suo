@@ -1,151 +1,53 @@
-import {
-  memo,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useMemo,
-} from "react";
-import {
-  Bell,
-  Minus,
-  Plus,
-  ShieldCheck,
-  Timer,
-  MessageSquare,
-  GitFork,
-} from "lucide-react";
+import { memo, type ReactNode, type RefObject } from "react";
+import { Minus, Plus } from "lucide-react";
+import { nodeKinds } from "./treeKinds";
+import { TreeLegend } from "./TreeSymbols";
 import { RadioMenu, IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
-import { branches, kinds, modifiers } from "./TreeNodes";
-import { activityText } from "./treeActivity";
-import { layouts, treeLayout, type Direction, type Point } from "./treeLayout";
+import {
+  CARD_H,
+  CARD_W,
+  isCardLayout,
+  layouts,
+  type treeLayout,
+  type Direction,
+  type Point,
+} from "./treeLayout";
 import { type TreeItem, type Model, ancestors } from "./treeModel";
+import { CanvasNode } from "./TreeCanvasNode";
+import { useTreeLayout } from "./useTreeLayout";
 import { useTreeViewport } from "./useTreeViewport";
 
+function ports(from: Point, to: Point, layout: Direction) {
+  if (!isCardLayout(layout)) return { start: from, end: to };
+  return {
+    start: { x: from.x + CARD_W / 2, y: from.y },
+    end: { x: to.x - CARD_W / 2, y: to.y },
+  };
+}
+
 function edge(from: Point, to: Point, layout: Direction) {
-  const start = `M${from.x},${from.y}`;
-  const end = `${to.x},${to.y}`;
-  if (layout === "radial") return `${start} L${end}`;
-  const midX = (to.x + from.x) / 2,
-    midY = (to.y + from.y) / 2;
+  const { start, end } = ports(from, to, layout);
+  const head = `M${start.x},${start.y}`;
+  const tail = `${end.x},${end.y}`;
+  if (layout === "force") return `${head} L${tail}`;
+  const midX = (start.x + end.x) / 2;
+  const midY = (start.y + end.y) / 2;
   return layout === "right"
-    ? `${start} C${midX},${from.y} ${midX},${to.y} ${end}`
-    : `${start} C${from.x},${midY} ${to.x},${midY} ${end}`;
+    ? `${head} C${midX},${start.y} ${midX},${end.y} ${tail}`
+    : `${head} C${start.x},${midY} ${end.x},${midY} ${tail}`;
 }
-function activate(event: KeyboardEvent, action: () => void) {
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    action();
+
+function orderBadge(from: Point, to: Point, layout: Direction) {
+  const { start, end } = ports(from, to, layout);
+  if (layout === "right") return { x: end.x - 18, y: end.y };
+  if (layout === "down" || layout === "up") {
+    return { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
   }
-}
-const symbols = {
-  default_notice: Bell,
-  native: ShieldCheck,
-  mcp: ShieldCheck,
-  expire: Timer,
-  clarify: MessageSquare,
-};
-function Atom({
-  item,
-  above,
-  selected,
-  select,
-  toggle,
-  reveal,
-}: {
-  item: TreeItem;
-  above: boolean;
-  selected: boolean;
-  select: () => void;
-  toggle: () => void;
-  reveal: () => void;
-}) {
-  const composite = branches.includes(item.type);
-  const radius = item.group === "root" ? 23 : composite ? 21 : 20;
-  const foldable = !!item.parent && !!(item.folded || item.children?.length);
-  const Icon =
-    symbols[item.type as keyof typeof symbols] ??
-    kinds[item.type]?.[1] ??
-    GitFork;
-  const stats = item.subtree
-    ? `${item.subtree.total} 个节点 · ${item.subtree.uses} 次触发`
-    : activityText(item.stats, item.type === "condition");
-  const name = item.path?.length ? `${item.title} ${item.detail}` : item.title;
-  const label = Array.from(item.title);
-  const caption =
-    label.length > 9 ? label.slice(0, 8).join("") + "…" : item.title;
-  return (
-    <>
-      <g
-        role="button"
-        tabIndex={0}
-        aria-label={name}
-        aria-pressed={selected}
-        aria-expanded={foldable ? !item.folded : undefined}
-        onClick={select}
-        onFocus={(event) => {
-          if (event.currentTarget.matches(":focus-visible")) reveal();
-        }}
-        onKeyDown={(event) => activate(event, select)}
-        onDoubleClick={foldable ? toggle : undefined}
-      >
-        <title>{`${item.title} · ${item.detail}\n${stats}`}</title>
-        <rect x="-55" y="-46" width="110" height="94" fill="transparent" />
-        {(item.entry?.locked || item.folded) && (
-          <circle className="bt-ring" r={radius + 4} />
-        )}
-        {composite ? (
-          <circle className="bt-core" r={radius} />
-        ) : item.type === "condition" ? (
-          <rect
-            className="bt-core"
-            x="-16"
-            y="-16"
-            width="32"
-            height="32"
-            rx="4"
-            transform="rotate(45)"
-          />
-        ) : modifiers.includes(item.type) ? (
-          <path className="bt-core" d="M-12 -19H12L23 0L12 19H-12L-23 0Z" />
-        ) : (
-          <rect
-            className="bt-core"
-            x="-20"
-            y="-20"
-            width="40"
-            height="40"
-            rx="12"
-          />
-        )}
-        <Icon x={-10} y={-10} width={20} height={20} strokeWidth={1.7} />
-        {item.draft && <circle cx="-17" cy="-16" r="3" fill="currentColor" />}
-        <text
-          className="bt-caption"
-          textAnchor="middle"
-          y={above ? -radius - 12 : radius + 18}
-        >
-          {caption}
-        </text>
-      </g>
-      {foldable && (
-        <g
-          className="bt-fold"
-          role="button"
-          tabIndex={0}
-          aria-label={`${item.folded ? "展开" : "折叠"}${item.title}`}
-          transform={`translate(${radius + 4},${-radius + 2})`}
-          onClick={toggle}
-          onKeyDown={(event) => activate(event, toggle)}
-        >
-          <rect x="-13" y="-9" width="26" height="18" rx="8" />
-          <text textAnchor="middle" y="3.5">
-            {item.folded ? `+${item.folded}` : "−"}
-          </text>
-        </g>
-      )}
-    </>
-  );
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const t = 0.5 + (12 * dy) / (dx * dx + dy * dy || 1);
+  return { x: start.x + dx * t, y: start.y + dy * t };
 }
 
 export type TreeDisplay = {
@@ -155,7 +57,10 @@ export type TreeDisplay = {
   select: (item: TreeItem) => void;
   toggle: (id: string) => void;
   signal: Map<string, string>;
+  simulating?: boolean;
+  addChild?: (item: TreeItem) => void;
 };
+
 const Graph = memo(function Graph({
   root,
   model,
@@ -163,6 +68,8 @@ const Graph = memo(function Graph({
   select,
   toggle,
   signal,
+  simulating,
+  addChild,
   direction,
   layout,
   anchor,
@@ -173,24 +80,32 @@ const Graph = memo(function Graph({
   anchor: RefObject<string>;
   reveal: (id: string) => void;
 }) {
+  const card = isCardLayout(direction);
   const trail = ancestors(model, active);
-  const lines: ReactNode[] = [],
-    atoms: ReactNode[] = [];
+  const lines: ReactNode[] = [];
+  const atoms: ReactNode[] = [];
   function visit(item: TreeItem) {
     const point = layout.nodes.get(item.id)!;
     const parent = point.parent && layout.nodes.get(point.parent);
     const status = signal.get(item.id);
+    const dimmed = simulating && !status && !trail.has(item.id);
     if (parent) {
+      const badge = item.order ? orderBadge(parent, point, direction) : null;
       lines.push(
-        <g key={item.id} data-signal={status} data-trail={trail.has(item.id)}>
+        <g
+          key={item.id}
+          data-signal={status}
+          data-trail={trail.has(item.id)}
+          data-dimmed={dimmed || undefined}
+        >
           <path d={edge(parent, point, direction)} />
-          {item.order && (
-            <text
-              x={parent.x + (point.x - parent.x) * 0.36}
-              y={parent.y + (point.y - parent.y) * 0.36 - 6}
-            >
-              {item.order}
-            </text>
+          {badge && (
+            <g className="bt-edge-order" transform={`translate(${badge.x},${badge.y})`}>
+              <circle r="8.5" />
+              <text textAnchor="middle" dominantBaseline="central">
+                {item.order}
+              </text>
+            </g>
           )}
         </g>,
       );
@@ -198,25 +113,28 @@ const Graph = memo(function Graph({
     atoms.push(
       <g
         key={item.id}
-        className="bt-atom"
+        className={card ? "bt-atom bt-card-node" : "bt-atom"}
+        data-suo-tree-tone={nodeKinds[item.type].tone}
         transform={`translate(${point.x},${point.y})`}
+        data-root={item.group === "root" || undefined}
         data-on={active === item.id}
         data-preview={item.preview}
         data-match={item.match}
         data-signal={status}
         data-folded={!!item.folded}
         data-muted={item.enabled === false}
+        data-dimmed={dimmed || undefined}
       >
-        <Atom
+        <CanvasNode
           item={item}
+          direction={direction}
+          card={card}
           selected={active === item.id}
-          above={direction === "up" && !item.children?.length}
-          select={() => select(item)}
-          reveal={() => reveal(item.id)}
-          toggle={() => {
-            anchor.current = item.id;
-            toggle(item.id);
-          }}
+          select={select}
+          reveal={reveal}
+          toggle={toggle}
+          addChild={addChild}
+          anchor={anchor}
         />
       </g>,
     );
@@ -233,26 +151,26 @@ const Graph = memo(function Graph({
 
 export function BehaviorCanvas({
   svg,
-  list,
   direction,
   orient,
   resetKey,
   collapsed,
   foldAll,
   background,
+  viewportRef,
   ...display
 }: TreeDisplay & {
   svg: RefObject<SVGSVGElement | null>;
-  list: boolean;
   direction: Direction;
-  orient: (next: Direction | "list") => void;
+  orient: (next: Direction) => void;
   resetKey: string;
   collapsed: boolean;
   foldAll: () => void;
   background: () => void;
+  viewportRef?: RefObject<{ zoom: (f: number) => void; reset: () => void } | null>;
 }) {
   const { root, active, model } = display;
-  const layout = useMemo(() => treeLayout(root, direction), [root, direction]);
+  const { layout, gestures, dragging } = useTreeLayout(root, direction);
   const { view, handlers, anchor, zoom, reset, reveal } = useTreeViewport(
     svg,
     layout,
@@ -260,8 +178,13 @@ export function BehaviorCanvas({
     active,
     background,
   );
+  if (viewportRef) viewportRef.current = { zoom, reset };
   return (
-    <div className="bt-stage">
+    <div
+      className="bt-stage"
+      data-dragging={dragging || undefined}
+      {...gestures(view.scale)}
+    >
       <svg ref={svg} role="group" aria-label="行为树画布" {...handlers}>
         <g transform={`translate(${view.x},${view.y}) scale(${view.scale})`}>
           <Graph
@@ -272,40 +195,47 @@ export function BehaviorCanvas({
             reveal={reveal}
           />
         </g>
+        <defs>
+          <clipPath id="bt-card-text-clip">
+            <rect
+              x={-CARD_W / 2 + 52}
+              y={-CARD_H / 2}
+              width={CARD_W - 64}
+              height={CARD_H}
+            />
+          </clipPath>
+          <clipPath id="bt-card-title-clip">
+            <rect
+              x={-CARD_W / 2 + 52}
+              y={-CARD_H / 2}
+              width={CARD_W - 76}
+              height={CARD_H / 2 + 6}
+            />
+          </clipPath>
+        </defs>
       </svg>
       <div className="bt-hud" aria-label="树统计">
         <span>{model.total} 节点</span>
         {!!model.customCount && <span>{model.customCount} 自定义</span>}
         {!!model.uses && <span>{model.uses} 次触发</span>}
       </div>
-      {!list && (
-        <div className="bt-legend">
-          <span>组合</span>
-          <span>动作</span>
-          <span>条件</span>
-          <span>装饰</span>
-        </div>
-      )}
+      <TreeLegend />
       <div className="bt-zoom" role="group" aria-label="画布视图">
-        {!list && (
-          <RadioMenu
-            label="布局方式"
-            value={direction}
-            align="end"
-            options={[
-              ...Object.entries(layouts).map(([value, label]) => ({
-                value,
-                label,
-              })),
-              { value: "list", label: "列表大纲" },
-            ]}
-            change={(next) => orient(next as Direction | "list")}
-          >
-            <Button variant="ghost" size="xs">
-              布局
-            </Button>
-          </RadioMenu>
-        )}
+        <RadioMenu
+          label="布局方式"
+          value={direction}
+          align="end"
+          options={Object.entries(layouts).map(([value, label]) => ({
+            value,
+            label,
+          }))}
+          change={(next) => orient(next as Direction)}
+        >
+          <Button variant="ghost" size="xs">
+            {layouts[direction]}
+          </Button>
+        </RadioMenu>
+        <span className="bt-dock-sep" aria-hidden="true" />
         <Button
           size="xs"
           variant="ghost"
@@ -314,6 +244,7 @@ export function BehaviorCanvas({
         >
           {collapsed ? "展开" : "收拢"}
         </Button>
+        <span className="bt-dock-sep" aria-hidden="true" />
         <IconButton size="icon-xs" label="缩小" onClick={() => zoom(0.83)}>
           <Minus />
         </IconButton>

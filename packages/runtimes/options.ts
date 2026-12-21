@@ -36,7 +36,7 @@ function nativeMode(session: Session, permission?: string | null) {
   if (!group) {
     ensure(
       !isReadOnly(permission),
-      "当前助手无法确认只读权限，请选择支持只读模式的助手。",
+      "The current assistant cannot confirm read-only permission; choose one that supports read-only mode.",
       403,
     );
     return undefined;
@@ -47,7 +47,7 @@ function nativeMode(session: Session, permission?: string | null) {
   const mode = choices.find((value) =>
     group.options.some((option) => option.value === value),
   );
-  ensure(mode, "当前助手缺少匹配的权限模式，请更换助手或调整权限。", 403);
+  ensure(mode, "The current assistant lacks a matching permission mode; switch assistants or adjust permissions.", 403);
   return mode;
 }
 function resolve(session: Session, key: keyof Selection) {
@@ -101,7 +101,7 @@ export async function configure(
     const control = resolve(session, key);
     ensure(
       control && control.group.options.some((item) => item.value === value),
-      "所选配置已不可用，请重新选择模型、推理强度或权限模式。",
+      "The selected configuration is unavailable; choose the model, reasoning effort or permission mode again.",
     );
     if (control.group.currentValue === value) continue;
     if (control.id) {
@@ -121,7 +121,7 @@ export async function configure(
     const group = resolve(session, key)?.group;
     ensure(
       !selection[key] || group?.currentValue === selection[key],
-      "助手未应用所选配置，请重新选择。",
+      "The assistant did not apply the selected configuration; choose again.",
     );
     if (group?.options.length) controls[key] = group;
   }

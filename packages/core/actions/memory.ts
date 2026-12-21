@@ -7,6 +7,8 @@ const memoryChanges = [
   "forget",
   "update",
   "move",
+  "pin",
+  "unpin",
 ] as const;
 
 export const memoryActions: Record<string, ActionHandler> = {

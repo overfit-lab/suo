@@ -1,7 +1,14 @@
 import { IANAZone } from "luxon";
 import { quietPattern } from "../../autonomy/index.ts";
-import { quotaFields, type QuotaKey } from "../../contracts/policies.ts";
+import {
+  delegationSettings,
+  maxWorkers,
+  workspaceLimits,
+  quotaFields,
+  type QuotaKey,
+} from "../../contracts/policies.ts";
 import { ensure } from "../../storage/index.ts";
+import { effortValues } from "../../context/modelSettings.ts";
 import { validateQuota } from "../budget.ts";
 import { backend } from "./backend.ts";
 import type { ActionContext } from "./types.ts";
@@ -13,6 +20,11 @@ const generalFields = [
   "quiet",
   "learning.mode",
   "agent.default",
+  "agent.model",
+  "agent.effort",
+  "agent.worker",
+  "agent.workerModel",
+  "agent.workerEffort",
   "language",
   "persona",
   "style",
@@ -22,6 +34,20 @@ function validateSetting(context: ActionContext, key: string, value: unknown) {
   const { core } = context;
   if (Object.hasOwn(quotaFields, key)) {
     validateQuota(key as QuotaKey, value);
+    return;
+  }
+  if (key === "tellBudget") {
+    ensure(value === "always" || value === "never", "请选择剩余额度提示方式");
+    return;
+  }
+  if (key === "delegationDepth" || Object.hasOwn(workspaceLimits, key)) {
+    const max =
+      key === "delegationDepth" ? delegationSettings.maxDepth : maxWorkers;
+    ensure(
+      typeof value === "string" &&
+        (value === "" || (/^\d+$/.test(value) && Number(value) <= max)),
+      `请填写 0 至 ${max} 的整数`,
+    );
     return;
   }
   if (key === "quiet")
@@ -68,6 +94,12 @@ function validateSetting(context: ActionContext, key: string, value: unknown) {
       "学习模式无效",
     );
   if (key === "agent.default") backend(core, value);
+  if (key === "agent.worker" && value) backend(core, value);
+  if (key === "agent.effort" || key === "agent.workerEffort")
+    ensure(
+      (effortValues as readonly string[]).includes(value),
+      "思考强度无效",
+    );
 }
 
 export function configAction(context: ActionContext) {
@@ -76,5 +108,8 @@ export function configAction(context: ActionContext) {
   for (const [key, value] of Object.entries(changes))
     validateSetting(context, key, value);
   const values = { ...core.s.prefs(), ...changes };
-  return core.s.patch("preferences", { values });
+  const updated = core.s.patch("preferences", { values });
+  if (Object.keys(changes).some((key) => Object.hasOwn(workspaceLimits, key)))
+    core.scheduleDrain();
+  return updated;
 }

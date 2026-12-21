@@ -1,5 +1,4 @@
 import { authorizeSkill } from "./fixture.ts";
-import { meetingRule as spec } from "./meetingRule.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { action, slash } from "../packages/core/commands.ts";
@@ -56,12 +55,11 @@ test("editing a turn replaces the suffix atomically and rebuilds the next prompt
   assert.equal(prompt.quote?.id, prefix[1].id);
   assert.equal(next.seq, 3);
   assert.equal(next.text, body.text);
-  assert.equal(prompt.topic?.title, "项目 A");
   assert.doesNotMatch(JSON.stringify(prompt), /废弃|项目 B/);
   assert.equal(s.search("废弃会议内容").length, 0);
   assert.throws(
     () => chats.send(id, { ...input("过期草稿"), historyRevision: 0 }),
-    /已回退/,
+    /rewound/,
   );
   await idle(core);
   const reopened = await restart();
@@ -143,7 +141,7 @@ test("composer accepts concurrent read updates but rejects a stale permission ch
   assert.equal(core.chats.change("main", change).permission, "plan");
   assert.throws(
     () => core.chats.change("main", { ...change, permission: "ask" }),
-    /助手设置已更新/,
+    /Assistant settings updated/,
   );
 });
 test("slash approval is tied to the exact preview revision", async (ctx) => {
@@ -218,7 +216,7 @@ test("an agent-authored message rule consumes just its matching input with the b
             op: "eq",
             value: "收件确认",
           },
-          { type: "remind", template: "已确认 · {{event.source}}" },
+          { type: "message", template: "已确认 · {{event.source}}" },
         ],
       },
     },
@@ -238,33 +236,63 @@ test("an agent-authored message rule consumes just its matching input with the b
   await idle(core);
   assert.equal(calls, 1);
 });
-test("meeting rule fires once on a conflict, stays deterministic otherwise", async (ctx) => {
+test("selector rule dedupes by schedule keys, stays deterministic on once, and falls back on unknown", async (ctx) => {
   const { core } = fixture(ctx);
   const calls: string[] = [];
   core.runtime.run = async (request) => {
     calls.push(request.input);
     return "建议";
   };
-  core.tree.save("main", "会前处理", spec);
+  core.tree.save("main", "日程分流", {
+    on: "schedule.due",
+    dedupeBy: ["event.scheduleId", "event.dueAt"],
+    root: {
+      type: "selector",
+      children: [
+        {
+          type: "sequence",
+          children: [
+            { type: "condition", path: "event.repeat", op: "eq", value: "daily" },
+            { type: "agent", reason: "请整理每日简报" },
+          ],
+        },
+        {
+          type: "sequence",
+          children: [
+            { type: "condition", path: "event.repeat", op: "eq", value: "once" },
+            { type: "remind", template: "{{event.title}} 即将开始" },
+          ],
+        },
+        { type: "remind", template: "{{event.title}} 重复类型待核实" },
+      ],
+    },
+  });
   const now = Date.now();
-  core.meeting("main", "评审", now + 600000);
-  await core.poll(now + 1);
-  await core.poll(now + 2);
+  const once = core.schedule("main", "评审", now + 1000, "once");
+  await core.poll(now + 1001);
+  await core.poll(now + 1002);
   assert.equal(core.s.all("inbox").length, 1);
   assert.equal(core.s.queue().length, 0);
   assert.equal(core.s.all("run").length, 0);
-  core.meeting("main", "设计讨论", now + 700000);
-  await core.poll(now + 100001);
-  await core.poll(now + 100002);
+  const daily = core.schedule("main", "早报", now + 2000, "daily");
+  await core.poll(now + 2001);
+  await core.poll(now + 2002);
   assert.equal(calls.length, 1);
-  assert.match(calls[0], /撞会/);
-  const event = {
-    kind: spec.on,
-    meetingId: "more",
-    startsAt: now,
+  assert.match(calls[0], /每日简报/);
+  await core.fire("main", {
+    kind: "schedule.due",
+    scheduleId: daily.id,
+    dueAt: now + 2000,
+    title: "早报",
+    repeat: "daily",
+  });
+  assert.equal(calls.length, 1);
+  await core.fire("main", {
+    kind: "schedule.due",
+    scheduleId: once.id,
+    dueAt: now + 9000,
     title: "周会",
-  };
-  await core.fire("main", event);
+  });
   assert.match(
     core.s.all("inbox").find((row) => row.body.includes("周会"))!.body,
     /待核实/,

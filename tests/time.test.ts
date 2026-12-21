@@ -70,7 +70,7 @@ test("timestamps render byte-identically in UTC and Shanghai processes with an e
   assert.match(
     output.turn,
     new RegExp(
-      `【Current time】\\n${local.replaceAll("+", "\\+")} 星期五 Asia/Shanghai`,
+      `【Current time】\\n${local.replaceAll("+", "\\+")} Friday Asia/Shanghai`,
     ),
   );
 });
@@ -80,7 +80,7 @@ test("the current time block and message headers share the same timestamp", () =
   const [header] = output.history.split("\n");
   const timeLine = output.turn.split("\n")[1];
   assert.equal(header, `【User · ${local}】`);
-  assert.equal(timeLine, `${local} 星期五 Asia/Shanghai`);
+  assert.equal(timeLine, `${local} Friday Asia/Shanghai`);
   assert.ok(header.includes(local) && timeLine.startsWith(local));
 });
 
@@ -101,8 +101,8 @@ test("task progress entries carry local timestamps and server-derived relative s
   assert.ok(entry);
   assert.match(entry.createdAt, timestampPattern);
   assert.match(entry.updatedAt, timestampPattern);
-  const ago = /^(刚刚|\d+ 秒前|\d+ 分钟前|\d+ 小时( \d+ 分钟)?前|\d+ 天( \d+ 小时)?前)$/;
-  const elapsed = /^已运行 \d+ (秒|分钟|小时( \d+ 分钟)?|天( \d+ 小时)?)$/;
+  const ago = /^(just now|\d+ seconds? ago|\d+ minutes? ago|\d+ hours?( \d+ minutes?)? ago|\d+ days?( \d+ hours?)? ago)$/;
+  const elapsed = /^Running for \d+ (seconds?|minutes?|hours?( \d+ minutes?)?|days?( \d+ hours?)?)$/;
   assert.match(entry.createdAgo, ago);
   assert.match(entry.updatedAgo, ago);
   assert.ok(entry.runningFor);

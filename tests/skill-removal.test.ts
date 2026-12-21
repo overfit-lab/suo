@@ -23,11 +23,11 @@ test("skill deletion across chats respects revisions, current version and rule r
       id: first.id,
       expectedRevision: first.revision,
     }),
-    /已变更/,
+    /changed/,
   );
   await assert.rejects(
     action(core, "main", "skill.delete", { id: second.id }),
-    /已变更/,
+    /changed/,
   );
   const rule = core.tree.save("main", "整理规则", {
     on: "message.received",
@@ -58,11 +58,11 @@ test("agent approval covers all skill versions and expires on a new version", as
   };
   const denied = remove(first);
   await decide(false);
-  await assert.rejects(denied, /授权/);
+  await assert.rejects(denied, /[Aa]uthoriz/);
   const stale = remove(first);
   const next = core.skills.learn("main", draft, first.id);
   await decide(true);
-  await assert.rejects(stale, /已变更/);
+  await assert.rejects(stale, /changed/);
   const allowed = remove(next);
   await decide(true);
   await allowed;

@@ -30,7 +30,6 @@ import {
 } from "./components/ui/command";
 import {
   ArrowDown,
-  Slash,
   ArrowUp,
   FileText,
   Paperclip,
@@ -42,8 +41,8 @@ import { action, type Message } from "./api";
 import { IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { ComposerOptions } from "./ComposerOptions";
-import { Landscape } from "./Landscape";
-import { assistantSetup } from "./api";
+import { ContextMeter } from "./ContextMeter";
+import { Welcome } from "./Welcome";
 import type { Workspace } from "./main";
 import { useChat } from "./useChat";
 import { Avatar } from "./Avatar";
@@ -79,6 +78,7 @@ export function Chat(work: Workspace) {
     log,
     follow,
     messages,
+    contextUsage,
     timeline,
     empty,
     suggestions,
@@ -88,7 +88,6 @@ export function Chat(work: Workspace) {
     change,
     send,
     add,
-    shortcuts,
   } = state;
   return (
     <div
@@ -109,23 +108,7 @@ export function Chat(work: Workspace) {
         </div>
       )}
       {empty ? (
-        <div className="greeting">
-          <Landscape />
-          <h1>{chat.id === "main" ? "你好，我是" + name : chat.title}</h1>
-          <p>
-            {chat.id === "main"
-              ? "今天有什么需要我帮忙的？"
-              : "在这里开始一段新的对话"}
-          </p>
-          {!(chat.backend || data.preferences["agent.default"]) && (
-            <Button
-              variant="outline"
-              onClick={() => show("设置", assistantSetup(data).section)}
-            >
-              {assistantSetup(data).title}
-            </Button>
-          )}
-        </div>
+        <Welcome {...{ data, chat, name, show }} />
       ) : (
         <ScrollArea
           className="log-frame"
@@ -234,11 +217,7 @@ export function Chat(work: Workspace) {
         {chat.archived ? (
           <Button onClick={() => edit({ archived: false })}>恢复聊天</Button>
         ) : (
-          <>
-            {canChooseProject(chat) && (
-              <ProjectPicker work={work} position="draft" />
-            )}
-            <div className="composer">
+          <div className="composer">
               <Popover
                 open={suggestions.length > 0}
                 onOpenChange={(open) => {
@@ -323,7 +302,7 @@ export function Chat(work: Workspace) {
                     readOnly={busy}
                     rows={1}
                     value={text}
-                    onChange={(event) => change(event.target.value)}
+                    onValueChange={change}
                     onKeyDown={(event) => {
                       if (
                         event.nativeEvent.isComposing ||
@@ -382,21 +361,12 @@ export function Chat(work: Workspace) {
                 >
                   <Paperclip />
                 </IconButton>
-                {!text && (
-                  <IconButton
-                    className="slash-action"
-                    label="快捷操作"
-                    disabled={busy}
-                    onClick={() => {
-                      change("/");
-                      textarea.current?.focus();
-                    }}
-                  >
-                    <Slash />
-                  </IconButton>
-                )}
-                {chat.id === "main" && !chat.shared && (
+                {chat.id === "main" && !chat.shared ? (
                   <ProjectPicker work={work} position="composer" />
+                ) : (
+                  canChooseProject(chat) && (
+                    <ProjectPicker work={work} position="draft" />
+                  )
                 )}
                 <ComposerOptions {...{ chat, data, edit, show, panel }} />
                 {running &&
@@ -412,6 +382,11 @@ export function Chat(work: Workspace) {
                       补充指令
                     </Button>
                   )}
+                <ContextMeter
+                  chatId={chat.id}
+                  usage={contextUsage}
+                  disabled={busy || !!running}
+                />
                 {running && !text && !files.length ? (
                   <IconButton
                     label="停止"
@@ -433,25 +408,6 @@ export function Chat(work: Workspace) {
                 )}
               </div>
             </div>
-          </>
-        )}
-        {empty && !chat.archived && (
-          <div className="shortcuts">
-            {shortcuts.map(([label, Icon, prefix]) => (
-              <Button
-                variant="plain"
-                size="plain"
-                key={label}
-                onClick={() => {
-                  change(text.startsWith("/") ? prefix : prefix + text);
-                  textarea.current?.focus();
-                }}
-              >
-                <Icon />
-                {label}
-              </Button>
-            ))}
-          </div>
         )}
       </div>
       {!panel && result && (

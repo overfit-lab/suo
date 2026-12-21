@@ -46,13 +46,13 @@ function read(path: string, limit?: number) {
     const stat = fstatSync(fd);
     ensure(
       stat.isFile() && stat.nlink === 1 && stat.size <= 2_000_000,
-      "只支持 2 MB 以内的普通文本文件",
+      "Only regular text files up to 2 MB are supported",
     );
     const buffer = limit && stat.size > limit ? Buffer.alloc(limit) : undefined;
     const bytes = buffer
       ? buffer.subarray(0, readSync(fd, buffer))
       : readFileSync(fd);
-    ensure(!bytes.includes(0), "不支持二进制文件");
+    ensure(!bytes.includes(0), "Binary files are not supported");
     return {
       content: new TextDecoder("utf-8", {
         fatal: true,
@@ -83,11 +83,11 @@ export const localHost: Host = {
     try {
       const directory = realpathSync(folder);
       const stat = statSync(directory, { bigint: true });
-      ensure(stat.isDirectory(), "请选择一个目录");
+      ensure(stat.isDirectory(), "Choose a directory");
       return { directory, identity: `${stat.dev}:${stat.ino}` };
     } catch (error) {
       if (error instanceof Problem) throw error;
-      throw new Problem("请检查目录是否存在且可访问");
+      throw new Problem("Check that the directory exists and is accessible");
     }
   },
   async lstat(root, rel): Promise<HostStat> {
@@ -122,16 +122,16 @@ export const localHost: Host = {
   },
   async readSkill(root, rel, limit) {
     const dir = skillRoot(root);
-    ensure(dir, "工作区技能目录不可用", 403);
+    ensure(dir, "Workspace skills directory is unavailable", 403);
     const path = await locate(this, dir, rel);
-    ensure(skillRoot(root) === dir, "工作区技能目录已变化", 403);
+    ensure(skillRoot(root) === dir, "Workspace skills directory changed", 403);
     return read(path, limit).content;
   },
   async writeText(root, rel, content, prior) {
     const bytes = Buffer.byteLength(content);
     ensure(
       bytes <= 2_000_000 && !content.includes("\0"),
-      "文件过大或包含二进制数据",
+      "File is too large or contains binary data",
     );
     const path = rel === "." ? root : join(root, rel);
     const tmp = join(dirname(path), "." + uid("suo"));
@@ -142,7 +142,7 @@ export const localHost: Host = {
     });
     try {
       if (prior) {
-        ensure(read(path).hash === prior.hash, "文件已变更，请重新读取", 409);
+        ensure(read(path).hash === prior.hash, "File changed; read it again", 409);
         renameSync(tmp, path);
       } else linkSync(tmp, path);
     } finally {

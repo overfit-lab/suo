@@ -2,14 +2,15 @@ import { useState } from "react";
 import { ClipboardCopy, Download } from "lucide-react";
 import { api, flash } from "./api";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
+
 import { Label } from "./components/ui/label";
 import {
   NativeSelect,
   NativeSelectOption,
 } from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
-import { triggerTitle, type Draft } from "./treeDraft";
+import type { Draft } from "./treeDraft";
+import { triggerTitle } from "./treeConditions";
 import { download } from "./treeExport";
 import type { TreeEditor } from "./useTreeEditor";
 import { summary } from "./TreeNodes";
@@ -19,7 +20,7 @@ function BranchSummary({ node, editor }: { node: Node; editor: TreeEditor }) {
   return (
     <li>
       {node.label && `${node.label} · `}
-      {summary(node, editor.data.skills)}
+      {summary(node, editor.data.skills, editor.limits)}
       {node.children && (
         <ul className="pl-4">
           {node.children.map((child, index) => (
@@ -128,7 +129,7 @@ export function TreeImport({
     <fieldset className="bt-form" disabled={busy}>
       <Label>
         选择文件
-        <Input
+        <input
           type="file"
           accept=".json,application/json"
           onChange={async (event) => {
@@ -142,7 +143,7 @@ export function TreeImport({
         <Textarea
           rows={4}
           value={text}
-          onChange={(event) => update(event.target.value)}
+          onValueChange={(nextValue) => update(nextValue)}
         />
       </Label>
       <Button variant="outline" disabled={!text.trim()} onClick={preview}>

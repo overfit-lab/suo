@@ -1,54 +1,82 @@
+import { providerIds } from "../contracts/tree.ts";
 import {
   actionsFor,
-  branchNames,
   defaultParent,
-  phaseNames,
 } from "../contracts/behavior.ts";
 import { conditionOperators } from "./evaluator.ts";
+import {
+  modelApprovalTypeNames,
+  modelBranchNames,
+  modelComparisonNames,
+  modelEventNames,
+  modelLearningNodeNames,
+  modelOperationNames,
+  modelPhaseNames,
+  modelProviderNames,
+  modelStopTargetNames,
+} from "./modelNames.ts";
 
 export const ruleGuide = {
   definition: {
-    parent: "所属分支，可选值见 parents；省略时按 defaultParent",
-    phase: "运行阶段，可选值见 phases",
-    on: "事件名（见 events）；context 阶段固定为 message；before_action 为工具名",
+    parent:
+      "Parent branch ID; see parents. Defaults to defaultParent when omitted.",
+    phase: "Run phase ID; see phases.",
+    on: "Trigger ID: an events key in the event phase (including clock.tick for periodic/scheduled rules), message in context, an operations key in before_action or after_action, or native/mcp for approval.",
     scope: {
-      conversationId: "限定到某个聊天",
-      projectId: "限定到某个项目",
+      conversationId: "Limit the rule to one chat.",
+      projectId: "Limit the rule to one project.",
     },
-    order: "数字，越小越先",
-    dedupeBy: ["用于去重的事实字段路径"],
-    root: "节点树",
+    order: "Number; lower values run first.",
+    dedupeBy: ["Fact paths used for deduplication."],
+    root: "Node tree.",
   },
   phases: actionsFor,
-  phaseNames,
-  parents: branchNames,
+  phaseNames: modelPhaseNames,
+  providers: providerIds,
+  providerNames: modelProviderNames,
+  comparisons: modelComparisonNames,
+  parents: modelBranchNames,
+  stopTargets: modelStopTargetNames,
+  events: modelEventNames,
+  operations: modelOperationNames,
+  approvalTypes: modelApprovalTypeNames,
+  learningNodes: modelLearningNodeNames,
   defaultParent,
   nodes: {
+    when:
+      "Every node accepts a condition {path,op,value} or {path,op,ref}; combine conditions with {all:[...]}, {any:[...]} or {not:...}. ref points to another fact path. Time facts include now, hour, minute, weekday and quiet.",
     groups: {
-      selector: "依次尝试子节点，第一个成功的生效",
-      sequence: "依次执行子节点，全部成功才成功",
+      selector: "Try children in order; the first success wins.",
+      sequence: "Run children in order; all must succeed.",
       parallel:
-        "policy 为 all（默认）时全部成功，any 时任一成功，提前确定结果时停止其余子节点。collect 等待全部结束并收集执行错误。",
-      timeout: "子节点超过 seconds 秒后停止并返回失败",
-      retry: "失败时重试 count 次，仅一个子节点",
-      cooldown: "seconds 秒冷却，仅一个子节点",
-      inverter: "取反子节点结果，仅一个子节点",
-      force_success: "子节点结果为 success 或 failure 时视为成功，仅一个子节点",
+        "policy all (default) requires all children to succeed; any succeeds when one child succeeds and stops the remaining children once the result is decided; collect waits for all children and collects failures.",
+      timeout: "Stop the single child after seconds and return failure.",
+      retry: "Retry the single child up to count times on failure.",
+      cooldown:
+        "Run the single child; while cooling down it fails immediately without running, and a successful child starts a cooldown lasting seconds.",
+      inverter: "Invert the single child's result.",
+      force_success:
+        "Treat both success and failure from the single child as success.",
     },
     condition: {
-      path: "事实路径，如 event.text",
+      path: "Fact path, for example event.text.",
       op: conditionOperators,
-      value: "比较值；in 使用数组",
+      value: "Value to compare; in uses an array.",
     },
     leaf: {
-      remind: "发送提醒，template 支持 {{path}} 占位",
+      remind:
+        "Send to the inbox. template is the body and titleTemplate defaults to the rule title; both support {{path}} placeholders.",
+      message:
+        "Send to the current chat. template supports {{path}} placeholders. The message stays available to the assistant afterwards.",
       agent:
-        "交给助手。reason 可填工作要求，agent 可填 agent_list 中的助手标识，省略时跟随聊天或任务。助手和技能可填 output，后续节点通过 results.名称 读取结果。",
-      skill: "调用程序技能，锁定 skillId 和 version",
-      nothing: "结束并视为已处理",
-      stop: "操作前拒绝本次操作。其他阶段默认停止本次执行，操作完成后同时停止发起操作的执行。target 填 branch 时仅结束当前规则。",
-      inject: "注入上下文，template 或 memory（记忆地址数组）",
-      ask: "请求用户审批",
+        "Hand off to an assistant. reason sets the work request and agent selects an assistant ID from agent_list; omit agent to follow the chat or task. Assistant and skill nodes can set output for later nodes to read from results.<name>.",
+      skill: "Run a program skill; lock skillId and version.",
+      nothing: "End and treat the work as handled.",
+      stop:
+        "In before_action, block the operation. In other phases, stop the current execution and cancel the turn or task that initiated the operation; set target to a stopTargets key (branch stops only the current top-level rule).",
+      inject:
+        "Inject context from template, memory (array of memory addresses) or providers (array of source names).",
+      ask: "Request user approval.",
     },
   },
 };

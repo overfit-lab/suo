@@ -27,7 +27,7 @@
   color: var(--muted);
 }
 .qq-account > button[data-variant="ghost"]:hover {
-  color: #bc4e40;
+  color: var(--destructive);
 }
 .qq-id {
   font:

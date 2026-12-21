@@ -53,7 +53,8 @@ function session(t: TestContext) {
 
 test("a one-time folder approval waits in the worker while the owner continues chatting", async (t) => {
   const { core, directory } = session(t);
-  core.runtime.run = async ({ tools, input }) => {
+  core.runtime.run = async ({ tools, input, context }) => {
+    if (context.reports?.length) return String(context.reports[0].result ?? "");
     if (input === "下一轮") {
       await assert.rejects(tools.read.call({ path: "example.ts" }));
       return "默认项目";
@@ -88,6 +89,8 @@ test("a one-time folder approval waits in the worker while the owner continues c
   assert.equal(core.s.msg(followup.messageId).status, "done");
   assert.equal(core.s.messages("main").at(-1)!.text, "默认项目");
   await consent(core);
+  await idle(core);
+  await core.poll();
   await idle(core);
   assert.match(core.s.messages("main").at(-1)!.text, /take notes/);
   assert.equal(addedProjects(core).length, 0);
@@ -135,7 +138,7 @@ test("a workspace task can receive a directory from the owner, with shell comman
   assert.equal(addedProjects(core).length, 0);
   assert.throws(
     () => core.controlTask(task.id, "resume", { confirmed: true }),
-    /授权已失效/,
+    /authorization expired/,
   );
 });
 
@@ -176,7 +179,7 @@ test("binding through a pending task persists the directory, reuses the project 
   assert.equal(next.s.need(chat.id).projectId, defaultProjectId);
   await action(next, "main", "project.unbind", { id: project.id });
   for (const tools of [main, other])
-    await assert.rejects(tools.read.call({ path: "example.ts" }), /授权/);
+    await assert.rejects(tools.read.call({ path: "example.ts" }), /authoriz/);
 });
 
 test("owner denial, cancellation and timeout never create a task or bind a directory", async (t) => {
@@ -188,15 +191,15 @@ test("owner denial, cancellation and timeout never create a task or bind a direc
       directory,
       auto: false,
     }),
-    /拒绝/,
+    /denied/,
   );
   await consent(core, false);
   await no;
   assert.equal(core.s.all("task").length, 0);
-  await assert.rejects(tools.workspace_request.call(args), /拒绝/);
+  await assert.rejects(tools.workspace_request.call(args), /denied/);
   assert.equal(core.s.all("approval").length, 1);
   const next = registry(core, "main", uid(), ctrl.signal);
-  const timeout = assert.rejects(next.workspace_request.call(args), /过期/);
+  const timeout = assert.rejects(next.workspace_request.call(args), /expired/);
   await core.poll(pending(core).expires + 1);
   await timeout;
   const interrupted = assert.rejects(next.workspace_request.call(args));
@@ -227,7 +230,7 @@ test("approval is tied to the real directory, preview and current permissions", 
   symlinkSync(directory, alias, "dir");
   const reading = assert.rejects(
     tools.workspace_request.call({ ...args, directory: alias }),
-    /拒绝/,
+    /denied/,
   );
   const a = pending(core);
   assert.equal(a.details.directory, directory);
@@ -237,13 +240,13 @@ test("approval is tied to the real directory, preview and current permissions", 
   const old = join(folder(t), "old");
   renameSync(directory, old);
   mkdirSync(directory);
-  await assert.rejects(consent(core, true, { bind: true }), /目录已变化/);
+  await assert.rejects(consent(core, true, { bind: true }), /Directory changed/);
   await consent(core, false);
   await reading;
   const next = registry(core, "main", uid(), AbortSignal.timeout(5000));
-  const another = assert.rejects(next.workspace_request.call(args), /拒绝/);
+  const another = assert.rejects(next.workspace_request.call(args), /denied/);
   core.chats.change("main", { permission: "plan" });
-  await assert.rejects(consent(core, true, { bind: true }), /授权已改变/);
+  await assert.rejects(consent(core, true, { bind: true }), /authorization changed/);
   await consent(core, false);
   await another;
   assert.equal(addedProjects(core).length, 0);
@@ -333,7 +336,7 @@ test("restarting discards a one-time grant before a queued task can run", async 
   assert.equal(next.s.need(task.id).status, "needs_review");
   assert.throws(
     () => next.controlTask(task.id, "resume", { confirmed: true }),
-    /授权已失效/,
+    /authorization expired/,
   );
   const worker = registry(next, "main", uid(), AbortSignal.timeout(5000), {
     worker: task,
@@ -409,7 +412,7 @@ test("replacing a bound folder requires renewed consent and keeps older tasks re
   renameSync(directory, join(folder(t), "old"));
   mkdirSync(directory);
   writeFileSync(join(directory, "example.ts"), "new contents");
-  await assert.rejects(tools.read.call({ path: "example.ts" }), /目录已变化/);
+  await assert.rejects(tools.read.call({ path: "example.ts" }), /Directory changed/);
   const renewed = tools.workspace_request.call(args);
   await consent(core, true, { bind: true });
   await renewed;
@@ -422,5 +425,5 @@ test("replacing a bound folder requires renewed consent and keeps older tasks re
     registry(core, "main", uid(), ctrl.signal, { worker: task }).read,
     undefined,
   );
-  assert.throws(() => core.controlTask(task.id, "start"), /授权已失效/);
+  assert.throws(() => core.controlTask(task.id, "start"), /authorization expired/);
 });
