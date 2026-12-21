@@ -118,6 +118,8 @@ export function queueReport(
   key: string,
   text: string,
   agent?: string,
+  model?: string,
+  effort?: string,
 ) {
   const results = reportsFor(store, chat, report);
   if (
@@ -147,6 +149,8 @@ export function queueReport(
           taskReport: report,
           ...selection,
           agent,
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
           separate: true,
         },
         "automation",

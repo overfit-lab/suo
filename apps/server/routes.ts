@@ -34,7 +34,10 @@ import {
   commands,
   workspaceDirectory,
 } from "../../packages/contracts/index.ts";
-import { feedSubscribeInput } from "../../packages/contracts/feed.ts";
+import {
+  feedSubscribeInput,
+  feedUpdateInput,
+} from "../../packages/contracts/feed.ts";
 import { sanitize } from "../../packages/context/index.ts";
 import { contextUsage } from "../../packages/context/usage.ts";
 import { resolveChatModel } from "../../packages/context/modelSettings.ts";
@@ -105,10 +108,7 @@ export function registerRoutes({
         pending.add(key);
         try {
           const data = await response();
-          if (data?.id && s.get(data.id))
-            s.once("op:" + key, [method, req.url, args], () => ({
-              id: data.id,
-            }));
+          s.once("op:" + key, [method, req.url, args], () => data ?? null);
           return data;
         } finally {
           pending.delete(key);
@@ -164,6 +164,9 @@ export function registerRoutes({
   route("GET", "/feeds", () => core.feeds.list());
   route("POST", "/feeds", async (_, body) =>
     core.feeds.subscribe(feedSubscribeInput.parse(body)),
+  );
+  route("PATCH", "/feeds/:id", (id, body) =>
+    core.feeds.update(id, feedUpdateInput.parse(body)),
   );
   route("DELETE", "/feeds/:id", (id) => core.feeds.unsubscribe(id));
   route("POST", "/feeds/poll", async (_, body) => {

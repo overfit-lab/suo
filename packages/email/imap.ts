@@ -100,8 +100,11 @@ interface ImapResponse {
   status: string;
 }
 
+const MAX_IMAP_BUFFER = 16 * 1024 * 1024;
+
 export class ImapClient {
   #socket: Duplex;
+  #timeoutMs: number;
   #buffer = Buffer.alloc(0);
   #waiters: (() => void)[] = [];
   #ended = false;
@@ -109,34 +112,39 @@ export class ImapClient {
   #seq = 0;
   capabilities = new Set<string>();
 
-  private constructor(socket: Duplex) {
+  private constructor(socket: Duplex, timeoutMs: number) {
     this.#socket = socket;
+    this.#timeoutMs = timeoutMs;
     socket.on("data", (chunk: Buffer) => {
+      if (this.#buffer.length + chunk.length > MAX_IMAP_BUFFER) {
+        this.#fail(new Problem("IMAP response exceeded buffer limit"));
+        return;
+      }
       this.#buffer = Buffer.concat([this.#buffer, chunk]);
       this.#wake();
     });
-    socket.on("error", (err) => {
-      this.#error = err;
-      this.#ended = true;
-      this.#wake();
-    });
+    socket.on("error", (err) => this.#fail(err));
     socket.on("close", () => {
       this.#ended = true;
       this.#wake();
     });
   }
 
+  #fail(err: Error) {
+    if (!this.#error) this.#error = err;
+    this.#ended = true;
+    this.#socket.destroy();
+    this.#wake();
+  }
+
   static async connect(
     host: string,
     options: { port?: number; timeoutMs?: number; transport?: ImapTransport } = {},
   ) {
+    const timeoutMs = options.timeoutMs ?? 30_000;
     const connect = options.transport ?? defaultConnect;
-    const socket = await connect(
-      host,
-      options.port ?? 993,
-      options.timeoutMs ?? 30_000,
-    );
-    const client = new ImapClient(socket);
+    const socket = await connect(host, options.port ?? 993, timeoutMs);
+    const client = new ImapClient(socket, timeoutMs);
     const greeting = await client.#readLine();
     if (!greeting.startsWith("* OK") && !greeting.startsWith("* PREAUTH")) {
       client.close();
@@ -153,7 +161,19 @@ export class ImapClient {
   #waitForData() {
     if (this.#error) return Promise.reject(this.#error);
     if (this.#ended) return Promise.reject(new Problem("IMAP connection closed"));
-    return new Promise<void>((resolve) => this.#waiters.push(resolve));
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const err = new Problem("IMAP read timed out");
+        this.#fail(err);
+        reject(err);
+      }, this.#timeoutMs);
+      timer.unref();
+      this.#waiters.push(() => {
+        clearTimeout(timer);
+        if (this.#error) reject(this.#error);
+        else resolve();
+      });
+    });
   }
 
   async #readLine(): Promise<string> {

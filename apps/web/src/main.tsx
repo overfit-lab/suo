@@ -233,8 +233,7 @@ function App() {
             <Panel
               {...workspace}
               chat={
-                chat.id === "new" &&
-                !(panel === "设置" && workspace.section === "assistants")
+                chat.id === "new"
                   ? data.chats.find((c) => c.id === "main")!
                   : chat
               }

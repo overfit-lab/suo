@@ -102,7 +102,8 @@ export function AssistantSettings({
     try {
       const found = await api<string[]>("assistants/refresh", {});
       refresh();
-      void query.invalidateQueries({ queryKey: ["options"] });
+      for (const key of ["options", "agents", "models"])
+        void query.invalidateQueries({ queryKey: [key] });
       flash(found.length ? `找到 ${found.length} 个助手` : "未找到本机助手");
     } finally {
       setSearching(false);

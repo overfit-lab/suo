@@ -411,6 +411,8 @@ function queueAgent(
       id,
       text === event.title ? "任务进展 · " + text : text,
       agent,
+      model,
+      effort,
     );
     return;
   }

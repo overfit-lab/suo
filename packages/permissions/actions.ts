@@ -231,14 +231,24 @@ export function requestMcp(
   });
   if (!cell) return { status: "pending_approval", id: a.id };
   return new Promise<unknown>((resolve, reject) => {
-    const cancel = () => {
-      expireApproval(this.s, a);
-      this.waiting.delete(a.id);
-      reject(cell.reason);
-    };
-    this.waiting.set(a.id, (allowed, result) => {
+    const cleanup = () => {
+      clearTimeout(timer);
       this.waiting.delete(a.id);
       cell.removeEventListener("abort", cancel);
+    };
+    const cancel = () => {
+      cleanup();
+      expireApproval(this.s, a);
+      reject(cell.reason);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      expireApproval(this.s, a);
+      reject(new Problem("Approval expired", 408));
+    }, Math.max(0, a.expires - Date.now()));
+    timer.unref();
+    this.waiting.set(a.id, (allowed, result) => {
+      cleanup();
       if (allowed && result !== undefined) resolve(JSON.parse(result));
       else reject(new Problem(result || "Connected tool was not approved", 403));
     });

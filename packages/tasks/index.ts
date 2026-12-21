@@ -222,8 +222,7 @@ export function controlTask(
   }
   if (
     ["start", "resume", "retry", "continue"].includes(op) &&
-    old.access.workspace !== "none" &&
-    !old.temporaryWorkspace
+    old.access.workspace !== "none"
   ) {
     const grant = taskWorkspace(this.s, old);
     ensure(

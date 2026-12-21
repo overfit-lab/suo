@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCheck, Inbox as Tray, ShieldAlert, Trash2 } from "lucide-react";
 import { action, api, timestamp, type Item } from "./api";
+import { Button } from "./components/ui/button";
 import {
   Popover,
   PopoverContent,
@@ -22,13 +24,49 @@ export function InboxPopover({
   const { total, unread } = data.inbox;
   const readCount = Math.max(0, total - unread);
   const badgeCount = unread + data.approvals.length;
+  const [filter, setFilter] = useState<"active" | "archived">("active");
+  const [extraRows, setExtraRows] = useState<Item[]>([]);
+  const [extraNext, setExtraNext] = useState<string | null | undefined>(
+    undefined,
+  );
+  const [loadingMore, setLoadingMore] = useState(false);
+
   const inbox = useQuery({
-    queryKey: ["inbox-popover", data.cursor],
+    queryKey: ["inbox-popover", filter, data.cursor],
     queryFn: () =>
-      api<{ rows: Item[]; next: string | null }>("inbox?filter=active"),
+      api<{ rows: Item[]; next: string | null }>(`inbox?filter=${filter}`),
     enabled: open,
   });
-  const items = inbox.data?.rows ?? [];
+  const baseRows = inbox.data?.rows ?? [];
+  const seen = new Set(baseRows.map((r) => r.id));
+  const items = [
+    ...baseRows,
+    ...extraRows.filter((r) => !seen.has(r.id)),
+  ];
+  const nextCursor =
+    extraNext !== undefined ? extraNext : (inbox.data?.next ?? null);
+
+  function switchFilter(next: "active" | "archived") {
+    if (next === filter) return;
+    setFilter(next);
+    setExtraRows([]);
+    setExtraNext(undefined);
+  }
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await api<{ rows: Item[]; next: string | null }>(
+        `inbox?filter=${filter}&cursor=${encodeURIComponent(nextCursor)}`,
+      );
+      setExtraRows((prev) => [...prev, ...page.rows]);
+      setExtraNext(page.next);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   const { mutate, isPending } = useMutation({
     mutationFn: ({ op, row }: { op: string; row?: Item }) =>
       action(
@@ -65,8 +103,23 @@ export function InboxPopover({
         className="topbar-popover inbox-popover"
       >
         <div className="topbar-popover-header">
-          <span>收件箱</span>
-          {total > 0 && (
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant={filter === "active" ? "secondary" : "ghost"}
+              onClick={() => switchFilter("active")}
+            >
+              收件箱
+            </Button>
+            <Button
+              size="sm"
+              variant={filter === "archived" ? "secondary" : "ghost"}
+              onClick={() => switchFilter("archived")}
+            >
+              已归档
+            </Button>
+          </div>
+          {filter === "active" && total > 0 && (
             <div className="topbar-popover-actions">
               <IconButton
                 label="全部标为已读"
@@ -86,49 +139,67 @@ export function InboxPopover({
           )}
         </div>
         <div className="topbar-popover-list">
-          {data.approvals.map((row) => (
-            <button
-              type="button"
-              key={row.id}
-              className="inbox-popover-item is-approval"
-              onClick={() => {
-                onOpenChange(false);
-                go(row.chat);
-              }}
-            >
-              <ShieldAlert className="size-3.5 shrink-0" />
-              <div className="inbox-popover-copy">
-                <span className="truncate">{row.title}</span>
-                <time>
-                  等待确认 · {timestamp(row.created, data.preferences.timezone)}
-                </time>
-              </div>
-            </button>
-          ))}
+          {filter === "active" &&
+            data.approvals.map((row) => (
+              <button
+                type="button"
+                key={row.id}
+                className="inbox-popover-item is-approval"
+                onClick={() => {
+                  onOpenChange(false);
+                  go(row.chat);
+                }}
+              >
+                <ShieldAlert className="size-3.5 shrink-0" />
+                <div className="inbox-popover-copy">
+                  <span className="truncate">{row.title}</span>
+                  <time>
+                    等待确认 · {timestamp(row.created, data.preferences.timezone)}
+                  </time>
+                </div>
+              </button>
+            ))}
           {inbox.isPending ? (
             <p className="topbar-popover-empty" role="status">
               正在读取通知…
             </p>
-          ) : !items.length && !data.approvals.length ? (
-            <p className="topbar-popover-empty">暂无通知</p>
+          ) : !items.length &&
+            (filter === "archived" || !data.approvals.length) ? (
+            <p className="topbar-popover-empty">
+              {filter === "archived" ? "暂无已归档通知" : "暂无通知"}
+            </p>
           ) : (
-            items.slice(0, 15).map((row) => (
-              <button
-                type="button"
-                key={row.id}
-                className="inbox-popover-item"
-                data-unread={!row.read || undefined}
-                onClick={() => openNotice(row)}
-              >
-                <div className="inbox-popover-copy">
-                  <span className="truncate">{row.title}</span>
-                  <time>
-                    {timestamp(row.created, data.preferences.timezone)}
-                  </time>
+            <>
+              {items.map((row) => (
+                <button
+                  type="button"
+                  key={row.id}
+                  className="inbox-popover-item"
+                  data-unread={!row.read || undefined}
+                  onClick={() => openNotice(row)}
+                >
+                  <div className="inbox-popover-copy">
+                    <span className="truncate">{row.title}</span>
+                    <time>
+                      {timestamp(row.created, data.preferences.timezone)}
+                    </time>
+                  </div>
+                  {!row.read && <i aria-label="未读" />}
+                </button>
+              ))}
+              {nextCursor && (
+                <div className="p-2 text-center">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={loadingMore}
+                    onClick={() => void loadMore()}
+                  >
+                    {loadingMore ? "加载中…" : "加载更多"}
+                  </Button>
                 </div>
-                {!row.read && <i aria-label="未读" />}
-              </button>
-            ))
+              )}
+            </>
           )}
         </div>
       </PopoverContent>

@@ -164,7 +164,7 @@ async function run() {
         }
         const { messageId } = await request("conversations/main/messages", {
           text: steer ? steer[1] : text.replace(/^\/\//, "/"),
-          mode: steer ? "steer" : "now",
+          mode: "steer",
           clientMessageId: crypto.randomUUID(),
         });
         if (rl || steer) continue;

@@ -103,13 +103,8 @@ export function actionScope(
   if (
     !project?.binding ||
     !effect ||
-    (details.directory && !copy && project.directory !== details.directory)
-  )
-    return { authority };
-  if (
-    !details.directory &&
-    !(project.connector && project.connector === details.connector) &&
-    !(project.projectKind === "browser" && details.name === "browser")
+    !details.directory ||
+    (!copy && project.directory !== details.directory)
   )
     return { authority };
   let persistent = authority !== "other" && effect !== "login";

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Credentials } from "../storage/credentials.ts";
 import { ensure, Problem } from "../storage/index.ts";
+import { publicUrl } from "./web.ts";
 
 const PROTOCOL_VERSION = "2025-06-18";
 const EARLY_REFRESH_MS = 60_000;
@@ -45,7 +46,9 @@ function oauthKey(id: string) {
   return `mcp_oauth:${id}`;
 }
 
-function requireHttpUrl(raw: unknown, label: string): string {
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function requireHttpUrl(raw: unknown, label: string, allowLoopback = false): string {
   const clean = String(raw ?? "").trim();
   let parsed: URL;
   try {
@@ -59,7 +62,9 @@ function requireHttpUrl(raw: unknown, label: string): string {
     `${label} 必须使用 http:// 或 https://`,
     400,
   );
-  return parsed.toString();
+  if (allowLoopback && loopbackHosts.has(parsed.hostname.toLowerCase()))
+    return parsed.toString();
+  return publicUrl(parsed.toString()).toString();
 }
 
 function canonicalResource(serverUrl: string): string {
@@ -96,9 +101,14 @@ function parseWwwAuthenticate(header: string): Record<string, string> {
   return out;
 }
 
-async function fetchJson(url: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(requireHttpUrl(url, "OAuth 地址"), {
+async function fetchJson(
+  url: string,
+  init?: RequestInit,
+  allowLoopback = false,
+): Promise<any> {
+  const res = await fetch(requireHttpUrl(url, "OAuth 地址", allowLoopback), {
     ...init,
+    redirect: "error",
     headers: {
       Accept: "application/json",
       "MCP-Protocol-Version": PROTOCOL_VERSION,

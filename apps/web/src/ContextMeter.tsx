@@ -14,6 +14,9 @@ const EMPTY_USAGE: ContextUsage = {
   window: null,
   remaining: null,
   ratio: null,
+  cacheHitRate: null,
+  cacheRead: 0,
+  cacheTotal: 0,
   source: "unknown",
   external: false,
   messages: 0,
@@ -52,6 +55,10 @@ export function ContextMeter({
   const current = usage ?? EMPTY_USAGE;
   const ratio = current.ratio ?? 0;
   const percent = current.ratio !== null ? Math.round(current.ratio * 100) : null;
+  const cachePercent =
+    current.cacheHitRate !== null
+      ? Math.round(current.cacheHitRate * 100)
+      : null;
   const dashOffset = CIRCUMFERENCE * (1 - ratio);
   const tone = toneFor(current.ratio);
   const canCompact =
@@ -59,18 +66,20 @@ export function ContextMeter({
 
   const label =
     percent !== null ? `上下文用量 ${percent}%` : "上下文用量";
+  const cacheSummary =
+    cachePercent !== null ? ` · 缓存命中 ${cachePercent}%` : "";
   const tooltip =
     percent !== null
-      ? `上下文用量 ${percent}%（已用 ${formatTokens(current.used)} / ${formatTokens(current.window)}）`
+      ? `上下文用量 ${percent}%（已用 ${formatTokens(current.used)} / ${formatTokens(current.window)}）${cacheSummary}`
       : current.window !== null
-        ? `上下文上限 ${formatTokens(current.window)} tokens`
+        ? `上下文上限 ${formatTokens(current.window)} tokens${cacheSummary}`
         : "上下文用量（发送消息后由当前助手上报）";
 
   async function compact() {
     if (!canCompact) return;
     setCompacting(true);
     try {
-      const result = await action(chatId, "compact", {});
+      const result = await action(chatId, "chat.compact", {});
       await query.invalidateQueries({ queryKey: ["messages", chatId] });
       flash(result?.message || "上下文已压缩");
       setOpen(false);
@@ -154,6 +163,18 @@ export function ContextMeter({
               {current.window !== null
                 ? `${formatTokens(current.window)} tokens`
                 : "由助手提供"}
+            </dd>
+          </div>
+          <div>
+            <dt>缓存命中率</dt>
+            <dd
+              title={
+                cachePercent !== null
+                  ? `缓存读取 ${formatTokens(current.cacheRead)} / 总输入 ${formatTokens(current.cacheTotal)} tokens`
+                  : undefined
+              }
+            >
+              {cachePercent !== null ? `${cachePercent}%` : "—"}
             </dd>
           </div>
         </dl>

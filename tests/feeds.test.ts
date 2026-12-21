@@ -199,6 +199,30 @@ test("feed service discovers alternate feeds, polls deltas, and reads persisted 
     /Unsupported article content type/,
   );
 
+  // Update modifies title, interval and URL, and rejects duplicate URLs.
+  await core.feeds.subscribe({
+    url: "https://example.com/other.xml",
+    title: "Other",
+  });
+  const edited = core.feeds.update(sub.subscribed.id, {
+    title: "Renamed Feed",
+    intervalSeconds: 1800,
+    url: "https://example.com/renamed.xml",
+  });
+  assert.equal(edited.feed.title, "Renamed Feed");
+  assert.equal(edited.feed.intervalSeconds, 1800);
+  assert.equal(edited.feed.url, "https://example.com/renamed.xml");
+  assert.equal(edited.feed.lastChecked, null);
+  assert.throws(
+    () =>
+      core.feeds.update(sub.subscribed.id, {
+        url: "https://example.com/other.xml",
+      }),
+    /已存在/,
+  );
+  assert.throws(() => core.feeds.update("missing_id", { title: "X" }), /not found/i);
+  core.feeds.unsubscribe("https://example.com/other.xml");
+
   // Unsubscribe removes feed.
   await tools.feed_unsubscribe.call({ id: sub.subscribed.id });
   const listed = await tools.feed_list.call({});

@@ -369,19 +369,6 @@ export function Chat(work: Workspace) {
                   )
                 )}
                 <ComposerOptions {...{ chat, data, edit, show, panel }} />
-                {running &&
-                  !!(text.trim() || files.length) &&
-                  !reply &&
-                  !text.startsWith("/") && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => send("steer")}
-                    >
-                      补充指令
-                    </Button>
-                  )}
                 <ContextMeter
                   chatId={chat.id}
                   usage={contextUsage}

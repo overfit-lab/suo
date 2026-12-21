@@ -330,44 +330,6 @@ test("owner, autonomous and external requests respect the project policy across 
   assert.ok(tools(chat).write);
 });
 
-test("an owner can open browser, desktop and space projects without mounting a local directory", async (t) => {
-  const { core, tools } = await setup(t);
-  const connector = core.s.put("connector", {
-    enabled: true,
-    title: "linked",
-    allowed: ["inspect"],
-    tools: [
-      {
-        name: "inspect",
-        remote: "inspect",
-        hash: "test",
-        schema: { type: "object" },
-      },
-    ],
-  });
-  for (const kind of ["browser", "desktop", "space"]) {
-    const project = await action(core, "main", "project.add", {
-      kind,
-      title: kind,
-      connector: connector.id,
-    });
-    const chat = core.chats.new({ work_in: project.id });
-    const registry = tools(chat.id);
-    assert.equal(registry.read, undefined);
-    assert.equal(registry.bash, undefined);
-    if (kind === "browser") assert.ok(registry.browser);
-    else assert.ok(registry.inspect);
-    const tool = kind === "browser" ? "browser" : "inspect";
-    await action(core, "main", "project.unbind", { id: project.id });
-    assert.equal(tools(chat.id)[tool], undefined);
-    await action(core, "main", "project.bind", {
-      id: project.id,
-      confirmed: true,
-    });
-    assert.ok(tools(chat.id)[tool]);
-  }
-});
-
 test("rewind includes background command writes and read-only commands work in large folders", async (t) => {
   const { core, open, directory } = await setup(t);
   const chat = open();

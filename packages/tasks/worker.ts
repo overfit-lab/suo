@@ -1,5 +1,5 @@
 import { blackboard } from "../autonomy/index.ts";
-import { saveRuleCooldowns } from "../behavior/cooldowns.ts";
+import { resolveContextDecision } from "../context/contextDecision.ts";
 import { generatedFiles } from "./reports.ts";
 import { ChildTurns } from "./children.ts";
 import { TaskLimit } from "./limits.ts";
@@ -50,43 +50,24 @@ export function workerReply(
         worker: task,
         budget,
       });
-      const decision = work.tree.decide("context", "message", task.chat, {
-        ...blackboard(s, task.chat, Date.now(), true),
-        context: { kind: "worker", taskId: task.id, hasTaskReport: false },
-        event: {
-          kind: "message",
-          source: "worker",
-          title: task.title,
-          text: message.text,
-          taskId: task.id,
-          projectId: task.projectId,
+      const { fields, injectMemories, extra, skills } = resolveContextDecision(
+        work,
+        task.chat,
+        {
+          ...blackboard(s, task.chat, Date.now(), true),
+          context: { kind: "worker", taskId: task.id, hasTaskReport: false },
+          event: {
+            kind: "message",
+            source: "worker",
+            title: task.title,
+            text: message.text,
+            taskId: task.id,
+            projectId: task.projectId,
+          },
         },
-      });
-      for (const { rule, result } of decision.selected) {
-        saveRuleCooldowns(s, task.chat, rule, result.touched);
-        s.patch(rule.id, { hits: (rule.hits || 0) + 1, lastHit: Date.now() });
-      }
-      const injectActions = decision.actions.filter(
-        (node) => node.type === "inject",
+        tools,
       );
-      const injectMemories = injectActions.flatMap((node) => node.memory || []);
-      const extra = injectActions
-        .map((node) => node.text)
-        .filter((text): text is string => !!text);
-      const skills =
-        decision.fields.includes("skills") &&
-        tools.skill_run &&
-        !tools.skill_run.external
-          ? s
-              .byStatus("skill", "effective")
-              .filter((skill) => skill.enabled)
-              .slice(-10)
-              .map(({ id, title, description }) => ({
-                id,
-                title,
-                description: description.slice(0, 80),
-              }))
-          : undefined;
+      const decision = { fields };
       const context: TurnContext = {
         source: "worker",
         ...(await turnWorkspace(s, tools, signal)),

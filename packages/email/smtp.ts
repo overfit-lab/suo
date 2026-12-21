@@ -26,35 +26,61 @@ function defaultConnect(host: string, port: number, timeoutMs: number) {
   });
 }
 
+const MAX_SMTP_BUFFER = 2 * 1024 * 1024;
+
 class SmtpSession {
   #socket: Duplex;
+  #timeoutMs: number;
   #buffer = "";
   #waiters: (() => void)[] = [];
   #ended = false;
   #error?: Error;
 
-  constructor(socket: Duplex) {
+  constructor(socket: Duplex, timeoutMs = 30_000) {
     this.#socket = socket;
+    this.#timeoutMs = timeoutMs;
     socket.on("data", (chunk: Buffer) => {
+      if (this.#buffer.length + chunk.length > MAX_SMTP_BUFFER) {
+        this.#fail(new Problem("SMTP response exceeded buffer limit"));
+        return;
+      }
       this.#buffer += chunk.toString("latin1");
-      const list = this.#waiters.splice(0);
-      for (const fn of list) fn();
+      this.#wake();
     });
-    socket.on("error", (err) => {
-      this.#error = err;
-      this.#ended = true;
-      for (const fn of this.#waiters.splice(0)) fn();
-    });
+    socket.on("error", (err) => this.#fail(err));
     socket.on("close", () => {
       this.#ended = true;
-      for (const fn of this.#waiters.splice(0)) fn();
+      this.#wake();
     });
+  }
+
+  #wake() {
+    for (const fn of this.#waiters.splice(0)) fn();
+  }
+
+  #fail(err: Error) {
+    if (!this.#error) this.#error = err;
+    this.#ended = true;
+    this.#socket.destroy();
+    this.#wake();
   }
 
   #wait() {
     if (this.#error) return Promise.reject(this.#error);
     if (this.#ended) return Promise.reject(new Problem("SMTP connection closed"));
-    return new Promise<void>((resolve) => this.#waiters.push(resolve));
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const err = new Problem("SMTP read timed out");
+        this.#fail(err);
+        reject(err);
+      }, this.#timeoutMs);
+      timer.unref();
+      this.#waiters.push(() => {
+        clearTimeout(timer);
+        if (this.#error) reject(this.#error);
+        else resolve();
+      });
+    });
   }
 
   async #readLine(): Promise<string> {
@@ -114,13 +140,10 @@ export async function sendSmtpMail(input: {
   raw: Buffer;
   transport?: SmtpTransport;
 }) {
+  const timeoutMs = input.timeoutMs ?? 30_000;
   const connect = input.transport ?? defaultConnect;
-  const socket = await connect(
-    input.host,
-    input.port ?? 465,
-    input.timeoutMs ?? 30_000,
-  );
-  const session = new SmtpSession(socket);
+  const socket = await connect(input.host, input.port ?? 465, timeoutMs);
+  const session = new SmtpSession(socket, timeoutMs);
   try {
     const greeting = await session.readResponse();
     if (greeting.code !== 220)

@@ -1,8 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture, idle } from "./fixture.ts";
-import { registry } from "../packages/tools/index.ts";
-import { uid } from "../packages/storage/index.ts";
 import { action } from "../packages/core/commands.ts";
 
 const directoryTask = { auto: true, access: { workspace: "read" } };
@@ -44,21 +42,15 @@ test("seven reviews can start while their parent is still working", async (t) =>
   );
 });
 
-test("limits update live and a full directory pool leaves browser and other work free to start", async (t) => {
+test("limits update live and a full directory pool leaves other work free to start", async (t) => {
   const { core } = fixture(t);
-  const configure = (projectWorkers: string, computerWorkers: string) =>
+  const configure = (projectWorkers: string) =>
     action(core, "main", "config", {
-      values: { projectWorkers, computerWorkers },
+      values: { projectWorkers },
     });
-  await assert.rejects(configure("65", "0"));
-  await assert.rejects(configure("1", "-1"));
-  await configure("1", "1");
-  const project = await action(core, "main", "project.add", {
-    title: "查资料",
-    kind: "browser",
-  });
-  const chat = core.chats.new({ work_in: project.id });
-  const browser = registry(core, chat.id, uid(), t.signal);
+  await assert.rejects(configure("65"));
+  await assert.rejects(configure("-1"));
+  await configure("1");
   const gate = Promise.withResolvers<void>();
   const started: string[] = [];
   core.runtime.run = async (req) => {
@@ -67,20 +59,17 @@ test("limits update live and a full directory pool leaves browser and other work
     return "完成";
   };
   for (let i = 0; i < 3; i++) core.task("main", `目录 ${i}`, directoryTask);
-  await browser.delegate.call({ task: "搜索 A" });
-  await browser.delegate.call({ task: "搜索 B" });
   core.task("main", "总结", { auto: true });
   core.drain();
   try {
-    await t.waitFor(() => assert.equal(started.length, 3));
+    await t.waitFor(() => assert.equal(started.length, 2));
     assert.equal(started.filter((text) => text.startsWith("目录")).length, 1);
-    assert.equal(started.filter((text) => text.startsWith("搜索")).length, 1);
     assert.ok(started.includes("总结"));
-    await configure("2", "1");
-    await t.waitFor(() => assert.equal(started.length, 4));
+    await configure("2");
+    await t.waitFor(() => assert.equal(started.length, 3));
     assert.equal(started.filter((text) => text.startsWith("目录")).length, 2);
-    await configure("0", "0");
-    await t.waitFor(() => assert.equal(started.length, 6));
+    await configure("0");
+    await t.waitFor(() => assert.equal(started.length, 4));
   } finally {
     gate.resolve();
     await idle(core);

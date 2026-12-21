@@ -59,7 +59,8 @@ export function checkProjectTargets(
   const root = (path: string) => project(path)?.directory;
   const current = root(directory);
   for (const path of new Set(paths)) {
-    const owner = root(canonical(path));
+    const resolved = namespace ? path : canonical(path);
+    const owner = root(resolved);
     ensure(!owner || owner === current, "Modify the target project from a chat in that project", 403);
   }
 }
@@ -71,14 +72,12 @@ export function commandEffect(
   namespace?: string,
 ) {
   const targets = shellTargets(command, directory);
-  if (namespace) {
-    checkProjectTargets(
-      store,
-      directory,
-      targets.filter(({ effect }) => effect !== "read").map(({ path }) => path),
-      namespace,
-    );
-  }
+  checkProjectTargets(
+    store,
+    directory,
+    targets.filter(({ effect }) => effect !== "read").map(({ path }) => path),
+    namespace,
+  );
   return strongest(targets.map((target) => target.effect));
 }
 

@@ -197,8 +197,8 @@ function ProviderForm({
   );
   async function sync() {
     await Promise.all(
-      ["providers", "models", "options", "snapshot", "messages"].map((key) =>
-        query.invalidateQueries({ queryKey: [key] }),
+      ["providers", "models", "agents", "options", "snapshot", "messages"].map(
+        (key) => query.invalidateQueries({ queryKey: [key] }),
       ),
     );
   }

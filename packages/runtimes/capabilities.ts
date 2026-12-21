@@ -8,6 +8,6 @@ export function capabilities(backend: string) {
     localTools: native,
     background: !!backend,
     audited: native,
-    steer: native,
+    steer: true,
   };
 }

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
 import type { FeedSubscription } from "../../../packages/contracts/feed.ts";
 import { api, flash, query, refresh, timestamp, type Snapshot } from "./api";
 import { SettingsGroup, SettingRow } from "./SettingsParts";
@@ -34,7 +34,8 @@ export function FeedSettings({
   data: Snapshot;
   title: string;
 }) {
-  const [adding, setAdding] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<FeedSubscription | null>(null);
   const [url, setUrl] = useState("");
   const [customTitle, setCustomTitle] = useState("");
   const [intervalMinutes, setIntervalMinutes] = useState("15");
@@ -46,24 +47,55 @@ export function FeedSettings({
     staleTime: 0,
   });
 
-  const subscribe = useMutation({
-    mutationFn: () =>
-      api("feeds", {
+  function openAdd() {
+    setEditing(null);
+    setUrl("");
+    setCustomTitle("");
+    setIntervalMinutes("15");
+    setDialogOpen(true);
+  }
+
+  function openEdit(feed: FeedSubscription) {
+    setEditing(feed);
+    setUrl(feed.url);
+    setCustomTitle(feed.title);
+    setIntervalMinutes(String(Math.max(1, Math.round(feed.intervalSeconds / 60))));
+    setDialogOpen(true);
+  }
+
+  const save = useMutation({
+    mutationFn: () => {
+      const intervalSeconds = Math.max(
+        5,
+        Math.round((Number(intervalMinutes) || 15) * 60),
+      );
+      if (editing) {
+        return api(
+          "feeds/" + editing.id,
+          {
+            url: url.trim(),
+            ...(customTitle.trim() ? { title: customTitle.trim() } : {}),
+            intervalSeconds,
+          },
+          "PATCH",
+        );
+      }
+      return api("feeds", {
         url: url.trim(),
         ...(customTitle.trim() ? { title: customTitle.trim() } : {}),
-        intervalSeconds: Math.max(
-          5,
-          Math.round((Number(intervalMinutes) || 15) * 60),
-        ),
-      }),
+        intervalSeconds,
+      });
+    },
     onSuccess: async () => {
+      const wasEditing = !!editing;
+      setEditing(null);
       setUrl("");
       setCustomTitle("");
       setIntervalMinutes("15");
-      setAdding(false);
+      setDialogOpen(false);
       await query.invalidateQueries({ queryKey });
       refresh();
-      flash("已添加订阅");
+      flash(wasEditing ? "已更新订阅" : "已添加订阅");
     },
   });
 
@@ -86,7 +118,7 @@ export function FeedSettings({
     },
   });
 
-  const busy = subscribe.isPending || remove.isPending || pollAll.isPending;
+  const busy = save.isPending || remove.isPending || pollAll.isPending;
 
   async function handleRemove(feed: FeedSubscription) {
     if (
@@ -104,7 +136,7 @@ export function FeedSettings({
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!url.trim() || busy) return;
-    subscribe.mutate();
+    save.mutate();
   }
 
   return (
@@ -123,11 +155,7 @@ export function FeedSettings({
               立即检查
             </Button>
           )}
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => setAdding(true)}
-          >
+          <Button size="sm" disabled={busy} onClick={openAdd}>
             <Plus />
             添加订阅
           </Button>
@@ -140,11 +168,7 @@ export function FeedSettings({
             title="还没有订阅内容源"
             note="支持 RSS、Atom、JSON Feed 或任意公开网页，有更新时会推送到收件箱。"
           >
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setAdding(true)}
-            >
+            <Button variant="outline" size="sm" onClick={openAdd}>
               <Plus />
               添加第一个订阅
             </Button>
@@ -186,6 +210,13 @@ export function FeedSettings({
                     <RefreshCw />
                   </IconButton>
                   <IconButton
+                    label={`编辑 ${feed.title}`}
+                    disabled={busy}
+                    onClick={() => openEdit(feed)}
+                  >
+                    <Pencil />
+                  </IconButton>
+                  <IconButton
                     label={`取消订阅 ${feed.title}`}
                     disabled={busy}
                     onClick={() => void handleRemove(feed)}
@@ -199,15 +230,20 @@ export function FeedSettings({
         )}
       </SettingsGroup>
 
-      <Dialog open={adding} onOpenChange={(open) => !busy && setAdding(open)}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => !busy && setDialogOpen(open)}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Rss className="size-4" />
-              添加订阅源
+              {editing ? "编辑订阅源" : "添加订阅源"}
             </DialogTitle>
             <DialogDescription>
-              填写 RSS、Atom、JSON Feed 或公开网页地址，系统会自动发现网页中的订阅源。
+              {editing
+                ? "修改订阅地址、显示名称或检查间隔；更改地址后将在下次检查时重新识别。"
+                : "填写 RSS、Atom、JSON Feed 或公开网页地址，系统会自动发现网页中的订阅源。"}
             </DialogDescription>
           </DialogHeader>
           <form className="grid gap-4" onSubmit={handleSubmit}>
@@ -223,9 +259,10 @@ export function FeedSettings({
               />
             </Label>
             <Label>
-              显示名称（可选）
+              {editing ? "显示名称" : "显示名称（可选）"}
               <Input
-                placeholder="留空则自动识别"
+                required={!!editing}
+                placeholder={editing ? "输入显示名称" : "留空则自动识别"}
                 value={customTitle}
                 onValueChange={setCustomTitle}
                 disabled={busy}
@@ -246,12 +283,15 @@ export function FeedSettings({
               <Button
                 variant="outline"
                 disabled={busy}
-                onClick={() => setAdding(false)}
+                onClick={() => setDialogOpen(false)}
               >
                 取消
               </Button>
-              <Button type="submit" disabled={busy || !url.trim()}>
-                添加订阅
+              <Button
+                type="submit"
+                disabled={busy || !url.trim() || (!!editing && !customTitle.trim())}
+              >
+                {editing ? "保存修改" : "添加订阅"}
               </Button>
             </DialogFooter>
           </form>

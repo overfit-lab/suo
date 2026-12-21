@@ -1,7 +1,4 @@
-import {
-  defaultProjectId,
-  isDirectoryProject,
-} from "../../../packages/contracts/project";
+import { defaultProjectId } from "../../../packages/contracts/project";
 import { Button } from "./components/ui/button";
 import { Label } from "./components/ui/label";
 import { Input } from "./components/ui/input";
@@ -48,7 +45,6 @@ export function ProjectControls({
   time: (n: number) => string;
 }) {
   const { data, chat } = work;
-  const folder = isDirectoryProject(row.projectKind);
   const args = { id: row.id, expectedRevision: row.revision };
   const snapshots = data.snapshots.filter((item) => item.projectId === row.id);
   const norms = data.norms.filter((item) => item.projectId === row.id);
@@ -57,17 +53,6 @@ export function ProjectControls({
     backgroundModes[0];
   return (
     <div data-suo-slot="project-controls" className="grid w-full min-w-0 gap-3">
-      {!folder && !row.binding && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            action(chat.id, "project.bind", { ...args, confirmed: true })
-          }
-        >
-          重新连接项目
-        </Button>
-      )}
       {!row.directory && row.projectKind === "ssh" && (
         <Button
           size="sm"
@@ -118,7 +103,7 @@ export function ProjectControls({
           }
         />
       </SettingRow>
-      {folder && row.binding && (
+      {row.binding && (
         <Collapsible>
           <CollapsibleTrigger>
             自动检查
@@ -198,7 +183,7 @@ export function ProjectControls({
           </CollapsibleContent>
         </Collapsible>
       )}
-      {folder && row.binding && <ProgramRules row={row} chat={chat.id} />}
+      {row.binding && <ProgramRules row={row} chat={chat.id} />}
       {norms.map((n) => (
         <div className="row" key={n.id}>
           <small>始终允许 · {n.title}</small>

@@ -3,10 +3,8 @@ import type { workspaceLimits } from "../contracts/policies.ts";
 import type { Store } from "../storage/index.ts";
 
 type Pool = keyof typeof workspaceLimits;
-function poolFor(s: Store, task: Item): Pool | undefined {
+function poolFor(task: Item): Pool | undefined {
   if (task.access.workspace !== "none") return "projectWorkers";
-  const kind = task.projectId && s.get(task.projectId)?.projectKind;
-  if (kind === "browser" || kind === "desktop") return "computerWorkers";
 }
 
 export class TaskSlots {
@@ -51,10 +49,9 @@ export class TaskSlots {
     const running = s.byStatus("task", "running");
     const used: Record<Pool, number> = {
       projectWorkers: 0,
-      computerWorkers: 0,
     };
     const acquire = (task: Item) => {
-      const pool = poolFor(s, task);
+      const pool = poolFor(task);
       if (!pool) return true;
       const limit = Number(prefs[pool]);
       if (limit && used[pool] >= limit) return false;
@@ -63,13 +60,13 @@ export class TaskSlots {
     };
     for (const task of running) {
       if (this.suspended.has(task.id)) continue;
-      const pool = poolFor(s, task);
+      const pool = poolFor(task);
       if (pool) used[pool]++;
     }
     for (const task of running) {
       const entry = this.suspended.get(task.id);
       if (!entry?.wake.size) continue;
-      const pool = poolFor(s, task);
+      const pool = poolFor(task);
       if (!pool || !Number(prefs[pool]) || (entry.count === 0 && acquire(task)))
         this.release(task.id);
     }

@@ -6,6 +6,7 @@ const send = (data) =>
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...data }) + "\n");
 const methods = [];
 let sessionId;
+let pendingPrompt;
 function chunk(text) {
   send({
     method: "session/update",
@@ -48,12 +49,25 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (method === "session/load") chunk("旧回复回放");
     send({ id, result: {} });
+  } else if (method === "session/cancel") {
+    if (pendingPrompt !== undefined) {
+      const done = pendingPrompt;
+      pendingPrompt = undefined;
+      send({ id: done, result: { stopReason: "cancelled" } });
+    }
   } else if (method === "session/prompt") {
     const prompt = params.prompt[0].text;
+    if (prompt.includes("等待插话")) {
+      chunk("前半段");
+      pendingPrompt = id;
+      continue;
+    }
     chunk(
       JSON.stringify({
+        pid: process.pid,
         methods,
         sessionId,
+        prompt,
         history: prompt.includes("Earlier conversation"),
         labels: prompt.match(/标签[甲乙丙丁]/gu),
       }),

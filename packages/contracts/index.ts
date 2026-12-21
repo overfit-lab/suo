@@ -115,7 +115,7 @@ export const postMessage = z
     attachmentIds: z.array(idSchema).max(12).default([]),
     historyRevision: z.number().int().nonnegative().optional(),
     replyTo: idSchema.optional(),
-    mode: z.enum(["now", "queue", "steer"]).default("now"),
+    mode: z.enum(["queue", "steer"]).default("steer"),
   })
   .strict()
   .refine((d) => d.text || d.attachmentIds.length, "Message cannot be empty");

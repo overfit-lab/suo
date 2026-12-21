@@ -1,7 +1,8 @@
 import type { Item, Message } from "./api";
 import type { ContextUsage } from "../../../packages/context/usage";
+import { slashEntries } from "../../../packages/contracts/commands.ts";
 
-export type DeliveryMode = "now" | "queue" | "steer";
+export type DeliveryMode = "queue" | "steer";
 
 interface LiveReply {
   id: string;
@@ -152,3 +153,12 @@ export const slashPages = new Map([
   ["/project list", "项目"],
   ["/settings", "设置"],
 ]);
+
+export const slashSuggestions: [string, string][] = (() => {
+  const map = new Map<string, string>(slashPages);
+  for (const [name, parameters, description] of slashEntries("web")) {
+    if (!map.has(name))
+      map.set(name, parameters ? `${description}（${parameters}）` : description);
+  }
+  return [...map];
+})();

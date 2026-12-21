@@ -46,26 +46,35 @@ export async function clockTick(work: Life, now: number, cycle?: Cycle) {
   const exclude = new Set(inFlight);
   for (const id of claimed) inFlight.add(id);
 
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    for (const id of claimed) inFlight.delete(id);
+  };
   const wrapped: Cycle = {
     controller: cycle?.controller ?? new AbortController(),
     facts: cycle?.facts ?? {},
     exclude,
     actions: cycle?.actions ?? {},
     finish(failure) {
-      for (const id of claimed) inFlight.delete(id);
+      release();
       cycle?.finish?.(failure);
     },
   };
   const started = Promise.withResolvers<void>();
-  const finished = work.fire(
-    "main",
-    input.event,
-    "event",
-    undefined,
-    started.resolve,
-    undefined,
-    wrapped,
-  );
+  const finished = work
+    .fire(
+      "main",
+      input.event,
+      "event",
+      undefined,
+      started.resolve,
+      undefined,
+      wrapped,
+    )
+    .finally(release);
+  void finished.catch((error) => console.error(error));
   await Promise.race([started.promise, finished]);
   return true;
 }

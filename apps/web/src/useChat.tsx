@@ -1,5 +1,5 @@
 import { useChatFiles } from "./useChatFiles";
-import { slashPages } from "./messaging";
+import { slashPages, slashSuggestions } from "./messaging";
 import { rewindNotice } from "../../../packages/contracts/workspace";
 import { assistantName } from "../../../packages/contracts/profile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -92,7 +92,7 @@ export function useChat({
       chat.mode !== "fork");
   const suggestions =
     !panel && hint && text.startsWith("/")
-      ? [...slashPages].filter(
+      ? slashSuggestions.filter(
           ([cmd, title]) =>
             cmd.startsWith(text) || title.includes(text.slice(1)),
         )
@@ -285,7 +285,7 @@ export function useChat({
     }
   }
 
-  async function send(mode: DeliveryMode = "now") {
+  async function send(mode: DeliveryMode = "steer") {
     if (busy || (!text.trim() && !files.length)) return;
     suggest(false);
     if (text.trim().startsWith("/")) {

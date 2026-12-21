@@ -68,13 +68,11 @@ export function delegateTools(
     ensure(!project || project.binding, "Connect a project first", 403);
     const mount = parent
       ? taskWorkspace(s, parent)
-      : project && !project.directory
-        ? undefined
-        : currentWorkspace(s, chat);
+      : currentWorkspace(s, chat);
     ensure(!mount?.ssh || a.workspace === "share", "Use the shared workspace for SSH directories");
     const access = parent?.access ?? {
       workspace: mount ? "shell" : "none",
-      web: project?.projectKind === "browser",
+      web: false,
     };
     ensure(access.workspace === "none" || mount, "Parent task directory authorization expired", 403);
     const task = work.task(

@@ -55,7 +55,6 @@ export function usePanel(work: Workspace) {
   const submit: Record<string, string> = {
     任务: "task.add",
     日程: "remind",
-    记忆: "memory.add",
   };
   const group: Record<string, Item[]> = {
     任务: data.tasks,

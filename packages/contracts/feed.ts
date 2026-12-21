@@ -54,3 +54,18 @@ export const feedSubscribeInput = z
     seedExisting: z.boolean().optional(),
   })
   .strict();
+
+export const feedUpdateInput = z
+  .object({
+    url: z.string().trim().min(1).max(2048).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    intervalSeconds: z.number().min(5).max(86400).optional(),
+  })
+  .strict()
+  .refine(
+    (d) =>
+      d.url !== undefined ||
+      d.title !== undefined ||
+      d.intervalSeconds !== undefined,
+    "Provide at least one field to update",
+  );

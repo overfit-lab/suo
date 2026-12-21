@@ -128,9 +128,15 @@ export function createSdkTransport(
         resolveReady = resolve;
         rejectReady = reject;
       });
+      const readyTimer = setTimeout(
+        () => finish(new Error("QQ 网关连接超时")),
+        30_000,
+      );
+      readyTimer.unref();
       const finish = (error?: unknown) => {
         if (settled) return;
         settled = true;
+        clearTimeout(readyTimer);
         cancelReady = undefined;
         if (error === undefined) resolveReady();
         else rejectReady(error);
@@ -166,7 +172,9 @@ export function createSdkTransport(
       Promise.resolve()
         .then(() => current.start())
         .then(() => {
-          if (!stopped && settled) handlers?.status?.("closed");
+          if (stopped) return;
+          if (!settled) finish(new Error("QQ 网关未就绪即退出"));
+          else handlers?.status?.("closed");
         })
         .catch((error: unknown) => {
           if (stopped) return;

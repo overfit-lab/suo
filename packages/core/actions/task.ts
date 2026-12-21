@@ -56,13 +56,13 @@ export const taskActions: Record<string, ActionHandler> = {
       409,
     );
     if (args.cancel) return core.s.updateMessage(id, "cancelled");
-    if (args.sendNow) {
-      const row = core.s.updateMessage(id, "queued", {
-        priority: core.s.cursor() + 1,
-      });
-      core.stopTurn(chat);
-      core.scheduleDrain();
-      return row;
+    if (args.steer) {
+      ensure(
+        core.steerQueued(chat, id),
+        "当前回复暂不支持插入，消息继续排队",
+        409,
+      );
+      return core.s.msg(id);
     }
     const text = args.text?.trim();
     ensure(text && text.length <= 65536, "请输入消息，最多 65536 字");

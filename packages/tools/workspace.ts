@@ -1,11 +1,12 @@
 import { fileTracker, type Track } from "../permissions/snapshots.ts";
 import { textPage } from "./pages.ts";
 import { assertWritable } from "../permissions/projects.ts";
-import type { Workspace } from "../permissions/directories.ts";
+import { containsPath, type Workspace } from "../permissions/directories.ts";
 import { checkWorkspaceGrowth } from "../permissions/defaultProject.ts";
 import type { WorkspaceAccess } from "../contracts/index.ts";
 import { sensitivePath } from "../contracts/workspace.ts";
 import { checkProjectTargets } from "../permissions/mode.ts";
+import { credentialPath } from "../permissions/effects.ts";
 import { processTools } from "./process.ts";
 import { openWorkspaceHost } from "../host/open.ts";
 import { locate, resolveLocalPath } from "../host/paths.ts";
@@ -207,7 +208,21 @@ export function workspaceTools(
       const { content, hash } = await host.readText(root, a.path);
       return { hash, ...textPage(content, a.offset, 12000, { hash }) };
     },
-    { read: true },
+    {
+      read: true,
+      effect: (a: { path?: string }) => {
+        if (workspace.ssh || !a?.path) return "read";
+        const target = resolveLocalPath(workspace.directory, a.path);
+        return credentialPath(target) ? "credentials" : "read";
+      },
+      approval: (a: { path?: string }) => {
+        if (workspace.ssh || !a?.path) return undefined;
+        const target = resolveLocalPath(workspace.directory, a.path);
+        return credentialPath(target) ? "读取敏感凭据文件" : undefined;
+      },
+      directory: workspace.directory,
+      namespace: workspace.namespace,
+    },
   );
   if (access === "shell" || inspectCommands)
     processTools(
@@ -225,7 +240,8 @@ export function workspaceTools(
     const { host, root } = await open();
     assertWritable(store, chat, workspace);
     if (host.kind === "local") {
-      resolveLocalPath(root, path);
+      const target = resolveLocalPath(root, path);
+      checkProjectTargets(store, root, [target], workspace.namespace);
     } else {
       const target = await locate(host, root, path, create);
       checkProjectTargets(store, root, [target], workspace.namespace);
@@ -233,8 +249,15 @@ export function workspaceTools(
     return { host, root };
   }
   const writeApproval = {
-    effect: "change" as const,
-    approval: "修改工作区中的文件",
+    effect: (a: { path?: string }) => {
+      if (workspace.ssh || !a?.path) return "change" as const;
+      const target = resolveLocalPath(workspace.directory, a.path);
+      if (credentialPath(target)) return "credentials" as const;
+      if (!containsPath(workspace.directory, target))
+        return "irreversible" as const;
+      return "change" as const;
+    },
+    approval: "修改文件",
     directory: workspace.directory,
     namespace: workspace.namespace,
   };

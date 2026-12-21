@@ -400,18 +400,12 @@ export function registry(
         },
         { read: true },
       );
-    if (
-      web().browser === "suo" &&
-      (project?.projectKind !== "browser" || project.binding)
-    )
+    if (web().browser === "suo")
       browserTool(
         expose,
         signal,
         !readOnly && !worker,
-        () =>
-          web().browser === "suo" &&
-          (project?.projectKind !== "browser" ||
-            s.get(project.id)?.binding === project.binding),
+        () => web().browser === "suo",
       );
   }
   expose("time_get", "Current time and timezone", {}, () => clock(s), {
@@ -461,7 +455,7 @@ export function registry(
     !limited &&
     (!worker || (worker.projectId === project?.id && project?.connector))
   )
-    applicationTools(work, project, expose);
+    applicationTools(work, expose);
   if (worker) reportTools(work, runId, worker, scope, expose);
   else conversationTools(work, chat, runId, expose, own, limited);
   return tools;

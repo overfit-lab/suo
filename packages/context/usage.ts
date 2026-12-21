@@ -9,6 +9,9 @@ export interface ContextUsage {
   window: number | null;
   remaining: number | null;
   ratio: number | null;
+  cacheHitRate: number | null;
+  cacheRead: number;
+  cacheTotal: number;
   source: "reported" | "estimated" | "unknown";
   external: boolean;
   messages: number;
@@ -118,11 +121,27 @@ export function contextUsage(
       ? Math.min(1, used / window)
       : null;
 
+  let cacheRead = 0;
+  let cacheTotal = 0;
+  for (const row of s.all("usage", chatId)) {
+    if (!row.reported || row.lane === "background") continue;
+    const input = Number(row.input) || 0;
+    const read = Number(row.cacheRead) || 0;
+    const write = Number(row.cacheWrite) || 0;
+    cacheRead += read;
+    cacheTotal += input + read + write;
+  }
+  const cacheHitRate =
+    cacheTotal > 0 ? Math.min(1, cacheRead / cacheTotal) : null;
+
   return {
     used,
     window,
     remaining,
     ratio,
+    cacheHitRate,
+    cacheRead,
+    cacheTotal,
     source,
     external,
     messages,

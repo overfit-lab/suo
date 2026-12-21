@@ -257,7 +257,7 @@ test("a question can resume its task before a stale report is sent, and note and
   );
 });
 
-test("steering carries attachments and send now prioritizes the selected edit without stopping workers", async (ctx) => {
+test("steering carries attachments and queued messages can be edited and steered without stopping active turns", async (ctx) => {
   const { core } = fixture(ctx);
   const file = core.chats.file("main", "资料.txt", Buffer.from("内容"));
   const worker = core.task("main", "后台工作", { auto: true });
@@ -278,32 +278,38 @@ test("steering carries attachments and send now prioritizes the selected edit wi
         take();
       });
       started.resolve();
-      await once(request.signal, "abort");
+      await release.promise;
     }
     return request.input;
   };
+  const active = core.submit("main", input("开始"), "web");
   try {
-    const active = core.submit("main", input("开始"), "web");
     await started.promise;
     const note = core.submit(
       "main",
-      { ...input("参照附件"), attachmentIds: [file.id], mode: "steer" },
+      { ...input("参照附件"), attachmentIds: [file.id] },
       "web",
     );
     assert.equal(core.s.msg(note.messageId).status, "done");
     assert.ok(update.includes(file.id) && update.includes(file.title));
-    core.submit("main", input("排队"), "cli");
-    const { messageId: id } = core.submit("main", input("修改前"), "web");
+    core.submit("main", { ...input("排队"), mode: "queue" }, "cli");
+    const { messageId: id } = core.submit(
+      "main",
+      { ...input("修改前"), mode: "queue" },
+      "web",
+    );
     await action(core, "main", "queue", { id, text: "优先" });
-    await action(core, "main", "queue", { id, sendNow: true });
-    await ctx.waitFor(() => assert.equal(turns.length, 3));
-    assert.deepEqual(turns, ["开始", "优先", "排队"]);
-    assert.equal(core.s.msg(active.messageId).status, "cancelled");
+    await action(core, "main", "queue", { id, steer: true });
+    assert.equal(core.s.msg(id).status, "done");
+    assert.equal(update, "优先");
+    assert.equal(core.s.msg(active.messageId).status, "running");
     assert.equal(core.s.need(worker.id).status, "running");
   } finally {
     release.resolve();
   }
   await idle(core);
+  assert.deepEqual(turns, ["开始", "排队"]);
+  assert.equal(core.s.msg(active.messageId).status, "done");
   assert.equal(core.s.need(worker.id).status, "completed");
 });
 

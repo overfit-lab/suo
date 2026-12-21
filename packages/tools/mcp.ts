@@ -483,7 +483,7 @@ export class Connectors {
       throw error;
     }
     ensure(!result.isError, "外部工具返回错误");
-    const json = JSON.stringify(result.structuredContent ?? result.content);
+    const json = JSON.stringify(result.structuredContent ?? result.content ?? null);
     return json.length <= 16384
       ? json
       : JSON.stringify({ truncated: true, preview: json.slice(0, 12000) });

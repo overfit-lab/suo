@@ -1,6 +1,6 @@
 import { executionChat } from "../context/projectScope.ts";
 import { resolveChatModel } from "../context/modelSettings.ts";
-import { saveRuleCooldowns } from "../behavior/cooldowns.ts";
+import { resolveContextDecision } from "../context/contextDecision.ts";
 import type { Request } from "../runtimes/index.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
@@ -74,8 +74,8 @@ export async function agentReply(
     return;
   }
   const selection = {
-    model: resolved.model,
-    effort: resolved.effort,
+    model: chat.model,
+    effort: chat.effort,
     permission: interactive || readOnly ? chat.permission : null,
   };
   const budget = new Budget(
@@ -89,28 +89,6 @@ export async function agentReply(
     : m.source === "delegate"
       ? "delegate"
       : "automation";
-  const decision = this.tree.decide("context", "message", m.chat, {
-    ...blackboard(s, m.chat, Date.now(), true),
-    context: { kind: contextKind, hasTaskReport: !!m.meta.taskReport },
-    event: m,
-  });
-  for (const { rule, result } of decision.selected) {
-    saveRuleCooldowns(s, m.chat, rule, result.touched);
-    s.patch(rule.id, { hits: (rule.hits || 0) + 1, lastHit: Date.now() });
-  }
-  const injectActions = decision.actions.filter(
-    (node) => node.type === "inject",
-  );
-  const injectMemories = injectActions.flatMap((node) => node.memory || []);
-  const { saveHistory, timeline, ...ctx } = this.chats.context(
-    m,
-    decision.fields,
-    injectMemories,
-    this.runtime.window(backend),
-  );
-  const extra = injectActions
-    .map((node) => node.text)
-    .filter((text): text is string => !!text);
   const children = new ChildTurns(this, chat.id);
   const tools = registry(this, chat.id, run.id, signal, {
     children,
@@ -119,25 +97,27 @@ export async function agentReply(
     budget,
     readOnly,
   });
-  const skills =
-    decision.fields.includes("skills") &&
-    tools.skill_run &&
-    !tools.skill_run.external
-      ? s
-          .byStatus("skill", "effective")
-          .filter((skill) => skill.enabled)
-          .slice(-10)
-          .map(({ id, title, description }) => ({
-            id,
-            title,
-            description: description.slice(0, 80),
-          }))
-      : undefined;
+  const decision = resolveContextDecision(
+    this,
+    m.chat,
+    {
+      ...blackboard(s, m.chat, Date.now(), true),
+      context: { kind: contextKind, hasTaskReport: !!m.meta.taskReport },
+      event: m,
+    },
+    tools,
+  );
+  const { saveHistory, timeline, ...ctx } = this.chats.context(
+    m,
+    decision.fields,
+    decision.injectMemories,
+    this.runtime.window(backend),
+  );
   const context = {
     ...ctx,
-    extra,
+    extra: decision.extra,
     instructions,
-    skills,
+    skills: decision.skills,
     ...(await turnWorkspace(s, tools, signal)),
   };
   s.patch(run.id, {

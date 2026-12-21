@@ -22,13 +22,6 @@ const foregroundLimit = 6;
 
 export class Suo extends Life {
   channels: Record<string, ChannelRuntime> = {};
-  turns = new Map<
-    string,
-    {
-      ctrl: AbortController;
-      stream: { id: string; chat: string; text: string; messageId: string };
-    }
-  >();
   drainScheduled = false;
   start() {
     this.recover();
@@ -51,8 +44,10 @@ export class Suo extends Life {
     for (const ctrl of this.active.values()) ctrl.abort();
     for (const id of this.mcp.pool.keys()) await this.mcp.close(id);
     await this.watcher.close();
+    this.runtime.close();
     closeSshHosts(this.s);
-    while (this.active.size || this.busy)
+    const deadline = Date.now() + 15_000;
+    while ((this.active.size || this.busy) && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 20));
     this.memory.index.db?.close();
     this.s.close();
@@ -124,17 +119,16 @@ export class Suo extends Life {
   }
   drain() {
     if (this.closed) return;
-    let foreground = this.turns.size;
+    let foreground = this.live.size;
     const queued = this.s
       .queue()
       .sort(
         (left, right) =>
-          (right.meta.priority ?? 0) - (left.meta.priority ?? 0) ||
           Number(!!left.meta.taskReport) - Number(!!right.meta.taskReport),
       );
     for (const msg of queued) {
       if (foreground >= foregroundLimit) break;
-      if (!msg.meta.waitForTurn || !this.live.has(msg.chat)) {
+      if (!this.live.has(msg.chat)) {
         if (
           msg.meta.taskReport &&
           reportsFor(this.s, msg.chat, msg.meta.taskReport).length !==
@@ -164,7 +158,6 @@ export class Suo extends Life {
     const scope = replyScope(this, m);
     const { chat, backend, interactive, readOnly } = scope;
     const ctrl = new AbortController();
-    const concurrent = this.live.has(chat.id);
     const run = s.tx(() => {
       s.updateMessage(m.id, "running");
       return s.put("run", {
@@ -179,7 +172,6 @@ export class Suo extends Life {
     const stream = { id: run.id, chat: chat.id, text: "", messageId: m.id };
     this.active.set(run.id, ctrl);
     this.live.set(chat.id, stream);
-    this.turns.set(run.id, { ctrl, stream });
     try {
       ensure(!chat.archived, "聊天已归档");
       checkMessageProject(s, m);
@@ -212,7 +204,7 @@ export class Suo extends Life {
                 scope,
                 agent,
                 instructions,
-                concurrent,
+                false,
                 model,
                 effort,
               );
@@ -285,15 +277,8 @@ export class Suo extends Life {
       for (const row of s.queue("steering"))
         if (row.meta.steerRun === run.id)
           s.updateMessage(row.id, "queued", { steerRun: null });
-      this.turns.delete(run.id);
       this.active.delete(run.id);
-      if (this.live.get(m.chat) === stream) {
-        const prior = [...this.turns.values()].findLast(
-          (turn) => turn.stream.chat === m.chat,
-        );
-        if (prior) this.live.set(m.chat, prior.stream);
-        else this.live.delete(m.chat);
-      }
+      this.live.delete(m.chat);
       s.emit("run.settled", m.chat, run.id);
       this.scheduleDrain();
     }
@@ -301,86 +286,85 @@ export class Suo extends Life {
   background = background;
   stopTurn(chat: string, id = this.live.get(chat)?.id) {
     if (id === undefined) return;
-    const turn = this.turns.get(id);
-    ensure(turn?.stream.chat === chat, "本次回复已经结束", 409);
-    turn.ctrl.abort();
+    const live = this.live.get(chat);
+    ensure(live?.id === id, "本次回复已经结束", 409);
+    this.active.get(id)?.abort();
+  }
+  steerQueued(chat: string, messageId: string, runId?: string) {
+    const target = runId ?? this.live.get(chat)?.id;
+    const steer = target && this.steering.get(target);
+    if (!steer) return false;
+    const m = this.s.msg(messageId);
+    return withMessageProject(this.s, m, () => {
+      if (
+        m.status !== "queued" ||
+        m.meta.steerRun ||
+        m.meta.replyTo ||
+        (m.meta.projectId ?? this.s.need(chat).projectId) !==
+          this.s.need(target).projectId
+      )
+        return false;
+      const facts = eventFacts(this, chat, {
+        id: m.id,
+        kind: "message.received",
+        projectId: m.meta.projectId,
+        source: m.source,
+        text: m.text,
+        files: m.meta.files,
+        messageId: m.id,
+        occurredAt: m.created,
+      });
+      const decision = this.tree.decide("event", facts.event.kind, chat, facts);
+      if (
+        decision.selected.length ||
+        decision.route !== "agent" ||
+        this.s.need(target).backend !==
+          (decision.agent ?? replyScope(this, m).backend) ||
+        this.s
+          .byStatus("approval", "pending", chat)
+          .some((row) => row.details?.runId === target) ||
+        this.tree
+          .rules()
+          .some(
+            (rule) =>
+              rule.enabled &&
+              rule.spec.phase === "before_action" &&
+              rule.spec.on === "agent_run",
+          )
+      )
+        return false;
+      this.s.updateMessage(m.id, "steering", { steerRun: target });
+      const files = (m.meta.files ?? []).map((id: string) => ({
+        id,
+        title: this.s.need(id, "file").title,
+      }));
+      steer(
+        files.length
+          ? `${m.text}\n[Attachments]\n${JSON.stringify(files)}`
+          : m.text,
+        () => {
+          if (this.s.findMessage(m.id)?.status === "steering")
+            this.s.tx(() => {
+              this.s.updateMessage(m.id, "done", { runId: target });
+              record(this, chat, facts, "agent", []);
+            });
+        },
+      );
+      return true;
+    });
   }
   submit(chat: string, input: unknown, source: string, runId?: string) {
     const body = postMessage.parse(input);
-    const target = runId ?? this.live.get(chat)?.id;
-    const steer = body.mode === "steer" && target && this.steering.get(target);
     if (runId)
       ensure(this.live.get(chat)?.id === runId, "本次回复已经结束", 409);
     const ack = this.chats.send(chat, body, source);
-    const m = this.s.msg(ack.messageId);
-    return withMessageProject(this.s, m, () => {
-      if (
-        steer &&
-        m.status === "queued" &&
-        !m.meta.steerRun &&
-        !body.replyTo &&
-        (m.meta.projectId ?? this.s.need(chat).projectId) ===
-          this.s.need(target).projectId
-      ) {
-        const facts = eventFacts(this, chat, {
-          id: m.id,
-          kind: "message.received",
-          projectId: m.meta.projectId,
-          source: m.source,
-          text: m.text,
-          files: m.meta.files,
-          messageId: m.id,
-          occurredAt: m.created,
-        });
-        const decision = this.tree.decide(
-          "event",
-          facts.event.kind,
-          chat,
-          facts,
-        );
-        if (
-          !decision.selected.length &&
-          decision.route === "agent" &&
-          this.s.need(target).backend ===
-            (decision.agent ?? replyScope(this, m).backend) &&
-          !this.s
-            .byStatus("approval", "pending", chat)
-            .some((row) => row.details?.runId === target) &&
-          !this.tree
-            .rules()
-            .some(
-              (rule) =>
-                rule.enabled &&
-                rule.spec.phase === "before_action" &&
-                rule.spec.on === "agent_run",
-            )
-        ) {
-          this.s.updateMessage(m.id, "steering", { steerRun: target });
-          const files = body.attachmentIds.map((id) => ({
-            id,
-            title: this.s.need(id, "file").title,
-          }));
-          steer(
-            files.length
-              ? `${m.text}\n[Attachments]\n${JSON.stringify(files)}`
-              : m.text,
-            () => {
-              if (this.s.findMessage(m.id)?.status === "steering")
-                this.s.tx(() => {
-                  this.s.updateMessage(m.id, "done", { runId: target });
-                  record(this, chat, facts, "agent", []);
-                });
-            },
-          );
-        }
-      }
-      this.scheduleDrain();
-      const row = this.s.msg(m.id);
-      return {
-        ...ack,
-        delivery: row.meta.steerRun ? "steering" : "queued",
-        message: { ...row, reference: this.chats.reference(row) },
-      };
-    });
+    if (body.mode === "steer") this.steerQueued(chat, ack.messageId, runId);
+    this.scheduleDrain();
+    const row = this.s.msg(ack.messageId);
+    return {
+      ...ack,
+      delivery: row.meta.steerRun ? "steering" : "queued",
+      message: { ...row, reference: this.chats.reference(row) },
+    };
   }
 }

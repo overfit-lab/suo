@@ -2,9 +2,6 @@ import { Fragment } from "react";
 import {
   FolderOpen,
   Server,
-  Globe,
-  Monitor,
-  Boxes,
   ChevronDown,
   Check,
   Settings2,
@@ -36,15 +33,12 @@ import "./projects.css";
 const icons = {
   folder: FolderOpen,
   ssh: Server,
-  browser: Globe,
-  desktop: Monitor,
-  space: Boxes,
 };
 export function ProjectIcon({ project }: { project: Item }) {
   const Icon = icons[project.projectKind as ProjectKind];
   return <Icon aria-hidden />;
 }
-export function projectDetail(data: Snapshot, row: Item) {
+export function projectDetail(row: Item) {
   if (row.projectKind === "ssh")
     return sshLabel({
       target: row.target,
@@ -52,11 +46,7 @@ export function projectDetail(data: Snapshot, row: Item) {
       user: row.user,
       folder: row.folder,
     });
-  return (
-    row.directory ||
-    data.connectors.find((c) => c.id === row.connector)?.title ||
-    projectLabels[row.projectKind as ProjectKind]
-  );
+  return row.directory || projectLabels[row.projectKind as ProjectKind];
 }
 function groups(data: Snapshot) {
   const available = new Map(
@@ -128,7 +118,7 @@ export function ProjectPicker({
             variant="ghost"
             size="sm"
             aria-label={`${label} · ${project?.title ?? "选择项目"}`}
-            title={project && projectDetail(data, project)}
+            title={project && projectDetail(project)}
           >
             {project ? <ProjectIcon project={project} /> : <Folder />}
             <span className="truncate">{project?.title ?? "选择项目"}</span>
@@ -173,7 +163,7 @@ export function ProjectPicker({
                       <ProjectIcon project={p} />
                       <span className="project-name">
                         {p.title}
-                        <small>{projectDetail(data, p)}</small>
+                        <small>{projectDetail(p)}</small>
                       </span>
                       {!fixed && id === p.id && <Check aria-label="已选择" />}
                     </DropdownMenuItem>

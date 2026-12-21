@@ -27,13 +27,31 @@ const handlers: Record<string, ActionHandler> = {
   config: configAction,
 };
 
+const globalActionPrefixes = [
+  "config",
+  "inbox.",
+  "mcp.",
+  "project.",
+  "snapshot.",
+  "norm.",
+];
+
 export async function action(
   core: Suo,
   chat: string,
   op: string,
   args: any,
 ): Promise<any> {
-  const conversation = core.s.need(chat, "chat");
+  const handler = handlers[op];
+  if (!handler) throw new Problem("未知操作");
+  const effectiveChat =
+    chat === "new" &&
+    globalActionPrefixes.some((prefix) =>
+      prefix.endsWith(".") ? op.startsWith(prefix) : op === prefix,
+    )
+      ? "main"
+      : chat;
+  const conversation = core.s.need(effectiveChat, "chat");
   const id = args.id;
   const expectedRevision = args.expectedRevision;
   const need = (kind: string) => {
@@ -45,11 +63,9 @@ export async function action(
     );
     return row;
   };
-  const handler = handlers[op];
-  if (!handler) throw new Problem("未知操作");
   return handler({
     core,
-    chat,
+    chat: effectiveChat,
     conversation,
     args,
     id,

@@ -251,46 +251,42 @@ export function renderMessage(
               )}
               {row.status === "steering" && <small>正在补充指令</small>}
               {own && row.status === "queued" && (
-                <div className="pending-actions">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={async () => {
-                      const text = await askValue("编辑排队消息", row.text);
-                      if (text?.trim() && text !== row.text)
-                        await action(chat.id, "queue", { id: row.id, text });
-                    }}
-                  >
-                    编辑
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={async () => {
-                      if (
-                        await confirmChoice(
-                          "停止当前回复并优先发送这条消息？",
-                          { accept: "立即发送" },
-                        )
-                      )
-                        await action(chat.id, "queue", {
-                          id: row.id,
-                          sendNow: true,
-                        });
-                    }}
-                  >
-                    立即发送
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      action(chat.id, "queue", { id: row.id, cancel: true })
-                    }
-                  >
-                    排队中 · 撤回
-                  </Button>
-                </div>
+                <>
+                  <small>排队中</small>
+                  <div className="pending-actions">
+                    {state.running && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          action(chat.id, "queue", { id: row.id, steer: true })
+                        }
+                      >
+                        立即发送
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={async () => {
+                        const text = await askValue("编辑排队消息", row.text);
+                        if (text?.trim() && text !== row.text)
+                          await action(chat.id, "queue", { id: row.id, text });
+                      }}
+                    >
+                      编辑
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        action(chat.id, "queue", { id: row.id, cancel: true })
+                      }
+                    >
+                      撤回
+                    </Button>
+                  </div>
+                </>
               )}
               {!optimistic && ["failed", "cancelled"].includes(row.status) && (
                 <small>{stateLabels[row.status]}</small>

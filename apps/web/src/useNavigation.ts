@@ -155,17 +155,6 @@ export function useNavigation(reset: () => void) {
     });
   }
 
-  function selectFilter(filter: string) {
-    const nextUrl = buildUrl({
-      view: route.view,
-      section: route.section,
-      provider: route.provider,
-      item: route.item,
-      filter,
-    });
-    replace(nextUrl);
-  }
-
   function go(targetChat: string, message = "") {
     saveLastChat(targetChat);
     const nextUrl = buildUrl({ chatId: targetChat, message });
@@ -230,8 +219,6 @@ export function useNavigation(reset: () => void) {
       replace(buildUrl({ chatId: id }), { index: index.current });
     },
     item: route.item,
-    filter: route.filter,
-    selectFilter,
     unsaved,
   };
 }

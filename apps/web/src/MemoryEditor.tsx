@@ -58,7 +58,11 @@ export function MemoryEditor({
 
       let current = row;
       const scopeChanged = scope !== row.scope;
-      const nameChanged = trimmedName && trimmedName !== (row.name ?? "");
+      if (row.name && !trimmedName) {
+        flash("已有名称的记忆请填写名称");
+        return;
+      }
+      const nameChanged = !!trimmedName && trimmedName !== (row.name ?? "");
       if (scopeChanged || nameChanged) {
         current = (await action(chat.id, "memory.move", {
           id: current.id,

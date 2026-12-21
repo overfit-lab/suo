@@ -3,10 +3,6 @@ export const workspaceLimits = {
     title: "目录任务并发上限",
     note: "本机目录和 SSH 目录共用。填 0 允许全部后台任务同时运行。",
   },
-  computerWorkers: {
-    title: "浏览器和桌面任务并发上限",
-    note: "浏览器和桌面共用。填 0 允许全部后台任务同时运行。",
-  },
 } as const;
 export const maxWorkers = 64;
 

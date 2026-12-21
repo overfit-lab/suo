@@ -123,6 +123,12 @@ export const commands = groups.flatMap(({ entries }) =>
   entries.map(([name]) => name),
 );
 
+export function slashEntries(audience: Audience): Command[] {
+  return groups
+    .filter(({ only }) => !only || only === audience)
+    .flatMap(({ entries }) => entries);
+}
+
 export function slashHelp(audience: Audience) {
   return groups
     .filter(({ only }) => !only || only === audience)

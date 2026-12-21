@@ -13,6 +13,7 @@ import type { Tools } from "../tools/index.ts";
 import type { Budget } from "../core/budget.ts";
 import { runPi } from "./pi.ts";
 import { runAcp } from "./acp.ts";
+import { AcpPool } from "./acpPool.ts";
 import { contentText } from "@earendil-works/pi-ai";
 export type Reflection = Pick<
   Request,
@@ -54,11 +55,19 @@ export class Runtimes extends Providers {
   home: string;
   url = "";
   bridges = new Map<string, Tools>();
+  acp: AcpPool;
   adapters = discoverAdapters();
   private scanned = Date.now();
   constructor(home: string, store?: Store) {
     super(home, store);
     this.home = home;
+    this.acp = new AcpPool(this);
+    store?.events.on("session.discarded", (directory: string) =>
+      this.acp.closeDirectory(directory),
+    );
+  }
+  close() {
+    this.acp.closeAll();
   }
   installed(refresh = false) {
     if (refresh || Date.now() - this.scanned > 30000) {

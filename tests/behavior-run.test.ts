@@ -90,13 +90,12 @@ test("a stale or cross-chat stop never redirects to another reply", async (conte
 
 for (const phase of ["event", "after_action"]) {
   test(
-    `${phase} stop cancels its own turn while a newer reply continues`,
+    `${phase} stop cancels its own turn while a queued reply continues`,
     { timeout: 5000 },
     async (context) => {
       const { core } = fixture(context);
       const firstReady = Promise.withResolvers<void>();
-      const secondReady = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const releaseFirst = Promise.withResolvers<void>();
       if (phase === "event") {
         core.tree.save("main", "结束首条", {
           on: "message.received",
@@ -125,27 +124,19 @@ for (const phase of ["event", "after_action"]) {
       core.runtime.run = async (request) => {
         if (request.input === "首条") {
           firstReady.resolve();
-          await secondReady.promise;
+          await releaseFirst.promise;
           if (phase === "after_action") await request.tools.time_get.call({});
           return "首条结果";
         }
-        secondReady.resolve();
-        await release.promise;
         return "第二条结果";
       };
       const first = core.submit("main", input("首条"), "web");
       await firstReady.promise;
       const next = core.submit("main", input("第二条"), "web");
-      try {
-        await context.waitFor(() =>
-          assert.notEqual(core.s.msg(first.messageId).status, "running"),
-        );
-        assert.equal(core.s.msg(next.messageId).status, "running");
-        assert.equal(core.s.msg(first.messageId).status, "cancelled");
-      } finally {
-        release.resolve();
-      }
+      assert.equal(core.s.msg(next.messageId).status, "queued");
+      releaseFirst.resolve();
       await idle(core);
+      assert.equal(core.s.msg(first.messageId).status, "cancelled");
       assert.equal(core.s.msg(next.messageId).status, "done");
       assert.equal(core.s.messages("main").at(-1)?.text, "第二条结果");
       assert.equal(core.s.all("inbox").length, 0);
@@ -173,30 +164,33 @@ test("a stopped dispatch cancels the task and its attempt", async (context) => {
 });
 
 test(
-  "a running turn lets the same chat finish another message independently",
+  "a running turn queues another message in the same chat until it finishes",
   { timeout: 4000 },
   async (context) => {
     const { core } = fixture(context);
     const slow = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
-    const second = Promise.withResolvers<void>();
+    const order: string[] = [];
     core.runtime.run = async (request) => {
+      order.push(request.input);
       if (request.input === "第一条") {
         started.resolve();
         await slow.promise;
-      } else second.resolve();
+      }
       return request.input + "完成";
     };
     const first = core.submit("main", input("第一条"), "web");
     await started.promise;
     const next = core.submit("main", input("第二条"), "web");
-    await second.promise;
-    await sleep(0);
-    assert.equal(core.s.msg(next.messageId).status, "done");
+    await sleep(20);
     assert.equal(core.s.msg(first.messageId).status, "running");
+    assert.equal(core.s.msg(next.messageId).status, "queued");
+    assert.deepEqual(order, ["第一条"]);
     slow.resolve();
     await idle(core);
     assert.equal(core.s.msg(first.messageId).status, "done");
+    assert.equal(core.s.msg(next.messageId).status, "done");
+    assert.deepEqual(order, ["第一条", "第二条"]);
   },
 );
 

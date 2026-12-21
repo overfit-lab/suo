@@ -170,7 +170,7 @@ export function shellTargets(
       if (!program || /[$`]/.test(program)) add("irreversible", cwd);
       if (["cd", "pushd"].includes(program)) {
         cwd = path(args.find((arg) => !arg.startsWith("-")) || root);
-        add("read", cwd);
+        add(credentialPath(cwd) ? "credentials" : "read", cwd);
         return;
       }
       let directory = cwd;
@@ -221,9 +221,11 @@ export function shellTargets(
         effects.push("change");
       if (!["echo", "printf"].includes(program)) {
         if (
+          credentialPath(directory) ||
           args.some(
             (arg) =>
               credentialPath(arg) ||
+              credentialPath(resolve(directory, arg)) ||
               arg.split(/[\s'"()]+/).some(credentialPath),
           )
         )

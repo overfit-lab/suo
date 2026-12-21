@@ -27,11 +27,14 @@ export function pruneSessions(store: Store) {
 }
 function discardSession(store: Store, record: Item) {
   store.del(record.id);
-  if (owned.test(record.folder))
-    rmSync(join(store.home, "sessions", record.folder), {
+  if (owned.test(record.folder)) {
+    const dir = join(store.home, "sessions", record.folder);
+    store.events.emit("session.discarded", dir);
+    rmSync(dir, {
       recursive: true,
       force: true,
     });
+  }
 }
 
 export function invalidateSessions(
@@ -93,7 +96,10 @@ function lease(
       retained = true;
     },
     dispose() {
-      if (!retained) rmSync(directory, { recursive: true, force: true });
+      if (!retained) {
+        store.events.emit("session.discarded", directory);
+        rmSync(directory, { recursive: true, force: true });
+      }
     },
   };
 }
@@ -156,9 +162,10 @@ export function conversationSession(
   adapter: unknown,
   timeline: ReturnType<typeof historyFor>["timeline"],
 ) {
-  const key = "native_" + digest([chat.id, backend, timeline.scope]);
+  const key = "native_" + digest([chat.id, timeline.scope]);
   const project = store.get(chat.projectId);
   const policy = digest([
+    backend,
     adapter,
     chat.model,
     chat.effort,

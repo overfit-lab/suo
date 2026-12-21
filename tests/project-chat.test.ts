@@ -27,7 +27,7 @@ async function project(t: TestContext, core: Suo, title: string) {
     confirmed: true,
   });
 }
-test("concurrent main messages keep separate projects, instructions, skills, memory and file tools", async (t) => {
+test("main messages keep separate projects, instructions, skills, memory and file tools", async (t) => {
   const { core } = fixture(t);
   const projects = await Promise.all(
     ["north", "south"].map((title) => project(t, core, title)),
@@ -39,23 +39,13 @@ test("concurrent main messages keep separate projects, instructions, skills, mem
       title: `Remember ${p.title}`,
     });
   const calls = new Map<string, any>();
-  const gate = Promise.withResolvers<void>();
-  const pending = new Map<string, () => Promise<void>>();
   core.runtime.run = async ({ context, tools, input }) => {
-    pending.set(input, async () => {
-      calls.set(input, {
-        context,
-        title: (await tools.read.call({ path: "title.txt" })).text,
-        skill: (await tools.workspace_skill.call({ name: "check" })).text,
-        projects: await tools.project_list.call({}),
-      });
+    calls.set(input, {
+      context,
+      title: (await tools.read.call({ path: "title.txt" })).text,
+      skill: (await tools.workspace_skill.call({ name: "check" })).text,
+      projects: await tools.project_list.call({}),
     });
-    if (pending.size === 2)
-      Promise.all([...pending.values()].map((call) => call())).then(
-        () => gate.resolve(),
-        gate.reject,
-      );
-    await gate.promise;
     return "ready";
   };
   const messages = projects.map((p) =>
@@ -63,7 +53,7 @@ test("concurrent main messages keep separate projects, instructions, skills, mem
       core.chats.send("main", { ...input(p.title), projectId: p.id }).messageId,
     ),
   );
-  await Promise.all(messages.map((m) => core.turn(m)));
+  for (const m of messages) await core.turn(m);
   assert.equal(
     calls.size,
     2,

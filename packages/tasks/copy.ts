@@ -109,8 +109,14 @@ export function createCopy(s: Store, owner: Item, source?: Workspace) {
       },
     });
   } catch (error) {
-    if (worktree) git(root, "worktree", "remove", "--force", folder);
-    else rmSync(folder, { recursive: true, force: true });
+    try {
+      if (worktree) {
+        git(root, "worktree", "remove", "--force", folder);
+        git(root, "branch", "-D", "suo/" + owner.id);
+      } else {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    } catch {}
     throw error;
   }
 }

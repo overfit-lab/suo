@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Cable, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  Cable,
+  ChevronDown,
+  KeyRound,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import {
   action,
   api,
@@ -14,7 +23,7 @@ import { McpFormDialog, type McpEditTarget } from "./McpFormDialog";
 import { confirmChoice } from "./components/Decision";
 import { Button } from "./components/ui/button";
 import { Checkbox } from "./components/ui/checkbox";
-import { Label } from "./components/ui/label";
+import { Input } from "./components/ui/input";
 import {
   Collapsible,
   CollapsibleContent,
@@ -290,56 +299,12 @@ export function McpSettings({
                 </fieldset>
 
                 {tools.length > 0 && (
-                  <Collapsible className="w-full pt-1">
-                    <CollapsibleTrigger className="text-xs font-medium">
-                      工具授权（{allowed.length}/{tools.length}）
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="grid gap-1.5 pt-2">
-                      <div className="flex gap-2 pb-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() =>
-                            updateAllowed(
-                              row,
-                              tools.map((t) => t.name),
-                            )
-                          }
-                        >
-                          全部启用
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => updateAllowed(row, [])}
-                        >
-                          全部取消
-                        </Button>
-                      </div>
-                      {tools.map((tool) => (
-                        <Label key={tool.name} className="items-start gap-2">
-                          <Checkbox
-                            disabled={busy}
-                            checked={allowed.includes(tool.name)}
-                            onCheckedChange={(checked) =>
-                              updateAllowed(
-                                row,
-                                checked === true
-                                  ? [...allowed, tool.name]
-                                  : allowed.filter((n) => n !== tool.name),
-                              )
-                            }
-                          />
-                          <span>
-                            {tool.name}
-                            {tool.description ? ` · ${tool.description}` : ""}
-                          </span>
-                        </Label>
-                      ))}
-                    </CollapsibleContent>
-                  </Collapsible>
+                  <McpToolList
+                    tools={tools}
+                    allowed={allowed}
+                    busy={busy}
+                    onChange={(next) => updateAllowed(row, next)}
+                  />
                 )}
               </section>
             );
@@ -360,5 +325,147 @@ export function McpSettings({
         />
       )}
     </div>
+  );
+}
+
+function McpToolList({
+  tools,
+  allowed,
+  busy,
+  onChange,
+}: {
+  tools: Array<{ name: string; description?: string }>;
+  allowed: string[];
+  busy: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const allowedSet = new Set(allowed);
+  const keyword = query.trim().toLowerCase();
+  const visible = keyword
+    ? tools.filter(
+        (t) =>
+          t.name.toLowerCase().includes(keyword) ||
+          (t.description ?? "").toLowerCase().includes(keyword),
+      )
+    : tools;
+  const visibleNames = visible.map((t) => t.name);
+  const allVisibleEnabled =
+    visible.length > 0 && visibleNames.every((name) => allowedSet.has(name));
+  const anyVisibleEnabled = visibleNames.some((name) => allowedSet.has(name));
+
+  function enableVisible() {
+    onChange([...new Set([...allowed, ...visibleNames])]);
+  }
+
+  function disableVisible() {
+    const drop = new Set(visibleNames);
+    onChange(allowed.filter((name) => !drop.has(name)));
+  }
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="w-full pt-1">
+      <CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/60">
+        <span className="flex items-center gap-2">
+          <span>工具授权</span>
+          <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+            {allowed.length}/{tools.length}
+          </span>
+        </span>
+        <ChevronDown
+          className={`size-3.5 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {tools.length >= 6 ? (
+            <div className="relative min-w-40 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={query}
+                onValueChange={setQuery}
+                placeholder="筛选工具名称或说明"
+                aria-label="筛选工具"
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              勾选允许助手调用的工具
+            </span>
+          )}
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || visible.length === 0 || allVisibleEnabled}
+              onClick={enableVisible}
+            >
+              {keyword ? "启用筛选" : "全部启用"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || !anyVisibleEnabled}
+              onClick={disableVisible}
+            >
+              {keyword ? "取消筛选" : "全部取消"}
+            </Button>
+          </div>
+        </div>
+        <div
+          data-suo-slot="mcp-tool-list"
+          className="max-h-80 overflow-y-auto rounded-md border divide-y divide-border/60"
+        >
+          {visible.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+              没有匹配「{query.trim()}」的工具
+            </div>
+          ) : (
+            visible.map((tool) => {
+              const checked = allowedSet.has(tool.name);
+              return (
+                <label
+                  key={tool.name}
+                  className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-muted/40"
+                >
+                  <Checkbox
+                    className="mt-0.5 shrink-0"
+                    disabled={busy}
+                    checked={checked}
+                    onCheckedChange={(next) =>
+                      onChange(
+                        next === true
+                          ? [...new Set([...allowed, tool.name])]
+                          : allowed.filter((n) => n !== tool.name),
+                      )
+                    }
+                  />
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    <span
+                      className={`font-mono text-xs font-semibold break-all ${
+                        checked ? "text-foreground" : "text-foreground/70"
+                      }`}
+                    >
+                      {tool.name}
+                    </span>
+                    {tool.description && (
+                      <span
+                        title={tool.description}
+                        className="line-clamp-2 text-xs leading-relaxed text-muted-foreground"
+                      >
+                        {tool.description}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              );
+            })
+          )}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

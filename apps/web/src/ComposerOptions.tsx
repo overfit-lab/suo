@@ -31,6 +31,7 @@ import {
 import { Input } from "./components/ui/input";
 import { confirmChoice } from "./components/Decision";
 import { api, assistantSetup } from "./api";
+import { resolveChatModel } from "../../../packages/context/modelSettings.ts";
 import { effortLabels, labelOf } from "../../../packages/contracts/labels.ts";
 import type { Controls } from "../../../packages/runtimes/options.ts";
 import type { Workspace } from "./main";
@@ -43,16 +44,11 @@ export function ComposerOptions({
   panel,
 }: Pick<Workspace, "chat" | "data" | "edit" | "show" | "panel">) {
   const [modelFilter, setModelFilter] = useState("");
-  const backend = chat.backend || data.preferences["agent.default"] || "";
+  const resolved = resolveChatModel(data.preferences, chat);
+  const backend = resolved.backend;
   const builtin = backend.startsWith("pi/");
   const activeProviderId = builtin ? backend.split("/")[1] : backend;
-  const defaultBackend = data.preferences["agent.default"] || "";
-  const switchedFromDefault =
-    !!chat.backend && !!defaultBackend && chat.backend !== defaultBackend;
-  const inheritedModel = switchedFromDefault
-    ? ""
-    : data.preferences["agent.model"] || "";
-  const queryModel = chat.model || inheritedModel;
+  const queryModel = resolved.model || "";
 
   const options = useQuery({
     queryKey: ["options", chat.id, backend, queryModel],
@@ -134,7 +130,7 @@ export function ComposerOptions({
 
   const activeModel = builtin
     ? backend
-    : chat.model || inheritedModel || controls.model?.currentValue || "";
+    : resolved.model || controls.model?.currentValue || "";
   const activeModelLabel =
     modelList.find((entry) => entry.value === activeModel)?.label ||
     (builtin ? labelOf(backend) : activeModel || labelOf(backend));
@@ -153,22 +149,12 @@ export function ComposerOptions({
     return items;
   }, [effortGroup]);
 
-  const switchedModel =
-    !switchedFromDefault &&
-    !!chat.model &&
-    !!inheritedModel &&
-    chat.model !== inheritedModel;
-  const globalEffort =
-    switchedFromDefault || switchedModel
-      ? ""
-      : data.preferences["agent.effort"] || "";
-  const inheritedEffort = effortItems.some(
-    (item) => item.value === globalEffort,
-  )
-    ? globalEffort
-    : "";
+  const resolvedEffort =
+    resolved.effort && effortItems.some((item) => item.value === resolved.effort)
+      ? resolved.effort
+      : "";
   const activeEffort = effortGroup
-    ? chat.effort || inheritedEffort || effortGroup.currentValue || ""
+    ? resolvedEffort || effortGroup.currentValue || ""
     : "";
   const activeEffortLabel = effortGroup
     ? effortItems.find((item) => item.value === activeEffort)?.label || "默认"

@@ -207,7 +207,6 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       },
     });
-    await connection.close();
     send({ id, result: { stopReason: "end_turn" } });
   }
 }

@@ -9,16 +9,12 @@ import {
 } from "../../permissions/projects.ts";
 import { bindSshProject } from "../../permissions/sshProjects.ts";
 import { sshTargetSchema } from "../../contracts/workspace.ts";
-import {
-  projectKinds,
-  isDirectoryProject,
-  defaultProjectId,
-} from "../../contracts/project.ts";
+import { projectKinds, defaultProjectId } from "../../contracts/project.ts";
 import {
   defaultProjectRoot,
   validateProjectQuota,
 } from "../../permissions/defaultProject.ts";
-import { ensure, uid, type Store } from "../../storage/index.ts";
+import { ensure } from "../../storage/index.ts";
 import type { ActionHandler } from "./types.ts";
 
 const settings = z.object({
@@ -36,14 +32,6 @@ const settings = z.object({
     .max(100)
     .optional(),
 });
-function applicationBinding(store: Store, kind: string, connector?: string) {
-  if (kind === "browser") return { binding: uid("binding") };
-  ensure(
-    connector && store.need(connector, "connector").enabled,
-    "请选择可用的连接器",
-  );
-  return { binding: uid("binding"), connector };
-}
 export const projectActions: Record<string, ActionHandler> = {
   "project.snapshot": ({ core, chat, need }) => {
     const { id, created } = checkpoint(core.s, chat, need("project"));
@@ -62,10 +50,6 @@ export const projectActions: Record<string, ActionHandler> = {
       const kind = z.enum(projectKinds).parse(args.kind ?? "folder");
       const row = createProject(core.s, args.title, kind);
       const options = settings.parse(args);
-      ensure(
-        !options.check || isDirectoryProject(kind),
-        "仅目录项目支持检查命令",
-      );
       if (kind === "folder") {
         const project = core.s.patch(row.id, options);
         if (!args.directory) return project;
@@ -76,29 +60,20 @@ export const projectActions: Record<string, ActionHandler> = {
           directoryTarget(core.s, args.directory),
         );
       }
-      if (kind === "ssh")
-        return core.s.patch(row.id, {
-          ...options,
-          ...sshTargetSchema.parse({
-            target: args.target,
-            port: Number(args.port || 22),
-            ...(args.user ? { user: args.user } : {}),
-            folder: args.folder,
-          }),
-        });
       return core.s.patch(row.id, {
         ...options,
-        ...applicationBinding(core.s, kind, args.connector),
+        ...sshTargetSchema.parse({
+          target: args.target,
+          port: Number(args.port || 22),
+          ...(args.user ? { user: args.user } : {}),
+          folder: args.folder,
+        }),
       });
     }),
   "project.configure": ({ core, need, args }) =>
     core.s.tx(() => {
       const row = need("project");
       const changes = settings.parse(args);
-      ensure(
-        !changes.check || isDirectoryProject(row.projectKind),
-        "仅目录项目支持检查命令",
-      );
       const root = args.directory !== undefined;
       const quota = args.quotaMB !== undefined;
       if (root || quota) ensure(row.id === defaultProjectId, "请选择默认项目");
@@ -133,14 +108,6 @@ export const projectActions: Record<string, ActionHandler> = {
     ensure(args.confirmed === true, "请确认项目授权");
     if (project.projectKind === "ssh")
       return bindSshProject(core.s, chat, project);
-    if (!isDirectoryProject(project.projectKind)) {
-      ensure(!project.binding, "项目已连接", 409);
-      return core.s.patch(
-        project.id,
-        applicationBinding(core.s, project.projectKind, project.connector),
-        project.revision,
-      );
-    }
     return bindProject(
       core.s,
       project,

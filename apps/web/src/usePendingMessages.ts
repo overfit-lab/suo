@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ApiError, api, flash, query, refresh, type Message } from "./api";
+import { ApiError, api, query, refresh, type Message } from "./api";
 import {
   createRequest,
   mergeMessage,
@@ -42,8 +42,6 @@ export function usePendingMessages({
         (item) => item.clientMessageId !== pending.clientMessageId,
       ),
     );
-    if (pending.mode === "steer" && receipt.delivery === "queued")
-      flash("已作为新消息发送");
     refresh();
   }
 

@@ -196,7 +196,7 @@ export class Chats {
       },
       expectedRevision,
     );
-    if (updated.archived) invalidateSessions(this.s, id);
+    if (updated.archived || switchedModel) invalidateSessions(this.s, id);
     if (
       chat.delegatedTask &&
       ("backend" in changes || "model" in changes || "effort" in changes)
@@ -329,7 +329,6 @@ export class Chats {
           files: body.attachmentIds,
           replyTo: body.replyTo,
           clientMessageId: body.clientMessageId,
-          waitForTurn: body.mode === "queue",
           ...selection,
           ...origin,
         },

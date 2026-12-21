@@ -95,4 +95,3 @@ export const timestamp = (time: number, zone?: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-export const status = (s: string) => s;

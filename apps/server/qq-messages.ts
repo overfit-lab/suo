@@ -31,8 +31,7 @@ export async function acceptQqMessage(
     if (s.get(clientMessageId)) return;
     const messageId = query
       ? undefined
-      : core.submit(QQ_CHAT, { text, clientMessageId, mode: "queue" }, "qq")
-          .messageId;
+      : core.submit(QQ_CHAT, { text, clientMessageId }, "qq").messageId;
     s.put(
       "qqReply",
       {

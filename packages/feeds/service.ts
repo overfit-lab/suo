@@ -208,6 +208,46 @@ export class FeedService {
     return result;
   }
 
+  update(
+    id: string,
+    input: { url?: string; title?: string; intervalSeconds?: number },
+  ) {
+    const found = this.#rows().find((row) => row.id === id.trim());
+    ensure(found, `Feed not found: ${id}`, 404);
+    const changes: Record<string, unknown> = {};
+    if (input.url !== undefined) {
+      const cleanUrl = publicUrl(input.url.trim()).href;
+      if (cleanUrl !== found.url) {
+        ensure(
+          !this.#rows().some((row) => row.id !== found.id && row.url === cleanUrl),
+          "该订阅地址已存在",
+          409,
+        );
+        this.#articles.evictFeed(found.id);
+        changes.url = cleanUrl;
+        changes.sourceType = null;
+        changes.lastChecked = null;
+        changes.lastError = null;
+        changes.discoveredFrom = null;
+      }
+    }
+    if (input.title !== undefined) {
+      const cleanTitle = input.title.trim().slice(0, 120);
+      ensure(cleanTitle, "请输入显示名称");
+      changes.title = cleanTitle;
+    }
+    if (input.intervalSeconds !== undefined) {
+      changes.intervalSeconds = Math.max(
+        MIN_FEED_INTERVAL_SECONDS,
+        Number(input.intervalSeconds),
+      );
+    }
+    const updated = Object.keys(changes).length
+      ? this.#s.patch(found.id, changes)
+      : found;
+    return { feed: this.#publicFeed(updated) };
+  }
+
   unsubscribe(idOrUrl: string) {
     const target = idOrUrl.trim();
     const found = this.#rows().find(

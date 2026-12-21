@@ -85,7 +85,7 @@ function AddProject({
   work: Workspace;
   added: (id: string) => void;
 }) {
-  const { data, chat } = work;
+  const { chat } = work;
   const [projectKind, setProjectKind] = useState("folder");
   const [directory, setDirectory] = useState("");
   const [busy, setBusy] = useState(false);
@@ -131,21 +131,6 @@ function AddProject({
           </NativeSelectOption>
         ))}
       </NativeSelect>
-      {["desktop", "space"].includes(projectKind) && (
-        <Label>
-          连接器
-          <NativeSelect name="connector" required aria-label="项目连接器">
-            <NativeSelectOption value="">选择已启用的连接器</NativeSelectOption>
-            {data.connectors
-              .filter((c) => c.enabled)
-              .map((c) => (
-                <NativeSelectOption value={c.id} key={c.id}>
-                  {c.title}
-                </NativeSelectOption>
-              ))}
-          </NativeSelect>
-        </Label>
-      )}
       {projectKind === "ssh" && (
         <>
           <div className="row">
@@ -209,7 +194,7 @@ export function ProjectSettings({ work }: { work: Workspace }) {
   const [term, search] = useState("");
   const rows = data.projects
     .filter((p) =>
-      [p.title, projectDetail(data, p)].some((v) =>
+      [p.title, projectDetail(p)].some((v) =>
         v.toLowerCase().includes(term.trim().toLowerCase()),
       ),
     )
@@ -263,7 +248,7 @@ export function ProjectSettings({ work }: { work: Workspace }) {
                 <ProjectIcon project={row} />
                 <span className="project-name">
                   {row.title}
-                  <small dir="auto">{projectDetail(data, row)}</small>
+                  <small dir="auto">{projectDetail(row)}</small>
                 </span>
                 {!row.binding && (
                   <span className="project-status" data-ready="false">
