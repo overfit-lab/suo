@@ -146,10 +146,6 @@ export function mountGuide(
 export function resetNestedInstructions(tools: Tools) {
   mounts.get(tools)?.reset();
 }
-export function sameMount(tools: Tools) {
-  const initial = mounts.get(tools);
-  return () => mounts.get(tools) === initial;
-}
 export function withGuide<T extends object>(output: T, guide: string) {
   if (!guide) return output;
   const page = textPage(guide, 0, 12000, output);

@@ -36,7 +36,6 @@ export function evaluation(
     on,
     limits: definition.limits,
   };
-  const projectId = facts.event?.projectId ?? board.chat.projectId;
   const entries = new Map<string, Entry>();
   const paths = new Map<Node, string>();
   for (const node of walk(definition)) {

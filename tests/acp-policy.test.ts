@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { fixture, input } from "./fixture.ts";
 import { registry } from "../packages/tools/index.ts";
 import { turnWorkspace } from "../packages/tools/guidance.ts";

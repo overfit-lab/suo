@@ -5,7 +5,6 @@ import {
   defaultPermission,
   permissionNotice,
 } from "../contracts/permissions.ts";
-import { directorySummary } from "../contracts/workspace.ts";
 import { compactChat } from "../context/usage.ts";
 import { action, backend } from "./commands.ts";
 import { registry } from "../tools/index.ts";
@@ -84,14 +83,10 @@ export async function slash(
     return list(s.all("approval").filter((a) => a.status === "pending"));
   if (["/approve", "/deny"].includes(name)) {
     const a = s.need(verb, "approval");
-    if (a.details.workspace && !a.details.directory && name === "/approve")
-      return result("请在聊天或收件箱中填写项目目录并批准申请。");
     if (!confirmed)
       return {
         confirm: true,
-        text: a.details.workspace
-          ? directorySummary(a.details)
-          : JSON.stringify(a.details, null, 2),
+        text: JSON.stringify(a.details, null, 2),
         hash: a.hash,
         revision: a.revision,
       };

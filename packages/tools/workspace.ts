@@ -13,7 +13,7 @@ import type { Host, HostFile } from "../host/types.ts";
 import { isAbsolute, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
-import { digest, ensure, uid, type Store } from "../storage/index.ts";
+import { ensure, type Store } from "../storage/index.ts";
 import type { Expose } from "./index.ts";
 import { fileHash, filePath, readOffset } from "./fields.ts";
 

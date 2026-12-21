@@ -136,7 +136,7 @@ function copyMount(owner: Item): Workspace {
   };
 }
 export function taskWorkspace(store: Store, task: Item): Workspace | undefined {
-  if (task.access.workspace === "none" || task.workspaceRequest) return;
+  if (task.access.workspace === "none") return;
   if (task.copy) return copyMount(task);
   if (task.inheritedCopy) return task.inheritedCopy;
   if (task.temporaryWorkspace) return task.temporaryWorkspace;
@@ -245,24 +245,5 @@ export function bindProject(s: Store, project: Item, target: Directory) {
       namespace: target.namespace ?? null,
       binding: same ? project.binding : uid("binding"),
     });
-  });
-}
-
-export function linkDirectory(s: Store, target: Directory): Workspace {
-  return s.tx(() => {
-    const existing = s
-      .all("project")
-      .find(
-        (p) =>
-          p.projectKind === "folder" &&
-          p.binding &&
-          p.directory === target.directory,
-      );
-    if (existing && sameDirectory(existing, target))
-      return projectWorkspace(existing)!;
-    const project = existing
-      ? unbindProject(s, existing.id)
-      : createProject(s, basename(target.directory), "folder");
-    return projectWorkspace(bindProject(s, project, target))!;
   });
 }

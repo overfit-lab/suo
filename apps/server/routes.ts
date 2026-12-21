@@ -325,7 +325,7 @@ export function registerRoutes({
     }),
   );
   route("GET", "/memory/:id/ledger", (chat) =>
-    ledger(core.memory, chat, core.tree.visibleRules(chat)),
+    ledger(core.memory, chat, core.tree.rules()),
   );
   route("GET", "/tree", () => core.tree.overview());
   route("GET", "/tree/commits", (_, __, query) => {
@@ -418,17 +418,15 @@ export function registerRoutes({
     return core.submit(r.chat, { ...body, mode: "steer" }, "web", id);
   });
   route("POST", "/approvals/:id/decision", (id, body) => {
-    const { allow, hash, expectedRevision, ...choice } = z
+    const { allow, hash, expectedRevision, persist } = z
       .object({
         allow: z.boolean(),
         hash: z.string(),
         expectedRevision: z.number().int(),
-        bind: z.boolean().optional(),
         persist: z.boolean().optional(),
-        directory: workspaceDirectory.optional(),
       })
       .strict()
       .parse(body);
-    return core.decide(id, allow, hash, expectedRevision, choice);
+    return core.decide(id, allow, hash, expectedRevision, { persist });
   });
 }

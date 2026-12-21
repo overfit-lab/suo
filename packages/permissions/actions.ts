@@ -1,11 +1,5 @@
 import { actionScope, allowed, sign } from "./norms.ts";
 import { effectTitles } from "./effects.ts";
-import { directoryPermission } from "../contracts/workspace.ts";
-import {
-  checkWorkspaceRules,
-  approveWorkspace,
-  type WorkspaceChoice,
-} from "./workspace.ts";
 import {
   commandEffect,
   verdict,
@@ -70,8 +64,7 @@ export async function checkAction(
   signal: AbortSignal,
   policy: ActionPolicy = {},
 ): Promise<ActionGrant> {
-  const plan = policy.workspace;
-  const workspace = plan && "request" in plan ? plan.request : undefined;
+  const workspace = policy.workspace;
   const evaluateEffect = () =>
     policy.shell
       ? commandEffect(
@@ -100,41 +93,8 @@ export async function checkAction(
     ...(policy.shell ? { shell: true } : {}),
     ...(effect ? { effect } : {}),
     name,
-    ...(workspace ? { workspace, directory: workspace.target?.directory } : {}),
   };
   const checks = this.tree.evaluate("before_action", name, chat, { action });
-  if (workspace) {
-    if (workspace.task) checkWorkspaceRules(this, chat, action);
-    const declined = "The user denied access to this directory; stop requesting and explain the situation";
-    ensure(
-      !this.s
-        .byStatus("approval", "denied", chat)
-        .some(
-          ({ details: prior }) =>
-            prior.workspace &&
-            prior.runId === details.runId &&
-            (!prior.directory ||
-              !action.directory ||
-              prior.directory === action.directory),
-        ),
-      declined,
-      403,
-    );
-    const row = await waitForOwner(
-      this,
-      chat,
-      directoryPermission.title,
-      action,
-      signal,
-    );
-    signal.throwIfAborted();
-    ensure(
-      row.status === "approved" && row.workspaceGrant,
-      row.status === "denied" ? declined : "Directory request expired",
-      403,
-    );
-    return { workspace: row.workspaceGrant };
-  }
   const required = checks.some((check) =>
     check.result.plan.some((step) => step.type === "ask"),
   );
@@ -192,7 +152,7 @@ export async function checkAction(
   }
   return {
     effect,
-    workspace: plan && "grant" in plan ? plan.grant : undefined,
+    workspace,
     scope,
   };
 }
@@ -292,7 +252,7 @@ export async function decide(
   allow: boolean,
   hash: string,
   revision: number,
-  choice: WorkspaceChoice = {},
+  choice: { persist?: boolean } = {},
 ) {
   const a = this.s.need(id, "approval");
   ensure(
@@ -307,10 +267,6 @@ export async function decide(
   const d = a.details;
   if (allow) checkApproval(this, a.chat, a.type, d);
   const operation = this.s.tx(() => {
-    const workspaceGrant =
-      allow && a.type === "native" && d.workspace
-        ? approveWorkspace(this, a, choice)
-        : undefined;
     if (allow && d.projectId && d.binding && (choice.persist || a.type === "mcp"))
       ensure(
         this.s.get(d.projectId)?.binding === d.binding,
@@ -323,7 +279,6 @@ export async function decide(
       id,
       {
         status: allow ? "approved" : "denied",
-        workspaceGrant,
       },
       revision,
     );

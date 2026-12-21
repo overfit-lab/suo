@@ -25,7 +25,6 @@ import {
 } from "../permissions/directories.ts";
 import { finishTask } from "../events/outcomes.ts";
 
-import type { WorkspacePlan } from "../permissions/workspace.ts";
 import type { Life } from "../core/life.ts";
 import { taskAccess, type Item } from "../contracts/index.ts";
 import { ensure, Problem, type Store } from "../storage/index.ts";
@@ -44,7 +43,7 @@ export function planTask(
   store: Store,
   chat: string,
   args: Record<string, any>,
-): WorkspacePlan | undefined {
+): Workspace | undefined {
   const access = requestedTaskAccess(args);
   if (access.workspace === "none") {
     ensure(
@@ -62,7 +61,7 @@ export function planTask(
       visibleProjects(store, chat).find((p) => p.id === args.projectId),
     );
     ensure(grant, "Select a connected project", 403);
-    return { grant };
+    return grant;
   }
   if (args.directory) {
     const target = inspectDirectory(directoryPath(args.directory));
@@ -70,9 +69,9 @@ export function planTask(
       (p) =>
         p.projectKind === "folder" && p.binding && sameDirectory(p, target),
     );
-    return { grant: registered ? projectWorkspace(registered)! : target };
+    return registered ? projectWorkspace(registered)! : target;
   }
-  return { grant: currentWorkspace(store, chat) };
+  return currentWorkspace(store, chat);
 }
 export function task(
   this: Life,
@@ -100,11 +99,7 @@ export function task(
   const effort = resolved.effort || undefined;
   const backend = selectModel(resolved.backend, model);
   const access = requestedTaskAccess(opts);
-  const plan = authorized
-    ? { grant: authorized }
-    : planTask(this.s, chat, { ...opts, title });
-  const workspace = plan && "grant" in plan ? plan.grant : undefined;
-  const workspaceRequest = plan && "request" in plan ? plan.request : undefined;
+  const workspace = authorized ?? planTask(this.s, chat, { ...opts, title });
   if (workspace?.ssh)
     ensure(opts.workspace !== "new", "Use the shared workspace for SSH directories");
   if (parent)
@@ -140,11 +135,9 @@ export function task(
     depth,
     inheritedCopy: workspace?.copy ? workspace : undefined,
     access,
-    workspaceRequest,
-    permissionRevision:
-      workspace || workspaceRequest
-        ? (permissionRevision ?? row.agentRevision ?? 0)
-        : undefined,
+    permissionRevision: workspace
+      ? (permissionRevision ?? row.agentRevision ?? 0)
+      : undefined,
     projectId:
       workspace?.projectId ?? (opts.delegated ? row.projectId : undefined),
     binding:
@@ -207,7 +200,7 @@ export function controlTask(
       409,
     );
     ensure(
-      !old.temporaryWorkspace && !old.workspaceRequest,
+      !old.temporaryWorkspace,
       "Reassign the task after its authorization scope is settled",
       403,
     );
@@ -230,7 +223,7 @@ export function controlTask(
   if (
     ["start", "resume", "retry", "continue"].includes(op) &&
     old.access.workspace !== "none" &&
-    !old.workspaceRequest
+    !old.temporaryWorkspace
   ) {
     const grant = taskWorkspace(this.s, old);
     ensure(

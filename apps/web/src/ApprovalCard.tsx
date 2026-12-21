@@ -1,24 +1,17 @@
 import { commandWarning } from "../../../packages/contracts/permissions.ts";
 import "./approval.css";
 import { useState } from "react";
-import { FolderOpen, ShieldCheck } from "lucide-react";
-import {
-  directoryPermission as labels,
-  directoryFields,
-} from "../../../packages/contracts/workspace.ts";
+import { ShieldCheck } from "lucide-react";
 import { api, refresh, timestamp, type Item, type Snapshot } from "./api";
 import { Values } from "./Values";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
 
 export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
   const [busy, setBusy] = useState(false);
-  const [path, setPath] = useState("");
-  const { workspace, directory, args, shell, taskId, hostKey } = row.details;
+  const { directory, args, shell, taskId, hostKey } = row.details;
   const task = taskId && data.tasks.find((t) => t.id === taskId);
-  const needsPath = workspace && !directory;
   const chat = data.chats.find((c) => c.id === row.chat);
-  async function decide(allow: boolean, bind = false, persist = false) {
+  async function decide(allow: boolean, persist = false) {
     if (busy) return;
     setBusy(true);
     try {
@@ -27,21 +20,17 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
         persist,
         hash: row.hash,
         expectedRevision: row.revision,
-        ...(bind ? { bind } : {}),
-        ...(allow && needsPath ? { directory: path.trim() } : {}),
       });
     } catch {
-      // The API reports the reason. Keep the user's input for corrections.
       setBusy(false);
     } finally {
       refresh();
     }
   }
-  const disabled = busy || (needsPath && !path.trim());
   return (
     <section className="approval-card" aria-label={row.title}>
       <div className="flex items-center gap-2">
-        {workspace ? <FolderOpen size={18} /> : <ShieldCheck size={18} />}
+        <ShieldCheck size={18} />
         <strong>{row.title}</strong>
       </div>
       <small>
@@ -77,28 +66,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
           目录 · <bdi className="font-mono text-sm">{directory}</bdi>
         </div>
       )}
-      {hostKey ? null : workspace ? (
-        <>
-          {directoryFields(row.details).map(([label, value]) => (
-            <div key={label}>
-              {label} · <bdi>{value}</bdi>
-            </div>
-          ))}
-          {needsPath && (
-            <Input
-              aria-label="项目目录"
-              value={path}
-              onValueChange={setPath}
-              placeholder="填写绝对路径或以 ~/ 开头的目录"
-              autoComplete="off"
-            />
-          )}
-          <small>
-            {labels.note(workspace.access)}
-            {labels.binding}
-          </small>
-        </>
-      ) : shell ? (
+      {hostKey ? null : shell ? (
         <>
           <pre className="approval-command" dir="ltr">
             <code>{args.command}</code>
@@ -109,7 +77,7 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
           </small>
         </>
       ) : row.details.name === "tree_remove" ? (
-        <p>删除只影响当前聊天，保留以往的执行记录。</p>
+        <p>删除将从行为树中移除该规则，保留以往的执行记录。</p>
       ) : (
         <Values value={args ?? row.details} />
       )}
@@ -120,32 +88,22 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
           disabled={busy}
           onClick={() => decide(false)}
         >
-          {labels.deny}
+          拒绝
         </Button>
-        <Button size="sm" disabled={disabled} onClick={() => decide(true)}>
-          {hostKey ? "信任此指纹" : workspace ? labels.once : "批准一次"}
+        <Button size="sm" disabled={busy} onClick={() => decide(true)}>
+          {hostKey ? "信任此指纹" : "批准一次"}
         </Button>
         {row.details.persistent && (
           <Button
             variant="outline"
             size="sm"
-            disabled={disabled}
+            disabled={busy}
             data-agent-confirm="在此项目持续允许这类操作"
-            onClick={() => decide(true, false, true)}
+            onClick={() => decide(true, true)}
           >
             始终允许在
             {data.projects.find((p) => p.id === row.details.projectId)?.title}中
             {row.details.effectTitle}
-          </Button>
-        )}
-        {workspace && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => decide(true, true)}
-          >
-            {labels.bind}
           </Button>
         )}
       </div>

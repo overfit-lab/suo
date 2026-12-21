@@ -15,13 +15,8 @@ import { McpOAuth, type OAuthStatus } from "./mcpOauth.ts";
 const envRecord = z.record(z.string().min(1).max(128), z.string().max(4096));
 const headerRecord = z.record(z.string().min(1).max(128), z.string().max(4096));
 
-function isLoopbackHost(hostname: string) {
-  return (
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]"
-  );
+function isLoopbackHost(h: string) {
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
 }
 
 const httpUrlSchema = z.url().refine((v) => {
@@ -77,15 +72,9 @@ type StoredConfig =
       };
     };
 
-function headersKey(id: string) {
-  return `mcp_headers:${id}`;
-}
-function envKey(id: string) {
-  return `mcp_env:${id}`;
-}
-function oauthClientKey(id: string) {
-  return `mcp_oauth_client:${id}`;
-}
+const headersKey = (id: string) => `mcp_headers:${id}`;
+const envKey = (id: string) => `mcp_env:${id}`;
+const oauthClientKey = (id: string) => `mcp_oauth_client:${id}`;
 
 function readSecretMap(
   credentials: Credentials | undefined,

@@ -10,9 +10,8 @@ const defaults = {
     root: { type: "sequence", children: [] },
   },
   skill: { description: "" },
-  mcp: { transport: "stdio", command: "", args: [] },
 };
-export type ConfigurationKind = keyof typeof defaults | "history";
+export type ConfigurationKind = keyof typeof defaults | "mcp" | "history";
 export function useConfiguration({
   data,
   chat,
@@ -62,7 +61,7 @@ export function useConfiguration({
     }
   }
   async function open(row?: Item) {
-    if (kind === "history") return;
+    if (kind === "history" || kind === "mcp") return;
     let source = row?.spec || defaults[kind];
     if (row && kind === "skill") {
       const { description, program, test, check, examples } = await api(

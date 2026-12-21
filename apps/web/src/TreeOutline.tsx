@@ -1,4 +1,3 @@
-import { Button } from "./components/ui/button";
 import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, LockKeyhole } from "lucide-react";
 import { nodeKinds } from "./treeKinds";

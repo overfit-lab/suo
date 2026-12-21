@@ -6,7 +6,6 @@ import type { historyFor } from "../context/recap.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import type { Tools } from "../tools/index.ts";
-import { sameMount } from "../tools/guidance.ts";
 
 export interface SessionBinding {
   directory: string;
@@ -129,14 +128,12 @@ export function workerSession(
     previousGoal: undefined,
     previousResult: undefined,
   }));
-  const unchanged = sameMount(tools);
   return {
     binding: current.binding,
     dispose(keep: boolean) {
       try {
         if (
           keep &&
-          unchanged() &&
           !store.need(task.chat).archived &&
           store.get(task.id)?.status === "running"
         )
@@ -160,7 +157,6 @@ export function conversationSession(
   timeline: ReturnType<typeof historyFor>["timeline"],
 ) {
   const key = "native_" + digest([chat.id, backend, timeline.scope]);
-  const workspaceUnchanged = sameMount(tools);
   const project = store.get(chat.projectId);
   const policy = digest([
     adapter,
@@ -212,7 +208,6 @@ export function conversationSession(
       const live = executionChat(store, chat.id);
       if (
         !context.history ||
-        !workspaceUnchanged() ||
         live.archived ||
         live.projectId !== chat.projectId
       )

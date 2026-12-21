@@ -1,4 +1,3 @@
-import { executionChat } from "../context/projectScope.ts";
 import { saveTreeCooldowns, ruleCooldownId } from "./cooldowns.ts";
 import { auditSkills, validateSkills } from "./skillNodes.ts";
 import { thresholds } from "../contracts/learning.ts";
@@ -53,16 +52,11 @@ export class Tree {
         : [];
     return { ...root, lit, activity: this.activity.snapshot() };
   }
-  visible(_rule: Item, _chat: string) {
-    return true;
+  rules() {
+    return this.store.all("rule", undefined, -1);
   }
-  visibleRules(chat: string) {
-    return this.store
-      .all("rule", undefined, -1)
-      .filter((rule) => this.visible(rule, chat));
-  }
-  forAgent(chat: string) {
-    return treeForAgent(rootOf(this.store, this.visibleRules(chat)));
+  forAgent(_chat: string) {
+    return treeForAgent(rootOf(this.store, this.rules()));
   }
   hasEventOverride(chat: string, trigger: string) {
     const choice = decide(
@@ -232,7 +226,7 @@ export class Tree {
     const id = "admitted_" + key;
     if (
       this.store.get(id) ||
-      this.visibleRules(chat).some((row) => row.title === title)
+      this.rules().some((row) => row.title === title)
     )
       return;
     return this.store.tx(() => {

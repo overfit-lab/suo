@@ -50,7 +50,7 @@ test("deleting a root subtree and a one-node rule preserves siblings, execution 
   await remove(core, leaf);
   const next = await restart();
   assert.deepEqual(
-    next.tree.visibleRules("main").map((row) => row.id),
+    next.tree.rules().map((row) => row.id),
     [other.id],
   );
   assert.equal(next.s.all("ruleCooldown").length, 0);

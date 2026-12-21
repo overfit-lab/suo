@@ -5,7 +5,6 @@ import {
 import { bytesPerToken } from "../context/tokens.ts";
 import { capabilities } from "./capabilities.ts";
 import { assistantName } from "../contracts/profile.ts";
-import { defaultProjectId } from "../contracts/project.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { type HistoryRow, type TurnContext } from "../context/assembly.ts";
 import { formatCurrentTime, formatTime } from "../context/time.ts";
@@ -74,90 +73,76 @@ export function systemPrompt(
     method,
     safety,
   ];
-  if (!pi && has("tool_search"))
-    lines.push("Use the provided tools for chats, tasks and workspaces.");
   if (has("tool_search"))
     lines.push(
-      Object.values(tools).some((tool) => tool.external)
-        ? `Use ${name("tool_search")} to discover other authorized tools and connected service actions.`
-        : `Use ${name("tool_search")} to discover other authorized tools.`,
+      `Use ${name("tool_search")} only when you need an unlisted tool.`,
     );
   if (has("history_search"))
     lines.push(
-      `When continuing, check existing messages and action receipts first; use ${name("history_search")} for missing originals. Receipts reflect the past; re-verify state that may have changed.`,
+      `When continuing, check existing messages first and use ${name("history_search")} for missing history; re-verify external state that may have changed.`,
     );
   if (has("memory_search"))
     lines.push(
       `Use ${name("memory_search")} for durable facts.` +
         (has("memory_propose")
-          ? ` When the user asks to remember something, check duplicates and scope first and submit a concise fact with ${name("memory_propose")}.`
+          ? ` When asked to remember something, check duplicates first and save a concise fact with ${name("memory_propose")}.`
           : ""),
     );
   if (has("skill_learn"))
     lines.push(
-      `Skills are shared across chats. After solving a recurring problem or verifying a reusable workflow, check ${name("skill_list")} for an existing skill. When useful, propose a general skill with ${name("skill_learn")}, including a test for a program. Keep personal data, credentials and project-specific details out of shared skills. Leave version authorization and activation to the user.` +
+      `After verifying a reusable workflow, check ${name("skill_list")} and propose a general skill with ${name("skill_learn")} (exclude personal data and secrets).` +
         discover("skill_list", "skill_learn"),
     );
   if (has("skill_run") && has("skill_get"))
     lines.push(
-      `For a matching enabled skill, read its details and source with ${name("skill_get")} first; run a program skill with ${name("skill_run")} only when it fits this goal, then verify the result.` +
+      `For a matching enabled skill, inspect it with ${name("skill_get")} first, run program skills with ${name("skill_run")} when appropriate, and verify the result.` +
         discover("skill_get", "skill_run"),
     );
   if (has("tree_evolve") && has("tree_get"))
     lines.push(
-      `For reusable rules, inspect existing rules with ${name("tree_get")}, simulate with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.` +
+      `For reusable rules, inspect with ${name("tree_get")}, test with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.` +
         discover("rule_simulate", "tree_evolve"),
     );
   if (has("delegate"))
     lines.push(
-      `For parallel or isolated work use ${name("delegate")} with task and workspace (new for a private copy, share for the current folder; use share for SSH workspaces). Use ${name("review")} for an independent read-only code review with code and purpose. Omit budget to inherit available resources. Optional limits: calls and seconds per turn, total cost. Child usage counts towards all ancestor limits.`,
-      `Keep working while children run.${has("wait_agents") ? ` Collect their reports with ${name("wait_agents")} before finishing.` : ""}${has("send_agent") ? ` On budget_exhausted or wall_time_exhausted use ${name("send_agent")} with agent and text to continue with the same context when useful.` : ""} Check progress first.${has("cancel_agent") ? ` Cancel unwanted work with ${name("cancel_agent")}.` : ""} Reconcile findings and report coverage gaps.`,
+      `Use ${name("delegate")} for parallel or isolated work and ${name("review")} for independent read-only code review. Keep working while children run, collect reports${has("wait_agents") ? ` with ${name("wait_agents")}` : ""} before finishing, and reconcile findings.`,
     );
   else if (has("wait_agents") || has("send_agent") || has("cancel_agent"))
     lines.push(
-      `Collect existing child reports before finishing${has("wait_agents") ? ` with ${name("wait_agents")}` : ""}${has("send_agent") ? `, continue a child with ${name("send_agent")}` : ""}${has("cancel_agent") ? ` or cancel unwanted work with ${name("cancel_agent")}` : ""}. Check progress first and reconcile findings.`,
+      `Collect existing child reports before finishing${has("wait_agents") ? ` with ${name("wait_agents")}` : ""}${has("send_agent") ? `, continue with ${name("send_agent")}` : ""}${has("cancel_agent") ? ` or cancel with ${name("cancel_agent")}` : ""}.`,
     );
   if (has("note_parent"))
     lines.push(`Report progress or blockers with ${name("note_parent")}.`);
   if (has("task_create"))
     lines.push(
-      `Use direct tools within current authorization. Use ${name("task_create")} for a task board entry, explicit directory access or attached files; after delegating keep working and distinguish delegated from done. Use ${name("task_get")} to check task details${
-        has("task_list") ? `, ${name("task_list")} to list tasks` : ""
-      }${has("agent_send") ? `, ${name("agent_send")} to update a task` : ""}${
-        has("task_cancel") ? `, and ${name("task_cancel")} to cancel a task` : ""
-      }.` + discover("task_list", "agent_send", "task_cancel"),
+      `Use ${name("task_create")} to queue background tasks or track work on the task board; distinguish delegated work from completed work.` +
+        discover("task_list", "agent_send", "task_cancel"),
     );
   if (has("project_list"))
     lines.push(
-      `Use ${name("project_list")} to find a project. A chat keeps its project. Use ${name("chat_open")} with work_in to open a new chat in another project.` +
+      `Use ${name("project_list")} to find connected projects and ${name("chat_open")} to start a chat in another project.` +
         discover("chat_open"),
     );
   if (has("result_submit"))
     lines.push(
-      `When blocked ask with ${name("input_request")}; leave recoverable progress with ${name("progress_report")}; finish with ${name("result_submit")} including results, evidence and generated files.`,
+      `When blocked ask with ${name("input_request")}; record checkpoints with ${name("progress_report")}; finish with ${name("result_submit")} including results and evidence.`,
     );
   if (context.workspace?.ssh)
     lines.push(
       pi
         ? `The workspace is on remote SSH host ${context.workspace.title}. Use workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands.`
-        : `The workspace is on remote SSH host ${context.workspace.title}. Use only workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands; do not use other built-in file or command tools for the workspace or local directories.`,
+        : `The workspace is on remote SSH host ${context.workspace.title}. Use only the provided remote workspace tools (${name("read")}, ${name("write")}, ${name("bash")} etc.) for files and commands.`,
     );
   if (has("read"))
     lines.push(
       context.workspace?.ssh
-        ? "File tools use workspace-relative paths."
-        : "File tools accept paths relative to the current workspace, absolute paths, or ~/ paths.",
-    );
-  if (has("read"))
-    lines.push(
-      "Check project docs and existing implementation first; search large files before reading by range. Keep user changes; after edits check the diff and verify results.",
+        ? "File tools use workspace-relative paths. Check existing code first, keep user changes, and verify after edits."
+        : "File tools accept workspace-relative, absolute, or ~/ paths. Check existing code first, keep user changes, and verify after edits.",
     );
   if (has("code_mode"))
     lines.push(
-      `Use ${name("code_mode")} to filter and compute batch or related results in place and return only what is needed.`,
+      `Use ${name("code_mode")} to batch or filter tool calls in place and return only what is needed.`,
     );
-  if (has("artifact_get"))
-    lines.push("Results may be truncated; follow nextOffset to continue.");
   if (web?.search === "off") lines.push("Web search is disabled this turn.");
   if (web?.browser === "off") lines.push("Browser is disabled this turn.");
   if (
@@ -168,7 +153,7 @@ export function systemPrompt(
     web?.browser === "native"
   )
     lines.push(
-      "When verifying online, check original sources, dates and attribution first and link supporting evidence.",
+      "When verifying online, check primary sources and dates first and cite supporting links.",
     );
   return lines.filter(Boolean).join("\n");
 }

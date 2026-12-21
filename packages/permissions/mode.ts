@@ -8,7 +8,6 @@ import { strongest, type Effect } from "./effects.ts";
 import { shellTargets } from "./shell.ts";
 import { canonical, type Workspace } from "./directories.ts";
 import { projectLookup } from "./projects.ts";
-import type { WorkspacePlan } from "./workspace.ts";
 
 export type ActionGrant = {
   effect?: Effect;
@@ -18,7 +17,7 @@ export type ActionGrant = {
 };
 export type ActionPolicy = {
   approval?: string;
-  workspace?: WorkspacePlan;
+  workspace?: Workspace;
   external?: boolean;
   effect?: Effect;
   shell?: boolean | "read";

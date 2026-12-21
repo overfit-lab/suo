@@ -55,7 +55,7 @@ export function material(
   const skills = work.s
     .all("skill")
     .filter((s) => s.enabled || s.originChat === chat);
-  const rules = work.tree.visibleRules(chat);
+  const rules = work.tree.rules();
   return {
     turns: recent.map(({ input, answer }) => ({
       request: excerpt(input.text, size),

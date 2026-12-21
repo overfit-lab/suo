@@ -6,7 +6,7 @@ import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import { thresholdFields } from "../contracts/learning.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import { digest, type Store } from "../storage/index.ts";
+import type { Store } from "../storage/index.ts";
 
 export function sources(
   s: Store,

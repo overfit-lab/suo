@@ -68,12 +68,12 @@ export function conversationTools(
         : kind === "skill"
           ? "List shared skills across chats."
           : kind === "rule"
-            ? "List rules visible to this chat, including shared rules."
+            ? "List global behavior tree rules."
             : `List ${plural} in this chat.`,
       {},
       () =>
         (kind === "rule"
-          ? work.tree.visibleRules(chat).slice(0, 40)
+          ? work.tree.rules().slice(0, 40)
           : s.all(
               kind,
               kind === "skill" || (kind === "task" && board) ? undefined : chat,

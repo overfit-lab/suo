@@ -1,6 +1,5 @@
 import type {
   QqIncoming,
-  QqOutgoing,
   QqStoredConfig,
   QqTransport,
   QqTransportHandlers,

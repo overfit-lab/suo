@@ -20,7 +20,7 @@ import { conversationTools } from "./conversation.ts";
 import { repetition } from "../core/repetition.ts";
 import { CodeMode } from "./code.ts";
 import { workspaceAccessTools, taskTool } from "./access.ts";
-import type { WorkspacePlan } from "../permissions/workspace.ts";
+import type { Workspace } from "../permissions/directories.ts";
 import {
   runPermission,
   type ActionGrant,
@@ -54,7 +54,7 @@ export type Expose = (
   policy?: Pick<ActionPolicy, "external" | "shell"> & {
     read?: boolean;
     effect?: Effect | ((args: any) => Effect);
-    workspace?: (args: any) => WorkspacePlan | undefined;
+    workspace?: (args: any) => Workspace | undefined;
     approval?: string | ((args: any) => string | undefined);
     directory?: string;
     namespace?: string;
@@ -159,7 +159,7 @@ export function registry(
     const row = s.need(id, kind);
     ensure(
       kind === "rule"
-        ? work.tree.visible(row, chat)
+        ? true
         : kind === "skill" || row.chat === chat,
       "Outside the current chat scope",
       403,

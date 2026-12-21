@@ -20,7 +20,6 @@ import { type PanelState } from "./usePanel";
 
 function taskDirectory(data: Snapshot, task: Item) {
   const access = workspaceLevels[task.access.workspace];
-  if (task.workspaceRequest) return "项目目录 · 等待授权";
   if (task.temporaryWorkspace)
     return `项目目录 · 仅本次 · ${access} · ${task.temporaryWorkspace.directory}`;
   if (task.access.workspace === "none") return `工作区 · ${access}`;
@@ -174,8 +173,7 @@ export function PanelRows({
               {panel === "任务" && (
                 <>
                   {["queued", "running"].includes(row.status) &&
-                    !row.temporaryWorkspace &&
-                    !row.workspaceRequest && (
+                    !row.temporaryWorkspace && (
                       <Button
                         size="sm"
                         variant="outline"

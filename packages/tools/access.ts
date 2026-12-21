@@ -20,21 +20,6 @@ import { planTask } from "../tasks/index.ts";
 import { workspaceTools } from "./workspace.ts";
 import { mountGuide } from "./guidance.ts";
 
-function requestedAccess({
-  access,
-  directory,
-  projectId,
-}: {
-  access?: WorkspaceAccess;
-  directory?: string | null;
-  projectId?: string;
-}): WorkspaceAccess {
-  return (
-    access ??
-    (directory === undefined && projectId === undefined ? "shell" : "read")
-  );
-}
-
 export function workspaceAccessTools(
   work: Life,
   chat: string,
@@ -103,7 +88,7 @@ export function workspaceAccessTools(
   }
   const conversation = executionChat(s, chat);
   if (!s.get(conversation.projectId)?.directory) return;
-  mount(currentWorkspace(s, chat), requestedAccess({}));
+  mount(currentWorkspace(s, chat), "shell");
 }
 
 export function taskTool(

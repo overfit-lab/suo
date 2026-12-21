@@ -11,30 +11,6 @@ import { err } from "../core/life.ts";
 import type { Item } from "../contracts/index.ts";
 import { ensure, uid } from "../storage/index.ts";
 
-async function prepareTask(work: Suo, task: Item, signal: AbortSignal) {
-  const request = task.workspaceRequest;
-  if (!request) return task;
-  const { workspace } = await work.checkAction(
-    task.chat,
-    "task_create",
-    {
-      runId: task.runId,
-      taskId: task.id,
-      args: { title: task.title, goal: task.goal, access: task.access },
-    },
-    signal,
-    { workspace: { request } },
-  );
-  signal.throwIfAborted();
-  ensure(workspace, "Authorize the project directory first", 403);
-  return work.s.patch(task.id, {
-    projectId: workspace.projectId,
-    workspaceRequest: null,
-    binding: workspace.binding,
-    temporaryWorkspace: workspace.binding ? null : workspace,
-  });
-}
-
 export function background(this: Suo, task: Item) {
   const current = this.s.need(task.id, "task");
   return withProject(this.s, current.chat, current.projectId, () =>
@@ -52,7 +28,7 @@ async function runBackground(this: Suo, task: Item) {
       status: "running",
       runId,
       attempt: task.attempt + 1,
-      progress: task.workspaceRequest ? "Waiting for directory authorization" : "Preparing input",
+      progress: "Preparing input",
       result: null,
       artifacts: [],
       question: null,
@@ -74,10 +50,6 @@ async function runBackground(this: Suo, task: Item) {
   let target = task.chat;
   try {
     beginBudget(s, task, ctrl);
-    if (task.workspaceRequest) {
-      task = await prepareTask(this, task, ctrl.signal);
-      ctrl.signal.throwIfAborted();
-    }
     verifyTask(s, task);
     task = prepareCopy(s, task);
     const outputs: {

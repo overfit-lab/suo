@@ -1,5 +1,4 @@
 import type { Item } from "../../packages/contracts/index.ts";
-import { directoryPermission } from "../../packages/contracts/workspace.ts";
 import { resolveTimezone } from "../../packages/context/time.ts";
 import {
   effectTitles,
@@ -23,10 +22,9 @@ export function pendingApproval(
 
 // Only use known categories. Titles, paths and arguments can contain private data.
 function summary(s: Store, approval: Item) {
-  const { workspace, effect, shell } = approval.details;
+  const { effect, shell } = approval.details;
   let category = "确认操作";
-  if (workspace) category = directoryPermission.title;
-  else if (effect === "change" && !shell) category = "确认更改";
+  if (effect === "change" && !shell) category = "确认更改";
   else if (Object.hasOwn(effectTitles, effect))
     category = effectTitles[effect as Effect];
   else if (approval.type === "mcp") category = "调用外部应用";
@@ -64,12 +62,8 @@ export function approvalReminder(s: Store, approval: Item) {
     messageId = run.messageId;
   }
   if (!messageId) return;
-  const prompt =
-    approval.details.workspace && !approval.details.directory
-      ? "请在收件箱选择项目目录，或引用本消息回复 n 拒绝。"
-      : "是否批准本次操作？请引用本消息回复 y 批准或 n 拒绝。";
   return {
     messageId,
-    text: `待审批 · ${summary(s, approval)}\n请在收件箱核对详情。\n${prompt}`,
+    text: `待审批 · ${summary(s, approval)}\n请在收件箱核对详情。\n是否批准本次操作？请引用本消息回复 y 批准或 n 拒绝。`,
   };
 }

@@ -1,4 +1,3 @@
-import { directoryPermission as labels } from "../../packages/contracts/workspace.ts";
 import { slashHelp } from "../../packages/contracts/commands.ts";
 
 export const webCommand = "web";
@@ -42,7 +41,6 @@ function cliHelp() {
   npm run suo -- /task list
   npm run suo -- /config get timezone
 
-目录审批时，输入 y ${labels.once}，b ${labels.bind}，回车${labels.deny}。
 交互模式可直接输入下列命令。需要确认的操作请在交互模式执行。
 <参数> 必填，[参数] 可选。输入 //help 可把 /help 作为普通消息发送。
 

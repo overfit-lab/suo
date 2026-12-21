@@ -1,5 +1,5 @@
 import type { Store } from "../storage/index.ts";
-import type { Item, Message } from "../contracts/index.ts";
+import type { Message } from "../contracts/index.ts";
 
 export function retract(s: Store, source: string) {
   const ids = new Set([source]);

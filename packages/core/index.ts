@@ -347,7 +347,7 @@ export class Suo extends Life {
             .byStatus("approval", "pending", chat)
             .some((row) => row.details?.runId === target) &&
           !this.tree
-            .visibleRules(chat)
+            .rules()
             .some(
               (rule) =>
                 rule.enabled &&

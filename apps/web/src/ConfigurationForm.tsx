@@ -13,11 +13,11 @@ export function ConfigurationForm({
   edit,
   open,
 }: ConfigurationState) {
-  if (kind === "history") return null;
+  if (kind === "history" || kind === "mcp") return null;
   if (!draft)
     return advanced ? (
       <Button onClick={() => open()}>
-        {{ rule: "新建规则", skill: "新建技能", mcp: "添加连接" }[kind]}
+        {{ rule: "新建规则", skill: "新建技能" }[kind]}
       </Button>
     ) : null;
   return (
@@ -28,17 +28,10 @@ export function ConfigurationForm({
         const title = String(form.get("title")).trim();
         if (!title) return flash("请填写名称");
         let source;
-        if (advanced) {
-          try {
-            source = JSON.parse(String(form.get("source")));
-          } catch {
-            return flash("请检查 JSON 格式");
-          }
-        } else {
-          source = {
-            transport: "streamable-http",
-            url: String(form.get("url")).trim(),
-          };
+        try {
+          source = JSON.parse(String(form.get("source")));
+        } catch {
+          return flash("请检查 JSON 格式");
         }
         if (kind === "rule") {
           await action(chat.id, "rule.save", {
@@ -47,7 +40,7 @@ export function ConfigurationForm({
             title,
             spec: source,
           });
-        } else if (kind === "skill") {
+        } else {
           try {
             await action(chat.id, "skill.add", {
               id: draft.id,
@@ -59,8 +52,6 @@ export function ConfigurationForm({
             if (error instanceof ApiError) return;
             throw error;
           }
-        } else {
-          await action(chat.id, "mcp.add", { title, config: source });
         }
         edit(null);
         flash("已保存");
@@ -73,34 +64,22 @@ export function ConfigurationForm({
           placeholder="名称"
           required
           defaultValue={draft.title}
-          maxLength={advanced ? undefined : 25}
         />
       </Label>
-      {advanced ? (
-        <Textarea
-          className="code"
-          name="source"
-          spellCheck={false}
-          rows={13}
-          value={draft.source}
-          onValueChange={(nextValue) => edit({ ...draft, source: nextValue })}
-        />
-      ) : (
-        <Label>
-          应用连接地址
-          <Input required type="url" name="url" placeholder="https://" />
-        </Label>
-      )}
+      <Textarea
+        className="code"
+        name="source"
+        spellCheck={false}
+        rows={13}
+        value={draft.source}
+        onValueChange={(nextValue) => edit({ ...draft, source: nextValue })}
+      />
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={() => edit(null)}>
           取消
         </Button>
         <Button type="submit">
-          {!advanced
-            ? "添加应用"
-            : kind === "rule" && !draft.id
-              ? "保存并启用"
-              : "保存"}
+          {kind === "rule" && !draft.id ? "保存并启用" : "保存"}
         </Button>
       </div>
     </form>

@@ -410,7 +410,6 @@ test("a Life-level project rule matches via event.projectId across chats", async
     },
   };
   const shared = core.tree.save("main", "shared", spec);
-  assert.ok(core.tree.visible(shared, chat));
-  assert.ok(core.tree.visible(shared, peer));
+  assert.ok(core.tree.rules().some((r) => r.id === shared.id));
   core.tree.save(chat, "updated", spec, shared.id, shared.revision, false);
 });

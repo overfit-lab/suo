@@ -377,7 +377,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
   });
   assert.equal(core.s.messages(third.id)[0].text, "来自 C");
   const independent = fixture(ctx);
-  assert.equal(independent.tree.visibleRules("main").length, 0);
+  assert.equal(independent.tree.rules().length, 0);
   core.tree.toggle("owner_message", false, 0);
   assert.equal(
     independent.tree.decide("event", "message.received", "main", {}).route,

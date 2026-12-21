@@ -170,7 +170,7 @@ test("a context rule mounts a stable memory only when it matches and respects la
       ],
     },
   });
-  const inspect = () => ledger(memory, "main", tree.visibleRules("main"));
+  const inspect = () => ledger(memory, "main", tree.rules());
   assert.equal(inspect().neverTriggered.length, 1);
   core.runtime.run = async (req) => req.context.memory!.join(",") || "空";
   async function request(chat: string, text: string) {

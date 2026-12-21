@@ -63,7 +63,7 @@ test("agents can define local behavior while the owner controls wider scope and 
     undefined,
     false,
   );
-  assert.equal(core.tree.visible(local, other.id), true);
+  assert.ok(core.tree.rules().some((r) => r.id === local.id));
   const guard = core.tree.save("main", "guard", {
     on: "agent_run",
     phase: "before_action",
