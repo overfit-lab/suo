@@ -20,6 +20,7 @@ import {
   Rss,
 } from "lucide-react";
 import { action, api } from "./api";
+import { useAutomation } from "./queries";
 import type { Workspace } from "./main";
 import { AssistantSettings } from "./AssistantSettings";
 import { ProviderSettings } from "./ProviderSettings";
@@ -68,21 +69,18 @@ const learning = [
   { value: "off", label: "关闭" },
 ];
 const zones = Intl.supportedValuesOf("timeZone");
-function LearningHistory({
-  chat,
-  data,
-}: {
-  chat: string;
-  data: Workspace["data"];
-}) {
+function LearningHistory({ chat }: { chat: string }) {
+  const automation = useAutomation();
   const { data: rows, isError } = useQuery({
-    queryKey: ["learning", chat, data.cursor],
+    queryKey: ["learning", chat],
     queryFn: () => api<Item[]>(`learning/${chat}`),
   });
   if (isError) return <p role="alert">学习记录加载失败，请刷新后重试。</p>;
   if (!rows?.length) return null;
   const names = new Map(
-    [...data.skills, ...data.rules].map((item) => [item.id, item.title]),
+    [...(automation.data?.skills ?? []), ...(automation.data?.rules ?? [])].map(
+      (item) => [item.id, item.title],
+    ),
   );
   function note(row: Item) {
     if (!row.summary) return "进行中";
@@ -308,16 +306,14 @@ export function Settings(work: Workspace) {
                 <SettingLink
                   title="管理记忆"
                   icon={<Brain />}
-                  status={<MemoryCount chat={chat.id} cursor={data.cursor} />}
+                  status={<MemoryCount chat={chat.id} />}
                   onClick={() => work.openChild("记忆")}
                 />
               </SettingsGroup>
-              <LearningHistory chat={chat.id} data={data} />
+              <LearningHistory chat={chat.id} />
             </>
           )}
-          {current.value === "connections" && (
-            <McpSettings data={data} chat={chat} />
-          )}
+          {current.value === "connections" && <McpSettings chat={chat} />}
         </div>
       </div>
     </ScrollArea>

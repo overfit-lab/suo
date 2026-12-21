@@ -3,12 +3,20 @@ import { useState } from "react";
 import { DateTime } from "luxon";
 
 import { ended, timestamp, type Item } from "./api";
+import { useCalendar, useLibrary, useWork } from "./queries";
 import type { Workspace } from "./main";
 export function usePanel(work: Workspace) {
   const { chat, data, go, panel, edit, show } = work;
+  const workData = useWork(panel === "任务").data;
+  const calendarData = useCalendar(panel === "日程").data;
+  const libraryData = useLibrary(panel === "文件" || panel === "任务").data;
+  const allTasks = workData?.tasks ?? [];
+  const allSchedules = calendarData?.schedules ?? [];
+  const allOccurrences = calendarData?.occurrences ?? [];
+  const allFiles = libraryData?.files ?? [];
   const [value, set] = useState("");
   const selected = (
-    panel === "任务" ? data.tasks : panel === "日程" ? data.schedules : []
+    panel === "任务" ? allTasks : panel === "日程" ? allSchedules : []
   ).find((r) => r.id === work.item);
   const [done, archive] = useState(() => (selected ? ended(selected) : false));
   const zone = data.preferences.timezone;
@@ -23,27 +31,27 @@ export function usePanel(work: Workspace) {
   const from = date.startOf("day");
   const schedules = calendar
     ? deleted
-      ? data.schedules
+      ? allSchedules
           .filter((r) => r.status === "deleted")
           .sort((a, b) => b.removedOrder - a.removedOrder)
       : allDays
-        ? data.schedules
+        ? allSchedules
             .filter((r) => r.status !== "deleted")
             .map(
               (r) =>
                 ({
                   ...r,
                   until: r.until ? r.at + r.until - r.start : undefined,
-                  outcome: data.occurrences.find(
+                  outcome: allOccurrences.find(
                     (o) => o.at === r.at && o.scheduleId === r.id,
                   )?.outcome,
                 }) as Item,
             )
         : entriesBetween(
-            data.schedules,
+            allSchedules,
             +from,
             +from.plus({ days: 1 }),
-            data.occurrences,
+            allOccurrences,
           ).map(
             (r) =>
               ({
@@ -57,9 +65,9 @@ export function usePanel(work: Workspace) {
     日程: "remind",
   };
   const group: Record<string, Item[]> = {
-    任务: data.tasks,
-    日程: data.schedules.slice().sort((left, right) => left.at - right.at),
-    文件: data.files,
+    任务: allTasks,
+    日程: allSchedules.slice().sort((left, right) => left.at - right.at),
+    文件: allFiles,
     已归档: data.chats.filter((row) => row.archived),
   };
   const split = !!submit[panel] && !calendar;

@@ -20,7 +20,7 @@ function BranchSummary({ node, editor }: { node: Node; editor: TreeEditor }) {
   return (
     <li>
       {node.label && `${node.label} · `}
-      {summary(node, editor.data.skills, editor.limits)}
+      {summary(node, editor.skills, editor.limits)}
       {node.children && (
         <ul className="pl-4">
           {node.children.map((child, index) => (

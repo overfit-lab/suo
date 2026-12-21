@@ -303,6 +303,7 @@ test("steering carries attachments and queued messages can be edited and steered
     assert.equal(core.s.msg(id).status, "done");
     assert.equal(update, "优先");
     assert.equal(core.s.msg(active.messageId).status, "running");
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(core.s.need(worker.id).status, "running");
   } finally {
     release.resolve();

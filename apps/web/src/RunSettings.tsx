@@ -4,7 +4,8 @@ import {
   quotaFields,
 } from "../../../packages/contracts/policies";
 import { eventNames } from "./treeNames";
-import { action, type Snapshot, type Item, timestamp } from "./api";
+import { action, type ShellSnapshot, type Item, timestamp } from "./api";
+import { useWork } from "./queries";
 import {
   PreferenceInput,
   Choice,
@@ -17,9 +18,10 @@ export function RunSettings({
   data,
   save,
 }: {
-  data: Snapshot;
+  data: ShellSnapshot;
   save: (key: string, value: string) => Promise<void>;
 }) {
+  const workQuery = useWork();
   const prefs = data.preferences;
   function field(
     key: string,
@@ -62,7 +64,7 @@ export function RunSettings({
           "留空可随时跟进",
           "例如 22:00-08:00，按当前时区延后主动跟进。",
         )}
-        {(data.intentions as Item[])
+        {((workQuery.data?.intentions ?? []) as Item[])
           .filter((row) => ["active", "due"].includes(row.status))
           .map((row) => (
             <SettingRow

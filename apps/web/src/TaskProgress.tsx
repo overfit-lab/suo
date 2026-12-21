@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, type Item, type Snapshot, timestamp } from "./api";
+import { api, type Item, type ShellSnapshot, timestamp } from "./api";
 import { Progress, Usage } from "./Activity";
 import type { Activity } from "../../../packages/contracts/activity";
 export function TaskProgress({
@@ -7,7 +7,7 @@ export function TaskProgress({
   data,
 }: {
   task: Item;
-  data: Snapshot;
+  data: ShellSnapshot;
 }) {
   const { data: runs, isError } = useQuery({
     queryKey: ["taskActivity", task.id],

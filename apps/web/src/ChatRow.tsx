@@ -130,7 +130,7 @@ export function renderMessage(
               {row.meta.files?.map((id: string) => (
                 <a className="attachment" key={id} href={download(id)}>
                   <FileText />
-                  {data.files.find((file) => file.id === id)?.title ||
+                  {state.fileCatalog.find((file) => file.id === id)?.title ||
                     pending?.attachments.find((file) => file.id === id)
                       ?.title ||
                     "下载附件"}

@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, refresh, timestamp, type Item } from "./api";
+import { useAutomation } from "./queries";
 import { type ConfigurationState } from "./useConfiguration";
 import { Button } from "./components/ui/button";
 import { askValue, confirmChoice } from "./components/Decision";
@@ -80,7 +81,8 @@ export function SkillDetail({
   const isProgram = skill.kindName === "program";
   const ready = !!skill.tested?.ok;
   const granted = !!skill.executionGranted;
-  const rules = state.data.rules.filter(
+  const automation = useAutomation();
+  const rules = (automation.data?.rules ?? []).filter(
     (rule) =>
       rule.spec?.root && referencesSkill(rule.spec.root, new Set([skill.id])),
   );

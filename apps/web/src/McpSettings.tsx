@@ -17,8 +17,8 @@ import {
   refresh,
   timestamp,
   type Item,
-  type Snapshot,
 } from "./api";
+import { useAutomation } from "./queries";
 import { McpFormDialog, type McpEditTarget } from "./McpFormDialog";
 import { confirmChoice } from "./components/Decision";
 import { Button } from "./components/ui/button";
@@ -37,14 +37,9 @@ import {
   EmptyTitle,
 } from "./components/ui/empty";
 
-export function McpSettings({
-  data,
-  chat,
-}: {
-  data: Snapshot;
-  chat: Item;
-}) {
-  const rows = data.connectors ?? [];
+export function McpSettings({ chat }: { chat: Item }) {
+  const automation = useAutomation();
+  const rows = automation.data?.connectors ?? [];
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<McpEditTarget | null>(null);

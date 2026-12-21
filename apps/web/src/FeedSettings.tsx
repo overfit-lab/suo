@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
 import type { FeedSubscription } from "../../../packages/contracts/feed.ts";
-import { api, flash, query, refresh, timestamp, type Snapshot } from "./api";
+import { api, flash, query, refresh, timestamp, type ShellSnapshot } from "./api";
 import { SettingsGroup, SettingRow } from "./SettingsParts";
 import { IconButton } from "./components/Actions";
 import { confirmChoice } from "./components/Decision";
@@ -31,7 +31,7 @@ export function FeedSettings({
   data,
   title,
 }: {
-  data: Snapshot;
+  data: ShellSnapshot;
   title: string;
 }) {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -43,7 +43,6 @@ export function FeedSettings({
   const { data: feeds = [] } = useQuery({
     queryKey,
     queryFn: () => api<FeedSubscription[]>("feeds"),
-    initialData: data.feeds ?? [],
     staleTime: 0,
   });
 

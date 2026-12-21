@@ -1,19 +1,40 @@
 import { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type {
-  Snapshot,
+  AutomationSnapshot,
+  CalendarSnapshot,
   Item,
+  LibrarySnapshot,
   Message,
+  ShellSnapshot,
+  Snapshot,
+  WebSettingsSnapshot,
+  WorkSnapshot,
 } from "../../../packages/contracts/index.ts";
-export type { Snapshot, Item, Message };
+import { ALL_QUERY_KEYS } from "./eventRouting";
+
+export type {
+  AutomationSnapshot,
+  CalendarSnapshot,
+  Item,
+  LibrarySnapshot,
+  Message,
+  ShellSnapshot,
+  Snapshot,
+  WebSettingsSnapshot,
+  WorkSnapshot,
+};
+
 export const query = new QueryClient({
   defaultOptions: {
-    queries: { retry: false, staleTime: 8000, refetchOnWindowFocus: true },
+    queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false },
   },
 });
+
 export function flash(text: string) {
   toast(text, { id: text });
 }
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -30,6 +51,7 @@ export class ApiError extends Error {
       options.retryable ?? (options.status === 0 || options.status >= 500);
   }
 }
+
 export async function api<T = any>(
   path: string,
   body?: any,
@@ -63,29 +85,30 @@ export async function api<T = any>(
   }
   return data;
 }
+
 export const ended = (row: Item) =>
   ["completed", "done", "cancelled"].includes(row.status);
-export function assistantSetup(data: Snapshot) {
+
+export function assistantSetup(data: ShellSnapshot) {
   return data.backends.length || data.keys.length
     ? { section: "assistants", title: "选择助手" }
     : { section: "models", title: "配置模型服务" };
 }
-export function refresh() {
-  void query.invalidateQueries({ queryKey: ["taskActivity"] });
-  void query.invalidateQueries({ queryKey: ["snapshot"] });
-  void query.invalidateQueries({ queryKey: ["messages"] });
-  void query.invalidateQueries({ queryKey: ["inbox"] });
+
+export function refresh(keys: readonly (readonly unknown[])[] = ALL_QUERY_KEYS) {
+  for (const queryKey of keys) {
+    void query.invalidateQueries({ queryKey });
+  }
 }
+
 export function action(
   chat: string,
   op: string,
   args: Record<string, any> = {},
 ) {
-  return api("actions", { op, chat, args }).then((row) => {
-    refresh();
-    return row;
-  });
+  return api("actions", { op, chat, args });
 }
+
 export const download = (id: string) => `/api/v1/artifacts/${id}/versions/1`;
 export const timestamp = (time: number, zone?: string) =>
   new Date(time).toLocaleString("zh-CN", {

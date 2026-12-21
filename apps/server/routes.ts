@@ -126,7 +126,12 @@ export function registerRoutes({
   route("PATCH", "/profile/:id", (id, body) => writeProfile(s, id, body));
   route("GET", "/inbox", (_, __, q) => inboxPage(s, q.filter, q.before));
   route("GET", "/inbox/:id", (id) => inboxItem(s, id));
-  route("GET", "/bootstrap", () => core.snapshot());
+  route("GET", "/shell", () => core.shell());
+  route("GET", "/work", () => core.work());
+  route("GET", "/calendar", () => core.calendar());
+  route("GET", "/library", () => core.library());
+  route("GET", "/automation", () => core.automation());
+  route("GET", "/web-settings", () => core.webSettings());
   route("POST", "/assistants/refresh", () => core.runtime.installed(true));
   route("GET", "/health", () => ({ ok: true, web: dev || existsSync(ui) }));
   route("GET", "/models", () => core.runtime.availableModels());
@@ -182,7 +187,7 @@ export function registerRoutes({
   route("GET", "/conversations", (_, _body, q) => {
     const ids = q.q ? s.search(q.q, undefined, 200).map((m) => m.chat) : [];
     return core
-      .snapshot()
+      .shell()
       .chats.filter(
         (c) =>
           !!c.archived === (q.archived === "true") &&

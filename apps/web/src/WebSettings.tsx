@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { labelOf } from "../../../packages/contracts/labels.ts";
-import { api, flash, refresh, type Snapshot } from "./api";
+import { api, flash, refresh, type ShellSnapshot, type WebSettingsSnapshot } from "./api";
+import { useWebSettings } from "./queries";
 import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -20,7 +21,7 @@ const routes = [
 function SearchKey({
   service,
 }: {
-  service: Snapshot["searchServices"][number];
+  service: WebSettingsSnapshot["searchServices"][number];
 }) {
   const [pending, busy] = useState(false);
   const name = providers[service.id];
@@ -100,15 +101,17 @@ export function WebSettings({
   data,
   save,
 }: {
-  data: Snapshot;
+  data: ShellSnapshot;
   save: (key: string, value: string) => Promise<void>;
 }) {
+  const webSettings = useWebSettings();
+  const searchServices = webSettings.data?.searchServices ?? [];
   const prefs = data.preferences;
   const [selected, select] = useState(data.backends[0]);
   const backend = data.backends.includes(selected)
     ? selected
     : data.backends[0];
-  const current = data.searchServices.find((p) => p.local || p.environment);
+  const current = searchServices.find((p) => p.local || p.environment);
   const provider = prefs["search.provider"];
   return (
     <>
@@ -159,7 +162,7 @@ export function WebSettings({
         </SettingRow>
       </SettingsGroup>
       <SettingsGroup title="搜索密钥">
-        {data.searchServices.map((service) => (
+        {searchServices.map((service) => (
           <SearchKey key={service.id} service={service} />
         ))}
       </SettingsGroup>

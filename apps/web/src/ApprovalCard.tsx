@@ -2,14 +2,23 @@ import { commandWarning } from "../../../packages/contracts/permissions.ts";
 import "./approval.css";
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
-import { api, refresh, timestamp, type Item, type Snapshot } from "./api";
+import { api, refresh, timestamp, type Item, type ShellSnapshot } from "./api";
+import { useAutomation, useWork } from "./queries";
 import { Values } from "./Values";
 import { Button } from "./components/ui/button";
 
-export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
+export function ApprovalCard({
+  row,
+  data,
+}: {
+  row: Item;
+  data: ShellSnapshot;
+}) {
   const [busy, setBusy] = useState(false);
   const { directory, args, shell, taskId, hostKey } = row.details;
-  const task = taskId && data.tasks.find((t) => t.id === taskId);
+  const workQuery = useWork(Boolean(taskId));
+  const automation = useAutomation(row.type === "mcp");
+  const task = taskId && workQuery.data?.tasks.find((t) => t.id === taskId);
   const chat = data.chats.find((c) => c.id === row.chat);
   async function decide(allow: boolean, persist = false) {
     if (busy) return;
@@ -57,8 +66,9 @@ export function ApprovalCard({ row, data }: { row: Item; data: Snapshot }) {
       {row.type === "mcp" && (
         <p>
           应用 ·{" "}
-          {data.connectors.find((c) => c.id === row.details.connector)?.title ||
-            "已断开"}
+          {(automation.data?.connectors ?? []).find(
+            (c) => c.id === row.details.connector,
+          )?.title || "已断开"}
         </p>
       )}
       {directory && (

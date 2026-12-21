@@ -35,7 +35,7 @@ export function SearchPage({ data, go, initialSearch }: Workspace) {
       : !chat.archived,
   );
   const messages = useQuery({
-    queryKey: ["search", term, data.cursor],
+    queryKey: ["search", term],
     queryFn: () => api<Message[]>("search?q=" + encodeURIComponent(term)),
     enabled: !!term,
   });

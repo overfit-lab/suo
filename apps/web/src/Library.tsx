@@ -22,7 +22,7 @@ export function Library(state: PanelState) {
 
   const size = 20;
   const { data: result, isError } = useQuery({
-    queryKey: ["memory", chat.id, data.cursor, search, status, page],
+    queryKey: ["memory", chat.id, search, status, page],
     queryFn: () =>
       api<{ total: number; items: Item[]; invalidFiles: number }>(
         `memory/${chat.id}?q=${encodeURIComponent(search)}${status ? "&status=" + status : ""}&offset=${page * size}&limit=${size}`,

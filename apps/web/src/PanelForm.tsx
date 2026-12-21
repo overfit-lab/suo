@@ -15,6 +15,7 @@ import { Input } from "./components/ui/input";
 import { DateTime } from "luxon";
 import { Button } from "./components/ui/button";
 import { action, flash } from "./api";
+import { useLibrary } from "./queries";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { useBackendControls } from "./useBackendControls";
@@ -49,6 +50,7 @@ export function PanelForm({
     workerModel,
     workerEffort,
   );
+  const library = useLibrary(panel === "任务");
   const project = data.projects.find((row) => row.id === chat.projectId);
   const hasDirectory = !!project?.directory;
   const workspace =
@@ -322,7 +324,7 @@ export function PanelForm({
               </Label>
             )}
             <p>外部助手自带的工具由其自身管理。</p>
-            {data.files
+            {(library.data?.files ?? [])
               .filter((row) => row.chat === chat.id)
               .map((row) => (
                 <Label key={row.id}>

@@ -1,21 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type Item } from "./api";
 
-export function useMemoryCatalog(chat: string, cursor: number, enabled = true) {
+export function useMemoryCatalog(chat: string, enabled = true) {
   return useQuery({
-    queryKey: ["memory-index", chat, cursor],
+    queryKey: ["memory-index", chat],
     queryFn: () => api<Item[]>(`memory/${chat}/index`),
     enabled,
   });
 }
 
-export function MemoryCount({
-  chat,
-  cursor,
-}: {
-  chat: string;
-  cursor: number;
-}) {
-  const { data } = useMemoryCatalog(chat, cursor);
+export function MemoryCount({ chat }: { chat: string }) {
+  const { data } = useMemoryCatalog(chat);
   return data ? `${data.length} 条` : null;
 }

@@ -9,7 +9,8 @@ import {
 import { askValue, confirmAction, confirmChoice } from "./components/Decision";
 import { Download } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { action, download, type Item, type Snapshot } from "./api";
+import { action, download, type Item, type ShellSnapshot } from "./api";
+import { useLibrary, useWork } from "./queries";
 import { turnLimitReached } from "../../../packages/contracts/policies.ts";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
 import { Reply } from "./Reply";
@@ -18,7 +19,7 @@ import { panelFields } from "./panelFields";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 
-function taskDirectory(data: Snapshot, task: Item) {
+function taskDirectory(data: ShellSnapshot, task: Item) {
   const access = workspaceLevels[task.access.workspace];
   if (task.temporaryWorkspace)
     return `项目目录 · 仅本次 · ${access} · ${task.temporaryWorkspace.directory}`;
@@ -47,6 +48,11 @@ export function PanelRows({
   workers,
 }: PanelState) {
   const target = useRef<HTMLElement>(null);
+  const workData = useWork(panel === "任务").data;
+  const libraryData = useLibrary(panel === "任务").data;
+  const tasks = workData?.tasks ?? [];
+  const attempts = workData?.attempts ?? [];
+  const files = libraryData?.files ?? [];
   useLayoutEffect(() => {
     target.current?.scrollIntoView({ block: "center" });
   }, [work.item]);
@@ -133,7 +139,7 @@ export function PanelRows({
                   {row.parentTask && (
                     <p>
                       父任务 ·{" "}
-                      {data.tasks.find((t) => t.id === row.parentTask)?.title}
+                      {tasks.find((t) => t.id === row.parentTask)?.title}
                     </p>
                   )}
                   {[...row.files, ...(row.artifacts || [])].map(
@@ -144,12 +150,12 @@ export function PanelRows({
                         href={download(file)}
                       >
                         <Download />
-                        {data.files.find((item) => item.id === file)?.title ||
+                        {files.find((item) => item.id === file)?.title ||
                           "下载"}
                       </a>
                     ),
                   )}
-                  {data.attempts
+                  {attempts
                     .filter((item: Item) => item.taskId === row.id)
                     .map((item: Item) => (
                       <p key={item.id}>

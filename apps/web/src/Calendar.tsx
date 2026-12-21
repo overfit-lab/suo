@@ -1,6 +1,7 @@
 import { CalendarWeek } from "./CalendarWeek";
 import { entriesBetween } from "../../../packages/contracts/calendar";
-import type { Snapshot, Item } from "./api";
+import type { ShellSnapshot, Item } from "./api";
+import { useCalendar } from "./queries";
 import { useState } from "react";
 import { DateTime } from "luxon";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -27,7 +28,7 @@ export function Calendar({
 }: {
   selected: DateTime;
   select: (day: DateTime) => void;
-  data: Snapshot;
+  data: ShellSnapshot;
 }) {
   const [view, setView] = useState<"month" | "week">("month");
   const [previewMonth, preview] = useState<string>();
@@ -41,8 +42,12 @@ export function Calendar({
   const month = DateTime.fromISO(previewMonth ?? selected.toFormat("yyyy-MM"), {
     zone,
   }).startOf("month");
+  const calendar = useCalendar();
+  const schedules = calendar.data?.schedules ?? [];
+  const occurrences = calendar.data?.occurrences ?? [];
+  const timeline = calendar.data?.timeline ?? [];
   for (const row of entriesBetween(
-    data.schedules,
+    schedules,
     +month.minus({ days: 7 }),
     +month.plus({ months: 1, days: 7 }),
   )) {
@@ -122,7 +127,7 @@ export function Calendar({
           selected={selected}
           today={today}
           select={choose}
-          data={data}
+          data={{ schedules, occurrences, timeline }}
         />
       ) : (
         <Month

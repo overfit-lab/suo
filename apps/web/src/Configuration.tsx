@@ -37,7 +37,7 @@ export function AdvancedConfiguration(work: Workspace) {
 
 export function Configuration(work: Workspace & { kind: ConfigurationKind }) {
   if (work.kind === "mcp") {
-    return <McpSettings data={work.data} chat={work.chat} />;
+    return <McpSettings chat={work.chat} />;
   }
   const state = useConfiguration(work);
   const { chat, advanced, kind, draft, result, rows } = state;

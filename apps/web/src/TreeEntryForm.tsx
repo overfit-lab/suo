@@ -202,7 +202,7 @@ export function TreeEntryForm({
   }
 
   const resources = {
-    schedules: editor.data.schedules,
+    schedules: editor.schedules,
     projects: editor.data.projects,
   };
   const configBody = (
@@ -234,7 +234,6 @@ export function TreeEntryForm({
             <>
               <TreeInjectFields
                 scope={LIFE_CHAT}
-                cursor={editor.data.cursor}
                 node={draft}
                 patch={patch}
               />
@@ -242,7 +241,7 @@ export function TreeEntryForm({
                 node={draft}
                 phase={phase}
                 trigger={on ?? ""}
-                skills={availableSkills(editor.data.skills)}
+                skills={availableSkills(editor.skills)}
                 resources={resources}
                 patch={patch}
                 hideAgent
@@ -376,7 +375,7 @@ export function TreeAddEntryForm({
     setNode((prev) => ({ ...prev, ...fields }));
   const ready = isNodeReady(node);
   const resources = {
-    schedules: editor.data.schedules,
+    schedules: editor.schedules,
     projects: editor.data.projects,
   };
 
@@ -426,7 +425,6 @@ export function TreeAddEntryForm({
         <h3>执行内容</h3>
         <TreeInjectFields
           scope={LIFE_CHAT}
-          cursor={editor.data.cursor}
           node={node}
           patch={patch}
         />
@@ -434,7 +432,7 @@ export function TreeAddEntryForm({
           node={node}
           phase={phase}
           trigger={on ?? ""}
-          skills={availableSkills(editor.data.skills)}
+          skills={availableSkills(editor.skills)}
           resources={resources}
           patch={patch}
         />

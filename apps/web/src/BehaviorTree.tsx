@@ -36,7 +36,7 @@ import "./canvas.css";
 
 export function BehaviorTree(work: Workspace) {
   const { data, error, refetch } = useQuery({
-    queryKey: ["bot-tree", work.data.cursor],
+    queryKey: ["bot-tree"],
     queryFn: () => api<Definition>("tree"),
     placeholderData: keepPreviousData,
   });
@@ -254,9 +254,7 @@ function Editor({
           </IconButton>
         </div>
       </div>
-      {panel === "历史" && (
-        <TreeHistory model={editor.original} cursor={work.data.cursor} />
-      )}
+      {panel === "历史" && <TreeHistory model={editor.original} />}
       {panel === "分享" && <TreeShare editor={editor} />}
       {panel === "导入" && (
         <TreeImport

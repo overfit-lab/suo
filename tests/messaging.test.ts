@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Message } from "../packages/contracts/index.ts";
 import {
+  ALL_QUERY_KEYS,
+  invalidationKeys,
+} from "../apps/web/src/eventRouting.ts";
+import {
   applyDelta,
   mergeMessage,
   pendingMessages,
@@ -55,7 +59,7 @@ test("pending messages stay visible until the feed confirms them by clientMessag
   assert.equal(pendingMessages(items, []).length, 2);
 });
 
-test("a receipt message is merged once and keeps sequence order", () => {
+test("a receipt message is merged once, keeps order, and starts live state when running", () => {
   const feed: Feed = {
     messages: [message("m2", 2)],
     live: null,
@@ -67,6 +71,11 @@ test("a receipt message is merged once and keeps sequence order", () => {
     ["m1", "m2"],
   );
   assert.equal(mergeMessage(merged, message("m1", 1)), merged);
+
+  const runningMsg: Message = { ...message("m3", 3), status: "running" };
+  const started = mergeMessage(merged, runningMsg, "run_1");
+  assert.deepEqual(started.live, { id: "run_1", text: "" });
+  assert.equal(started.messages.at(-1)?.status, "running");
 });
 
 test("stream deltas accumulate for the active reply and preserve its activity", () => {
@@ -80,4 +89,26 @@ test("stream deltas accumulate for the active reply and preserve its activity", 
   assert.deepEqual(next.live?.activity, { steps: [] });
   const switched = applyDelta(next, { id: "r2", delta: "新" })!;
   assert.deepEqual(switched.live, { id: "r2", text: "新" });
+});
+
+test("invalidationKeys routes SSE events to domain queries without unnecessary shell refetches", () => {
+  assert.deepEqual(
+    invalidationKeys([
+      { type: "message.running", chat: "c1" },
+      { type: "operation.created", chat: "c1" },
+    ]),
+    [["messages", "c1"], ["taskActivity"]],
+  );
+  assert.deepEqual(
+    invalidationKeys([{ type: "run.settled", chat: "c1" }]),
+    [["shell"], ["messages", "c1"], ["taskActivity"]],
+  );
+  assert.deepEqual(invalidationKeys([{ type: "skill.created" }]), [
+    ["automation"],
+    ["learning"],
+  ]);
+  assert.deepEqual(invalidationKeys([{ type: "schedule.updated" }]), [
+    ["calendar"],
+  ]);
+  assert.deepEqual(invalidationKeys([{ type: "refresh" }]), ALL_QUERY_KEYS);
 });

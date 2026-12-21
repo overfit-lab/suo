@@ -28,16 +28,10 @@ function DiffView({ diff }: { diff: string }) {
   );
 }
 
-export function TreeHistory({
-  model,
-  cursor,
-}: {
-  model: Model;
-  cursor: number;
-}) {
+export function TreeHistory({ model }: { model: Model }) {
   const [sha, select] = useState("");
   const history = useInfiniteQuery({
-    queryKey: ["tree-commits", cursor],
+    queryKey: ["tree-commits"],
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       api<ReturnType<typeof treeCommits>>(`tree/commits?offset=${pageParam}`),

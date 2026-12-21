@@ -50,13 +50,26 @@ export interface Message {
   status: string;
   meta: Record<string, any>;
 }
-export interface Snapshot {
+export interface ShellSnapshot {
   chats: Item[];
-  tasks: Item[];
-  files: Item[];
-  memoryErrors: number;
-  intentions: Item[];
   inbox: { total: number; unread: number };
+  approvals: Item[];
+  projects: Item[];
+  preferences: Record<string, string>;
+  backends: string[];
+  workerBackends: string[];
+  providerNames: Record<string, string>;
+  keys: string[];
+  activeTaskCount: number;
+  cursor: number;
+}
+export interface WorkSnapshot {
+  tasks: Item[];
+  attempts: Item[];
+  commitments: Item[];
+  intentions: Item[];
+}
+export interface CalendarSnapshot {
   schedules: Item[];
   occurrences: Item[];
   timeline: {
@@ -69,28 +82,36 @@ export interface Snapshot {
     until?: number;
     status: string;
   }[];
+}
+export interface LibrarySnapshot {
+  files: Item[];
   snapshots: {
     id: string;
     projectId: string;
     created: number;
     revision: number;
   }[];
-  projects: Item[];
   norms: { id: string; projectId: string; title: string }[];
+  memoryErrors: number;
+}
+export interface AutomationSnapshot {
   rules: Item[];
   skills: Item[];
   connectors: Item[];
-  approvals: Item[];
-  attempts: Item[];
-  preferences: Record<string, string>;
+}
+export interface WebSettingsSnapshot {
+  searchServices: { id: string; local: boolean; environment: boolean }[];
+}
+export interface Snapshot
+  extends ShellSnapshot,
+    WorkSnapshot,
+    CalendarSnapshot,
+    LibrarySnapshot,
+    AutomationSnapshot,
+    WebSettingsSnapshot {
   channels?: Record<string, ChannelStatus>;
   feeds?: FeedSubscription[];
   email?: EmailStatus;
-  backends: string[];
-  workerBackends: string[];
-  searchServices: { id: string; local: boolean; environment: boolean }[];
-  keys: string[];
-  cursor: number;
   [k: string]: any;
 }
 export { workspaceDirectory } from "./workspace.ts";

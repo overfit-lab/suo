@@ -55,7 +55,7 @@ export function TopBar({
   const [inboxOpen, setInboxOpen] = useState(false);
   const otherApprovals = data.approvals.length - work.inlineApprovals.length;
   const activeChats = data.chats.filter((row) => !row.archived);
-  const activeTasks = data.tasks.filter((task) => !ended(task)).length;
+  const activeTasks = data.activeTaskCount;
   const isDark = work.theme === "dark";
   const toggleTheme = () => {
     const next = isDark ? "light" : "dark";

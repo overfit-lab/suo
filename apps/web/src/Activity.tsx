@@ -15,7 +15,8 @@ import { isOperationId } from "../../../packages/contracts/behavior";
 import { newInputTokens } from "../../../packages/contracts/policies";
 import { stateLabels } from "../../../packages/contracts/labels";
 import { operationNames } from "./treeNames";
-import type { Snapshot } from "./api";
+import type { ShellSnapshot } from "./api";
+import { useAutomation, useCalendar, useLibrary, useWork } from "./queries";
 import { Button } from "./components/ui/button";
 import {
   Popover,
@@ -55,7 +56,10 @@ const failed = ({ receipt, status }: ActivityStep) =>
   ) ||
   receipt?.process === "failed" ||
   !!receipt?.exitCode;
-function result(step: ActivityStep, data: Snapshot) {
+function result(
+  step: ActivityStep,
+  resources: { id: string; title: string; status?: string }[],
+) {
   const { receipt: r, status } = step;
   const state = stateLabels[status] || "待核对";
   if (!r) return state;
@@ -76,16 +80,13 @@ function result(step: ActivityStep, data: Snapshot) {
       (r.more ? "，还有更多" : "")
     );
   if (r.id) {
-    const resource = [
-      data.files,
-      data.tasks,
-      data.schedules,
-      data.rules,
-    ]
-      .map((list) => list.find((item) => item.id === r.id))
-      .find(Boolean);
+    const resource = resources.find((item) => item.id === r.id);
     if (resource)
-      return resource.title + " · " + (stateLabels[resource.status] || state);
+      return (
+        resource.title +
+        " · " +
+        ((resource.status && stateLabels[resource.status]) || state)
+      );
   }
   return state;
 }
@@ -133,13 +134,12 @@ export function Usage({ usage }: { usage: Activity["usage"] }) {
 }
 export function Progress({
   activity,
-  data,
   live = false,
   streaming = false,
   pending,
 }: {
   activity?: Activity;
-  data: Snapshot;
+  data: ShellSnapshot;
   live?: boolean;
   streaming?: boolean;
   pending?: string;
@@ -147,12 +147,18 @@ export function Progress({
   const [expanded, toggle] = useState(live);
   const [all, reveal] = useState(false);
   const [now, tick] = useState(Date.now);
-  useEffect(() => {
-    if (!live) return;
-    const timer = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [live]);
   const steps = activity?.steps ?? [];
+  const hasReceiptId = steps.some((step) => Boolean(step.receipt?.id));
+  const library = useLibrary(expanded && hasReceiptId).data;
+  const work = useWork(expanded && hasReceiptId).data;
+  const calendar = useCalendar(expanded && hasReceiptId).data;
+  const automation = useAutomation(expanded && hasReceiptId).data;
+  const resources = [
+    ...(library?.files ?? []),
+    ...(work?.tasks ?? []),
+    ...(calendar?.schedules ?? []),
+    ...(automation?.rules ?? []),
+  ];
   const usage = activity?.usage;
   const active = steps.filter((s) => s.status === "running");
   const problems = steps.filter(failed).length;
@@ -271,7 +277,7 @@ export function Progress({
                   <strong>{nameOf(step)}</strong>
                   {step.subject && <bdi>{step.subject} · </bdi>}
                   <span>
-                    {running && pending ? "等待确认" : result(step, data)}
+                    {running && pending ? "等待确认" : result(step, resources)}
                     {step.repeated ? ` · 已连续尝试 ${step.repeated} 次` : ""}
                   </span>
                 </div>

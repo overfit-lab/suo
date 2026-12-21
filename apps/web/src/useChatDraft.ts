@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { defaultProjectId } from "../../../packages/contracts/project";
-import { api, query, type Item, type Snapshot } from "./api";
+import { api, query, type Item, type ShellSnapshot } from "./api";
 import { isDraftLocation } from "./routes";
 
 const draftKey = "new-chat-options";
@@ -22,7 +22,7 @@ function initial(): Options {
 }
 
 export function useChatDraft(
-  data: Snapshot | undefined,
+  data: ShellSnapshot | undefined,
   go: (id: string) => void,
   finish: (id: string) => void,
 ) {

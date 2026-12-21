@@ -8,7 +8,7 @@ import {
   projectLabels,
 } from "../../../packages/contracts/project";
 import type { Workspace } from "./main";
-import { action, api, timestamp, type Snapshot } from "./api";
+import { action, api, timestamp, type ShellSnapshot } from "./api";
 import { PreferenceInput, SettingsGroup, SettingRow } from "./SettingsParts";
 import { askValue } from "./components/Decision";
 import { Button } from "./components/ui/button";
@@ -20,7 +20,7 @@ import {
 } from "./components/ui/native-select";
 import { ProjectControls } from "./ProjectControls";
 import { ProjectIcon, projectDetail } from "./ProjectPicker";
-function DefaultProjectSettings({ data }: { data: Snapshot }) {
+function DefaultProjectSettings({ data }: { data: ShellSnapshot }) {
   const project = data.projects.find((p) => p.id === defaultProjectId)!;
   const directory = project.directory;
   const configure = (changes: Record<string, unknown>) =>

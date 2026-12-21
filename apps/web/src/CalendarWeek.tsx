@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { entriesBetween } from "../../../packages/contracts/calendar";
 import { Button } from "./components/ui/button";
-import type { Snapshot } from "./api";
+import type { CalendarSnapshot } from "./api";
 import { stateLabels } from "../../../packages/contracts/labels";
 
 export function CalendarWeek({
@@ -13,7 +13,7 @@ export function CalendarWeek({
   selected: DateTime;
   today: DateTime;
   select: (day: DateTime) => void;
-  data: Snapshot;
+  data: CalendarSnapshot;
 }) {
   const start = selected.startOf("week");
   const zone = selected.zoneName!;

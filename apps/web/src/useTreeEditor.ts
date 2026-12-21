@@ -2,7 +2,7 @@ import type { TreeEdit } from "../../../packages/contracts/tree";
 import { useEffect, useMemo, useState } from "react";
 import type { Node } from "../../../packages/behavior/index.ts";
 import { actionsFor, parentsFor } from "../../../packages/contracts/behavior";
-import type { Workspace } from "./main";
+import { useAutomation, useCalendar } from "./queries";
 import { action, flash } from "./api";
 import { confirmChoice } from "./components/Decision";
 import { createNode, nodeTypes } from "./TreeNodes";
@@ -67,31 +67,37 @@ function preview(edit: Edit): Edit {
   };
 }
 
+import type { Workspace } from "./main";
+
 export function useTreeEditor(
   { data, unsaved }: Pick<Workspace, "data" | "unsaved">,
   definition: Definition,
   reload: () => Promise<unknown>,
 ) {
+  const automation = useAutomation();
+  const calendar = useCalendar();
+  const skills = automation.data?.skills ?? [];
+  const schedules = calendar.data?.schedules ?? [];
   const [selected, selectId] = useState("");
   const [edit, change] = useState<Edit>();
   const [addingEntry, setAddingEntry] = useState<string>();
   const [open, show] = useState(false);
   const [busy, lock] = useState(false);
   const resources = useMemo(
-    () => ({ schedules: data.schedules, projects: data.projects }),
-    [data.schedules, data.projects],
+    () => ({ schedules, projects: data.projects }),
+    [schedules, data.projects],
   );
   const original = useMemo(
-    () => buildTree(definition, data.skills, undefined, resources),
-    [definition, data.skills, resources],
+    () => buildTree(definition, skills, undefined, resources),
+    [definition, skills, resources],
   );
   const pending = useMemo(() => edit && preview(edit), [edit]);
   const model = useMemo(
     () =>
       pending
-        ? buildTree(definition, data.skills, pending, resources)
+        ? buildTree(definition, skills, pending, resources)
         : original,
-    [pending, original, definition, data.skills, resources],
+    [pending, original, definition, skills, resources],
   );
   const active = edit ? nodeId(edit.draft, edit.path) : selected;
   const item = model.byId.get(active);
@@ -400,6 +406,8 @@ export function useTreeEditor(
         return id;
       }),
     agent,
+    skills,
+    schedules,
     remove,
     move,
     leave,

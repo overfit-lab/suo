@@ -6,7 +6,7 @@ import {
   type EmailConfigureInput,
   type EmailStatus,
 } from "../../../packages/contracts/email.ts";
-import { api, flash, query, refresh, timestamp, type Snapshot } from "./api";
+import { api, flash, query, refresh, timestamp, type ShellSnapshot } from "./api";
 import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -40,7 +40,7 @@ export function EmailSettings({
   data,
   title,
 }: {
-  data: Snapshot;
+  data: ShellSnapshot;
   title: string;
 }) {
   const [editing, setEditing] = useState(false);
@@ -55,7 +55,6 @@ export function EmailSettings({
   const { data: status, refetch } = useQuery({
     queryKey,
     queryFn: () => api<EmailStatus>(path),
-    initialData: data.email,
     staleTime: 0,
     refetchInterval: 10_000,
   });

@@ -158,7 +158,7 @@ export function TriggerConditions({
     editor.model.byId.get(id)!,
   );
   const resources: ConditionResources = {
-    schedules: editor.data.schedules,
+    schedules: editor.schedules,
     projects: editor.data.projects,
     chats: editor.data.chats,
   };

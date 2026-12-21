@@ -12,6 +12,7 @@ import {
   type Feed,
   type MessageDraft,
 } from "./messaging";
+import { useLibrary } from "./queries";
 import { usePendingMessages } from "./usePendingMessages";
 import type { Workspace } from "./main";
 
@@ -73,6 +74,8 @@ export function useChat({
     ...(feed?.messages || []),
   ];
   const last = messages.at(-1)?.seq;
+  const library = useLibrary();
+  const filesList = library.data?.files ?? [];
   const pendingApi = usePendingMessages({
     chatId: chat.id,
     messages,
@@ -388,7 +391,7 @@ export function useChat({
         attach(
           (row.meta.files || []).map(
             (id: string) =>
-              data.files.find((file) => file.id === id) || {
+              filesList.find((file) => file.id === id) || {
                 id,
                 title: "原附件",
               },
@@ -459,6 +462,7 @@ export function useChat({
     upload,
     log,
     follow,
+    fileCatalog: filesList,
     messages,
     contextUsage: feed?.context,
     timeline,

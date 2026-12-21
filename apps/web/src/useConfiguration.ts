@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { action, api, flash, type Item } from "./api";
+import { useAutomation } from "./queries";
 import type { Workspace } from "./main";
 export const json = (value: any) => JSON.stringify(value, null, 2);
 const defaults = {
@@ -22,15 +23,16 @@ export function useConfiguration({
   const [draft, edit] = useState<any>(),
     [result, set] = useState<any>(),
     [busy, lock] = useState(false);
+  const automation = useAutomation(kind !== "history");
   const { data: history } = useQuery({
-    queryKey: ["tree-history", data.cursor],
+    queryKey: ["tree-history"],
     queryFn: () => api<Item[]>("tree/history"),
     enabled: kind === "history",
   });
   const entries: Item[] = {
-    rule: data.rules,
-    skill: data.skills,
-    mcp: data.connectors,
+    rule: automation.data?.rules ?? [],
+    skill: automation.data?.skills ?? [],
+    mcp: automation.data?.connectors ?? [],
     history: history ?? [],
   }[kind];
   const rows =

@@ -5,7 +5,7 @@ import {
   flash,
   refresh,
   type Item,
-  type Snapshot,
+  type ShellSnapshot,
 } from "./api";
 import { IconButton } from "./components/Actions";
 import { confirmChoice } from "./components/Decision";
@@ -21,7 +21,7 @@ export function DeleteRule({
   deleted,
 }: {
   chat: Item;
-  data: Snapshot;
+  data: ShellSnapshot;
   rule: Item;
   compact?: boolean;
   disabled?: boolean;

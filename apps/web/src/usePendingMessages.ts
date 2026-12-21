@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ApiError, api, query, refresh, type Message } from "./api";
+import { ApiError, api, query, type Message } from "./api";
 import {
   createRequest,
   mergeMessage,
@@ -35,14 +35,13 @@ export function usePendingMessages({
 
   function accept(receipt: MessageReceipt, pending: PendingMessage) {
     query.setQueryData<Feed>(["messages", chatId], (feed) =>
-      feed ? mergeMessage(feed, receipt.message) : feed,
+      feed ? mergeMessage(feed, receipt.message, receipt.runId) : feed,
     );
     setItems((current) =>
       current.filter(
         (item) => item.clientMessageId !== pending.clientMessageId,
       ),
     );
-    refresh();
   }
 
   function fail(clientMessageId: string, error: unknown) {

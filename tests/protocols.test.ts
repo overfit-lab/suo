@@ -56,7 +56,7 @@ test("Web keys survive a service restart, rotate and delete without exposing val
   assert.equal(server.core.search.key("brave"), "private-token-search");
   assert.equal(server.core.runtime.key(id), "private-token-custom");
   assert.equal(server.core.runtime.key("opencode-go"), "private-token-1");
-  for (const path of ["/providers", "/bootstrap", "/models"]) {
+  for (const path of ["/providers", "/shell", "/models"]) {
     const text = await (await fetch(url + path)).text();
     assert.doesNotMatch(text, /private-token/);
     if (path === "/providers")
@@ -93,7 +93,7 @@ test("discovery updates Web, CLI and assistant tools together", async (ctx) => {
     { env: { ...process.env, SUO_HOME: home }, timeout: 15000 },
   );
   assert.ok(cli.stdout.includes(name));
-  const snapshot = await (await fetch(url + "/bootstrap", { headers })).json();
+  const snapshot = await (await fetch(url + "/shell", { headers })).json();
   assert.ok(snapshot.backends.includes(name));
   assert.ok(snapshot.workerBackends.includes(name));
   const list = registry(
@@ -113,7 +113,7 @@ test("discovery updates Web, CLI and assistant tools together", async (ctx) => {
 });
 test("loopback Web accepts direct access and rejects foreign origins, hosts and unmarked writes", async (ctx) => {
   const { url } = await setup(ctx);
-  const res = await fetch(url + "/bootstrap");
+  const res = await fetch(url + "/shell");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("set-cookie"), null);
   const origin = new URL(url).origin;
@@ -125,11 +125,11 @@ test("loopback Web accepts direct access and rejects foreign origins, hosts and 
     { "sec-fetch-site": "same-site" },
   ];
   for (const headers of foreign) {
-    assert.equal((await fetch(url + "/bootstrap", { headers })).status, 403);
+    assert.equal((await fetch(url + "/shell", { headers })).status, 403);
   }
   for (const host of ["localhost", "example.invalid", "127.0.0.1:1"]) {
     const status = await new Promise<number | undefined>((resolve, reject) => {
-      get(url + "/bootstrap", { headers: { host } }, (response) => {
+      get(url + "/shell", { headers: { host } }, (response) => {
         response.resume();
         resolve(response.statusCode);
       }).on("error", reject);
@@ -162,7 +162,7 @@ test("loopback Web accepts direct access and rejects foreign origins, hosts and 
     assert.equal((await send(path, { "x-suo": "1" })).status, 404);
   assert.equal(
     (
-      await fetch(url + "/bootstrap", {
+      await fetch(url + "/shell", {
         headers: { authorization: "Bearer stale" },
       })
     ).status,
@@ -209,7 +209,8 @@ test("message requests acknowledge with the stored message before processing", a
   const receipt = await response.json();
   assert.equal(receipt.messageId, receipt.message.id);
   assert.equal(receipt.message.text, "先显示出来");
-  assert.equal(receipt.message.status, "queued");
+  assert.equal(receipt.delivery, "running");
+  assert.equal(receipt.message.status, "running");
   assert.equal(receipt.message.meta.clientMessageId, clientMessageId);
   const repeated = await (await request()).json();
   assert.equal(repeated.messageId, receipt.messageId);

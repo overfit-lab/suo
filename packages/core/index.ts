@@ -15,7 +15,17 @@ import { type Inbound } from "../behavior/execute.ts";
 import { postMessage } from "../contracts/index.ts";
 import { Life, err } from "./life.ts";
 import { sanitize } from "../context/index.ts";
-import type { ChannelRuntime, Message, Snapshot } from "../contracts/index.ts";
+import type {
+  AutomationSnapshot,
+  CalendarSnapshot,
+  ChannelRuntime,
+  LibrarySnapshot,
+  Message,
+  ShellSnapshot,
+  Snapshot,
+  WebSettingsSnapshot,
+  WorkSnapshot,
+} from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 import { closeSshHosts } from "../host/ssh.ts";
 const foregroundLimit = 6;
@@ -52,7 +62,7 @@ export class Suo extends Life {
     this.memory.index.db?.close();
     this.s.close();
   }
-  snapshot(): Snapshot {
+  shell(): ShellSnapshot {
     const s = this.s;
     const chats = s
       .all("chat")
@@ -66,38 +76,20 @@ export class Suo extends Life {
     const checks = new Map<string, (typeof chats)[number]>();
     for (const row of s.all("check", undefined, 300))
       if (!checks.has(row.binding)) checks.set(row.binding, row);
+    const activeTaskCount = s
+      .all("task")
+      .filter(
+        (task) => !["completed", "done", "cancelled"].includes(task.status),
+      ).length;
     return {
       chats,
-      tasks: s.all("task"),
-      files: s.all("file", undefined, 300),
-      memoryErrors: this.memory.files.errors.length,
       inbox: inboxCounts(s),
-      schedules: s.all("schedule"),
-      occurrences: s.all("occurrence"),
-      timeline: timeline(s),
-      snapshots: snapshotList(s),
-      norms: visibleNorms(s),
+      approvals: s.byStatus("approval", "pending"),
       projects: s.all("project").map((p) => ({
         ...p,
         latestCheck: p.binding ? checks.get(p.binding) : undefined,
       })),
-      rules: s.all("rule"),
-      skills: s.all("skill").map(sanitize),
-      connectors: s.all("connector").map((row) => this.mcp.summary(row)),
-      approvals: s.byStatus("approval", "pending"),
-      attempts: s.all("attempt", undefined, 80),
-      intentions: s.all("intention"),
-      commitments: s.all("commitment"),
       preferences: s.prefs(),
-      channels: Object.fromEntries(
-        Object.entries(this.channels).map(([name, channel]) => [
-          name,
-          channel.status(),
-        ]),
-      ),
-      feeds: this.feeds.list(),
-      email: this.email.status(),
-      searchServices: this.search.services(),
       backends: this.runtime.installed(),
       workerBackends: this.runtime.workerBackends(),
       providerNames: Object.fromEntries(
@@ -106,7 +98,65 @@ export class Suo extends Life {
           .map((provider) => [provider.id, provider.name]),
       ),
       keys: this.runtime.configured(),
+      activeTaskCount,
       cursor: s.cursor(),
+    };
+  }
+  work(): WorkSnapshot {
+    const s = this.s;
+    return {
+      tasks: s.all("task"),
+      attempts: s.all("attempt", undefined, 80),
+      commitments: s.all("commitment"),
+      intentions: s.all("intention"),
+    };
+  }
+  calendar(): CalendarSnapshot {
+    const s = this.s;
+    return {
+      schedules: s.all("schedule"),
+      occurrences: s.all("occurrence"),
+      timeline: timeline(s),
+    };
+  }
+  library(): LibrarySnapshot {
+    const s = this.s;
+    return {
+      files: s.all("file", undefined, 300),
+      snapshots: snapshotList(s),
+      norms: visibleNorms(s),
+      memoryErrors: this.memory.files.errors.length,
+    };
+  }
+  automation(): AutomationSnapshot {
+    const s = this.s;
+    return {
+      rules: s.all("rule"),
+      skills: s.all("skill").map(sanitize),
+      connectors: s.all("connector").map((row) => this.mcp.summary(row)),
+    };
+  }
+  webSettings(): WebSettingsSnapshot {
+    return {
+      searchServices: this.search.services(),
+    };
+  }
+  snapshot(): Snapshot {
+    return {
+      ...this.shell(),
+      ...this.work(),
+      ...this.calendar(),
+      ...this.library(),
+      ...this.automation(),
+      ...this.webSettings(),
+      channels: Object.fromEntries(
+        Object.entries(this.channels).map(([name, channel]) => [
+          name,
+          channel.status(),
+        ]),
+      ),
+      feeds: this.feeds.list(),
+      email: this.email.status(),
     };
   }
   scheduleDrain() {
@@ -172,6 +222,9 @@ export class Suo extends Life {
     const stream = { id: run.id, chat: chat.id, text: "", messageId: m.id };
     this.active.set(run.id, ctrl);
     this.live.set(chat.id, stream);
+    // Yield so callers like submit() observe the synchronous running transition
+    // while behavior-tree evaluation and model calls run asynchronously.
+    await Promise.resolve();
     try {
       ensure(!chat.archived, "聊天已归档");
       checkMessageProject(s, m);
@@ -359,12 +412,30 @@ export class Suo extends Life {
       ensure(this.live.get(chat)?.id === runId, "本次回复已经结束", 409);
     const ack = this.chats.send(chat, body, source);
     if (body.mode === "steer") this.steerQueued(chat, ack.messageId, runId);
-    this.scheduleDrain();
     const row = this.s.msg(ack.messageId);
+    const canStartNow =
+      row.status === "queued" &&
+      !this.live.has(chat) &&
+      this.live.size < foregroundLimit &&
+      !this.s
+        .queue()
+        .some((m) => m.chat === chat && m.id !== row.id && m.seq < row.seq);
+    if (canStartNow) {
+      void this.turn(row).catch((e) => console.error(err(e)));
+    }
+    this.scheduleDrain();
+    const current = this.s.msg(ack.messageId);
+    const activeRunId =
+      current.status === "running" ? this.live.get(chat)?.id : undefined;
     return {
       ...ack,
-      delivery: row.meta.steerRun ? "steering" : "queued",
-      message: { ...row, reference: this.chats.reference(row) },
+      delivery: current.meta.steerRun
+        ? ("steering" as const)
+        : current.status === "running"
+          ? ("running" as const)
+          : ("queued" as const),
+      ...(activeRunId ? { runId: activeRunId } : {}),
+      message: { ...current, reference: this.chats.reference(current) },
     };
   }
 }

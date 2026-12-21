@@ -33,7 +33,8 @@ export interface MessageReceipt {
   seq: number;
   chat: string;
   eventCursor: number;
-  delivery: "queued" | "steering";
+  delivery: "running" | "queued" | "steering";
+  runId?: string;
   message: Message;
 }
 
@@ -114,16 +115,28 @@ export function pendingMessages(
   return pending.filter((item) => !confirmed.has(item.clientMessageId));
 }
 
-export function mergeMessage(feed: Feed, message: Message): Feed {
-  if (feed.messages.some((row) => row.id === message.id)) return feed;
+export function mergeMessage(
+  feed: Feed,
+  message: Message,
+  runId?: string,
+): Feed {
+  const live =
+    message.status === "running" && runId
+      ? (feed.live ?? { id: runId, text: "" })
+      : feed.live;
+  if (feed.messages.some((row) => row.id === message.id)) {
+    return live === feed.live ? feed : { ...feed, live };
+  }
   const clientMessageId = message.meta.clientMessageId;
   if (
     typeof clientMessageId === "string" &&
     feed.messages.some((row) => row.meta.clientMessageId === clientMessageId)
-  )
-    return feed;
+  ) {
+    return live === feed.live ? feed : { ...feed, live };
+  }
   return {
     ...feed,
+    live,
     messages: [...feed.messages, message].sort(
       (left, right) => left.seq - right.seq,
     ),

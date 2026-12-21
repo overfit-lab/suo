@@ -174,7 +174,6 @@ export function TreeNodeForm({
       <h3>执行内容</h3>
       <TreeInjectFields
         scope={scope}
-        cursor={data.cursor}
         node={value}
         patch={patch}
       />
@@ -182,8 +181,8 @@ export function TreeNodeForm({
         node={value}
         phase={phase}
         trigger={on}
-        skills={availableSkills(data.skills)}
-        resources={{ schedules: data.schedules, projects: data.projects }}
+        skills={availableSkills(editor.skills)}
+        resources={{ schedules: editor.schedules, projects: data.projects }}
         patch={patch}
       />
     </section>

@@ -11,18 +11,15 @@ import { providerNames } from "./treeNames";
 
 export function TreeInjectFields({
   scope,
-  cursor,
   node,
   patch,
 }: {
   scope: string;
-  cursor: number;
   node: Node;
   patch: (fields: Record<string, unknown>) => void;
 }) {
   const { data: catalog = [] } = useMemoryCatalog(
     scope,
-    cursor,
     node.type === "inject",
   );
   if (node.type !== "inject") return null;

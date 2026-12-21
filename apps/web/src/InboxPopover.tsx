@@ -32,7 +32,7 @@ export function InboxPopover({
   const [loadingMore, setLoadingMore] = useState(false);
 
   const inbox = useQuery({
-    queryKey: ["inbox-popover", filter, data.cursor],
+    queryKey: ["inbox-popover", filter],
     queryFn: () =>
       api<{ rows: Item[]; next: string | null }>(`inbox?filter=${filter}`),
     enabled: open,

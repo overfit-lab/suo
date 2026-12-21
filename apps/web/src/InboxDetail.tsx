@@ -17,6 +17,7 @@ import { Button } from "./components/ui/button";
 import { Empty, EmptyDescription } from "./components/ui/empty";
 import { Skeleton } from "./components/ui/skeleton";
 import { Reply } from "./Reply";
+import { useCalendar, useWork } from "./queries";
 import type { Workspace } from "./main";
 
 function safeExternalUrl(raw: string) {
@@ -30,7 +31,12 @@ function safeExternalUrl(raw: string) {
   }
 }
 
-function collectLinks(row: Item, data: Workspace["data"]): NoticeLink[] {
+function collectLinks(
+  row: Item,
+  data: Workspace["data"],
+  tasks: Item[],
+  schedules: Item[],
+): NoticeLink[] {
   const result: NoticeLink[] = [];
   const seen = new Set<string>();
   const add = (link: NoticeLink) => {
@@ -57,10 +63,10 @@ function collectLinks(row: Item, data: Workspace["data"]): NoticeLink[] {
     }
   }
 
-  if (row.task && data.tasks.some((t) => t.id === row.task)) {
+  if (row.task && tasks.some((t) => t.id === row.task)) {
     add({ kind: "page", page: "任务", item: row.task, label: "查看任务" });
   }
-  if (row.schedule && data.schedules.some((t) => t.id === row.schedule)) {
+  if (row.schedule && schedules.some((t) => t.id === row.schedule)) {
     add({ kind: "page", page: "日程", item: row.schedule, label: "查看日程" });
   }
   const chatTarget = row.targetChat || (row.approval ? row.chat : undefined);
@@ -73,10 +79,12 @@ function collectLinks(row: Item, data: Workspace["data"]): NoticeLink[] {
 export function InboxDetail(work: Workspace) {
   const { data, chat, item, go, show, openChild } = work;
   const notice = useQuery({
-    queryKey: ["inbox", item, data.cursor],
+    queryKey: ["inbox", item],
     queryFn: () => api<Item>("inbox/" + item),
     enabled: !!item,
   });
+  const workQuery = useWork(Boolean(notice.data?.task));
+  const calendarQuery = useCalendar(Boolean(notice.data?.schedule));
   const { mutate, isPending } = useMutation({
     mutationFn: ({ op, row }: { op: string; row: Item }) =>
       action(chat.id, "inbox." + op, {
@@ -108,7 +116,12 @@ export function InboxDetail(work: Workspace) {
   }
 
   const row = notice.data;
-  const links = collectLinks(row, data);
+  const links = collectLinks(
+    row,
+    data,
+    workQuery.data?.tasks ?? [],
+    calendarQuery.data?.schedules ?? [],
+  );
   const linkedChat = links.find((l) => l.kind === "chat");
   const originChat = linkedChat
     ? data.chats.find((c) => c.id === linkedChat.chat)

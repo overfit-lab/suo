@@ -13,6 +13,7 @@ import {
 } from "./components/ui/collapsible";
 import { askValue, confirmAction } from "./components/Decision";
 import { action, type Item } from "./api";
+import { useLibrary } from "./queries";
 import type { Workspace } from "./main";
 import { stateLabels } from "../../../packages/contracts/labels";
 import { Choice, SettingRow } from "./SettingsParts";
@@ -44,10 +45,15 @@ export function ProjectControls({
   work: Workspace;
   time: (n: number) => string;
 }) {
-  const { data, chat } = work;
+  const { chat } = work;
+  const library = useLibrary();
   const args = { id: row.id, expectedRevision: row.revision };
-  const snapshots = data.snapshots.filter((item) => item.projectId === row.id);
-  const norms = data.norms.filter((item) => item.projectId === row.id);
+  const snapshots = (library.data?.snapshots ?? []).filter(
+    (item) => item.projectId === row.id,
+  );
+  const norms = (library.data?.norms ?? []).filter(
+    (item) => item.projectId === row.id,
+  );
   const currentMode =
     backgroundModes.find((mode) => mode.value === row.proactive) ??
     backgroundModes[0];

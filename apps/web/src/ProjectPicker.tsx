@@ -17,7 +17,7 @@ import {
 } from "../../../packages/contracts/project";
 import { sshLabel } from "../../../packages/contracts/workspace";
 import type { Workspace } from "./main";
-import { api, refresh, type Item, type Snapshot } from "./api";
+import { api, refresh, type Item, type ShellSnapshot } from "./api";
 import { Button } from "./components/ui/button";
 import { RadioMenu } from "./components/Actions";
 import {
@@ -48,7 +48,7 @@ export function projectDetail(row: Item) {
     });
   return row.directory || projectLabels[row.projectKind as ProjectKind];
 }
-function groups(data: Snapshot) {
+function groups(data: ShellSnapshot) {
   const available = new Map(
     data.projects.filter((p) => p.binding).map((p) => [p.id, p]),
   );

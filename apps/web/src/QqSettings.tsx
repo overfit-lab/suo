@@ -7,7 +7,7 @@ import {
   QQ_OPENID_MAX_LENGTH,
   removeQqAllowedUser,
 } from "../../../packages/contracts/qq.ts";
-import { api, query, refresh, timestamp, type Snapshot } from "./api";
+import { api, query, refresh, timestamp, type ShellSnapshot } from "./api";
 import { SettingsGroup, SettingRow } from "./SettingsParts";
 import { IconButton } from "./components/Actions";
 import { confirmChoice } from "./components/Decision";
@@ -41,12 +41,17 @@ function connection(status: ChannelStatus) {
   return status.running ? "正在连接" : "连接中断";
 }
 
-export function QqSettings({ data, title }: { data: Snapshot; title: string }) {
+export function QqSettings({
+  data,
+  title,
+}: {
+  data: ShellSnapshot;
+  title: string;
+}) {
   const [edit, setEdit] = useState<Edit>();
   const { data: status, refetch } = useQuery({
     queryKey,
     queryFn: () => api<ChannelStatus>(path),
-    initialData: data.channels?.qq,
     staleTime: 0,
     refetchInterval: 5000,
   });

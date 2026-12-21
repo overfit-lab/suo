@@ -1,6 +1,7 @@
 import { useChatDraft } from "./useChatDraft";
 import { useNavigation } from "./useNavigation";
 import { useEvents } from "./useEvents";
+import { useShell } from "./queries";
 import { Sheet, SheetContent, SheetTitle } from "./components/ui/sheet";
 import { Toaster } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -8,7 +9,7 @@ import { lazy, Suspense, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, query, flash, type Item, type Snapshot } from "./api";
+import { api, query, flash, type Item, type ShellSnapshot } from "./api";
 import { Chat } from "./Chat";
 import { DecisionHost } from "./components/Decision";
 import "./styles.css";
@@ -31,7 +32,7 @@ export interface Workspace extends Omit<
   "route"
 > {
   draft: ReturnType<typeof useChatDraft>;
-  data: Snapshot;
+  data: ShellSnapshot;
   theme: ResolvedTheme;
   inlineApprovals: Item[];
   chat: Item;
@@ -47,11 +48,7 @@ function focusSheet(event: Event) {
 }
 
 function App() {
-  const { data, error, refetch } = useQuery({
-    queryKey: ["snapshot"],
-    queryFn: () => api<Snapshot>("bootstrap"),
-    refetchInterval: 35000,
-  });
+  const { data, error, refetch } = useShell();
   const [mobile, drawer] = useState(false),
     [side, setSide] = useState<string | undefined>(localStorage.side),
     [online, connect] = useState(false);
@@ -95,7 +92,7 @@ function App() {
       setSide(localStorage.side);
     }
   }
-  useEvents(data, connect, refetch);
+  useEvents(data, connect);
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if (

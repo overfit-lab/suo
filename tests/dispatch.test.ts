@@ -6,7 +6,7 @@ import { replay } from "../packages/events/index.ts";
 import { uid } from "../packages/storage/index.ts";
 import { registry } from "../packages/tools/index.ts";
 
-test("a submitted message is acknowledged before its turn starts", async (ctx) => {
+test("an idle chat starts its turn synchronously on submit and queues follow-ups while busy", async (ctx) => {
   const { core } = fixture(ctx);
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -17,15 +17,25 @@ test("a submitted message is acknowledged before its turn starts", async (ctx) =
   };
   const clientMessageId = uid();
   const ack = core.submit("main", { text: "立即显示", clientMessageId }, "web");
-  assert.equal(core.live.size, 0);
+  assert.equal(core.live.size, 1);
+  assert.equal(ack.delivery, "running");
+  assert.ok(ack.runId);
   assert.equal(ack.message.id, ack.messageId);
   assert.equal(ack.message.text, "立即显示");
-  assert.equal(ack.message.status, "queued");
+  assert.equal(ack.message.status, "running");
   assert.equal(ack.message.meta.clientMessageId, clientMessageId);
+  const queued = core.submit(
+    "main",
+    { text: "排队消息", clientMessageId: uid() },
+    "web",
+  );
+  assert.equal(queued.delivery, "queued");
+  assert.equal(queued.message.status, "queued");
   await started.promise;
   release.resolve();
   await idle(core);
   assert.equal(core.s.msg(ack.messageId).status, "done");
+  assert.equal(core.s.msg(queued.messageId).status, "done");
 });
 
 test("the tree can consume messages, delegated requests and dispatched work without invoking a model", async (ctx) => {
