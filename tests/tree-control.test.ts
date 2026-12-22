@@ -430,7 +430,7 @@ test("in-flight clock.tick rules skip re-entry while independent sibling rules s
     root: {
       type: "cooldown",
       seconds: 300,
-      children: [{ type: "skill", skillId: slowSkill.id, version: slowSkill.version }],
+      children: [{ type: "skill", skillId: slowSkill.skillId }],
     },
   });
   const siblingRule = core.tree.save("main", "整点播报", {

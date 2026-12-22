@@ -2,11 +2,26 @@ import { requireSkillGrant } from "../../skills/definition.ts";
 import { ensure } from "../../storage/index.ts";
 import type { ActionContext, ActionHandler } from "./types.ts";
 
+function disableOthers(
+  core: ActionContext["core"],
+  skillId: string,
+  keepId: string,
+) {
+  for (const other of core.s.all("skill")) {
+    if (other.skillId === skillId && other.id !== keepId && other.enabled) {
+      core.s.patch(other.id, { enabled: false });
+    }
+  }
+}
+
 function enable({ core, need }: ActionContext) {
   const skill = need("skill");
   requireSkillGrant(skill);
   ensure(!skill.program || skill.tested?.ok, "请先通过自测");
-  return core.s.patch(skill.id, { enabled: true, status: "effective" });
+  return core.s.tx(() => {
+    disableOthers(core, skill.skillId, skill.id);
+    return core.s.patch(skill.id, { enabled: true, status: "effective" });
+  });
 }
 
 function rollback({ core, args, need }: ActionContext) {
@@ -18,8 +33,10 @@ function rollback({ core, args, need }: ActionContext) {
     );
   ensure(old?.status === "effective", "请选择已通过自测的旧版本");
   requireSkillGrant(old);
-  core.s.patch(skill.id, { enabled: false });
-  return core.s.patch(old.id, { enabled: true });
+  return core.s.tx(() => {
+    disableOthers(core, skill.skillId, old.id);
+    return core.s.patch(old.id, { enabled: true });
+  });
 }
 
 export const skillActions: Record<string, ActionHandler> = {

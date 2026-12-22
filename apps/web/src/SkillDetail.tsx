@@ -84,7 +84,8 @@ export function SkillDetail({
   const automation = useAutomation();
   const rules = (automation.data?.rules ?? []).filter(
     (rule) =>
-      rule.spec?.root && referencesSkill(rule.spec.root, new Set([skill.id])),
+      rule.spec?.root &&
+      referencesSkill(rule.spec.root, new Set([skill.skillId, skill.id])),
   );
   const detail = useQuery({
     queryKey: ["skill", skill.id, skill.hash],

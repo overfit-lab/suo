@@ -50,6 +50,7 @@ export interface Message {
   status: string;
   meta: Record<string, any>;
 }
+export type InboxFilter = "active" | "unread" | "archive";
 export interface ShellSnapshot {
   chats: Item[];
   inbox: { total: number; unread: number };

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCheck, Inbox as Tray, ShieldAlert, Trash2 } from "lucide-react";
+import type { InboxFilter } from "../../../packages/contracts/index.ts";
 import { action, api, timestamp, type Item } from "./api";
 import { Button } from "./components/ui/button";
 import {
@@ -24,7 +25,8 @@ export function InboxPopover({
   const { total, unread } = data.inbox;
   const readCount = Math.max(0, total - unread);
   const badgeCount = unread + data.approvals.length;
-  const [filter, setFilter] = useState<"active" | "archived">("active");
+  const [filter, setFilter] =
+    useState<Extract<InboxFilter, "active" | "archive">>("active");
   const [extraRows, setExtraRows] = useState<Item[]>([]);
   const [extraNext, setExtraNext] = useState<string | null | undefined>(
     undefined,
@@ -46,11 +48,20 @@ export function InboxPopover({
   const nextCursor =
     extraNext !== undefined ? extraNext : (inbox.data?.next ?? null);
 
-  function switchFilter(next: "active" | "archived") {
-    if (next === filter) return;
-    setFilter(next);
+  function resetExtra() {
     setExtraRows([]);
     setExtraNext(undefined);
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) resetExtra();
+    onOpenChange(nextOpen);
+  }
+
+  function switchFilter(next: Extract<InboxFilter, "active" | "archive">) {
+    if (next === filter) return;
+    setFilter(next);
+    resetExtra();
   }
 
   async function loadMore() {
@@ -58,7 +69,7 @@ export function InboxPopover({
     setLoadingMore(true);
     try {
       const page = await api<{ rows: Item[]; next: string | null }>(
-        `inbox?filter=${filter}&cursor=${encodeURIComponent(nextCursor)}`,
+        `inbox?filter=${filter}&before=${encodeURIComponent(nextCursor)}`,
       );
       setExtraRows((prev) => [...prev, ...page.rows]);
       setExtraNext(page.next);
@@ -74,11 +85,14 @@ export function InboxPopover({
         "inbox." + op,
         row ? { id: row.id, expectedRevision: row.revision } : {},
       ),
+    onSuccess: (_result, { op }) => {
+      if (op === "archiveRead" || op === "readAll") resetExtra();
+    },
   });
 
   function openNotice(row: Item) {
     const navigate = () => {
-      onOpenChange(false);
+      handleOpenChange(false);
       openChild("收件箱", row.id);
     };
     if (row.read) navigate();
@@ -86,7 +100,7 @@ export function InboxPopover({
   }
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <IconButton
           label="打开收件箱"
@@ -113,8 +127,8 @@ export function InboxPopover({
             </Button>
             <Button
               size="sm"
-              variant={filter === "archived" ? "secondary" : "ghost"}
-              onClick={() => switchFilter("archived")}
+              variant={filter === "archive" ? "secondary" : "ghost"}
+              onClick={() => switchFilter("archive")}
             >
               已归档
             </Button>
@@ -146,7 +160,7 @@ export function InboxPopover({
                 key={row.id}
                 className="inbox-popover-item is-approval"
                 onClick={() => {
-                  onOpenChange(false);
+                  handleOpenChange(false);
                   go(row.chat);
                 }}
               >
@@ -163,10 +177,14 @@ export function InboxPopover({
             <p className="topbar-popover-empty" role="status">
               正在读取通知…
             </p>
+          ) : inbox.isError ? (
+            <p className="topbar-popover-empty" role="alert">
+              读取通知失败
+            </p>
           ) : !items.length &&
-            (filter === "archived" || !data.approvals.length) ? (
+            (filter === "archive" || !data.approvals.length) ? (
             <p className="topbar-popover-empty">
-              {filter === "archived" ? "暂无已归档通知" : "暂无通知"}
+              {filter === "archive" ? "暂无已归档通知" : "暂无通知"}
             </p>
           ) : (
             <>

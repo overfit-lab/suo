@@ -1,10 +1,10 @@
 import { ensure, type Store } from "../storage/index.ts";
-import type { Item } from "../contracts/index.ts";
+import type { InboxFilter, Item } from "../contracts/index.ts";
 
 const pageSize = 40;
 const active = `coalesce(json_extract(payload,'$.archived'),0)=0`;
 const unread = `json_extract(payload,'$.read')=0`;
-const filters = new Map([
+const filters = new Map<InboxFilter, string>([
   ["active", active],
   ["unread", `${active} AND ${unread}`],
   ["archive", `NOT (${active})`],
@@ -21,7 +21,7 @@ export function inboxItem(s: Store, id: string) {
   return s.need(id, "inbox");
 }
 export function inboxPage(s: Store, filter: string, before?: string) {
-  const condition = filters.get(filter);
+  const condition = filters.get(filter as InboxFilter);
   ensure(condition, "请选择收件箱分类");
   const cursor = before ? s.need(before, "inbox") : null;
   const records = s.db

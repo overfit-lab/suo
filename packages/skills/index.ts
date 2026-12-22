@@ -29,9 +29,10 @@ export class Skills {
       409,
     );
     const ids = new Set(versions.map((row) => row.id));
+    const refIds = new Set([skill.skillId, ...ids]);
     const rule = this.store
       .all("rule")
-      .find((row) => referencesSkill(row.spec.root, ids));
+      .find((row) => referencesSkill(row.spec.root, refIds));
     ensure(
       !rule,
       "Remove the reference to this skill from rule \"" + rule?.title + "\" first",
@@ -68,7 +69,9 @@ export class Skills {
           .some((row) => row.skillId === draft.skillId && row.id !== id) ||
         this.store
           .all("rule")
-          .some((row) => referencesSkill(row.spec.root, new Set([id])))
+          .some((row) =>
+            referencesSkill(row.spec.root, new Set([draft.skillId, id])),
+          )
       )
         return false;
       this.store.patch(kept.id, {

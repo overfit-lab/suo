@@ -8,6 +8,10 @@ import { registry } from "../packages/tools/index.ts";
 import { anchorAt, treeLayout, zoomAt } from "../apps/web/src/treeLayout.ts";
 import { at, moveNode, prune, setNode } from "../apps/web/src/treeEdits.ts";
 import { summarizeTree } from "../apps/web/src/treeActivity.ts";
+import {
+  describeSkillBinding,
+  formatSkillSummary,
+} from "../apps/web/src/treeSkillBinding.ts";
 import { buildUrl, parseLocation } from "../apps/web/src/routes.ts";
 import { resolveTheme } from "../apps/web/src/theme.ts";
 import {
@@ -76,7 +80,45 @@ test("sorting notices by arrival keeps pagination stable when they are read and 
   await action(nextCore, "main", "inbox.readAll", {});
   assert.deepEqual(nextCore.snapshot().inbox, { total: 305, unread: 0 });
   assert.equal(inboxPage(nextCore.s, "unread").rows.length, 0);
+  assert.throws(() => inboxPage(nextCore.s, "archived"), /收件箱分类/);
+  for (let i = 0; i < 42; i++) {
+    const row = nextCore.s.inbox("main", `归档 ${i}`, "内容");
+    await action(nextCore, "main", "inbox.archive", {
+      id: row.id,
+      expectedRevision: row.revision,
+    });
+  }
+  const firstArchived = inboxPage(nextCore.s, "archive");
+  assert.equal(firstArchived.rows.length, 40);
+  assert.ok(firstArchived.next);
+  const moreArchived = inboxPage(nextCore.s, "archive", firstArchived.next);
+  assert.equal(moreArchived.rows.length, 2);
+  assert.equal(moreArchived.next, null);
   assert.equal(nextCore.s.need(approve.id).status, "pending");
+});
+
+test("skill binding groups by skillId, resolves legacy row ids, and summarizes active status without versions", () => {
+  const mk = (id: string, version: number, enabled: boolean, title = "同步天气") => ({
+    id, kind: "skill", chat: "main", skillId: "pkg_demo", title,
+    version, enabled, status: "effective", kindName: "program", created: 0, updated: 0, revision: 1,
+  });
+  const [v1, v2] = [mk("skill_v1", 1, false, "旧标题"), mk("skill_v2", 2, true, "同步天气")];
+  const upgraded = describeSkillBinding({ skillId: "pkg_demo" }, [v1, v2]);
+  assert.equal(upgraded.value, "pkg_demo");
+  assert.equal(upgraded.unavailable, false);
+  assert.deepEqual(upgraded.selectable.map((s) => s.skillId), ["pkg_demo"]);
+  assert.equal(upgraded.selectable[0].title, "同步天气");
+  assert.equal(formatSkillSummary({ skillId: "pkg_demo" }, [v1, v2]), "同步天气");
+  const legacy = describeSkillBinding({ skillId: v1.id, version: 1 }, [v1, v2]);
+  assert.equal(legacy.value, "pkg_demo");
+  assert.equal(legacy.unavailable, false);
+  const disabled = describeSkillBinding({ skillId: "pkg_demo" }, [v1]);
+  assert.equal(disabled.unavailable, true);
+  assert.equal(formatSkillSummary({ skillId: "pkg_demo" }, [v1]), "旧标题（未启用）");
+  const deleted = describeSkillBinding({ skillId: "pkg_gone" }, [v2]);
+  assert.equal(deleted.unavailable, true);
+  assert.equal(deleted.bound, undefined);
+  assert.equal(formatSkillSummary({ skillId: "pkg_gone" }, [v2]), "技能已移除");
 });
 
 test("chat progress follows the message page and omits search terms, results and unrelated turns", async (ctx) => {

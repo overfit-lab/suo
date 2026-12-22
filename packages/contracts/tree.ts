@@ -105,7 +105,6 @@ export const treeEdit = z.discriminatedUnion("op", [
       .optional(),
     memory: z.array(z.string().min(1).max(350)).min(1).max(24).nullable().optional(),
     skillId: z.string().min(1).optional(),
-    version: z.number().int().positive().optional(),
     output: z
       .string()
       .regex(/^[a-zA-Z][\w]{0,63}$/)

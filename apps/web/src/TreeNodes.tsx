@@ -23,6 +23,7 @@ import { Input } from "./components/ui/input";
 import { nodeKinds } from "./treeKinds";
 import type { Node } from "../../../packages/behavior/index.ts";
 import { type Item } from "./api";
+import { describeSkillBinding, formatSkillSummary } from "./treeSkillBinding";
 import { AgentField, agentTitle } from "./AgentField";
 import { ConditionLeafEditor } from "./TreeConditionLeaf";
 export function nodeTypes(phase: Phase) {
@@ -83,9 +84,7 @@ export function summary(
     case "cooldown":
       return `${node.seconds || 60} 秒`;
     case "skill":
-      return (
-        skills.find((skill) => skill.id === node.skillId)?.title || "选择技能"
-      );
+      return formatSkillSummary(node, skills);
     default:
       return String(
         node.template || node.reason || nodeKinds[node.type].description,
@@ -252,35 +251,50 @@ export function NodeFields({
         </Label>
       );
     }
-    case "skill":
+    case "skill": {
+      const { value, selectable, bound, unavailable } = describeSkillBinding(
+        node,
+        skills,
+      );
       return (
         <>
           {output}
           <Label>
             技能
             <NativeSelect
-              value={node.skillId || ""}
+              value={value}
               onChange={(event) => {
-                const skill = skills.find(
-                  (item) => item.id === event.target.value,
-                )!;
-                patch({ skillId: skill.id, version: skill.version });
+                const next = event.target.value;
+                if (next) patch({ skillId: next, version: undefined });
               }}
             >
               <NativeSelectOption disabled value="">
                 请选择技能
               </NativeSelectOption>
-              {skills.map((skill) => (
-                <NativeSelectOption key={skill.id} value={skill.id}>
-                  {skill.title} · 版本 {skill.version}
+              {unavailable && (
+                <NativeSelectOption disabled value={value}>
+                  {bound ? `${bound.title}（未启用）` : "原技能（不可用）"}
+                </NativeSelectOption>
+              )}
+              {selectable.map((skill) => (
+                <NativeSelectOption key={skill.skillId} value={skill.skillId}>
+                  {skill.title}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
           </Label>
-          <p>技能在触发规则的聊天中运行。</p>
-          {!skills.length && <p>在左侧「技能」启用技能后即可选择。</p>}
+          {unavailable && (
+            <p role="alert">
+              {bound
+                ? `技能「${bound.title}」当前未启用任何版本，请先在技能页启用一个版本。`
+                : "当前绑定的技能不可用，请重新选择已启用的技能并保存。"}
+            </p>
+          )}
+          <p>运行时自动执行该技能当前启用的版本。</p>
+          {!selectable.length && <p>在左侧「技能」启用技能后即可选择。</p>}
         </>
       );
+    }
     case "inject":
     case "remind":
     case "message":

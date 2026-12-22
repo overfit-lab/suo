@@ -33,7 +33,7 @@ test("skill deletion across chats respects revisions, current version and rule r
     on: "message.received",
     root: {
       type: "sequence",
-      children: [{ type: "skill", skillId: first.id, version: first.version }],
+      children: [{ type: "skill", skillId: first.skillId }],
     },
   });
   await assert.rejects(action(core, "main", "skill.delete", ref), /整理规则/);

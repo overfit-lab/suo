@@ -36,13 +36,6 @@ export function saveBranch(draft: Draft): Promise<Draft> {
   });
 }
 
-export function availableSkills(skills: Item[]) {
-  return skills.filter(
-    (row) =>
-      row.kindName === "program" && row.enabled && row.status === "effective",
-  );
-}
-
 export function triggerDefaults(
   parent: Parent,
   phase: Phase = (Object.keys(defaultParent) as Phase[]).find(

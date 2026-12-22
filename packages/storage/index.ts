@@ -215,6 +215,20 @@ export class Store {
     const item = this.need(id);
     return this.put(item.kind, changes, id, rev);
   }
+  patchQuiet(id: string, changes: Record<string, any>) {
+    const old = this.need(id);
+    const row = {
+      ...old,
+      ...changes,
+      id: old.id,
+      kind: old.kind,
+      revision: old.revision,
+    } as Item;
+    this.db
+      .prepare("UPDATE items SET payload=? WHERE id=?")
+      .run(JSON.stringify(row), id);
+    return row;
+  }
   del(id: string) {
     const r = this.need(id);
     this.db.prepare("DELETE FROM items WHERE id=?").run(id);

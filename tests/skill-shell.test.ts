@@ -36,7 +36,7 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   );
   core.tree.save("main", "自动处理", {
     on: "schedule.due",
-    root: { type: "skill", skillId: skill.id, version: skill.version },
+    root: { type: "skill", skillId: skill.skillId },
   });
   const next = await restart();
   next.runtime.run = async () => assert.fail("unexpected model call");

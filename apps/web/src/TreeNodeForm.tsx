@@ -23,7 +23,6 @@ import {
 import { TriggerConditions } from "./TreePolicy";
 import {
   LIFE_CHAT,
-  availableSkills,
   triggerDefaults,
   type Draft,
 } from "./treeDraft";
@@ -181,7 +180,7 @@ export function TreeNodeForm({
         node={value}
         phase={phase}
         trigger={on}
-        skills={availableSkills(editor.skills)}
+        skills={editor.skills}
         resources={{ schedules: editor.schedules, projects: data.projects }}
         patch={patch}
       />

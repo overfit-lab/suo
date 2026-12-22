@@ -121,7 +121,7 @@ export function distill(
             op: "eq",
             value: group[0].input.source,
           },
-          { type: "skill", skillId: skill.id, version: skill.version, input },
+          { type: "skill", skillId: skill.skillId, input },
         ],
       },
     };

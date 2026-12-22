@@ -188,8 +188,8 @@ export function validateTree(root: Node, phase = "event") {
       );
       if (node.type === "skill")
         ensure(
-          node.skillId && Number.isSafeInteger(node.version),
-          "技能节点必须锁定版本",
+          typeof node.skillId === "string" && node.skillId.trim(),
+          "请为技能节点选择技能",
         );
       if (node.type === "inject" && node.providers)
         z.array(z.enum(providerIds))

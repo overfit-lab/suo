@@ -141,7 +141,7 @@ export async function fire(
           id,
         ),
       );
-      this.s.patch(rule.id, {
+      this.s.patchQuiet(rule.id, {
         hits: (current.hits || 0) + 1,
         lastHit: Date.now(),
       });

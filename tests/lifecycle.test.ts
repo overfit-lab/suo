@@ -253,7 +253,7 @@ test("verified personal skills handle events once across restarts and flag missi
   await action(core, "main", "skill.enable", { id: skill.id });
   core.tree.save("main", "整理到期事项", {
     on: "schedule.due",
-    root: { type: "skill", skillId: skill.id, version: skill.version },
+    root: { type: "skill", skillId: skill.skillId },
   });
   const event = { kind: "schedule.due", id: uid(), title: " 还书 " };
   await core.fire("main", event);

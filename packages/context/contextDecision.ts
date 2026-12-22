@@ -12,7 +12,7 @@ export function resolveContextDecision(
   const decision = work.tree.decide("context", "message", chatId, facts);
   for (const { rule, result } of decision.selected) {
     saveRuleCooldowns(s, chatId, rule, result.touched);
-    s.patch(rule.id, { hits: (rule.hits || 0) + 1, lastHit: Date.now() });
+    s.patchQuiet(rule.id, { hits: (rule.hits || 0) + 1, lastHit: Date.now() });
   }
   const injectActions = decision.actions.filter(
     (node) => node.type === "inject",

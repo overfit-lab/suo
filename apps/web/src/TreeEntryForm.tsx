@@ -21,7 +21,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { NativeSelect } from "./components/ui/native-select";
 import { triggerOf } from "./treeConditions";
-import { LIFE_CHAT, availableSkills } from "./treeDraft";
+import { LIFE_CHAT } from "./treeDraft";
 import { nodeKinds } from "./treeKinds";
 import { ancestors, type TreeItem } from "./treeModel";
 import { builtinSkillNames } from "./treeNames";
@@ -59,7 +59,6 @@ function initialDraft(item: TreeItem): Node {
     providers: e.providers,
     memory: e.memory,
     skillId: e.skillId,
-    version: e.version,
     builtin: e.builtin,
     output: e.output,
     path: e.path,
@@ -109,7 +108,6 @@ function buildUpdate(
   }
   if (draft.type === "skill" && !draft.builtin && draft.skillId) {
     update.skillId = draft.skillId;
-    update.version = draft.version;
   }
   if (["skill", "agent"].includes(draft.type)) {
     if ((draft.output ?? "") !== (e.output ?? ""))
@@ -241,7 +239,7 @@ export function TreeEntryForm({
                 node={draft}
                 phase={phase}
                 trigger={on ?? ""}
-                skills={availableSkills(editor.skills)}
+                skills={editor.skills}
                 resources={resources}
                 patch={patch}
                 hideAgent
@@ -432,7 +430,7 @@ export function TreeAddEntryForm({
           node={node}
           phase={phase}
           trigger={on ?? ""}
-          skills={availableSkills(editor.skills)}
+          skills={editor.skills}
           resources={resources}
           patch={patch}
         />
