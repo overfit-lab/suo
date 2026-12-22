@@ -3,7 +3,6 @@ import {
   emailConfigureInput,
   inferEmailHosts,
   type EmailConfigureInput,
-  type EmailWakeMode,
 } from "../contracts/email.ts";
 import { ensure, type Store } from "../storage/index.ts";
 import type { Credentials } from "../storage/credentials.ts";
@@ -20,7 +19,6 @@ export interface EmailConfig {
   passwordSource: "local" | "environment" | "none";
   folders: string[];
   drafts: string;
-  wake: EmailWakeMode;
 }
 
 export function normalizeFolders(raw?: string[]) {
@@ -81,7 +79,6 @@ export function readEmailConfig(s: Store, credentials: Credentials): EmailConfig
     }
   }
   const drafts = (prefs["email.drafts"] || "Drafts").trim() || "Drafts";
-  const wake: EmailWakeMode = prefs["email.wake"] === "all" ? "all" : "off";
   return {
     enabled: prefs["email.enabled"] === "true",
     username,
@@ -91,7 +88,6 @@ export function readEmailConfig(s: Store, credentials: Credentials): EmailConfig
     passwordSource,
     folders,
     drafts,
-    wake,
   };
 }
 
@@ -116,7 +112,6 @@ export function writeEmailConfig(
   if (input.folders !== undefined)
     prefs["email.folders"] = JSON.stringify(normalizeFolders(input.folders));
   if (input.drafts !== undefined) prefs["email.drafts"] = input.drafts;
-  if (input.wake !== undefined) prefs["email.wake"] = input.wake;
   if (input.enabled !== undefined)
     prefs["email.enabled"] = input.enabled ? "true" : "false";
   if (input.password !== undefined) {

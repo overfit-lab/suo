@@ -73,7 +73,6 @@ export function recover(this: Life) {
         status: "needs_review",
         error: "Temporary directory authorization expired; assign the task again",
       });
-      s.inbox(task.chat, "临时目录授权已过期", task.title, { task: task.id });
     }
     for (const task of s.byStatus("task", "running"))
       if (resumable(s, task)) {
@@ -87,23 +86,10 @@ export function recover(this: Life) {
           node.status === "running" ? { ...node, status: "cancelled" } : node,
         ),
       });
-      if (
-        !row.facts.event.messageId &&
-        !row.ruleIds.length &&
-        row.title !== "task.dispatched"
-      )
-        s.inbox(
-          row.chat,
-          "Previous handling was interrupted; review it",
-          row.facts.event.title || "Automation",
-          { ref: row.id },
-        );
     }
     for (const kind of ["run", "task", "operation", "execution", "attempt"])
       for (const item of s.byStatus(kind, "running")) {
         s.patch(item.id, { status: "needs_review" });
-        if (kind !== "attempt")
-          s.inbox(item.chat, "Run interrupted; review it", item.title, { ref: item.id });
       }
     for (const a of s.byStatus("approval", "pending"))
       if (a.type === "native") {

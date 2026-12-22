@@ -76,4 +76,8 @@ export const ruleActions: Record<string, ActionHandler> = {
     ),
   "tree.learning": ({ core, args, expectedRevision }) =>
     core.tree.setLimits(args.limits, expectedRevision),
+  "tree.restore": ({ core, args, expectedRevision }) =>
+    core.tree.restore(args.sha, expectedRevision),
+  "tree.reset": ({ core, expectedRevision }) =>
+    core.tree.reset(expectedRevision),
 };

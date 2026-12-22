@@ -21,6 +21,7 @@ import {
 export * from "./evaluator.ts";
 export { ruleGuide } from "./guide.ts";
 import { rootOf, initializeTree, treeForAgent } from "./root.ts";
+import { resetTree, restoreTree } from "./restore.ts";
 import { changeTree, configurable, editTree } from "./topology.ts";
 import type { Memory } from "../memory/index.ts";
 export class Tree {
@@ -320,6 +321,12 @@ export class Tree {
         settings,
       ),
     );
+  }
+  restore(sha: string, revision: number) {
+    return restoreTree(this.store, this.activity, sha, revision);
+  }
+  reset(revision: number) {
+    return resetTree(this.store, revision);
   }
   decide(phase: string, on: string, chat: string, facts: Facts) {
     return decide(this, phase, on, chat, facts);

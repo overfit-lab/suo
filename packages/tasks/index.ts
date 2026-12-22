@@ -160,7 +160,7 @@ export function task(
 }
 function canContinue(task: Item) {
   return (
-    turnLimitReached(task.status) ||
+    turnLimitReached(task.status, task.budget) ||
     (task.delegated && ["completed", "waiting_input"].includes(task.status))
   );
 }
@@ -180,7 +180,8 @@ export function controlTask(
   );
   ensure(!old.closed, "Subtask has ended", 409);
   const changes: Record<string, any> = {};
-  if (op === "retry" && turnLimitReached(old.status)) op = "continue";
+  if (op === "retry" && turnLimitReached(old.status, old.budget))
+    op = "continue";
   if (op === "send") {
     const note = patch.note?.trim();
     ensure(note && note.length <= 16000, "Enter a follow-up requirement of up to 16000 characters");

@@ -86,9 +86,6 @@ export async function deliver(work: Life) {
       work.s.del(row.id);
     } catch {
       work.s.patch(row.id, { status: "needs_review" });
-      work.s.inbox(row.chat, "Event handling needs review", row.event.kind, {
-        ref: row.id,
-      });
     }
   }
 }

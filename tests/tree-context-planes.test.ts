@@ -82,7 +82,7 @@ test("four-plane topology is trimmed to essential policy and guardrail nodes", (
     "dispatch",
     "self_maintenance",
   ]);
-  assert.deepEqual(childIds("safety"), ["native", "mcp", "approval_waiting"]);
+  assert.deepEqual(childIds("safety"), ["native", "mcp"]);
   assert.deepEqual(childIds("context_assembly"), [
     "personal_context",
     "wake_context",
@@ -179,7 +179,7 @@ test("minimal incremental context_assembly adapts to private, shared, automation
   assert.equal(s.need(task.id).status, "completed");
 });
 
-test("approval creation and delegated child chat replies deliver reminders through the behavior tree", async (t) => {
+test("approvals skip inbox while feed, email and delegated chat replies deliver through event delivery", async (t) => {
   const { core } = fixture(t);
   const { s, tree } = core;
   const pending = core.approval("main", "mcp", "发送外部邮件", {
@@ -187,15 +187,38 @@ test("approval creation and delegated child chat replies deliver reminders throu
   });
   await core.poll();
   assert.ok(
-    s.all("inbox").some((row) => row.approval === pending.id),
-    "approval_waiting should deliver an inbox reminder",
+    !s.all("inbox").some((row) => row.approval === pending.id),
+    "approvals should stay out of the inbox",
   );
 
-  // Turning off approval_waiting suppresses future approval inbox reminders.
-  tree.toggle("approval_waiting", false, tree.root().revision);
-  const second = core.approval("main", "mcp", "删除文件", { name: "delete" });
-  await core.poll();
-  assert.ok(!s.all("inbox").some((row) => row.approval === second.id));
+  // Feed and email events carry only a notice, so only the inbox reminder runs.
+  for (const [kind, title] of [
+    ["feed.new_item", "新文章"],
+    ["email.message", "Alice · 你好"],
+  ]) {
+    await core.fire("main", {
+      kind,
+      id: `${kind}:1`,
+      title,
+      notice: { title, body: "摘要内容", sourceLabel: "来源" },
+    });
+    assert.ok(
+      s.all("inbox").some((row) => row.title === title && row.body === "摘要内容"),
+      `${kind} should reach the inbox`,
+    );
+  }
+  assert.equal(s.messages("main").length, 0);
+  assert.equal(s.all("run").length, 0);
+
+  tree.toggle("event_reminder", false, tree.root().revision);
+  await core.fire("main", {
+    kind: "feed.new_item",
+    id: "feed.new_item:2",
+    title: "停用后",
+    notice: { title: "停用后", body: "不应进入收件箱" },
+  });
+  assert.ok(!s.all("inbox").some((row) => row.title === "停用后"));
+  tree.toggle("event_reminder", true, tree.root().revision);
 
   // Delegated child chat replies flow through default_notice -> event_reminder.
   core.runtime.run = async () => "子聊天分析结论";
@@ -258,7 +281,6 @@ test("AST auto-probe synthesizes minimal matching facts for built-in and custom 
     "plan_context",
     "dreaming",
     "intention_request",
-    "approval_waiting",
   ]) {
     const item = model.byId.get(id)!;
     const probe = deriveProbeForItem(model, item, limits, 1_800_000_000_000);

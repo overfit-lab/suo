@@ -1,4 +1,5 @@
 import { executionChat } from "../context/projectScope.ts";
+import { turnLimitReached } from "../contracts/policies.ts";
 import { join } from "node:path";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { digest, uid, type Store } from "../storage/index.ts";
@@ -42,13 +43,20 @@ export function invalidateSessions(
   chat?: string,
   taskId?: string,
 ) {
+  const archived = !!chat && !!store.get(chat)?.archived;
   for (const record of store.all("nativeSession", chat))
-    if (!taskId || record.taskId === taskId) discardSession(store, record);
+    if (
+      taskId ? record.taskId === taskId : !chat || archived || !record.taskId
+    )
+      discardSession(store, record);
 }
 
 export function invalidateProjectSessions(store: Store, projectId: string) {
   for (const chat of store.all("chat"))
     if (chat.projectId === projectId) invalidateSessions(store, chat.id);
+  for (const record of store.all("nativeSession"))
+    if (record.taskId && store.get(record.taskId)?.projectId === projectId)
+      discardSession(store, record);
 }
 
 function lease(
@@ -138,10 +146,16 @@ export function workerSession(
     binding: current.binding,
     dispose(keep: boolean) {
       try {
+        const live = store.get(task.id);
         if (
           keep &&
           !store.need(task.chat).archived &&
-          store.get(task.id)?.status === "running"
+          live &&
+          !live.closed &&
+          live.runId === task.runId &&
+          (live.status === "running" ||
+            turnLimitReached(live.status, live.budget) ||
+            live.status === "cost_exhausted")
         )
           current.save({ chat: task.chat, taskId: task.id, backend });
       } finally {

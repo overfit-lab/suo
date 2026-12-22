@@ -184,7 +184,7 @@ async function ensureTrusted(
       403,
     );
     throw new Problem(
-      "Confirm the SSH host fingerprint in the inbox approval card before reconnecting",
+      "Confirm the SSH host fingerprint in the approval card before reconnecting",
       403,
     );
   }
@@ -208,7 +208,7 @@ async function ensureTrusted(
     expires: Date.now() + 86400000,
   });
   throw new Problem(
-    "Confirm the SSH host fingerprint in the inbox approval card before reconnecting",
+    "Confirm the SSH host fingerprint in the approval card before reconnecting",
     403,
   );
 }

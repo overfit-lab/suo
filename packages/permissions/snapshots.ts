@@ -239,17 +239,6 @@ export function fileTracker(
   ]);
   const running = active.get(s) ?? new Set<Observation>();
   active.set(s, running);
-  let notified = false;
-  function reportGap() {
-    if (notified) return;
-    notified = true;
-    s.inbox(
-      chat,
-      "Some files need manual review",
-      "File size, count or access permissions are outside the snapshot range. Review the affected files manually when rewinding this message.",
-      { source },
-    );
-  }
   return (path) => {
     if (!source || grant.ssh || (path && excluded(path))) return;
     const observation: Observation = { scope, path, files: new Map() };
@@ -262,7 +251,6 @@ export function fileTracker(
       for (const other of running) synchronize(observation, other);
       running.add(observation);
     } catch {
-      reportGap();
       return;
     }
     return (completed = true) => {
@@ -281,7 +269,7 @@ export function fileTracker(
           });
         for (const other of running) synchronize(other, { scope, path, files });
       } catch {
-        reportGap();
+        // Ignore files outside snapshot range.
       }
     };
   };

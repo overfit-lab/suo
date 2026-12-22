@@ -74,7 +74,6 @@ test("a delegated task gets a fresh child, reports to its parent and uses a priv
   const chat = open();
   const worker = await tools(chat).delegate.call({
     task: "review",
-    budget: { calls: 3, cost: 2 },
   });
   core.runtime.run = async (req) => {
     assert.equal(req.context.source, "worker");
@@ -119,8 +118,8 @@ test("nested delegation charges model usage to every ancestor and shares a selec
   const parent = await tools(chat).delegate.call({
     task: "parent",
     workspace: "share",
-    budget: { calls: 2, cost: 1 },
   });
+  core.s.patch(parent.id, { budget: { calls: 2, cost: 1 } });
   let id: string = "";
   core.runtime.run = async (req) => {
     req.budget!.request();
@@ -128,7 +127,6 @@ test("nested delegation charges model usage to every ancestor and shares a selec
       const child = await req.tools.delegate.call({
         task: "child",
         workspace: "share",
-        budget: 10,
         model: testModel,
       });
       id = child.id;

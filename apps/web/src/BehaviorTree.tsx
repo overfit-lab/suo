@@ -254,7 +254,13 @@ function Editor({
           </IconButton>
         </div>
       </div>
-      {panel === "历史" && <TreeHistory model={editor.original} />}
+      {panel === "历史" && (
+        <TreeHistory
+          model={editor.original}
+          revision={definition.revision}
+          onRestored={reload}
+        />
+      )}
       {panel === "分享" && <TreeShare editor={editor} />}
       {panel === "导入" && (
         <TreeImport

@@ -73,6 +73,7 @@ function readActivity(s: Store, chat: string, ids: string[]) {
       created,
       updated,
       status,
+      error,
       repeated,
       receipt,
       reported,
@@ -118,6 +119,7 @@ function readActivity(s: Store, chat: string, ids: string[]) {
             ? "cancelled"
             : "unreported"
           : status,
+        ...(error ? { error } : {}),
         native,
         repeated,
         receipt,

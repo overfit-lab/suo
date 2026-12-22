@@ -118,6 +118,10 @@
   margin-left: auto;
   white-space: nowrap;
 }
+.activity li > div {
+  min-width: 0;
+}
 .activity li bdi {
   color: var(--ink);
+  overflow-wrap: anywhere;
 }

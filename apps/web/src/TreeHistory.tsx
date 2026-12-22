@@ -1,8 +1,11 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { treeCommits } from "../../../packages/behavior/versions.ts";
-import { api } from "./api";
+import { action, api, flash } from "./api";
+import { invalidate } from "./queries";
 import { Button } from "./components/ui/button";
+import { confirmChoice } from "./components/Decision";
+import { LIFE_CHAT } from "./treeDraft";
 import type { Model } from "./treeModel";
 
 function DiffView({ diff }: { diff: string }) {
@@ -28,8 +31,27 @@ function DiffView({ diff }: { diff: string }) {
   );
 }
 
-export function TreeHistory({ model }: { model: Model }) {
+function commitTitle(
+  row: { operation?: string; id?: string },
+  model: Model,
+) {
+  if (row.operation === "restore")
+    return row.id === "default" ? "恢复默认行为树" : "恢复历史版本";
+  const target = model.byId.get(row.id ?? "")?.title || "自定义节点";
+  return `${row.operation === "delete" ? "删除" : "保存"} · ${target}`;
+}
+
+export function TreeHistory({
+  model,
+  revision,
+  onRestored,
+}: {
+  model: Model;
+  revision: number;
+  onRestored: () => Promise<unknown>;
+}) {
   const [sha, select] = useState("");
+  const [busy, setBusy] = useState(false);
   const history = useInfiniteQuery({
     queryKey: ["tree-commits"],
     initialPageParam: 0,
@@ -45,8 +67,43 @@ export function TreeHistory({ model }: { model: Model }) {
     queryFn: () => api<{ diff: string }>(`tree/commits/${current}`),
   });
 
+  async function change(
+    op: "tree.restore" | "tree.reset",
+    message: string,
+    options: Parameters<typeof confirmChoice>[1],
+    args: Record<string, unknown> = {},
+  ) {
+    if (busy || !(await confirmChoice(message, options))) return;
+    setBusy(true);
+    try {
+      await action(LIFE_CHAT, op, { ...args, expectedRevision: revision });
+      select("");
+      invalidate(["tree-commits"], ["tree-diff"]);
+      await onRestored();
+      flash("已恢复");
+    } catch {
+      await onRestored();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="bt-history-drawer" role="region" aria-label="版本历史">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={() =>
+          change(
+            "tree.reset",
+            "内置节点和触发条件将恢复为默认设置，自定义规则保留。此操作会记入版本历史，可再次恢复。",
+            { title: "恢复默认行为树？", accept: "恢复默认" },
+          )
+        }
+      >
+        恢复默认行为树
+      </Button>
       <div className="bt-commit-list">
         {history.isError ? (
           <Button variant="ghost" onClick={() => history.refetch()}>
@@ -68,8 +125,7 @@ export function TreeHistory({ model }: { model: Model }) {
             onClick={() => select(row.sha)}
           >
             <span className="bt-commit-title">
-              {row.operation === "delete" ? "删除" : "保存"} ·{" "}
-              {model.byId.get(row.id)?.title || "自定义节点"}
+              {commitTitle(row, model)}
             </span>
             <small>
               {row.sha.slice(0, 8)} ·{" "}
@@ -91,6 +147,23 @@ export function TreeHistory({ model }: { model: Model }) {
       {current && (
         <section className="bt-section">
           <h3>变更详情</h3>
+          {current !== rows[0]?.sha && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                change(
+                  "tree.restore",
+                  "行为树和自定义规则将回到这个版本保存时的状态。此操作会记入版本历史，可再次恢复。",
+                  { title: "恢复到这个版本？", accept: "恢复" },
+                  { sha: current },
+                )
+              }
+            >
+              恢复到此版本
+            </Button>
+          )}
           {detail.isError ? (
             <p className="bt-muted">读取差异失败</p>
           ) : (

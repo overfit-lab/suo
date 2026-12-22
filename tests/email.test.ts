@@ -299,7 +299,6 @@ test("email service supports IMAP operations, live-edge polling, drafts, and SMT
     password: "app-secret-password",
     folders: ["INBOX", "Archive"],
     drafts: "Drafts",
-    wake: "all",
   });
   assert.equal(status.connected, true);
   assert.equal(status.passwordSource, "local");

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { ensure } from "../storage/index.ts";
+import { ensure, Problem } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 
 function repository(home: string) {
@@ -60,12 +60,66 @@ export function treeCommits(home: string, offset: number) {
   const commits = lines.slice(0, size).map((row) => {
     const [sha, date, message] = row.split("\t");
     const [, operation, id] =
-      /^Suo (save|delete) (?:rule|node) (.+)$/.exec(message) ?? [];
+      /^Suo (save|delete|restore) (?:rule|node) (.+)$/.exec(message) ?? [];
     return { sha, date, operation, id };
   });
   return {
     commits,
     nextOffset: lines.length > size ? offset + size : undefined,
+  };
+}
+
+const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// Rebuild the tree and rule snapshots stored by one commit.
+export function readTreeCommit(home: string, sha: string) {
+  const { git, initialized } = repository(home);
+  ensure(initialized && commitId.test(sha), "请选择有效的版本");
+  const show = (path: string) => JSON.parse(git("show", `${sha}:${path}`));
+  let manifest: {
+    root: string;
+    limits: unknown;
+    tombstones?: string[];
+  };
+  let files: string[];
+  try {
+    manifest = show("manifest.json");
+    files = git("ls-tree", "-r", "--name-only", sha, "--", "nodes")
+      .split("\n")
+      .filter((file) => file.endsWith(".json"));
+  } catch {
+    throw new Problem("这个版本无法恢复", 404);
+  }
+  const nodes = new Map<string, Record<string, any>>();
+  const rules: RuleSnapshot[] = [];
+  for (const file of files) {
+    const id = file.slice("nodes/".length, -".json".length);
+    const payload = show(file);
+    if (id.startsWith("rule_")) {
+      const { title, version, enabled, ...spec } = payload;
+      rules.push({ id, title, version, enabled: !!enabled, spec });
+    } else nodes.set(id, payload);
+  }
+  const build = (id: string, depth: number): Entry => {
+    const payload = nodes.get(id);
+    ensure(payload && depth <= 16, "这个版本无法恢复", 404);
+    const { parent, order, children, ...fields } = payload;
+    return {
+      ...fields,
+      ...(children
+        ? {
+            children: (children as string[]).map((child) =>
+              build(child, depth + 1),
+            ),
+          }
+        : {}),
+    } as Entry;
+  };
+  return {
+    root: build(manifest.root, 0),
+    limits: manifest.limits,
+    tombstones: manifest.tombstones ?? [],
+    rules,
   };
 }
 
@@ -114,6 +168,14 @@ function flattenEntries(
   return out;
 }
 
+export type RuleSnapshot = {
+  id: string;
+  title: string;
+  version: number;
+  enabled: boolean;
+  spec: Record<string, unknown>;
+};
+
 export function recordTree(
   home: string,
   {
@@ -122,7 +184,8 @@ export function recordTree(
     tombstones = [],
   }: { root: Entry; limits: unknown; tombstones?: string[] },
   targetId = "root",
-  action: "save" | "delete" = "save",
+  action: "save" | "delete" | "restore" = "save",
+  rules?: RuleSnapshot[],
 ) {
   const { dir, git } = ensureRepo(home);
   const nodesDir = join(dir, "nodes");
@@ -141,10 +204,27 @@ export function recordTree(
     if (!existsSync(file) || readFileSync(file, "utf8") !== next)
       writeFileSync(file, next, { mode: 0o600 });
   }
+  const kept = new Set(rules?.map((rule) => rule.id));
+  for (const rule of rules ?? [])
+    writeFileSync(
+      join(nodesDir, `${rule.id}.json`),
+      JSON.stringify(
+        {
+          title: rule.title,
+          version: rule.version,
+          enabled: rule.enabled,
+          ...rule.spec,
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
   for (const name of readdirSync(nodesDir)) {
     if (!name.endsWith(".json")) continue;
     const id = name.slice(0, -5);
-    if (!id.startsWith(rulePrefix) && !flat.has(id))
+    const isRule = id.startsWith(rulePrefix);
+    if (isRule ? rules && !kept.has(id) : !flat.has(id))
       rmSync(join(nodesDir, name), { force: true });
   }
   git("add", "-A", "--", "manifest.json", "nodes");

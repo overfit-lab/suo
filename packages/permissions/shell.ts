@@ -3,7 +3,7 @@ import { basename, resolve } from "node:path";
 import { credentialPath, strongest, type Effect } from "./effects.ts";
 
 const readers = new Set(
-  `ls dir cat type head tail less more wc stat file pwd rg grep egrep fgrep fd tree which where readlink realpath du df echo printf sort uniq cut tr basename dirname printenv true false test [ nl tac rev comm diff cmp md5sum sha256sum cksum uname whoami id hostname date`.split(
+  `ls dir cat type head tail less more wc stat file pwd rg grep egrep fgrep fd tree which where readlink realpath du df echo printf sort uniq cut tr basename dirname printenv true false test [ nl tac rev comm diff cmp md5sum sha256sum cksum uname whoami id hostname date jq bat column fold fmt expand unexpand paste join seq expr bc ps free uptime lscpu nproc arch getconf strings hexdump xxd od base64 lsblk lsof readelf objdump nm`.split(
     " ",
   ),
 );
@@ -101,6 +101,14 @@ function programEffect(program: string, args: string[]): Effect {
     return args.some((arg) => /^-(?:exec|ok|fprint|fls)/.test(arg))
       ? "change"
       : "read";
+  if (program === "sed")
+    return args.some((arg) => /^(?:-[a-zA-Z]*i|--in-place(?:=|$))/.test(arg))
+      ? "change"
+      : "read";
+  if (program === "yq")
+    return args.some((arg) => /^(?:-[a-zA-Z]*i|--inplace(?:=|$))/.test(arg))
+      ? "change"
+      : "read";
   if (readers.has(program)) {
     if (
       args.some((arg) =>
@@ -119,6 +127,118 @@ function programEffect(program: string, args: string[]): Effect {
     return "read";
   }
   return "change";
+}
+
+const inlineInterpreters = /^(?:python[\d.]*|node|ruby|perl|deno|bun)$/;
+const inlineDeletePattern =
+  /(?:os|fs|fsp|promises|shutil|pathlib|File|FileUtils|Deno|Bun)\.(?:remove|rmdir|rmtree|unlink|rm|rmSync|unlinkSync)\s*\(|\b(?:unlinkSync|rmSync|rmtree)\s*\(/;
+const inlineSendPattern =
+  /(?:requests|httpx|axios|http|https|got|ky|superagent|urllib\.request|session|client)\.(?:post|put|patch|delete)\s*\(|\bfetch\s*\([^)]*\bmethod\s*:\s*["'`](?:POST|PUT|PATCH|DELETE)["'`]/i;
+const quotedLiteralPattern = /(["'`])((?:\\.|(?!\1)[^\\\n])+)\1/g;
+
+function extractInlineScripts(args: string[]) {
+  const scripts: string[] = [];
+  const indices = new Set<number>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (arg === "-c" || arg === "-e" || arg === "--eval" || /^-[a-zA-Z]*[ce]$/.test(arg)) {
+      indices.add(i);
+      if (i + 1 < args.length) {
+        scripts.push(args[i + 1]);
+        indices.add(i + 1);
+        i++;
+      }
+    } else if (arg.startsWith("--eval=")) {
+      scripts.push(arg.slice("--eval=".length));
+      indices.add(i);
+    }
+  }
+  return { scripts, indices };
+}
+
+function searchPatternIndices(program: string, args: string[], gitSub?: string) {
+  const skip = new Set<number>();
+  const isSearch =
+    ["rg", "grep", "egrep", "fgrep"].includes(program) ||
+    (program === "git" && gitSub === "grep");
+  const isGitLog = program === "git" && gitSub === "log";
+  if (!isSearch && !isGitLog) return skip;
+  let explicitPattern = false;
+  let endOfFlags = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!endOfFlags && arg === "--") {
+      endOfFlags = true;
+      continue;
+    }
+    if (isGitLog) {
+      if (arg === "-S" || arg === "-G" || arg === "--grep") {
+        if (i + 1 < args.length) skip.add(++i);
+      } else if (/^(?:-[SG].+|--grep=)/.test(arg)) {
+        skip.add(i);
+      }
+      continue;
+    }
+    if (!endOfFlags && (arg === "-e" || arg === "--regexp")) {
+      explicitPattern = true;
+      if (i + 1 < args.length) skip.add(++i);
+      continue;
+    }
+    if (!endOfFlags && /^--regexp=/.test(arg)) {
+      explicitPattern = true;
+      skip.add(i);
+      continue;
+    }
+    if (!endOfFlags && (arg === "-f" || arg === "--file")) {
+      explicitPattern = true;
+      i++;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith("-")) continue;
+    if (!explicitPattern) {
+      skip.add(i);
+      explicitPattern = true;
+    }
+  }
+  return skip;
+}
+
+function cpTargets(args: string[]) {
+  const sources: string[] = [];
+  const destinations: string[] = [];
+  const positional: string[] = [];
+  let endOfFlags = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!endOfFlags && arg === "--") {
+      endOfFlags = true;
+      continue;
+    }
+    if (!endOfFlags && (arg === "-t" || arg === "--target-directory")) {
+      if (i + 1 < args.length) destinations.push(args[++i]);
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith("--target-directory=")) {
+      destinations.push(arg.slice("--target-directory=".length));
+      continue;
+    }
+    if (!endOfFlags && (arg === "-S" || arg === "--suffix")) {
+      i++;
+      continue;
+    }
+    if (!endOfFlags && arg.startsWith("-") && arg !== "-") continue;
+    positional.push(arg);
+  }
+  if (destinations.length) {
+    sources.push(...positional);
+  } else if (positional.length >= 2) {
+    sources.push(...positional.slice(0, -1));
+    destinations.push(positional[positional.length - 1]);
+  } else {
+    destinations.push(...positional);
+  }
+  return { sources, destinations };
 }
 
 type ShellTarget = { effect: Effect; path: string };
@@ -213,6 +333,12 @@ export function shellTargets(
             directory,
           );
       }
+      const gitSub = program === "git" ? args[0] : undefined;
+      const isInline = inlineInterpreters.test(program);
+      const inline = isInline
+        ? extractInlineScripts(args)
+        : { scripts: [] as string[], indices: new Set<number>() };
+      const patternSkip = searchPatternIndices(program, args, gitSub);
       const effects = [programEffect(program, args)];
       if (
         customConfig ||
@@ -223,40 +349,51 @@ export function shellTargets(
         if (
           credentialPath(directory) ||
           args.some(
-            (arg) =>
-              credentialPath(arg) ||
-              credentialPath(resolve(directory, arg)) ||
-              arg.split(/[\s'"()]+/).some(credentialPath),
+            (arg, index) =>
+              !patternSkip.has(index) &&
+              !inline.indices.has(index) &&
+              (credentialPath(arg) ||
+                credentialPath(resolve(directory, arg))),
           )
         )
           effects.push("credentials");
         const script = args.join(" ");
         if (/\b(?:DROP\s+(?:TABLE|DATABASE)|TRUNCATE\s+TABLE)\b/i.test(script))
           effects.push("delete");
-        if (/^(?:python[\d.]*|node|ruby|perl|deno|bun)$/.test(program)) {
-          if (
-            /\.(?:remove|rmdir|rmtree|unlink|rm|rmSync|unlinkSync)\s*\(/.test(
-              script,
-            )
-          )
-            effects.push("delete");
-          // Literal paths in inline programs also belong to the addressed project.
-          for (const match of script.matchAll(
-            /(["'`])((?:\.{0,2}\/|[A-Za-z]:[\\/])[^"'`\n]+)\1/g,
-          ))
-            add("change", path(match[2]));
-          if (/\.(?:post|put|patch|send)\s*\(/i.test(script))
-            effects.push("send");
+        if (isInline && inline.scripts.length) {
+          for (const code of inline.scripts) {
+            if (inlineDeletePattern.test(code)) effects.push("delete");
+            if (inlineSendPattern.test(code)) effects.push("send");
+            for (const match of code.matchAll(quotedLiteralPattern)) {
+              const literal = match[2];
+              if (credentialPath(literal)) effects.push("credentials");
+              if (
+                /^(?:\.{0,2}\/|[A-Za-z]:[\\/])/.test(literal) &&
+                !literal.includes("://")
+              )
+                add("change", path(literal));
+            }
+          }
         }
       }
       const effect = strongest(effects);
       add(effect, directory);
-      if (effect !== "read")
-        for (const arg of args) {
-          const value = arg.replace(/^--?[\w-]+=/, "");
-          if (value && !value.startsWith("-") && !value.includes("://"))
-            add(effect, resolve(directory, value));
+      if (effect !== "read") {
+        if (program === "cp") {
+          const { sources, destinations } = cpTargets(args);
+          for (const src of sources)
+            if (src && !src.includes("://")) add("read", resolve(directory, src));
+          for (const dst of destinations)
+            if (dst && !dst.includes("://")) add(effect, resolve(directory, dst));
+        } else {
+          for (let i = 0; i < args.length; i++) {
+            if (inline.indices.has(i)) continue;
+            const value = args[i].replace(/^--?[\w-]+=/, "");
+            if (value && !value.startsWith("-") && !value.includes("://"))
+              add(effect, resolve(directory, value));
+          }
         }
+      }
     }
     function visit(node: SyntaxNode) {
       if (node.type === "Script" && "errors" in node && node.errors)

@@ -256,7 +256,6 @@ export const builtinNodeNames = {
   safety: "安全与审批",
   native: "助手权限请求",
   mcp: "外部工具调用",
-  approval_waiting: "待审批提醒",
   context_assembly: "上下文装配",
   personal_context: "私聊个人上下文",
   wake_context: "自主唤醒上下文",

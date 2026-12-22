@@ -141,7 +141,7 @@ export async function managementFlows({
     await core.background(check);
     await button("打开任务").click();
     const card = page.getByRole("region", { name: check.title });
-    await card.getByText("本轮调用次数已用完", { exact: true }).waitFor();
+    await card.getByText("本轮额度已用完", { exact: true }).waitFor();
     await card.getByRole("button", { name: "继续执行" }).click();
     await card.waitFor({ state: "hidden" });
     await page.getByRole("tab", { name: "已结束" }).click();

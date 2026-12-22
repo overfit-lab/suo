@@ -9,20 +9,29 @@ export type ProgressUpdate = Extract<
   { sessionUpdate: "plan" | "tool_call" | "tool_call_update" }
 >;
 
-// Keep presentation details separate from model receipts. In particular,
-// commands, URLs with query strings and arbitrary tool output stay private.
+// Keep presentation details separate from model receipts. Command summaries
+// help the owner audit actions, while search queries and arbitrary output stay private.
 function fileLabel(path: unknown) {
   if (typeof path !== "string") return;
   const name = basename(path.replaceAll("\\", "/")).replace(/[\x00-\x1f]/g, "");
   return name && name !== "." ? name.slice(-100) : undefined;
 }
+function commandSummary(command: unknown) {
+  if (typeof command !== "string") return;
+  const normalized = command.replace(/\s+/g, " ").trim();
+  if (!normalized) return;
+  return normalized.length > 160
+    ? normalized.slice(0, 159) + "…"
+    : normalized;
+}
 export function subjectOf(
   s: Store,
   name: string,
   args: Record<string, unknown>,
-  output: unknown,
+  output?: unknown,
 ) {
-  if (["read", "edit", "write", "ls"].includes(name))
+  if (name === "bash") return commandSummary(args.command);
+  if (["read", "edit", "write", "ls", "find", "grep"].includes(name))
     return fileLabel(args.path);
   if (name === "artifact_get" && typeof args.id === "string")
     return s.get(args.id)?.title;

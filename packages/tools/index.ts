@@ -15,6 +15,7 @@ import { applicationTools } from "./applications.ts";
 import { type Effect } from "../permissions/effects.ts";
 import { invokeMcp } from "../permissions/actions.ts";
 import { finishAction } from "../events/outcomes.ts";
+import { err } from "../core/problem.ts";
 import type { Budget } from "../core/budget.ts";
 import { conversationTools } from "./conversation.ts";
 import { repetition } from "../core/repetition.ts";
@@ -202,6 +203,7 @@ export function registry(
           chat,
           decisionId: work.behaviors.get(signal)?.key,
           title: name,
+          subject: subjectOf(s, name, args),
           runId,
           status: "running",
           source: details.source,
@@ -252,16 +254,22 @@ export function registry(
           return output === undefined ? { ok: true } : output;
         } catch (e) {
           const row = s.get(op.id);
-          if (row?.status === "running" && !row.approval)
+          if (row?.status === "running" && !row.approval) {
+            const code = (e as { statusCode?: number })?.statusCode;
+            const status = active.aborted
+              ? "cancelled"
+              : code === 408
+                ? "expired"
+                : code === 403
+                  ? "denied"
+                  : "failed";
             finishAction(
               s,
               op,
-              active.aborted
-                ? "cancelled"
-                : (e as { statusCode?: number })?.statusCode === 403
-                  ? "denied"
-                  : "failed",
+              status,
+              status === "cancelled" ? {} : { error: err(e).slice(0, 240) },
             );
+          }
           throw e;
         }
       }),

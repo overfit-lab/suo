@@ -35,7 +35,7 @@ test("QQ sends a safe reminder during a live approval, then replies to the same 
   const [approval] = pending();
   assert.ok(approval);
   assert.match(sent[0].text, /待审批.*到期/);
-  assert.match(sent[0].text, /收件箱/);
+  assert.match(sent[0].text, /请核对操作详情/);
   assert.doesNotMatch(sent[0].text, /私密标题|hidden/);
   emit("B", "list", "待审批");
   emit("B", "list", "待审批");

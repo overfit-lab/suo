@@ -51,18 +51,41 @@ function duration(ms: number) {
   );
 }
 const failed = ({ receipt, status }: ActivityStep) =>
-  ["failed", "blocked", "denied", "rejected", "needs_review"].includes(
+  ["failed", "blocked", "denied", "rejected", "expired", "needs_review"].includes(
     status,
   ) ||
   receipt?.process === "failed" ||
   !!receipt?.exitCode;
+const errorReasons: Record<string, string> = {
+  "Approval expired": "审批已超时",
+  "Operation was not authorized": "未获得批准",
+  "Modify the target project from a chat in that project":
+    "请在目标项目对应的聊天中操作该项目",
+  "Complete login yourself": "登录操作需由你亲自完成",
+  "Only reading and queries are allowed": "当前模式仅允许读取与查询",
+  "The current workspace is read-only": "当前工作区为只读",
+  "This program is disabled for the project": "该程序在当前项目中已停用",
+  "Behavior tree denied this permission request": "安全规则已禁止此权限请求",
+  "Credential access requires the owner to start the request":
+    "访问凭据文件需由你直接发起",
+  "Check the project proactive policy": "当前项目的主动执行策略不允许此操作",
+  "Ask the owner to start project operations": "此操作需由你直接发起",
+};
+function reasonOf(error?: string) {
+  if (!error) return;
+  return errorReasons[error] ?? error;
+}
 function result(
   step: ActivityStep,
   resources: { id: string; title: string; status?: string }[],
 ) {
   const { receipt: r, status } = step;
   const state = stateLabels[status] || "待核对";
-  if (!r) return state;
+  const withReason = () => {
+    const reason = reasonOf(step.error);
+    return reason && reason !== state ? `${state} · ${reason}` : state;
+  };
+  if (!r) return withReason();
   if (r.exitCode != null)
     return r.exitCode === 0 ? "执行成功" : `命令退出，状态码 ${r.exitCode}`;
   if (r.process) return stateLabels[r.process] || state;
@@ -88,7 +111,7 @@ function result(
         ((resource.status && stateLabels[resource.status]) || state)
       );
   }
-  return state;
+  return withReason();
 }
 export function Usage({ usage }: { usage: Activity["usage"] }) {
   if (!usage?.reported) return null;

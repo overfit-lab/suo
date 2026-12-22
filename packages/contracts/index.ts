@@ -5,7 +5,7 @@ import type { FeedSubscription } from "./feed.ts";
 import type { EmailStatus } from "./email.ts";
 export type { QqUnauthorizedOpenid } from "./qq.ts";
 export type { FeedSubscription, FeedItem, FeedSourceType, FeedArticleResult } from "./feed.ts";
-export type { EmailStatus, EmailWakeMode, EmailConfigureInput } from "./email.ts";
+export type { EmailStatus, EmailConfigureInput } from "./email.ts";
 export interface Item {
   id: string;
   kind: string;

@@ -12,8 +12,13 @@ export const delegationSettings = {
   tellBudget: "never",
 } as const;
 
-export const turnLimitReached = (status: string) =>
-  status === "budget_exhausted" || status === "wall_time_exhausted";
+export const turnLimitReached = (
+  status: string,
+  budget?: { cost?: number },
+) =>
+  status === "budget_exhausted" ||
+  status === "wall_time_exhausted" ||
+  (status === "cost_exhausted" && budget !== undefined && budget.cost == null);
 
 export const quotaFields = {
   dailyAutonomous: {

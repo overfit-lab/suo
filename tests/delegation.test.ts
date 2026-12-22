@@ -39,8 +39,8 @@ test(
     const child = await first.review.call({
       code: "function add(a,b) {return a-b}",
       purpose: "加法",
-      budget: { calls: 1, seconds: 60 },
     });
+    core.s.patch(child.id, { budget: { calls: 1, seconds: 60 } });
     const result = (await first.wait_agents.call({ ids: child.id }))[child.id];
     assert.equal(result.status, "budget_exhausted", JSON.stringify(result));
     assert.equal(result.model_calls, 1);
@@ -142,7 +142,8 @@ test(
       }
       inputs.push(req.input);
       if (req.input === "全面审查") {
-        id = (await req.tools.delegate.call({ task: "审查 A", budget: 1 })).id;
+        id = (await req.tools.delegate.call({ task: "审查 A" })).id;
+        core.s.patch(id, { budget: { calls: 1 } });
         await req.tools.delegate.call({ task: "审查 B" });
         return "等子任务的结果";
       }
@@ -169,8 +170,8 @@ test("children respect cumulative cost and ancestor calls across turns", async (
   const caller = tools(core, t);
   const task = await caller.delegate.call({
     task: "预算检查",
-    budget: { calls: 1, cost: 1 },
   });
+  core.s.patch(task.id, { budget: { calls: 1, cost: 1 } });
   core.runtime.run = async (req) => {
     req.budget!.request();
     req.budget!.record({
@@ -229,6 +230,8 @@ test(
         for (let n = 0; n < 7; n++) {
           const child = await req.tools.delegate.call({
             task: `read ${n}`,
+          });
+          core.s.patch(child.id, {
             budget: { calls: n < 5 ? 32 : 28, seconds: 1500 },
           });
           ids.push(child.id);
@@ -324,8 +327,8 @@ test(
     const b = await caller.delegate.call({
       task: "expire",
       workspace: "share",
-      budget: { seconds: 0.25 },
     });
+    core.s.patch(b.id, { budget: { seconds: 0.25 } });
     await t.waitFor(() => assert.equal(core.s.need(a.id).status, "running"));
     const before = await caller.wait_agents.call({ timeout: 0 });
     assert.equal(before[a.id].status, "running");

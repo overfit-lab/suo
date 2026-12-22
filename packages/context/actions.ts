@@ -73,12 +73,16 @@ export function actionsFor(
       tool: string;
       outcome: string;
       count: number;
+      subject?: string;
+      error?: string;
       receipt?: unknown;
     }
   >();
   for (const row of rows) {
-    const { runId, title, status, receipt } = JSON.parse(String(row.payload));
-    const key = JSON.stringify([runId, title, status, receipt]);
+    const { runId, title, status, subject, error, receipt } = JSON.parse(
+      String(row.payload),
+    );
+    const key = JSON.stringify([runId, title, status, subject, error, receipt]);
     const previous = items.get(key);
     if (previous) previous.count++;
     else if (items.size < 24)
@@ -87,6 +91,8 @@ export function actionsFor(
         tool: title,
         outcome: status,
         count: 1,
+        ...(subject ? { subject } : {}),
+        ...(error ? { error } : {}),
         receipt,
       });
   }

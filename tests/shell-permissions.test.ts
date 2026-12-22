@@ -1,0 +1,172 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { action } from "../packages/core/commands.ts";
+import { activityFor } from "../packages/core/activity.ts";
+import { actionsFor } from "../packages/context/actions.ts";
+import { commandEffect, verdict } from "../packages/permissions/mode.ts";
+import { expireApproval } from "../packages/permissions/expire.ts";
+import { subjectOf } from "../packages/runtimes/progress.ts";
+import { registry } from "../packages/tools/index.ts";
+import { fixture } from "./fixture.ts";
+
+async function setup(t: TestContext) {
+  const { core } = fixture(t);
+  const directory = mkdtempSync(join(tmpdir(), "suo-shell-perm-"));
+  const other = mkdtempSync(join(tmpdir(), "suo-shell-other-"));
+  const ctrl = new AbortController();
+  t.after(() => {
+    ctrl.abort();
+    rmSync(directory, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  });
+  const { id } = await action(core, "main", "project.add", { title: "主项目" });
+  await action(core, "main", "project.bind", {
+    id,
+    confirmed: true,
+    directory,
+  });
+  const otherChat = core.chats.new({ title: "其他项目" }).id;
+  const { id: otherId } = await action(core, otherChat, "project.add", {
+    title: "其他项目",
+  });
+  await action(core, otherChat, "project.bind", {
+    id: otherId,
+    confirmed: true,
+    directory: other,
+  });
+  const chat = core.chats.new({ work_in: id }).id;
+  const run = core.s.put("run", { chat, status: "running" });
+  const tools = registry(
+    core,
+    chat,
+    run.id,
+    AbortSignal.any([ctrl.signal, AbortSignal.timeout(8000)]),
+  );
+  return { core, chat, run, tools, directory, other };
+}
+
+test("denied and expired bash operations keep command subject, error reason, and distinct status", async (t) => {
+  const { core, chat, run, tools, other } = await setup(t);
+
+  const deniedCmd = `echo bad > '${other}/file.txt'`;
+  await assert.rejects(tools.bash.call({ command: deniedCmd }), {
+    statusCode: 403,
+  });
+
+  const expiringCmd = "rm notes.txt";
+  const pendingCall = tools.bash.call({ command: expiringCmd });
+  const approvals = core.s.byStatus("approval", "pending");
+  assert.equal(approvals.length, 1);
+  expireApproval(core.s, approvals[0]);
+  core.waiting.get(approvals[0].id)?.(false);
+  await assert.rejects(pendingCall, {
+    statusCode: 408,
+    message: "Approval expired",
+  });
+
+  const activity = activityFor(core.s, chat, [], run.id).get(run.id)!;
+  assert.equal(activity.steps.length, 2);
+  assert.equal(activity.steps[0].status, "denied");
+  assert.equal(activity.steps[0].subject, deniedCmd);
+  assert.match(activity.steps[0].error || "", /target project/i);
+
+  assert.equal(activity.steps[1].status, "expired");
+  assert.equal(activity.steps[1].subject, expiringCmd);
+  assert.equal(activity.steps[1].error, "Approval expired");
+
+  const summary = actionsFor(core.s, chat, [{ runId: run.id }])!;
+  assert.equal(summary.length, 2);
+  assert.equal(summary[0].outcome, "denied");
+  assert.equal(summary[0].subject, deniedCmd);
+  assert.match(summary[0].error || "", /target project/i);
+  assert.equal(summary[1].outcome, "expired");
+  assert.equal(summary[1].subject, expiringCmd);
+  assert.equal(summary[1].error, "Approval expired");
+});
+
+test("subjectOf formats bash commands cleanly and preserves search privacy", async (t) => {
+  const { core } = fixture(t);
+  const longCmd = "echo " + "x".repeat(200);
+  const summary = subjectOf(core.s, "bash", { command: `  a\n\tb   ${longCmd}` });
+  assert.ok(summary);
+  assert.equal(summary.length, 160);
+  assert.ok(summary.startsWith("a b echo "));
+  assert.ok(summary.endsWith("…"));
+  assert.equal(subjectOf(core.s, "find", { path: "src/app.ts" }), "app.ts");
+  assert.equal(subjectOf(core.s, "grep", { path: "packages/core" }), "core");
+  assert.equal(
+    subjectOf(core.s, "history_search", { query: "private term" }),
+    undefined,
+  );
+});
+
+test("shell analysis avoids common read, credential, and inline script false positives", async (t) => {
+  const { core, directory, other } = await setup(t);
+  writeFileSync(join(directory, "file.txt"), "hello\n");
+
+  const readCommands = [
+    'rg -n "secret" .',
+    'rg -n ".env" .',
+    'rg -e "secret" src',
+    'git grep "credentials"',
+    "git log --grep=secret",
+    "cat packages/storage/credentials.ts",
+    "cat src/secret.py",
+    "sed -n '1,20p' file.txt",
+    "jq -r '.name' package.json",
+    "yq '.name' config.yaml",
+    "base64 file.txt",
+  ];
+  for (const command of readCommands) {
+    assert.equal(commandEffect(core.s, directory, command), "read", command);
+  }
+
+  for (const command of [
+    "sed -i 's/a/b/' file.txt",
+    "yq -i '.a = 1' config.yaml",
+    "python3 -c 'xs = [1, 2]; xs.remove(1)'",
+    "node -e 'queue.put(1)'",
+  ]) {
+    const effect = commandEffect(core.s, directory, command);
+    assert.equal(effect, "change", command);
+    assert.equal(verdict("auto", effect), "allow", command);
+  }
+
+  for (const [command, expected] of [
+    ["cat .env", "credentials"],
+    ["cat credentials.json", "credentials"],
+    ["cat secrets.yaml", "credentials"],
+    ["python3 -c 'open(\".env\").read()'", "credentials"],
+    ['python3 -c \'import os; os.remove("a.txt")\'', "delete"],
+    ['node -e \'fs.rmSync("a.txt")\'', "delete"],
+    [
+      'python3 -c \'import requests; requests.post("https://example.invalid")\'',
+      "send",
+    ],
+    ["node -e 'fetch(url, { method: \"POST\" })'", "send"],
+  ] as const) {
+    assert.equal(commandEffect(core.s, directory, command), expected, command);
+  }
+
+  // Copying from another project into the current project is allowed;
+  // copying into another project is still rejected.
+  assert.equal(
+    commandEffect(core.s, directory, `cp '${other}/file.txt' ./copy.txt`),
+    "change",
+  );
+  assert.equal(
+    commandEffect(core.s, directory, `cp -t ./dest '${other}/file.txt'`),
+    "change",
+  );
+  assert.throws(
+    () => commandEffect(core.s, directory, `cp ./file.txt '${other}/copy.txt'`),
+    /target project/i,
+  );
+  assert.throws(
+    () => commandEffect(core.s, directory, `cp -t '${other}' ./file.txt`),
+    /target project/i,
+  );
+});

@@ -69,7 +69,7 @@ function collectLinks(
   if (row.schedule && schedules.some((t) => t.id === row.schedule)) {
     add({ kind: "page", page: "日程", item: row.schedule, label: "查看日程" });
   }
-  const chatTarget = row.targetChat || (row.approval ? row.chat : undefined);
+  const chatTarget = row.targetChat;
   if (chatTarget && data.chats.some((c) => c.id === chatTarget)) {
     add({ kind: "chat", chat: chatTarget, label: "前往聊天" });
   }

@@ -64,6 +64,6 @@ export function approvalReminder(s: Store, approval: Item) {
   if (!messageId) return;
   return {
     messageId,
-    text: `待审批 · ${summary(s, approval)}\n请在收件箱核对详情。\n是否批准本次操作？请引用本消息回复 y 批准或 n 拒绝。`,
+    text: `待审批 · ${summary(s, approval)}\n请核对操作详情。\n是否批准本次操作？请引用本消息回复 y 批准或 n 拒绝。`,
   };
 }

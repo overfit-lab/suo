@@ -24,11 +24,6 @@ import {
 const path = "channels/email";
 const queryKey = [path];
 
-const wakeOptions = [
-  { value: "off", label: "仅记录到收件箱" },
-  { value: "all", label: "每封新邮件都提醒并转发" },
-];
-
 function connectionLabel(status: EmailStatus) {
   if (!status.enabled) return "未启用";
   if (!status.configured) return "待配置";
@@ -172,21 +167,6 @@ export function EmailSettings({
             <Pencil />
             {status.configured ? "编辑" : "配置"}
           </Button>
-        </SettingRow>
-
-        <SettingRow
-          title="新邮件处理方式"
-          note="决定同步到新邮件时的通知方式。"
-        >
-          <Choice
-            label="新邮件处理方式"
-            value={status.wake}
-            disabled={busy}
-            options={wakeOptions}
-            change={(wake) =>
-              save.mutate({ wake: wake === "all" ? "all" : "off" })
-            }
-          />
         </SettingRow>
 
         {status.enabled && status.configured && (

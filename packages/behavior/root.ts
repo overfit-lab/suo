@@ -14,6 +14,7 @@ import type { Node } from "./evaluator.ts";
 import { seed } from "./seed.ts";
 import { modelEntryTitle } from "./modelNames.ts";
 import { recordTree } from "./versions.ts";
+import { syncSeedTree } from "./sync.ts";
 
 export interface Entry extends Node {
   id: string;
@@ -111,7 +112,7 @@ export function* entries(root: Entry): Generator<Entry> {
 }
 export function initializeTree(s: Store) {
   const settings = s.get("bot_tree");
-  if (settings?.root) return;
+  if (settings?.root) return syncSeedTree(s, settings);
   const root = seed();
   const limits = thresholds.parse(settings?.limits ?? {});
   const commit = recordTree(s.home, { root, limits, tombstones: [] });

@@ -6,7 +6,7 @@ import type { Item } from "../contracts/index.ts";
 import type { Life } from "../core/life.ts";
 import { currentWorkspace, taskWorkspace } from "../permissions/projects.ts";
 import { ensure } from "../storage/index.ts";
-import { canDelegate, delegationBudget } from "../tasks/limits.ts";
+import { canDelegate } from "../tasks/limits.ts";
 import type { Expose } from "./index.ts";
 
 export function delegateTools(
@@ -47,11 +47,6 @@ export function delegateTools(
       .describe(
         "new for a private copy; share for the current workspace (required for SSH)",
       ),
-    budget: delegationBudget
-      .optional()
-      .describe(
-        "Optional limits: calls and seconds per turn, total cost. Defaults to the parent's remaining budget.",
-      ),
     model: z.string().trim().min(1).max(300).optional(),
   };
   const start = (
@@ -84,7 +79,6 @@ export function delegateTools(
         delegated: true,
         access: a.review && mount ? { ...access, workspace: "read" } : access,
         workspace: a.workspace,
-        budget: a.budget,
         model: a.model,
         source: s.get(runId)?.messageId,
         backend: parent?.backend,

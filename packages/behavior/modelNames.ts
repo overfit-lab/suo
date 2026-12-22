@@ -246,7 +246,6 @@ export const modelBuiltinNodeNames = {
   safety: "Safety and approvals",
   native: "Assistant permission request",
   mcp: "External tool call",
-  approval_waiting: "Pending approval reminder",
   context_assembly: "Context assembly",
   personal_context: "Private personal context",
   wake_context: "Autonomous wake context",

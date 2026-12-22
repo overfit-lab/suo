@@ -305,16 +305,6 @@
 .inbox-popover-item {
   align-items: flex-start;
 }
-.inbox-popover-item.is-approval {
-  color: var(--attention);
-  background: color-mix(in srgb, var(--attention) 8%, transparent);
-}
-.inbox-popover-item.is-approval:hover {
-  background: color-mix(in srgb, var(--attention) 14%, transparent);
-}
-.inbox-popover-item.is-approval svg {
-  margin-top: 2px;
-}
 .inbox-popover-copy {
   display: flex;
   flex-direction: column;

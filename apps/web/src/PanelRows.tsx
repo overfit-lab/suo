@@ -239,7 +239,7 @@ export function PanelRows({
                       交给助手
                     </Button>
                   )}
-                  {turnLimitReached(row.status) && (
+                  {turnLimitReached(row.status, row.budget) && (
                     <Button size="sm" onClick={() => control("continue")}>
                       继续执行
                     </Button>

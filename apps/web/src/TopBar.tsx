@@ -53,7 +53,6 @@ export function TopBar({
   const { data, chat, panel, go, show, back, backLabel, create } = work;
   const [chatsOpen, setChatsOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
-  const otherApprovals = data.approvals.length - work.inlineApprovals.length;
   const activeChats = data.chats.filter((row) => !row.archived);
   const activeTasks = data.activeTaskCount;
   const isDark = work.theme === "dark";
@@ -152,16 +151,6 @@ export function TopBar({
             <span className="status-dot" aria-hidden="true" />
             <span>重连中…</span>
           </div>
-        ) : !panel && otherApprovals > 0 ? (
-          <Button
-            variant="plain"
-            size="plain"
-            className="pill-island status-pill attention"
-            onClick={() => setInboxOpen(true)}
-          >
-            <span className="status-dot" aria-hidden="true" />
-            <span>待审批: {otherApprovals}</span>
-          </Button>
         ) : (
           <Popover open={chatsOpen} onOpenChange={setChatsOpen}>
             <PopoverTrigger asChild>

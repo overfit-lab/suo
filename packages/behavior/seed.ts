@@ -155,10 +155,7 @@ export function eventDelivery() {
   return node("default_notice", "parallel", {
     phase: "event",
     policy: "collect",
-    when: all(
-      { path: "event.kind", op: "ne", value: "approval.created" },
-      any(reminder, message, report),
-    ),
+    when: any(reminder, message, report),
     description: "按事件内容发送提醒、消息或交由助手汇报。",
     children: [
       node("event_reminder", "remind", {
@@ -180,17 +177,6 @@ export function eventDelivery() {
         undefined,
       ),
     ],
-  });
-}
-
-export function approvalWaiting() {
-  return node("approval_waiting", "remind", {
-    phase: "event",
-    on: "approval.created",
-    when: { path: "event.notice", op: "exists" },
-    titleTemplate: "{{event.notice.title}}",
-    template: "{{event.notice.body}}",
-    description: "有新的待审批请求时发送提醒到收件箱",
   });
 }
 
@@ -229,7 +215,7 @@ export function seed() {
       group(
         "safety",
         "parallel",
-        3,
+        2,
         [
           ...["native", "mcp"].map((on) =>
             node(on, "ask", {
@@ -239,7 +225,6 @@ export function seed() {
               lockedPosition: true,
             }),
           ),
-          approvalWaiting(),
         ],
         { priority: 1 },
       ),
@@ -306,3 +291,9 @@ function collectIds(entry: Entry, out = new Set<string>()) {
   return out;
 }
 export const seedNodeIds: ReadonlySet<string> = collectIds(seed());
+// Built-in nodes dropped from earlier releases; stored trees remove them on start.
+export const retiredSeedNodeIds: ReadonlySet<string> = new Set([
+  "approval_waiting",
+  "feed_delivery",
+  "email_delivery",
+]);

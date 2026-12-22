@@ -45,7 +45,7 @@ export type TreeItem = {
 };
 const descriptions: Record<Parent, string> = {
   root: "优先检查安全与审批、装配增量上下文，接着进行事件调度，空闲时执行自我维护。",
-  safety: "管理权限审批与待审批提醒。",
+  safety: "管理权限审批。",
   context_assembly: "按场景与隐私边界注入可选资料和工作指引。",
   dispatch: "按优先级顺序匹配，首个命中的分支负责响应事件。",
   self_maintenance: "空闲时开展自主学习与操作后维护。",

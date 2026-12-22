@@ -220,12 +220,6 @@ export class Skills {
       proof,
       at: Date.now(),
     });
-    if (demote)
-      this.store.inbox(
-        chat,
-        "Skill paused · " + skill.title,
-        "Recent verification failed; check the input and program version",
-      );
     return this.store.patch(id, {
       history,
       ...(demote

@@ -20,7 +20,11 @@ export const reportSchema = z.array(
 type TaskReport = z.infer<typeof reportSchema>;
 
 export function taskNotification(store: Store, task: Item) {
-  if (task.parentTask) return "none";
+  if (task.parentTask) {
+    const parent = store.get(task.parentTask);
+    if (parent && ["queued", "running"].includes(parent.status)) return "none";
+    return "on_done";
+  }
   if (
     task.delegated &&
     task.source &&
@@ -38,6 +42,17 @@ export function taskNotice(store: Store, task: Item) {
     const body = String(task.question || task.result || "").trim();
     if (!body) return;
     return { title: task.title, body: body.slice(0, 500), task: task.id };
+  }
+  if (
+    ["budget_exhausted", "wall_time_exhausted", "cost_exhausted"].includes(
+      task.status,
+    )
+  ) {
+    return {
+      title: "Task paused · " + task.title,
+      body: String(task.progress || task.error || task.title).slice(0, 500),
+      task: task.id,
+    };
   }
   if (task.status === "failed") {
     return {
@@ -96,12 +111,14 @@ export function reportsFor(store: Store, chat: string, report: TaskReport) {
       task.status !== ref.status
     )
       return [];
-    const { id, title, status, question, result, error, artifacts } = task;
+    const { id, title, status, progress, checkpoint, question, result, error, artifacts } = task;
     return [
       {
         id,
         title,
         status,
+        progress: progress || undefined,
+        next: checkpoint?.next || undefined,
         question,
         result: result?.slice(0, 8000),
         error,

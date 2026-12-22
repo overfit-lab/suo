@@ -31,7 +31,7 @@ export const effectTitles: Record<Effect, string> = {
 export function credentialPath(path: string) {
   if (/(?:^|[\\/])\.(?:ssh|aws|gnupg|kube|azure)(?:[\\/]|$)/i.test(path))
     return true;
-  return /(?:^|[\\/=:])(?:\.(?:env(?:\.[\w-]+)?|netrc|git-credentials|harness_env|pypirc|npmrc|credentials\.json)|id_(?:rsa|dsa|ed25519|ecdsa)|(?:credentials|secrets?)(?:\.[\w-]+)?|[^\\/]+\.(?:key|pem|pfx|p12|kdbx|env)|\.codex[\\/]auth\.json|gh[\\/]hosts\.yml|\.docker[\\/]config\.json)(?:$|[\s"'`),;])/i.test(
+  return /(?:^|[\\/=:])(?:\.(?:env(?:\.[\w-]+)?|netrc|git-credentials|harness_env|pypirc|npmrc|credentials\.json)|id_(?:rsa|dsa|ed25519|ecdsa)|(?:credentials|secrets?)\.(?:json|ya?ml|toml|ini|cfg|conf|env|txt|xml|plist|properties)|[^\\/]+\.(?:key|pem|pfx|p12|kdbx|env)|\.codex[\\/]auth\.json|gh[\\/]hosts\.yml|\.docker[\\/]config\.json)(?:$|[\s"'`),;])/i.test(
     path,
   );
 }

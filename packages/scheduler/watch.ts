@@ -51,7 +51,7 @@ export class ProjectWatcher {
       if (!state.running && now >= state.due) {
         state.due = now + (row.projectKind === "ssh" ? 15000 : 4000);
         const running = this.scan(work, row, state)
-          .catch((error) => {
+          .catch(() => {
             if (!state.controller.signal.aborted) {
               state.due = now + 60000;
               enqueue(work.s, "main", {
@@ -60,20 +60,6 @@ export class ProjectWatcher {
                 source: "project",
                 projectId: row.id,
                 title: row.title,
-                notice: {
-                  title: `${row.title} · Check failed`,
-                  body: err(error),
-                  sourceLabel: `项目 · ${row.title}`.slice(0, 80),
-                  links: [
-                    {
-                      kind: "page",
-                      page: "设置",
-                      section: "projects",
-                      label: "查看项目",
-                    },
-                  ],
-                  ref: row.id,
-                },
               });
             }
           })

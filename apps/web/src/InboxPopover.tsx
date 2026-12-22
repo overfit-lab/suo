@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCheck, Inbox as Tray, ShieldAlert, Trash2 } from "lucide-react";
+import { CheckCheck, Inbox as Tray, Trash2 } from "lucide-react";
 import type { InboxFilter } from "../../../packages/contracts/index.ts";
 import { action, api, timestamp, type Item } from "./api";
 import { Button } from "./components/ui/button";
@@ -21,10 +21,10 @@ export function InboxPopover({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { data, chat, go, openChild } = work;
+  const { data, chat, openChild } = work;
   const { total, unread } = data.inbox;
   const readCount = Math.max(0, total - unread);
-  const badgeCount = unread + data.approvals.length;
+  const badgeCount = unread;
   const [filter, setFilter] =
     useState<Extract<InboxFilter, "active" | "archive">>("active");
   const [extraRows, setExtraRows] = useState<Item[]>([]);
@@ -153,26 +153,6 @@ export function InboxPopover({
           )}
         </div>
         <div className="topbar-popover-list">
-          {filter === "active" &&
-            data.approvals.map((row) => (
-              <button
-                type="button"
-                key={row.id}
-                className="inbox-popover-item is-approval"
-                onClick={() => {
-                  handleOpenChange(false);
-                  go(row.chat);
-                }}
-              >
-                <ShieldAlert className="size-3.5 shrink-0" />
-                <div className="inbox-popover-copy">
-                  <span className="truncate">{row.title}</span>
-                  <time>
-                    等待确认 · {timestamp(row.created, data.preferences.timezone)}
-                  </time>
-                </div>
-              </button>
-            ))}
           {inbox.isPending ? (
             <p className="topbar-popover-empty" role="status">
               正在读取通知…
@@ -181,8 +161,7 @@ export function InboxPopover({
             <p className="topbar-popover-empty" role="alert">
               读取通知失败
             </p>
-          ) : !items.length &&
-            (filter === "archive" || !data.approvals.length) ? (
+          ) : !items.length ? (
             <p className="topbar-popover-empty">
               {filter === "archive" ? "暂无已归档通知" : "暂无通知"}
             </p>

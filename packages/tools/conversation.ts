@@ -352,7 +352,7 @@ export function conversationTools(
   );
   expose(
     "agent_send",
-    "Add a requirement to a queued or running task, or answer a task's question.",
+    "Send a follow-up requirement to a task, answer its question, or continue a task paused at a limit.",
     { id, note: text.describe("Requirement or answer") },
     (a) => taskView(work.controlTask(own(a.id, "task").id, "send", a)),
   );

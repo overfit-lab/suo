@@ -1,8 +1,5 @@
 import { z } from "zod";
 
-export const EMAIL_WAKE_MODES = ["off", "all"] as const;
-export type EmailWakeMode = (typeof EMAIL_WAKE_MODES)[number];
-
 export const EMAIL_SERVERS: Record<string, { imap: string; smtp: string }> = {
   "gmail.com": { imap: "imap.gmail.com", smtp: "smtp.gmail.com" },
   "googlemail.com": { imap: "imap.gmail.com", smtp: "smtp.gmail.com" },
@@ -44,7 +41,6 @@ export interface EmailStatus {
   smtpHost: string;
   folders: string[];
   drafts: string;
-  wake: EmailWakeMode;
   passwordSource: "local" | "environment" | "none";
   lastChecked: number | null;
   lastError?: string;
@@ -59,7 +55,6 @@ export const emailConfigureInput = z
     password: z.string().max(512).optional(),
     folders: z.array(z.string().trim().min(1).max(200)).min(1).max(20).optional(),
     drafts: z.string().trim().min(1).max(200).optional(),
-    wake: z.enum(EMAIL_WAKE_MODES).optional(),
   })
   .strict();
 export type EmailConfigureInput = z.infer<typeof emailConfigureInput>;

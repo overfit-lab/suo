@@ -76,7 +76,6 @@ export class EmailService {
       smtpHost: cfg.smtpHost,
       folders: cfg.folders,
       drafts: cfg.drafts,
-      wake: cfg.wake,
       passwordSource: cfg.passwordSource,
       lastChecked: this.#lastChecked,
       ...(this.#lastError ? { lastError: this.#lastError } : {}),
@@ -413,11 +412,6 @@ export class EmailService {
                 },
               ],
             },
-            ...(cfg.wake === "all"
-              ? {
-                  chatMessage: `[${msg.folder}] ${msg.from} — ${msg.subject}\n${snippet}`.trim(),
-                }
-              : {}),
           });
         }
       } catch (error) {

@@ -33,14 +33,17 @@ for (const lane of ["background", "chat"]) {
         if (!request.tools?.some((tool) => tool.function.name === "delegate")) {
           reviewer.push(request);
           await release.promise;
-          return reviewer.length === 1
-            ? reply([
-                {
-                  name: "progress_report",
-                  args: { progress: "查到了边界条件" },
-                },
-              ])
-            : reply("空数组会越界");
+          if (reviewer.length === 1) {
+            const child = core.s.all("task").find((task) => task.delegated)!;
+            core.s.patch(child.id, { budget: { calls: 1 } });
+            return reply([
+              {
+                name: "progress_report",
+                args: { progress: "查到了边界条件" },
+              },
+            ]);
+          }
+          return reply("空数组会越界");
         }
         parent.push(request);
         switch (parent.length) {
@@ -52,7 +55,6 @@ for (const lane of ["background", "chat"]) {
                   code: "return a[0]",
                   purpose: "读取首项",
                   workspace: "share",
-                  budget: 1,
                 },
               },
             ]);

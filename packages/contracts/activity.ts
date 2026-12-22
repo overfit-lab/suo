@@ -4,6 +4,7 @@ export type ActivityStep = {
   native?: boolean;
   subject?: string;
   status: string;
+  error?: string;
   created: number;
   updated: number;
   repeated?: number;

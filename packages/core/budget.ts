@@ -1,4 +1,4 @@
-import { charge } from "../tasks/limits.ts";
+import { charge, TaskLimit } from "../tasks/limits.ts";
 import { DateTime } from "luxon";
 import {
   newInputTokens,
@@ -115,9 +115,18 @@ export class Budget {
     const prefs = this.store.prefs();
     const tokens = quota(prefs, "tokens");
     const cost = quota(prefs, "cost");
-    if (newInputTokens(u) + u.output >= tokens)
-      throw new Problem(quotaMessage("tokens", tokens), 429);
-    if (u.cost >= cost) throw new Problem(quotaMessage("cost", cost), 429);
+    if (newInputTokens(u) + u.output >= tokens) {
+      const message = quotaMessage("tokens", tokens);
+      throw this.taskId
+        ? new TaskLimit("budget_exhausted", message)
+        : new Problem(message, 429);
+    }
+    if (u.cost >= cost) {
+      const message = quotaMessage("cost", cost);
+      throw this.taskId
+        ? new TaskLimit("cost_exhausted", message)
+        : new Problem(message, 429);
+    }
     const calls = this.taskId
       ? charge(this.store, this.taskId, 1, 0)
       : Infinity;

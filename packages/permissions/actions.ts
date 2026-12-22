@@ -45,11 +45,6 @@ export function approval(
     id: row.id,
     source: "approval",
     title,
-    notice: {
-      title: `需要审批 · ${title}`,
-      body: title,
-      approval: row.id,
-    },
   });
 
   return row;
@@ -125,6 +120,7 @@ export async function checkAction(
       signal,
     );
     signal.throwIfAborted();
+    if (row.status === "expired") throw new Problem("Approval expired", 408);
     ensure(row.status === "approved", "Operation was not authorized", 403);
     const current = actionScope(
       this.s,
@@ -202,10 +198,8 @@ export async function afterAction(this: Life, operation: Item) {
       "after_action",
       decisionId ? this.active.get(decisionId) : undefined,
     );
-  } catch (error) {
-    this.s.inbox(chat, "操作已完成，后续规则未能执行", err(error), {
-      ref: id,
-    });
+  } catch {
+    // Keep completed operation state when post-action rules fail.
   }
 }
 // Direct calls return a durable receipt. A live JS cell can instead await
@@ -345,7 +339,6 @@ export async function invokeMcp(
   } catch (e) {
     work.s.tx(() => {
       finishAction(work.s, op, "needs_review", { error: err(e) });
-      work.s.inbox(chat, "外部执行结果待核对", err(e), { ref: op.id });
     });
     if (approval) work.waiting.get(approval.id)?.(false, err(e));
     throw e;
