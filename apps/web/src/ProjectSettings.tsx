@@ -19,7 +19,7 @@ import {
   NativeSelectOption,
 } from "./components/ui/native-select";
 import { ProjectControls } from "./ProjectControls";
-import { ProjectIcon, projectDetail } from "./ProjectPicker";
+import { ProjectIcon, projectDetail } from "./projectParts";
 function DefaultProjectSettings({ data }: { data: ShellSnapshot }) {
   const project = data.projects.find((p) => p.id === defaultProjectId)!;
   const directory = project.directory;

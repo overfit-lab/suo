@@ -1,0 +1,87 @@
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.workspace-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 500;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.workspace-project:hover,
+.workspace-project[data-state="open"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.workspace-project svg,
+.workspace-mode svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.workspace-mode {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--hover);
+}
+.workspace-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 500;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.workspace-mode button:hover:not(:disabled, [aria-checked="true"]) {
+  color: var(--ink);
+}
+.workspace-mode button[aria-checked="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--surface-ring), var(--surface-depth);
+}
+.workspace-mode[data-locked="true"] {
+  padding: 0;
+  background: none;
+}
+.workspace-mode[data-locked="true"] button {
+  padding: 0 8px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-weight: 400;
+  opacity: 0.75;
+  cursor: default;
+}
+.workspace-mode button:disabled:not([aria-checked="true"]) {
+  display: none;
+}
+@container (width < 540px) {
+  .workspace-mode button:not([aria-checked="true"]) span {
+    display: none;
+  }
+}

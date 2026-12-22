@@ -62,14 +62,13 @@ export function useChatDraft(
         opts.projectId ??
         parent?.projectId ??
         source?.projectId ??
-        options.projectId ??
         defaultProjectId,
       workspaceMode:
         opts.workspaceMode === "isolated"
           ? "isolated"
           : opts.workspaceMode === "shared"
             ? "shared"
-            : (parent?.workspaceMode ?? source?.workspaceMode ?? options.workspaceMode),
+            : (parent?.workspaceMode ?? source?.workspaceMode ?? "shared"),
       parentId: opts.parentId,
       forkFrom: opts.sourceConversationId
         ? {

@@ -1,4 +1,4 @@
-import { ProjectPicker } from "./ProjectPicker";
+import { WorkspaceBar } from "./WorkspaceBar";
 import { Progress } from "./Activity";
 import { ApprovalCard } from "./ApprovalCard";
 import {
@@ -208,180 +208,173 @@ export function Chat(work: Workspace) {
           <Button onClick={() => edit({ archived: false })}>恢复聊天</Button>
         ) : (
           <div className="composer">
-              <Popover
-                open={suggestions.length > 0}
-                onOpenChange={(open) => {
-                  if (!open) suggest(false);
+            <Popover
+              open={suggestions.length > 0}
+              onOpenChange={(open) => {
+                if (!open) suggest(false);
+              }}
+            >
+              <PopoverContent
+                className="commands"
+                side="top"
+                align="start"
+                collisionPadding={10}
+                onOpenAutoFocus={(event) => event.preventDefault()}
+                onCloseAutoFocus={(event) => event.preventDefault()}
+                onInteractOutside={(event) => {
+                  if (event.target === textarea.current) event.preventDefault();
                 }}
               >
-                <PopoverContent
-                  className="commands"
-                  side="top"
-                  align="start"
-                  collisionPadding={10}
-                  onOpenAutoFocus={(event) => event.preventDefault()}
-                  onCloseAutoFocus={(event) => event.preventDefault()}
-                  onInteractOutside={(event) => {
-                    if (event.target === textarea.current)
-                      event.preventDefault();
-                  }}
+                <Command
+                  className="h-auto"
+                  label="快捷操作"
+                  shouldFilter={false}
+                  value={highlight || suggestions[0]?.[0] || ""}
+                  onValueChange={highlightCommand}
                 >
-                  <Command
-                    className="h-auto"
-                    label="快捷操作"
-                    shouldFilter={false}
-                    value={highlight || suggestions[0]?.[0] || ""}
-                    onValueChange={highlightCommand}
-                  >
-                    <CommandList>
-                      {suggestions.map(([cmd, title]) => (
-                        <CommandItem
-                          value={cmd}
-                          onSelect={() => {
-                            change("");
-                            show(title);
-                          }}
-                          key={cmd}
-                        >
-                          {title}{" "}
-                          <CommandShortcut className="tracking-normal">
-                            {cmd}
-                          </CommandShortcut>
-                        </CommandItem>
-                      ))}
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-                {(reply || files.length > 0) && (
-                  <div className="compose-extras">
-                    {reply && (
-                      <div className="row">
-                        <blockquote className="truncate">
-                          {reply.text || "已引用附件"}
-                        </blockquote>
-                        <IconButton
-                          label="取消引用"
-                          onClick={() => quote(undefined)}
-                        >
-                          <X />
-                        </IconButton>
-                      </div>
-                    )}
-                    {files.map((row) => (
-                      <Button
-                        variant="plain"
-                        size="plain"
-                        key={row.id}
-                        className="attachment"
-                        onClick={() =>
-                          attach(files.filter((file) => file !== row))
-                        }
-                      >
-                        <FileText />
-                        {row.title}
-                        <X />
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                <PopoverAnchor asChild>
-                  <Textarea
-                    ref={textarea}
-                    aria-label="消息"
-                    placeholder={`给${name}发消息，输入 / 查看快捷操作`}
-                    readOnly={busy}
-                    rows={1}
-                    value={text}
-                    onValueChange={change}
-                    onKeyDown={(event) => {
-                      if (
-                        event.nativeEvent.isComposing ||
-                        event.keyCode === 229
-                      )
-                        return;
-                      if (event.key === "Escape") suggest(false);
-                      if (
-                        suggestions.length &&
-                        !event.shiftKey &&
-                        (event.key === "ArrowDown" || event.key === "ArrowUp")
-                      ) {
-                        event.preventDefault();
-                        const current = Math.max(
-                          0,
-                          suggestions.findIndex(([cmd]) => cmd === highlight),
-                        );
-                        const delta = event.key === "ArrowDown" ? 1 : -1;
-                        highlightCommand(
-                          suggestions[
-                            (current + delta + suggestions.length) %
-                              suggestions.length
-                          ][0],
-                        );
-                        return;
-                      }
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        if (suggestions.length) {
-                          const title =
-                            suggestions.find(
-                              ([cmd]) => cmd === highlight,
-                            )?.[1] || suggestions[0][1];
+                  <CommandList>
+                    {suggestions.map(([cmd, title]) => (
+                      <CommandItem
+                        value={cmd}
+                        onSelect={() => {
                           change("");
                           show(title);
-                          return;
-                        }
-                        void send();
+                        }}
+                        key={cmd}
+                      >
+                        {title}{" "}
+                        <CommandShortcut className="tracking-normal">
+                          {cmd}
+                        </CommandShortcut>
+                      </CommandItem>
+                    ))}
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+              {(reply || files.length > 0) && (
+                <div className="compose-extras">
+                  {reply && (
+                    <div className="row">
+                      <blockquote className="truncate">
+                        {reply.text || "已引用附件"}
+                      </blockquote>
+                      <IconButton
+                        label="取消引用"
+                        onClick={() => quote(undefined)}
+                      >
+                        <X />
+                      </IconButton>
+                    </div>
+                  )}
+                  {files.map((row) => (
+                    <Button
+                      variant="plain"
+                      size="plain"
+                      key={row.id}
+                      className="attachment"
+                      onClick={() =>
+                        attach(files.filter((file) => file !== row))
                       }
-                    }}
-                  />
-                </PopoverAnchor>
-              </Popover>
-              <div className="toolbar">
-                <input
-                  type="file"
-                  ref={upload}
-                  hidden
-                  multiple
-                  onChange={(event) => add(event.target.files)}
+                    >
+                      <FileText />
+                      {row.title}
+                      <X />
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <PopoverAnchor asChild>
+                <Textarea
+                  ref={textarea}
+                  aria-label="消息"
+                  placeholder={`给${name}发消息，输入 / 查看快捷操作`}
+                  readOnly={busy}
+                  rows={1}
+                  value={text}
+                  onValueChange={change}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229)
+                      return;
+                    if (event.key === "Escape") suggest(false);
+                    if (
+                      suggestions.length &&
+                      !event.shiftKey &&
+                      (event.key === "ArrowDown" || event.key === "ArrowUp")
+                    ) {
+                      event.preventDefault();
+                      const current = Math.max(
+                        0,
+                        suggestions.findIndex(([cmd]) => cmd === highlight),
+                      );
+                      const delta = event.key === "ArrowDown" ? 1 : -1;
+                      highlightCommand(
+                        suggestions[
+                          (current + delta + suggestions.length) %
+                            suggestions.length
+                        ][0],
+                      );
+                      return;
+                    }
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      if (suggestions.length) {
+                        const title =
+                          suggestions.find(([cmd]) => cmd === highlight)?.[1] ||
+                          suggestions[0][1];
+                        change("");
+                        show(title);
+                        return;
+                      }
+                      void send();
+                    }
+                  }}
                 />
+              </PopoverAnchor>
+            </Popover>
+            <div className="toolbar">
+              <input
+                type="file"
+                ref={upload}
+                hidden
+                multiple
+                onChange={(event) => add(event.target.files)}
+              />
+              <IconButton
+                label="添加附件"
+                disabled={busy}
+                onClick={() => upload.current?.click()}
+              >
+                <Paperclip />
+              </IconButton>
+              <ComposerOptions {...{ chat, data, edit, show, panel }} />
+              <ContextMeter
+                chatId={chat.id}
+                usage={contextUsage}
+                disabled={busy || !!running}
+              />
+              {running && !text && !files.length ? (
                 <IconButton
-                  label="添加附件"
-                  disabled={busy}
-                  onClick={() => upload.current?.click()}
+                  label="停止"
+                  className="send"
+                  onClick={() => action(chat.id, "stop", { id: running.id })}
                 >
-                  <Paperclip />
+                  <Square fill="currentColor" />
                 </IconButton>
-                {chat.id === "new" && (
-                  <ProjectPicker work={work} position="draft" />
-                )}
-                <ComposerOptions {...{ chat, data, edit, show, panel }} />
-                <ContextMeter
-                  chatId={chat.id}
-                  usage={contextUsage}
-                  disabled={busy || !!running}
-                />
-                {running && !text && !files.length ? (
-                  <IconButton
-                    label="停止"
-                    className="send"
-                    onClick={() => action(chat.id, "stop", { id: running.id })}
-                  >
-                    <Square fill="currentColor" />
-                  </IconButton>
-                ) : (
-                  <IconButton
-                    label="发送"
-                    data-agent-confirm="发送这条消息"
-                    className="send"
-                    disabled={busy || (!text.trim() && !files.length)}
-                    onClick={() => send()}
-                  >
-                    <ArrowUp />
-                  </IconButton>
-                )}
-              </div>
+              ) : (
+                <IconButton
+                  label="发送"
+                  data-agent-confirm="发送这条消息"
+                  className="send"
+                  disabled={busy || (!text.trim() && !files.length)}
+                  onClick={() => send()}
+                >
+                  <ArrowUp />
+                </IconButton>
+              )}
             </div>
+          </div>
         )}
+        {!chat.archived && <WorkspaceBar work={work} />}
       </div>
       {!panel && result && (
         <Dialog open onOpenChange={(open) => !open && output("")}>

@@ -15,7 +15,6 @@ import {
   Sun,
   Workflow,
 } from "lucide-react";
-import { ProjectPicker } from "./ProjectPicker";
 import { InboxPopover } from "./InboxPopover";
 import { Dropdown, IconButton, type MenuItem } from "./components/Actions";
 import { Button } from "./components/ui/button";
@@ -138,9 +137,6 @@ export function TopBar({
                 </Button>
               </Dropdown>
             )}
-            {chat.id !== "new" && (
-              <ProjectPicker work={work} position="header" />
-            )}
           </>
         )}
       </div>
@@ -251,12 +247,7 @@ export function TopBar({
             <Settings2 />
           </IconButton>
           <Dropdown items={overflowMenu}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="更多"
-              title="更多"
-            >
+            <Button variant="ghost" size="icon" aria-label="更多" title="更多">
               <Ellipsis />
             </Button>
           </Dropdown>
