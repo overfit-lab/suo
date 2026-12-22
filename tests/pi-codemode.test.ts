@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { testModel } from "./assistant.ts";
 import { fixture } from "./fixture.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { runPi } from "../packages/runtimes/pi.ts";
 import { uid } from "../packages/storage/index.ts";
 
@@ -17,7 +17,7 @@ test("Pi native codemode runs >6 concurrent Suo tool calls and routes through ap
   for (let i = 1; i <= 8; i++) {
     writeFileSync(join(dir, `f${i}.txt`), String(i * 10));
   }
-  core.chats.change("main", { permission: "full" });
+  core.conversations.change("main", { permission: "full" });
   core.tree.save("main", "禁止创建文件", {
     phase: "before_action",
     on: "artifact_create",

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 
@@ -17,7 +17,7 @@ test("skill deletion across chats respects revisions, current version and rule r
   const second = core.skills.learn("main", draft, first.id);
   const other = core.skills.learn("main", draft);
   const ref = { id: second.id, expectedRevision: second.revision };
-  const peer = core.chats.new({ title: "另一个聊天" });
+  const peer = core.conversations.new({ title: "另一个聊天" });
   await assert.rejects(
     action(core, "main", "skill.delete", {
       id: first.id,

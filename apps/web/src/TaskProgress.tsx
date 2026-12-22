@@ -15,7 +15,7 @@ export function TaskProgress({
       api<{ id: string; attempt: string; activity: Activity }[]>(
         "tasks/" + task.id + "/activity",
       ),
-    enabled: !!task.targetChat,
+    enabled: !!task.id,
   });
   if (isError) return <p>读取操作进度失败</p>;
   return runs?.map(({ id, activity, attempt }) => (

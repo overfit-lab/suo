@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
 import type { Suo } from "../packages/core/index.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture, idle, input } from "./fixture.ts";
 import { testModel } from "./assistant.ts";
@@ -99,7 +99,7 @@ test("task and queued follow-up nodes select their own agents without changing t
 test("agent configuration follows approvals, scope, and optimistic concurrency", async (ctx) => {
   const { core } = fixture(ctx);
   const tools = registry(core, "main", uid(), AbortSignal.timeout(10000));
-  const peer = core.chats.new({ title: "其他聊天" });
+  const peer = core.conversations.new({ title: "其他聊天" });
   assert.equal(
     registry(core, peer.id, uid(), AbortSignal.timeout(10000)).tree_set_agent,
     undefined,
@@ -140,7 +140,7 @@ test("agent configuration follows approvals, scope, and optimistic concurrency",
     },
   });
   await respond(true);
-  assert.equal((await local).spec.scope.conversationId, "main");
+  assert.equal((await local).spec.on, "message.received");
 });
 
 test("invalid agents are rejected and parallel branches can use different agents", async (ctx) => {
@@ -182,11 +182,11 @@ test("queued work checks the selected agent when the chat has no configured assi
     calls.push(backend);
     return "完成";
   };
-  await setAgent(core, "agent_request", other);
+  await setAgent(core, "intention_request", other);
   await core.fire("main", { kind: "intention.due", title: "指定助手跟进" });
   await idle(core);
   assert.deepEqual(calls, [other]);
-  await setAgent(core, "agent_request", null);
+  await setAgent(core, "intention_request", null);
   await core.fire("main", { kind: "intention.due", title: "需要用户跟进" });
   await idle(core);
   assert.deepEqual(calls, [other]);

@@ -29,7 +29,7 @@ import {
   builtinNodeNames,
   uiNames,
 } from "../apps/web/src/treeNames.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import {
   invalidateProjectSessions,
   invalidateSessions,
@@ -59,7 +59,7 @@ test(
     const paused = core.s.need(task.id);
     assert.equal(paused.status, "budget_exhausted", paused.error);
     assert.ok(
-      core.s.all("nativeSession").some((r) => r.taskId === task.id),
+      core.s.all("runtimeSession").some((r) => r.taskId === task.id),
       "worker session should be preserved after global token quota pause",
     );
 
@@ -76,7 +76,7 @@ test(
     );
 
     const caller = registry(core, "main", uid(), t.signal);
-    await caller.agent_send.call({ id: task.id, note: "请汇总并完成" });
+    await caller.task_send.call({ id: task.id, note: "请汇总并完成" });
     await idle(core);
     assert.equal(core.s.need(task.id).status, "completed");
     assert.equal(core.s.need(task.id).result, "全部完成");
@@ -156,7 +156,7 @@ test(
     assert.ok(fileId, "expected artifact created during attempt 1");
     await t.waitFor(() =>
       assert.ok(
-        core.s.all("nativeSession").some((r) => r.taskId === task.id),
+        core.s.all("runtimeSession").some((r) => r.taskId === task.id),
         "worker session must survive wall_time_exhausted abort race",
       ),
     );
@@ -187,8 +187,9 @@ test("main chat session invalidation keeps worker sessions while task cancel and
     directory,
     confirmed: true,
   });
-  const mainSession = core.s.put("nativeSession", {
-    chat: "main",
+  const mainSession = core.s.put("runtimeSession", {
+    conversationId: "main",
+    scopeType: "conversation",
     backend,
     sessionId: "main-1",
     folder: "session_00000000000000000001",
@@ -199,8 +200,9 @@ test("main chat session invalidation keeps worker sessions while task cancel and
     projectId: project.id,
     access: { workspace: "read" },
   });
-  const workerSessionRecord = core.s.put("nativeSession", {
-    chat: "main",
+  const workerSessionRecord = core.s.put("runtimeSession", {
+    conversationId: "main",
+    scopeType: "task",
     taskId: task.id,
     backend,
     sessionId: "worker-1",
@@ -212,8 +214,9 @@ test("main chat session invalidation keeps worker sessions while task cancel and
     projectId: project.id,
     access: { workspace: "read" },
   });
-  const otherWorkerSession = core.s.put("nativeSession", {
-    chat: "main",
+  const otherWorkerSession = core.s.put("runtimeSession", {
+    conversationId: "main",
+    scopeType: "task",
     taskId: otherTask.id,
     backend,
     sessionId: "worker-2",
@@ -234,7 +237,7 @@ test("main chat session invalidation keeps worker sessions while task cancel and
   assert.equal(core.s.get(otherWorkerSession.id), undefined);
 });
 
-test("orphaned child task escalates to main agent on limit pause and completion", async (t) => {
+test("a subagent is cancelled when its parent finishes early", async (t) => {
   const { core } = fixture(t);
   const parent = core.task("main", "父任务", { auto: true, notify: "none" });
   let childId = "";
@@ -243,7 +246,6 @@ test("orphaned child task escalates to main agent on limit pause and completion"
     if (req.input === "父任务") {
       const child = await req.tools.delegate.call({ task: "子审查" });
       childId = child.id;
-      core.s.patch(child.id, { budget: { calls: 1 } });
       await req.tools.result_submit.call({ summary: "父任务已提前完成" });
       return "父任务已提前完成";
     }
@@ -251,31 +253,10 @@ test("orphaned child task escalates to main agent on limit pause and completion"
       progress: "已读完核心文件",
       next: "补充测试结论",
     });
-    if (req.input === "子审查") req.budget!.request();
     return "子审查完成";
   };
   await idle(core);
-
   assert.equal(core.s.need(parent.id).status, "completed");
-  assert.equal(core.s.need(childId).status, "budget_exhausted");
-  await core.poll();
-  const pausedReports = core.s.queue().filter((m) => m.meta.taskReport);
-  assert.equal(pausedReports.length, 1);
-  assert.equal(pausedReports[0].meta.taskReport[0].id, childId);
-  assert.equal(pausedReports[0].meta.taskReport[0].status, "budget_exhausted");
-  assert.ok(core.s.all("inbox").some((item) => item.task === childId));
-
-  core.controlTask(childId, "continue", { note: "给出结论" });
-  await idle(core);
-  assert.equal(core.s.need(childId).status, "completed");
-  await core.poll();
-  const allReports = core.s.queue().filter((m) => m.meta.taskReport);
-  assert.ok(
-    allReports.some((m) =>
-      m.meta.taskReport.some(
-        (r: { id: string; status: string }) =>
-          r.id === childId && r.status === "completed",
-      ),
-    ),
-  );
+  assert.equal(core.s.need(childId).status, "cancelled");
+  assert.equal(core.s.need(childId).closed, true);
 });

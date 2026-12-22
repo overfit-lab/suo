@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Item } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 
-export const skillGuide = `Skills are shared across chats. Each execution runs as an isolated Node.js ESM subprocess in the calling chat's workspace directory (local workspaces only).
+export const skillGuide = `Skills are shared across conversations. Each execution runs as an isolated Node.js ESM subprocess in the calling conversation's workspace directory (local workspaces only).
 For a program skill, supply JavaScript ESM strings program and test. Export main(input) in program returning {status:"ok",data} or {status:"escalate"|"needs_input"|"failed",reason}. Export main() in test returning true or {ok:true} after assertions. Optional check exports main({input,result}) returning true when the result passes. Optional examples are [{input, expected}].
 Program, test and check are saved as program.mjs, test.mjs and check.mjs in a temporary directory and run with standard Node.js APIs and fetch available. Test and check can import named exports from "./program.mjs", including main under an alias. Agent tools and MCP calls are handled outside skills by the conversation or behavior tree. Each program version requires user review before execution, including tests.`;
 

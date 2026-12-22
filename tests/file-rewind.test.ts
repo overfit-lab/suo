@@ -8,14 +8,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { defaultProject } from "../packages/permissions/defaultProject.ts";
-import { projectWorkspace } from "../packages/permissions/projects.ts";
+import { defaultProject, projectWorkspace } from "../packages/projects/index.ts";
 import {
   checkpoint,
   fileTracker,
   restore,
   rewindFiles,
-} from "../packages/permissions/snapshots.ts";
+} from "../packages/policy/snapshots.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 
@@ -23,12 +22,12 @@ function setup(context: TestContext) {
   const { core } = fixture(context);
   const store = core.s;
   const project = defaultProject(store);
-  const grant = projectWorkspace(project)!;
+  const grant = projectWorkspace(store, project)!;
   const source = uid();
   const track = fileTracker(store, "main", source, grant);
   const rewind = () =>
     store.tx(() => rewindFiles(store, "main", new Set([source])));
-  const path = (name: string) => join(grant.directory, name);
+  const path = (name: string) => join(grant.root, name);
   return { store, project, grant, source, track, rewind, path };
 }
 

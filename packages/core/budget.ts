@@ -14,7 +14,7 @@ export function validateQuota(key: QuotaKey, value: unknown) {
   const cost = key === "cost";
   const valid =
     typeof value === "string" &&
-    (cost ? /^\d+(\.\d+)?$/ : /^\d+$/).test(value) &&
+    (cost ? /^\d+(\.\d+)?$/.test(value) : /^\d+$/.test(value)) &&
     (cost
       ? Number.isFinite(Number(value))
       : Number.isSafeInteger(Number(value)));
@@ -35,20 +35,19 @@ const dailyKey = {
   autonomous: "dailyAutonomous",
   background: "dailyBackground",
 } as const;
+
 export function allowance(s: Store, lane: Lane, now = Date.now()) {
   if (lane === "interactive") return Infinity;
   const prefs = s.prefs();
   const limit = quota(prefs, dailyKey[lane]);
   if (!Number.isFinite(limit) || limit === 0) return limit;
-  const start = DateTime.fromMillis(now, { zone: prefs.timezone }).startOf(
-    "day",
-  );
-  const count = s.db
+  const start = DateTime.fromMillis(now, { zone: prefs.timezone }).startOf("day");
+  const row = s.db
     .prepare(
       `SELECT count(*) AS n FROM items WHERE kind='usage' AND json_extract(payload,'$.lane')=? AND json_extract(payload,'$.created')>=? AND json_extract(payload,'$.created')<?`,
     )
-    .get(lane, start.toMillis(), start.plus({ days: 1 }).toMillis())!;
-  return Math.max(0, limit - Number(count.n));
+    .get(lane, start.toMillis(), start.plus({ days: 1 }).toMillis()) as { n?: number } | undefined;
+  return Math.max(0, limit - Number(row?.n ?? 0));
 }
 
 export function canQueueWake(store: Store, now = Date.now()) {
@@ -68,7 +67,7 @@ function quotaMessage(key: QuotaKey, limit: number) {
 export class Budget {
   private store: Store;
   private id: string;
-  private chat: string;
+  private conversationId: string;
   private lane: Lane;
   private usage = {
     requests: 0,
@@ -84,44 +83,59 @@ export class Budget {
     reported: false,
   };
   private taskId?: string;
+
   constructor(
     s: Store,
     runId: string,
-    chat: string,
+    conversationId: string,
     lane: Lane,
     taskId?: string,
   ) {
     this.taskId = taskId;
     this.store = s;
-    this.chat = chat;
+    this.conversationId = conversationId;
     this.lane = lane;
     this.id = "usage_" + runId;
+    const existing = s.get(this.id);
+    if (existing?.kind === "usage") {
+      const current = this.usage as unknown as Record<string, number | boolean>;
+      for (const key of Object.keys(current))
+        current[key] = existing[key] ?? current[key];
+    }
     if (lane !== "interactive" && allowance(s, lane) === 0) {
       const key = dailyKey[lane];
       throw new Problem(quotaMessage(key, quota(s.prefs(), key)), 429);
     }
-    s.put("usage", { chat, runId, lane, ...this.usage }, this.id);
+    s.put("usage", {
+      conversationId,
+      runId,
+      lane,
+      ...this.usage,
+    }, this.id);
   }
+
   tool() {
     this.store.patch(this.id, { tools: ++this.usage.tools });
   }
+
   compact(recovery: boolean) {
     if (recovery) this.usage.recoveries++;
     this.usage.compactions++;
     this.store.patch(this.id, this.usage);
   }
+
   request(kind: "reply" | "summary" = "reply") {
-    const u = this.usage;
+    const usage = this.usage;
     const prefs = this.store.prefs();
     const tokens = quota(prefs, "tokens");
     const cost = quota(prefs, "cost");
-    if (newInputTokens(u) + u.output >= tokens) {
+    if (newInputTokens(usage) + usage.output >= tokens) {
       const message = quotaMessage("tokens", tokens);
       throw this.taskId
         ? new TaskLimit("budget_exhausted", message)
         : new Problem(message, 429);
     }
-    if (u.cost >= cost) {
+    if (usage.cost >= cost) {
       const message = quotaMessage("cost", cost);
       throw this.taskId
         ? new TaskLimit("cost_exhausted", message)
@@ -130,13 +144,14 @@ export class Budget {
     const calls = this.taskId
       ? charge(this.store, this.taskId, 1, 0)
       : Infinity;
-    if (kind === "summary") u.summaryRequests++;
+    if (kind === "summary") usage.summaryRequests++;
     this.store.patch(this.id, {
-      requests: ++u.requests,
-      summaryRequests: u.summaryRequests,
+      requests: ++usage.requests,
+      summaryRequests: usage.summaryRequests,
     });
     if (prefs.tellBudget === "always" && Number.isFinite(calls)) return calls;
   }
+
   record(usage: {
     input: number;
     output: number;
@@ -152,6 +167,7 @@ export class Budget {
     this.usage.reported = true;
     this.store.patch(this.id, this.usage);
   }
+
   recordContext(used?: number, window?: number) {
     const validUsed =
       typeof used === "number" && Number.isFinite(used) && used >= 0
@@ -167,15 +183,15 @@ export class Budget {
       ...(validWindow !== undefined ? { contextWindow: validWindow } : {}),
     });
     if (this.lane === "background") return;
-    const current = this.store.get(this.chat);
+    const current = this.store.get(this.conversationId);
     if (!current) return;
-    const prev = current.contextUsage as
+    const previous = current.contextUsage as
       | { used?: number; window?: number }
       | undefined;
-    this.store.patch(this.chat, {
+    this.store.patch(this.conversationId, {
       contextUsage: {
-        used: validUsed ?? prev?.used,
-        window: validWindow ?? prev?.window,
+        used: validUsed ?? previous?.used,
+        window: validWindow ?? previous?.window,
         lastSeq: current.lastSeq || 0,
         updated: Date.now(),
       },

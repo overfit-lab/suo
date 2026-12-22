@@ -3,12 +3,12 @@ import type { Store } from "../storage/index.ts";
 export function timeline(s: Store) {
   return s.db
     .prepare(
-      `SELECT r.id,r.kind,r.chat,
+      `SELECT r.id,r.kind,r.conversation,
     coalesce(nullif(r.payload->>'title',''),t.payload->>'title','运行') AS title,
     substr(r.payload->>'outcome',1,240) AS outcome,
     r.payload->>'status' AS status,coalesce(r.payload->>'at',r.payload->>'created') AS start,
     coalesce(r.payload->>'until',r.updated) AS finish
-    FROM items r LEFT JOIN items t ON t.id=coalesce(r.payload->>'taskId',r.chat)
+    FROM items r LEFT JOIN items t ON t.id=coalesce(r.payload->>'taskId',r.conversation)
     WHERE r.kind IN ('run','attempt','sleep','check') AND (r.kind!='run' OR r.payload->>'taskId' IS NULL)
     ORDER BY r.updated DESC LIMIT 1500`,
     )
@@ -16,7 +16,7 @@ export function timeline(s: Store) {
     .map((row) => ({
       id: String(row.id),
       kind: String(row.kind),
-      chat: String(row.chat),
+      conversationId: String(row.conversation),
       status: String(row.status),
       outcome: row.outcome ? String(row.outcome) : undefined,
       title: String(row.title),

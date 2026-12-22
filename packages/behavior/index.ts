@@ -62,15 +62,15 @@ export class Tree {
   rules() {
     return this.store.all("rule", undefined, -1);
   }
-  forAgent(_chat: string) {
+  forAgent(_conversationId: string) {
     return treeForAgent(rootOf(this.store, this.rules()));
   }
-  hasEventOverride(chat: string, trigger: string) {
+  hasEventOverride(conversationId: string, trigger: string) {
     const choice = decide(
       this,
       "event",
       trigger,
-      chat,
+      conversationId,
       { event: { kind: trigger } },
       false,
     );
@@ -78,7 +78,7 @@ export class Tree {
   }
   recordTrace(
     { run, entries, revision }: ReturnType<typeof evaluation>,
-    chat: string,
+    conversationId: string,
   ) {
     const versions: Record<string, number> = {};
     const trace = run.trace();
@@ -91,10 +91,16 @@ export class Tree {
         ([id]) => entries.has(id) && !entries.get(id)?.rule,
       ),
     );
-    saveTreeCooldowns(this.store, chat, revision, values);
+    saveTreeCooldowns(this.store, conversationId, revision, values);
     this.store.put(
       "treeTrace",
-      { trace, treeRevision: revision, versions, chat, phase: run.facts.phase },
+      {
+        trace,
+        treeRevision: revision,
+        versions,
+        conversationId,
+        phase: run.facts.phase,
+      },
       "last_tree_trace",
     );
   }
@@ -104,7 +110,7 @@ export class Tree {
     rule?: Item,
     revision?: number,
   ) {
-    this.store.need(origin, "chat");
+    this.store.need(origin, "conversation");
     const mode = this.store.prefs()["learning.mode"];
     if (!byOwner) {
       ensure(learningCapabilities(mode).author, "学习已暂停");
@@ -144,7 +150,8 @@ export class Tree {
     return this.store.tx(() => {
       const rule = this.deletionTarget(origin, id, revision, byOwner);
       for (const row of this.store.all("ruleCooldown")) {
-        if (row.id === ruleCooldownId(rule, row.chat)) this.store.del(row.id);
+        if (row.id === ruleCooldownId(rule, row.conversationId))
+          this.store.del(row.id);
       }
       this.activity.clear(rule.id);
       this.store.del(rule.id);
@@ -224,7 +231,7 @@ export class Tree {
     );
   }
   learn(
-    chat: string,
+    conversationId: string,
     title: string,
     definition: unknown,
     key: string,
@@ -239,14 +246,18 @@ export class Tree {
       return;
     return this.store.tx(() => {
       const rule = this.save(
-        chat,
+        conversationId,
         title,
         definition,
         undefined,
         undefined,
         false,
       );
-      this.store.put("admission", { chat, rule: rule.id }, id);
+      this.store.put(
+        "admission",
+        { conversationId, rule: rule.id },
+        id,
+      );
       return this.store.patch(rule.id, { source });
     });
   }
@@ -328,10 +339,10 @@ export class Tree {
   reset(revision: number) {
     return resetTree(this.store, revision);
   }
-  decide(phase: string, on: string, chat: string, facts: Facts) {
-    return decide(this, phase, on, chat, facts);
+  decide(phase: string, on: string, conversationId: string, facts: Facts) {
+    return decide(this, phase, on, conversationId, facts);
   }
-  evaluate(phase: string, on: string, chat: string, facts: Facts) {
-    return this.decide(phase, on, chat, facts).selected;
+  evaluate(phase: string, on: string, conversationId: string, facts: Facts) {
+    return this.decide(phase, on, conversationId, facts).selected;
   }
 }

@@ -1,5 +1,4 @@
 import { ProjectPicker } from "./ProjectPicker";
-import { canChooseProject } from "../../../packages/contracts/project";
 import { Progress } from "./Activity";
 import { ApprovalCard } from "./ApprovalCard";
 import {
@@ -128,23 +127,14 @@ export function Chat(work: Workspace) {
         >
           <MessageGroup className="column thread">
             {error && <p>{error.message}</p>}
-            {branch && chat.mode === "fork" && (
+            {branch?.seed && chat.forkFrom && (
               <Collapsible>
                 <CollapsibleTrigger>
-                  分支起点 ·{" "}
-                  {
-                    data.chats.find(
-                      (row) => row.id === chat.sourceConversationId,
-                    )?.title
-                  }{" "}
-                  · 第 {chat.throughSeq} 条
+                  分支起点 · {branch.seed.sourceTitle} · 第{" "}
+                  {branch.seed.throughSeq} 条
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  {branch.snapshot.map((msg: Message) => (
-                    <p key={msg.id}>
-                      {msg.role === "user" ? "我" : name} · {msg.text}
-                    </p>
-                  ))}
+                  <p>{branch.seed.summary || "分支起点暂无摘要"}</p>
                 </CollapsibleContent>
               </Collapsible>
             )}
@@ -361,12 +351,8 @@ export function Chat(work: Workspace) {
                 >
                   <Paperclip />
                 </IconButton>
-                {chat.id === "main" && !chat.shared ? (
-                  <ProjectPicker work={work} position="composer" />
-                ) : (
-                  canChooseProject(chat) && (
-                    <ProjectPicker work={work} position="draft" />
-                  )
+                {chat.id === "new" && (
+                  <ProjectPicker work={work} position="draft" />
                 )}
                 <ComposerOptions {...{ chat, data, edit, show, panel }} />
                 <ContextMeter

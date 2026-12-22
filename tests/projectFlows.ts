@@ -24,7 +24,7 @@ export async function projectFlows({
   try {
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.goto(url + "/");
-    const count = core.s.all("chat").length;
+    const count = core.s.all("conversation").length;
     const select = (name: string) =>
       page.getByRole("menuitem", { name }).click();
     await button("本次消息的项目 · 默认项目").click();
@@ -77,7 +77,7 @@ export async function projectFlows({
         buffer: Buffer.from("测试"),
       });
     await page.getByText("资料.txt", { exact: true }).first().waitFor();
-    assert.equal(core.s.all("chat").length, count);
+    assert.equal(core.s.all("conversation").length, count);
     await message.fill("请在副本中整理");
     await message.press("Enter");
     await button("聊天项目 · 写作").waitFor();
@@ -86,7 +86,7 @@ export async function projectFlows({
     assert.equal(chat.projectId, project.id);
     assert.notEqual(chat.copy.directory, directory);
     assert.equal(core.s.messages(id)[0].meta.files.length, 1);
-    assert.equal(core.s.all("chat").length, count + 1);
+    assert.equal(core.s.all("conversation").length, count + 1);
     await capture("suo-project-fixed");
     await button("按项目筛选").click();
     await page
@@ -98,7 +98,7 @@ export async function projectFlows({
     await select("默认项目");
     await button("选择项目 · 默认项目").waitFor();
     assert.equal(core.s.need(id).projectId, project.id);
-    assert.equal(core.s.all("chat").length, count + 1);
+    assert.equal(core.s.all("conversation").length, count + 1);
     await page.goto(url + "/");
     await page.setViewportSize({ width: 320, height: 720 });
     await button("本次消息的项目 · 默认项目").waitFor();

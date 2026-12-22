@@ -3,7 +3,7 @@ import { resolveTimezone } from "../../packages/context/time.ts";
 import {
   effectTitles,
   type Effect,
-} from "../../packages/permissions/effects.ts";
+} from "../../packages/policy/effects.ts";
 import type { Store } from "../../packages/storage/index.ts";
 
 export const QQ_APPROVAL_QUERY = "待审批";
@@ -56,9 +56,22 @@ export function approvalReminder(s: Store, approval: Item) {
   const task = taskId ? s.get(taskId) : undefined;
   let messageId: string | undefined;
   if (taskId) {
-    if (task?.kind !== "task" || task.chat !== approval.chat) return;
-    messageId = task.source;
-  } else if (run?.kind === "run" && run.chat === approval.chat) {
+    if (
+      task?.kind !== "task" ||
+      task.conversationId !== approval.conversationId
+    )
+      return;
+    const origin = task.origin;
+    messageId =
+      origin && typeof origin === "object" && "messageId" in origin
+        ? typeof origin.messageId === "string"
+          ? origin.messageId
+          : undefined
+        : undefined;
+  } else if (
+    run?.kind === "run" &&
+    run.conversationId === approval.conversationId
+  ) {
     messageId = run.messageId;
   }
   if (!messageId) return;

@@ -6,6 +6,7 @@ import { Store, digest, uid } from "../storage/index.ts";
 import { blackboard, observe } from "../autonomy/index.ts";
 import type { Life } from "../core/life.ts";
 import { read } from "../behavior/evaluator.ts";
+
 export const noticeLinkSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("url"),
@@ -20,8 +21,8 @@ export const noticeLinkSchema = z.discriminatedUnion("kind", [
     label: z.string().min(1).max(40).optional(),
   }),
   z.object({
-    kind: z.literal("chat"),
-    chat: z.string().min(1).max(120),
+    kind: z.literal("conversation"),
+    conversationId: z.string().min(1).max(120),
     label: z.string().min(1).max(40).optional(),
   }),
 ]);
@@ -30,10 +31,7 @@ export type NoticeLink = z.infer<typeof noticeLinkSchema>;
 const schema = z
   .object({
     kind: z.string().regex(/^[\w.:-]{1,100}$/),
-    id: z
-      .string()
-      .min(1)
-      .default(() => uid("event")),
+    id: z.string().min(1).default(() => uid("event")),
     source: z.string().default("runtime"),
     occurredAt: z.number().default(() => Date.now()),
     correlationId: z.string().optional(),
@@ -47,7 +45,6 @@ const schema = z
         schedule: z.string().optional(),
         task: z.string().optional(),
         approval: z.string().optional(),
-        targetChat: z.string().optional(),
         ref: z.string().optional(),
       })
       .optional(),
@@ -63,56 +60,60 @@ const schema = z
   .passthrough();
 export type EventInput = z.input<typeof schema>;
 export type AgentEvent = z.output<typeof schema>;
-export function eventFacts(work: Life, chat: string, input: EventInput) {
+
+export function eventFacts(work: Life, conversationId: string, input: EventInput) {
   const event = schema.parse(input);
   event.correlationId ??= event.id;
   const facts = {
-    ...blackboard(work.s, chat, event.occurredAt, work.live.has(chat)),
+    ...blackboard(work.s, conversationId, event.occurredAt, work.live.has(conversationId)),
     event,
     source: event.source,
     action: event.action,
   };
   return facts;
 }
-export function enqueue(s: Store, chat: string, input: EventInput) {
+
+export function enqueue(s: Store, conversationId: string, input: EventInput) {
   const event = schema.parse(input);
-  const id = "delivery_" + digest([chat, event.kind, event.id]);
-  if (!s.get(id)) s.put("delivery", { chat, event, status: "queued" }, id);
+  const id = "delivery_" + digest([conversationId, event.kind, event.id]);
+  if (!s.get(id))
+    s.put("delivery", { conversationId, event, status: "queued" }, id);
 }
+
 export async function deliver(work: Life) {
   for (const row of work.s.byStatus("delivery", "queued")) {
     try {
-      await work.post(row.chat, row.event);
+      await work.post(row.conversationId, row.event);
       work.s.del(row.id);
     } catch {
       work.s.patch(row.id, { status: "needs_review" });
     }
   }
 }
-// Ignore delivery-specific IDs. Escalations have their own stable identity
-// even when a later message uses different wording.
+
 export function repeatedEvent(
   work: Life,
-  chat: string,
+  conversationId: string,
   event: AgentEvent,
   route: string,
 ) {
   const escalation = event.kind === "skill.escalated" && event.skillId;
   if (!escalation && route !== "none") {
-    work.unhandled.delete(chat);
+    work.unhandled.delete(conversationId);
     return;
   }
   const { id, occurredAt, correlationId, cause, ...payload } = event;
   const key = digest(escalation ? [event.skillId, event.trigger] : payload);
-  const next = work.unhandled.get(chat) ?? repetition<string>();
-  work.unhandled.set(chat, next);
+  const next = work.unhandled.get(conversationId) ?? repetition<string>();
+  work.unhandled.set(conversationId, next);
   const count = next(key);
-  if (count) work.unhandled.delete(chat);
+  if (count) work.unhandled.delete(conversationId);
   return count;
 }
+
 export function record(
   work: Life,
-  chat: string,
+  conversationId: string,
   facts: ReturnType<typeof eventFacts>,
   route: string,
   ruleIds: string[],
@@ -120,14 +121,14 @@ export function record(
   status = "completed",
 ) {
   const { event } = facts;
-  const key = "decision_" + digest([chat, phase, event.kind, event.id]);
+  const key = "decision_" + digest([conversationId, phase, event.kind, event.id]);
   if (work.s.get(key)) return;
   const { text, ...meta } = event;
   work.s.tx(() => {
     work.s.put(
       "decision",
       {
-        chat,
+        conversationId,
         phase,
         status,
         title: event.kind,
@@ -136,23 +137,24 @@ export function record(
         route,
         repeated:
           phase === "event" && status === "completed"
-            ? repeatedEvent(work, chat, event, route)
+            ? repeatedEvent(work, conversationId, event, route)
             : undefined,
         ruleIds,
         facts: { ...facts, event: meta },
       },
       key,
     );
-    if (phase === "event") observe(work.s, chat, event.kind, event.id);
+    if (phase === "event") observe(work.s, conversationId, event.kind, event.id);
   });
   return key;
 }
+
 export function dedupeKey(
   paths: string[] | undefined,
   facts: ReturnType<typeof eventFacts>,
 ) {
   const fields = paths?.map((path) => read(facts, path));
-  return fields?.length && fields.every((v) => v !== undefined)
+  return fields?.length && fields.every((value) => value !== undefined)
     ? fields
     : facts.event.id;
 }

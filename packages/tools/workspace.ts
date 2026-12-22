@@ -1,25 +1,32 @@
-import { fileTracker } from "../permissions/snapshots.ts";
-import { assertWritable } from "../permissions/projects.ts";
-import { containsPath, type Workspace } from "../permissions/directories.ts";
-import type { WorkspaceAccess } from "../contracts/index.ts";
-import { sensitivePath } from "../contracts/workspace.ts";
-import { checkProjectTargets } from "../permissions/mode.ts";
-import { credentialPath } from "../permissions/effects.ts";
+import { fileTracker, type Track } from "../policy/snapshots.ts";
+import { credentialPath } from "../policy/effects.ts";
 import { processTools } from "./process.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import { openWorkspaceHost } from "../host/open.ts";
 import { locate, resolveLocalPath } from "../host/paths.ts";
+import { canonical, containsPath } from "../workspaces/paths.ts";
 import type { Host } from "../host/types.ts";
 import { isAbsolute, join, relative } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
-import { ensure, type Store } from "../storage/index.ts";
+import { ensure } from "../storage/index.ts";
+import type { Life } from "../core/life.ts";
+import type { RunContext } from "../contracts/run.ts";
+import type { WorkspaceRef } from "../workspaces/types.ts";
 import type { Expose } from "./index.ts";
 import { filePath, readOffset } from "./fields.ts";
 import { runPiEdit, runPiRead, runPiWrite } from "./piCoding.ts";
+import { WorkspaceGuidance } from "./workspaceGuidance.ts";
 
 const file = filePath;
 const folder = file.default(".");
+
+function resolved(root: string, path: string, remote = false) {
+  if (!remote) return resolveLocalPath(root, path);
+  if (path === ".") return root;
+  if (path.startsWith("/")) return path;
+  return root.replace(/\/+$/, "") + "/" + path;
+}
 
 async function* entries(
   host: Host,
@@ -44,7 +51,8 @@ async function* entries(
       ensure(--budget >= 0, "Directory is too large; narrow the search");
       if (
         !local &&
-        (sensitivePath.test(item.name) || /[\\:\x00-\x1f]|[. ]$/.test(item.name))
+        (/^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))/i.test(item.name) ||
+          /[\\:\x00-\x1f]|[. ]$/.test(item.name))
       )
         continue;
       const child =
@@ -53,6 +61,7 @@ async function* entries(
           : isAbsolute(dir)
             ? join(dir, item.name)
             : dir + "/" + item.name;
+      if (credentialPath(child)) continue;
       if (
         deep &&
         item.folder &&
@@ -67,31 +76,36 @@ async function* entries(
 
 export function workspaceTools(
   expose: Expose,
-  store: Store,
-  chat: string,
-  signal: AbortSignal,
-  access: WorkspaceAccess,
-  workspace: Workspace,
-  source: string | undefined,
-  inspectCommands = false,
+  work: Life,
+  run: RunContext,
 ) {
-  const track = fileTracker(store, chat, source, workspace);
-  async function open() {
-    signal.throwIfAborted();
-    return openWorkspaceHost(store, workspace, chat);
-  }
+  const workspace = run.workspace;
+  if (!workspace) return;
+  const ws: WorkspaceRef = workspace;
+  const { s } = work;
+  const conversationId = run.conversationId ?? "main";
+  const track =
+    run.role === "primary" && run.messageId
+      ? fileTracker(s, conversationId, run.messageId, workspace)
+      : undefined;
+  const open = async () =>
+    openWorkspaceHost(s, workspace, conversationId);
+  const guidance = new WorkspaceGuidance(work, run, workspace, open);
   const page = {
     path: folder.describe("Directory path"),
     offset: readOffset(5000),
   };
-  for (const name of ["ls", "find", "grep"]) {
+  const targetPaths = (args: Record<string, unknown>) => [
+    typeof args.path === "string" ? args.path : ".",
+  ];
+  for (const name of ["ls", "find", "grep"] as const) {
     expose(
       name,
       {
         ls: "List workspace files.",
         find: "Find files by name under path; skips node_modules.",
         grep: "Search UTF-8 files for literal text and return lines; skips node_modules.",
-      }[name]!,
+      }[name],
       name === "ls"
         ? page
         : {
@@ -109,30 +123,31 @@ export function workspaceTools(
       async (a, active) => {
         let { host, root } = await open();
         const items = [];
-        let skipped = 0,
-          bytes = 0,
-          offset = a.offset,
-          scanned = 0;
+        let skipped = 0;
+        let bytes = 0;
+        let offset = Number(a.offset ?? 0);
+        let scanned = 0;
         for await (const entry of entries(host, root, a.path, name !== "ls")) {
+          active.throwIfAborted();
           if (++scanned % 32 === 0) {
             await setImmediate(undefined, { signal: active });
             ({ host, root } = await open());
           }
           if (name === "grep") {
             if (entry.folder) continue;
-            let txt: string;
+            let text: string;
             try {
-              txt = (await host.readText(root, entry.path)).content;
+              text = (await host.readText(root, entry.path)).content;
             } catch {
               skipped++;
               continue;
             }
-            bytes += Buffer.byteLength(txt);
+            bytes += Buffer.byteLength(text);
             ensure(bytes <= 24_000_000, "Too much text; narrow the directory");
             let line = 0;
-            for (const text of txt.split(/\r?\n/)) {
+            for (const row of text.split(/\r?\n/)) {
               line++;
-              const match = text.indexOf(a.query);
+              const match = row.indexOf(a.query);
               if (match === -1) continue;
               if (offset > 0) {
                 offset--;
@@ -141,7 +156,7 @@ export function workspaceTools(
               items.push({
                 path: entry.path,
                 line,
-                text: text.slice(Math.max(0, match - 60), match + 160),
+                text: row.slice(Math.max(0, match - 60), match + 160),
               });
               if (items.length === 32) break;
             }
@@ -157,13 +172,14 @@ export function workspaceTools(
           }
           if (items.length === 32) break;
         }
-        return {
+        const result = {
           items,
           skipped,
-          nextOffset: items.length === 32 ? a.offset + items.length : null,
+          nextOffset: items.length === 32 ? Number(a.offset ?? 0) + items.length : null,
         };
+        return guidance.attach(result, String(a.path ?? "."), "dir", active);
       },
-      { read: true },
+      { read: true, targets: targetPaths },
     );
   }
   expose(
@@ -186,54 +202,111 @@ export function workspaceTools(
     },
     async (a, active) => {
       const { host, root } = await open();
-      if (host.kind === "local") resolveLocalPath(root, a.path);
-      const env = createWorkspaceEnv(store, chat, workspace, host, root);
-      return runPiRead(a, env, active);
+      if (host.kind === "local") {
+        const target = resolveLocalPath(root, a.path);
+        ensure(!credentialPath(target), "Credentials are not accessible", 403);
+        const real = canonical(target);
+        ensure(!credentialPath(real), "Credentials are not accessible", 403);
+        ensure(
+          !containsPath(canonical(s.home), real) ||
+            containsPath(canonical(root), real),
+          "Private assistant data is not accessible",
+          403,
+        );
+        ensure(
+          !["/etc", "/proc", "/sys", "/dev", "/root"].some((dir) =>
+            containsPath(canonical(dir), real),
+          ),
+          "System files are not accessible",
+          403,
+        );
+        if (containsPath(root, target))
+          ensure(
+            containsPath(canonical(root), real),
+            "Only files inside the active workspace are accessible",
+            403,
+          );
+      }
+      const env = createWorkspaceEnv(s, workspace, host, root);
+      const result = await runPiRead(a, env, active);
+      return guidance.attach(result, a.path, "file", active);
     },
     {
       read: true,
-      effect: (a: { path?: string }) => {
-        if (workspace.ssh || !a?.path) return "read";
-        const target = resolveLocalPath(workspace.directory, a.path);
-        return credentialPath(target) ? "credentials" : "read";
-      },
-      approval: (a: { path?: string }) => {
-        if (workspace.ssh || !a?.path) return undefined;
-        const target = resolveLocalPath(workspace.directory, a.path);
-        return credentialPath(target) ? "读取敏感凭据文件" : undefined;
-      },
-      directory: workspace.directory,
-      namespace: workspace.namespace,
+      targets: (args) => [String(args.path ?? "")],
+      effect: "read",
     },
   );
-  if (access === "shell" || inspectCommands)
+  const canWrite =
+    (run.capability.workspace === "write" ||
+      run.capability.workspace === "shell") &&
+    run.mode !== "plan" &&
+    run.authority !== "other";
+  const canShell =
+    run.capability.workspace === "shell" && run.authority !== "other";
+  if (canShell)
     processTools(
       expose,
-      store,
-      chat,
-      signal,
-      workspace,
+      work,
+      run,
       open,
       track,
-      inspectCommands,
+      async (result, command, active) => {
+        const match = /(?:^|[;&|]\s*)cd\s+(["']?)([^"'\s;&|]+)\1/.exec(
+          command,
+        );
+        if (!match) return result;
+        return guidance.attach(result, match[2], "dir", active);
+      },
     );
-  if (access === "read") return;
+  else if (run.capability.workspace === "read" || canWrite) {
+    // File tools are registered below and no shell is exposed.
+  }
+  expose(
+    "workspace_guide",
+    "Read workspace instructions and available skills, optionally for a directory and paged by offset.",
+    {
+      path: folder,
+      offset: readOffset(),
+    },
+    (a, active) => guidance.guide(a.path, a.offset, active),
+    { read: true, targets: targetPaths },
+  );
+  expose(
+    "workspace_skill",
+    "Read an available skill file inside its skill directory, paged by offset.",
+    {
+      name: z.string().trim().min(1).max(128).describe("Skill name"),
+      file: z
+        .string()
+        .min(1)
+        .max(1000)
+        .default("SKILL.md")
+        .describe("File inside the skill directory"),
+      offset: readOffset(),
+    },
+    (a, active) => guidance.skill(a.name, a.file, a.offset, active),
+    { read: true },
+  );
+  if (!canWrite) return;
   async function withWritableEnv<T>(
     path: string,
     fn: (env: ReturnType<typeof createWorkspaceEnv>) => Promise<T>,
   ): Promise<T> {
     const { host, root } = await open();
-    assertWritable(store, chat, workspace);
     let trackPath: string | undefined;
     if (host.kind === "local") {
       const target = resolveLocalPath(root, path);
-      checkProjectTargets(store, root, [target], workspace.namespace);
-      if (containsPath(root, target)) trackPath = relative(root, target) || undefined;
+      if (target.startsWith(root.replace(/[\\/]+$/, "") + "/"))
+        trackPath = relative(root, target);
+      else if (target === root) trackPath = undefined;
     }
-    const finish = trackPath ? track(trackPath) : undefined;
+    const finish = track && trackPath ? track(trackPath) : undefined;
     let completed = false;
     try {
-      const result = await fn(createWorkspaceEnv(store, chat, workspace, host, root));
+      const result = await fn(
+        createWorkspaceEnv(s, ws, host, root),
+      );
       completed = true;
       return result;
     } finally {
@@ -241,27 +314,24 @@ export function workspaceTools(
     }
   }
   const writeApproval = {
-    effect: (a: { path?: string }) => {
-      if (workspace.ssh || !a?.path) return "change" as const;
-      const target = resolveLocalPath(workspace.directory, a.path);
-      if (credentialPath(target)) return "credentials" as const;
-      if (!containsPath(workspace.directory, target))
-        return "irreversible" as const;
-      return "change" as const;
+    targets: (args: Record<string, unknown>) => [String(args.path ?? "")],
+    effect: (args: Record<string, unknown>) => {
+      const path = typeof args.path === "string" ? args.path : "";
+      const target = resolved(workspace.root, path, !!workspace.ssh);
+      return credentialPath(target) ? ("credentials" as const) : ("change" as const);
     },
     approval: "修改文件",
-    directory: workspace.directory,
-    namespace: workspace.namespace,
   };
   expose(
     "write",
     "Create or overwrite a workspace file. Automatically creates parent directories.",
-    {
-      path: file,
-      content: z.string(),
+    { path: file, content: z.string() },
+    async (a, active) => {
+      const result = await withWritableEnv(a.path, (env) =>
+        runPiWrite(a, env, active),
+      );
+      return guidance.attach(result, a.path, "file", active);
     },
-    (a, active) =>
-      withWritableEnv(a.path, (env) => runPiWrite(a, env, active)),
     writeApproval,
   );
   expose(
@@ -276,7 +346,9 @@ export function workspaceTools(
               oldText: z
                 .string()
                 .min(1)
-                .describe("Exact text for one targeted replacement; must be unique in the original file"),
+                .describe(
+                  "Exact text for one targeted replacement; must be unique in the original file",
+                ),
               newText: z.string().describe("Replacement text"),
             })
             .strict(),
@@ -284,8 +356,12 @@ export function workspaceTools(
         .min(1)
         .describe("One or more non-overlapping targeted replacements"),
     },
-    (a, active) =>
-      withWritableEnv(a.path, (env) => runPiEdit(a, env, active)),
+    async (a, active) => {
+      const result = await withWritableEnv(a.path, (env) =>
+        runPiEdit(a, env, active),
+      );
+      return guidance.attach(result, a.path, "file", active);
+    },
     writeApproval,
   );
 }

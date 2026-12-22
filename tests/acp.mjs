@@ -170,7 +170,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
     const active = JSON.parse(content[0].text);
     const canEdit = tools.some((tool) => tool.name === "suo_tree_evolve");
-    if (canEdit) {
+    const inspectOnly =
+      process.argv.includes("--tools") || process.argv.includes("--prompt");
+    if (canEdit && !inspectOnly) {
       let prior;
       for (const template of ["初稿", "终稿"]) {
         const saved = await connection.callTool({
@@ -196,7 +198,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           })
         : config.engine === "pro"
           ? `${config.engine} ${config.depth} ${config.access} ${canEdit ? "writable" : "restricted"}`
-          : `${active.chat} ${tools.some((tool) => tool.name === "suo_skill_learn") ? "author" : "worker"}`;
+          : `${active.conversationId} ${tools.some((tool) => tool.name === "suo_skill_learn") ? "author" : "worker"}`;
     send({
       method: "session/update",
       params: {

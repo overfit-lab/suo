@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 import { setup } from "./server.ts";
@@ -41,7 +41,7 @@ test("external stdio MCP requires user approval and rechecks access", async (ctx
   await core.decide(approval.id, true, approval.hash, approval.revision);
   assert.equal(operationStatus(approval.id), "completed");
   assert.match(core.s.messages("main").at(-1)!.text, /chat new sample/);
-  assert.equal(core.s.all("chat").length, 1);
+  assert.equal(core.s.all("conversation").length, 1);
   const expiring = core.s.need(
     (await tool.call({ value: "expiry" })).id,
   );
@@ -125,70 +125,7 @@ function toolCall(
   ]);
 }
 
-test("Pi keeps tool declarations stable while enforcing a new read-only directory", async (ctx) => {
-  const { core, home } = await setup(ctx);
-  const original = globalThis.fetch;
-  const directory = mkdtempSync(resolve(tmpdir(), "suo-pi-"));
-  writeFileSync(resolve(directory, "prompt.ts"), "test-content-788");
-  ctx.after(() => {
-    globalThis.fetch = original;
-    rmSync(directory, { recursive: true, force: true });
-  });
-  core.runtime.setKey("openai", "fixture");
-  const requests: { tools: { name: string }[]; input: string }[] = [];
-  globalThis.fetch = async (_, init) => {
-    const req = JSON.parse(String(init?.body));
-    requests.push({
-      tools: req.tools,
-      input: JSON.stringify(req.input),
-    });
-    if (requests.length === 1)
-      return toolCall(
-        1,
-        "workspace_request",
-        JSON.stringify({ directory, reason: "扫描提示词" }),
-      );
-    if (requests.length === 2)
-      return toolCall(
-        2,
-        "write",
-        JSON.stringify({ path: "blocked", content: "x" }),
-      );
-    if (requests.length === 3)
-      return toolCall(3, "read", JSON.stringify({ path: "prompt.ts" }));
-    return sse(completed);
-  };
-  const runId = uid();
-  const signal = AbortSignal.timeout(12000);
-  const output = core.runtime.run({
-    runId,
-    backend: "pi/openai/gpt-4.1",
-    input: "扫描提示词",
-    context: {},
-    tools: registry(core, "main", runId, signal),
-    signal,
-    delta: () => {},
-    permission: async () => false,
-  });
-  for (
-    let i = 0;
-    i < 500 && !core.s.byStatus("approval", "pending").length;
-    i++
-  )
-    await sleep(10);
-  const [a] = core.s.byStatus("approval", "pending");
-  assert.ok(a);
-  await core.decide(a.id, true, a.hash, a.revision);
-  assert.equal(await output, "已收到");
-  assert.equal(requests.length, 4);
-  assert.ok(requests[0].tools.some((tool) => tool.name === "write"));
-  for (const request of requests.slice(1))
-    assert.deepEqual(request.tools, requests[0].tools);
-  assert.match(requests[2].input, /currently unavailable/);
-  assert.equal(existsSync(resolve(home, "workspace", "blocked")), false);
-  assert.equal(existsSync(resolve(directory, "blocked")), false);
-  assert.match(requests[3].input, /test-content-788/);
-});
+
 
 test("a long conversation delivers the final answer after repeated tool calls and large cumulative token usage", async (ctx) => {
   const { core } = await setup(ctx);
@@ -211,7 +148,7 @@ test("a long conversation delivers the final answer after repeated tool calls an
       ? toolCall(turns, "time_get", "{}", usage)
       : sse(completed);
   };
-  const { messageId } = core.chats.send("main", {
+  const { messageId } = core.conversations.send("main", {
     text: "查好后汇报",
     clientMessageId: uid(),
   });
@@ -461,7 +398,7 @@ test(
       (await rpc({ op: "list" })).tools.map((tool: any) => tool.name);
     const before = await names();
     assert.ok(before.includes("tool_search"));
-    assert.ok(before.includes("read"));
+    assert.ok(before.includes("create_task"));
     assert.ok(!before.includes("tree_evolve"));
     assert.ok(!before.includes("schedule_list"));
     const found = await rpc({

@@ -21,7 +21,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { NativeSelect } from "./components/ui/native-select";
 import { triggerOf } from "./treeConditions";
-import { LIFE_CHAT } from "./treeDraft";
+import { LIFE_CONVERSATION } from "./treeDraft";
 import { nodeKinds } from "./treeKinds";
 import { ancestors, type TreeItem } from "./treeModel";
 import { builtinSkillNames } from "./treeNames";
@@ -231,7 +231,7 @@ export function TreeEntryForm({
           ) : (
             <>
               <TreeInjectFields
-                scope={LIFE_CHAT}
+                scope={LIFE_CONVERSATION}
                 node={draft}
                 patch={patch}
               />
@@ -422,7 +422,7 @@ export function TreeAddEntryForm({
       <section className="bt-section">
         <h3>执行内容</h3>
         <TreeInjectFields
-          scope={LIFE_CHAT}
+          scope={LIFE_CONVERSATION}
           node={node}
           patch={patch}
         />

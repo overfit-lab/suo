@@ -2,12 +2,14 @@ import { saveRuleCooldowns } from "./cooldowns.ts";
 import { resolveSkill } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { automatedReply, canQueueAgent } from "../core/agent.ts";
+import { primaryRunContext } from "../execution/context.ts";
 import { queueReport } from "../tasks/reports.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
 import { ensure, Problem, digest } from "../storage/index.ts";
-import { type Node } from "../behavior/index.ts";
+import { type Node } from "./index.ts";
 import type { Item } from "../contracts/index.ts";
+import type { RunContext } from "../contracts/run.ts";
 import {
   type EventInput,
   type AgentEvent,
@@ -32,10 +34,12 @@ export type Cycle = {
   >;
   finish?: (failure?: unknown) => void;
 };
+
 export type Inbound = {
   readOnly?: boolean;
   response?: string;
   signal: AbortSignal;
+  runContext?: RunContext;
   agent?: string;
   model?: string;
   effort?: string;
@@ -50,16 +54,33 @@ export type Inbound = {
   ) => Promise<string | void>;
 };
 
+function eventRun(
+  work: Life,
+  conversationId: string,
+  event: AgentEvent,
+  runId?: string,
+): RunContext {
+  const message =
+    event.messageId && work.s.findMessage(event.messageId)
+      ? work.s.msg(event.messageId)
+      : undefined;
+  return primaryRunContext(work, conversationId, {
+    runId: runId ?? event.messageId ?? "behavior_" + event.id,
+    message,
+    source: event.source,
+  });
+}
+
 export async function post(
   this: Life,
-  chat: string,
+  conversationId: string,
   input: EventInput,
   phase = "event",
   owner?: AbortController,
 ) {
   const started = Promise.withResolvers<void>();
   const finished = this.fire(
-    chat,
+    conversationId,
     input,
     phase,
     undefined,
@@ -71,7 +92,7 @@ export async function post(
 
 export async function fire(
   this: Life,
-  chat: string,
+  conversationId: string,
   input: EventInput,
   phase = "event",
   inbound?: Inbound,
@@ -80,7 +101,7 @@ export async function fire(
   cycle?: Cycle,
 ) {
   const facts = {
-    ...eventFacts(this, chat, input),
+    ...eventFacts(this, conversationId, input),
     ...(cycle?.facts ?? {}),
     readOnly: inbound?.readOnly,
   };
@@ -89,13 +110,21 @@ export async function fire(
     this.tree,
     phase,
     event.kind,
-    chat,
+    conversationId,
     facts,
     true,
     cycle?.exclude,
   );
   const { run, entries, revision } = plan;
-  const key = record(this, chat, facts, "none", [], phase, "running");
+  const key = record(
+    this,
+    conversationId,
+    facts,
+    "none",
+    [],
+    phase,
+    "running",
+  );
   if (!key) return 0;
   const controller = cycle?.controller ?? new AbortController();
   const signal = inbound
@@ -119,7 +148,7 @@ export async function fire(
       digest([
         rule.id,
         rule.version,
-        chat,
+        conversationId,
         dedupeKey(rule.spec.dedupeBy, facts),
       ]);
     if (this.s.get(id)) return false;
@@ -129,7 +158,7 @@ export async function fire(
         this.s.put(
           "execution",
           {
-            chat,
+            conversationId,
             title: rule.title,
             ruleId: rule.id,
             eventId: event.id,
@@ -174,10 +203,10 @@ export async function fire(
           rule?.title ||
           "跟进";
         if (!rule)
-          return queueAgent(this, chat, text, event, agent, model, effort);
+          return queueAgent(this, conversationId, text, event, agent, model, effort);
         return automatedReply(
           this,
-          chat,
+          conversationId,
           text,
           event,
           agent,
@@ -187,10 +216,11 @@ export async function fire(
         );
       }
       return this.checkAction(
-        chat,
+        inbound.runContext ?? eventRun(this, conversationId, event),
         "agent_run",
         { source: event.source, event: event.kind, agent },
         active,
+        { effect: "read" },
       ).then(() => {
         active.throwIfAborted();
         return inbound.run(
@@ -211,7 +241,7 @@ export async function fire(
     if (node.type === "nothing" || node.type === "stop") return;
     return executeAction(
       this,
-      chat,
+      conversationId,
       entry,
       node,
       event,
@@ -232,7 +262,7 @@ export async function fire(
         versions,
         treeRevision: revision,
       });
-      this.tree.recordTrace(plan, chat);
+      this.tree.recordTrace(plan, conversationId);
       if (run.frames.get("root")?.status === "running") started?.();
     });
     if (
@@ -242,7 +272,7 @@ export async function fire(
       route === "none"
     ) {
       inbound.response = this.s.add(
-        chat,
+        conversationId,
         "assistant",
         "这条消息未交给模型。可在行为树的事件调度中开启「交给主助手」。",
         { replyTo: event.messageId },
@@ -262,14 +292,21 @@ export async function fire(
       trace: run.trace(),
       error: failure ? err(failure) : undefined,
       repeated:
-        phase === "event" ? repeatedEvent(this, chat, event, route) : undefined,
+        phase === "event"
+          ? repeatedEvent(this, conversationId, event, route)
+          : undefined,
     });
-    for (const [id, record] of hits) {
+    for (const [id, recordRow] of hits) {
       const frame = run.frames.get(id)!;
       const result = run.preview(id);
       const problem = frame.error;
-      saveRuleCooldowns(this.s, chat, entries.get(id)!.rule!, result.touched);
-      this.s.patch(record.id, {
+      saveRuleCooldowns(
+        this.s,
+        conversationId,
+        entries.get(id)!.rule!,
+        result.touched,
+      );
+      this.s.patch(recordRow.id, {
         status:
           frame.status === "cancelled"
             ? "cancelled"
@@ -286,25 +323,28 @@ export async function fire(
         ) &&
         !event.kind.startsWith("skill.")
       )
-        enqueue(this.s, chat, {
+        enqueue(this.s, conversationId, {
           kind: "skill.failed",
-          id: record.id,
+          id: recordRow.id,
           source: "skill",
           cause: event.id,
           correlationId: event.correlationId,
-          title: record.title,
+          title: recordRow.title,
         });
       if (failure)
-        this.s.inbox(chat, "自动化需要核对 · " + record.title, err(problem), {
-          ref: record.id,
-        });
+        this.s.inbox(
+          conversationId,
+          "自动化需要核对 · " + recordRow.title,
+          err(problem),
+          { ref: recordRow.id },
+        );
     }
   }
 }
 
 async function executeAction(
   work: Life,
-  chat: string,
+  conversationId: string,
   entry: Entry,
   node: Node,
   event: AgentEvent,
@@ -315,35 +355,47 @@ async function executeAction(
   const { rule } = entry;
   const fallbackTitle = entry.title ?? modelEntryTitle(entry);
   const text = node.text || fallbackTitle;
+  const actionRun = eventRun(work, conversationId, event);
   if (node.type === "remind") {
     const title = node.subject || fallbackTitle;
-    await work.checkAction(chat, "notify_owner", { title, text }, signal);
+    await work.checkAction(
+      actionRun,
+      "notify_owner",
+      { title, text },
+      signal,
+      { read: true },
+    );
     signal.throwIfAborted();
     s.once(
       key,
       { title, text },
       () =>
-        s.inbox(chat, title, text, {
+        s.inbox(conversationId, title, text, {
           rule: rule?.id,
           sourceLabel: event.notice?.sourceLabel,
           links: event.notice?.links,
           schedule: event.notice?.schedule,
           task: event.notice?.task,
           approval: event.notice?.approval,
-          targetChat: event.notice?.targetChat,
           ref: event.notice?.ref,
         }).id,
     );
     return;
   }
   if (node.type === "message") {
-    await work.checkAction(chat, "message_send", { text }, signal);
+    await work.checkAction(
+      actionRun,
+      "message_send",
+      { text },
+      signal,
+      { effect: "read" },
+    );
     signal.throwIfAborted();
     const id = s.once(
       key,
       { text },
       () =>
-        s.add(chat, "system", text, {
+        s.add(conversationId, "system", text, {
           rule: rule?.id,
           replyTo: event.messageId,
           schedule: event.scheduleId,
@@ -355,9 +407,20 @@ async function executeAction(
   }
   if (node.type === "skill") {
     const skill = resolveSkill(s, rule, node);
-    await work.checkAction(chat, "skill_run", { skillId: skill.id }, signal);
+    await work.checkAction(
+      actionRun,
+      "skill_run",
+      { skillId: skill.id },
+      signal,
+      { effect: "read" },
+    );
     const input = node.input ?? event;
-    const result = await work.skills.execute(chat, skill.id, input, signal);
+    const result = await work.skills.execute(
+      conversationId,
+      skill.id,
+      input,
+      signal,
+    );
     signal.throwIfAborted();
     ensure(
       (!rule ||
@@ -370,9 +433,9 @@ async function executeAction(
     if (result.status !== "ok") {
       const reason = String(result.reason || "缺少数据");
       const name = rule?.title || entry.title || skill.title;
-      const msg = `「${name}」需要核对。${reason}`;
+      const message = `「${name}」需要核对。${reason}`;
       if (result.status === "escalate" && event.kind !== "skill.escalated")
-        enqueue(s, chat, {
+        enqueue(s, conversationId, {
           kind: "skill.escalated",
           skillId: skill.id,
           trigger: event.kind,
@@ -380,9 +443,9 @@ async function executeAction(
           id: digest([rule?.id ?? entry.id, skill.id, event.id]),
           cause: event.id,
           correlationId: event.correlationId,
-          title: msg,
+          title: message,
         });
-      throw new Problem(msg);
+      throw new Problem(message);
     }
     return { value: result.data ?? result };
   }
@@ -390,7 +453,7 @@ async function executeAction(
 
 function queueAgent(
   work: Life,
-  chat: string,
+  conversationId: string,
   text: string,
   event: AgentEvent,
   agent?: string,
@@ -398,15 +461,17 @@ function queueAgent(
   effort?: string,
 ) {
   const s = work.s;
-  const id = "agent_" + digest([event.kind, event.id, chat]);
-  if (!canQueueAgent(work, chat, agent)) {
-    s.once(id, { chat, text }, () => s.inbox(chat, "需要处理", text));
+  const id = "agent_" + digest([event.kind, event.id, conversationId]);
+  if (!canQueueAgent(work, conversationId, agent)) {
+    s.once(id, { conversationId, text }, () =>
+      s.inbox(conversationId, "需要处理", text),
+    );
     return;
   }
   if (event.taskReport) {
     queueReport(
       s,
-      chat,
+      conversationId,
       event.taskReport,
       id,
       text === event.title ? "任务进展 · " + text : text,
@@ -416,8 +481,8 @@ function queueAgent(
     );
     return;
   }
-  work.chats.send(
-    chat,
+  work.conversations.send(
+    conversationId,
     {
       text:
         event.title && event.title !== text ? `${text} · ${event.title}` : text,

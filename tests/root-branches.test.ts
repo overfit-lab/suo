@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture, idle, input } from "./fixture.ts";
 import type { Suo } from "../packages/core/index.ts";
@@ -37,7 +37,7 @@ test("owner-created root branches handle events, survive a restart and allow def
     calls.push(req.input);
     return "助手已回复";
   };
-  const another = next.chats.new({ title: "其他聊天" });
+  const another = next.conversations.new({ title: "其他聊天" });
   assert.equal(await send(next, "项目链接", another.id), "请打开项目主页");
   assert.ok(next.tree.overview().lit.includes(`${branch.id}.1`));
   assert.deepEqual(calls, []);
@@ -64,7 +64,7 @@ test("owner-created root branches handle events, survive a restart and allow def
 
 test("an assistant can create and edit a top-level subtree scoped to its own chat", async (ctx) => {
   const { core } = fixture(ctx);
-  const peer = core.chats.new({ title: "其他聊天" });
+  const peer = core.conversations.new({ title: "其他聊天" });
   const tools = (chat: string) =>
     registry(core, chat, uid(), AbortSignal.timeout(10000));
   const mine = tools("main"),

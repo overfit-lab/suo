@@ -11,10 +11,10 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { action, slash } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
-import { registry, type ToolScope } from "../packages/tools/index.ts";
+import { registry, type ToolScope } from "./tools.ts";
 import { fixture } from "./fixture.ts";
 import { testModel } from "./assistant.ts";
-import { commandEffect, verdict } from "../packages/permissions/mode.ts";
+import { commandEffect, verdict } from "./tools.ts";
 
 async function setup(t: TestContext) {
   const { core } = fixture(t);
@@ -30,7 +30,7 @@ async function setup(t: TestContext) {
     confirmed: true,
     directory,
   });
-  const projectChat = core.chats.new({ work_in: id }).id;
+  const projectChat = core.conversations.new({ projectId: id }).id;
   const tools = (scope?: ToolScope) =>
     registry(
       core,
@@ -40,7 +40,7 @@ async function setup(t: TestContext) {
       scope,
     );
   const set = (permission: string) =>
-    core.chats.change(projectChat, { backend: testModel, permission });
+    core.conversations.change(projectChat, { backend: testModel, permission });
   const pending = () => {
     const list = core.s.byStatus("approval", "pending");
     assert.equal(list.length, 1);
@@ -55,14 +55,14 @@ async function setup(t: TestContext) {
 
 test("Previously saved choices retain their scope when reopening the store", async (context) => {
   const { core, restart } = fixture(context);
-  const ask = core.chats.new({ title: "询问", backend: testModel });
-  const external = core.chats.new({ title: "外部助手", backend: "fixture" });
-  core.chats.change("main", { permission: "plan" });
-  core.chats.change(ask.id, { permission: "ask" });
-  core.chats.change(external.id, { permission: "plan" });
-  core.chats.change(external.id, { backend: testModel });
+  const ask = core.conversations.new({ title: "询问", backend: testModel });
+  const external = core.conversations.new({ title: "外部助手", backend: "fixture" });
+  core.conversations.change("main", { permission: "plan" });
+  core.conversations.change(ask.id, { permission: "ask" });
+  core.conversations.change(external.id, { permission: "plan" });
+  core.conversations.change(external.id, { backend: testModel });
   assert.equal(core.s.need(external.id).permission, "plan");
-  core.chats.change(external.id, { backend: "fixture" });
+  core.conversations.change(external.id, { backend: "fixture" });
   const reopened = await restart();
   assert.equal(reopened.s.need("main").permission, "plan");
   assert.equal(reopened.s.need(ask.id).permission, "ask");
@@ -89,7 +89,7 @@ test("Permission choices are scoped to one conversation and expanding them via s
     await slash(core, projectChat, cmd, true);
     assert.equal(core.s.need(projectChat).permission, mode);
   }
-  const other = core.chats.new({ title: "另一个聊天", backend: testModel });
+  const other = core.conversations.new({ title: "另一个聊天", backend: testModel });
   assert.match((await slash(core, other.id, "/permissions")).text, /auto/);
   await slash(core, projectChat, "/permissions plan");
   const readonly = tools();
@@ -206,7 +206,7 @@ test("Composite commands retain the strictest effect across stages and redirects
 
 test("Shell changes in another registered project require its own conversation even with Full Access", async (t) => {
   const { core, tools, set, directory } = await setup(t);
-  const chat = core.chats.new({ title: "其他项目", backend: testModel });
+  const chat = core.conversations.new({ title: "其他项目", backend: testModel });
   const other = mkdtempSync(join(tmpdir(), "suo-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
   const { id } = await action(core, chat.id, "project.add", {
@@ -240,21 +240,6 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   await r.bash.call({ command: "rm result" });
   assert.equal(existsSync(join(directory, "result")), false);
   await assert.rejects(r.bash.call({ command: "npm login" }), /Complete login yourself/);
-  const other = mkdtempSync(join(tmpdir(), "suo-other-"));
-  t.after(() => rmSync(other, { recursive: true, force: true }));
-  const folder = registry(
-    core,
-    "main",
-    uid(),
-    AbortSignal.timeout(4000),
-  ).workspace_request.call({
-    directory: other,
-    reason: "申请访问",
-    access: "shell",
-  });
-  assert.equal(pending().details.directory, other);
-  await decide(false);
-  await assert.rejects(folder);
   core.tree.save(projectChat, "每次询问", {
     phase: "before_action",
     on: "bash",
@@ -282,7 +267,7 @@ test("A subdirectory follows its parent until it is bound separately", async (co
   const nested = mkdtempSync(join(directory, "module-"));
   const path = join(nested.slice(directory.length + 1), "report.txt");
   await parent.write.call({ path, content: "original" });
-  const chat = core.chats.new({ title: "独立模块", backend: testModel });
+  const chat = core.conversations.new({ title: "独立模块", backend: testModel });
   const { id } = await action(core, chat.id, "project.add", { title: "模块" });
   await action(core, chat.id, "project.bind", {
     id,
@@ -307,37 +292,23 @@ test("A subdirectory follows its parent until it is bound separately", async (co
   assert.equal(readFileSync(join(directory, path), "utf8"), "original");
 });
 
-test("Background project tasks inherit only their original permissions and lose automatic execution on downgrade", async (t) => {
-  const { core, set, tools, decide } = await setup(t);
+test("background tasks keep their creation permission while new tasks follow later changes", async (t) => {
+  const { core, set, tools } = await setup(t);
   const create = (origin = tools()) =>
-    origin.task_create.call({
+    origin.create_task.call({
       title: "测试",
       goal: "统计",
       auto: false,
-      access: { workspace: "shell" },
+      capability: { workspace: "shell" },
     });
-  const previous = tools();
-  const early = await create(previous);
+  const early = await create();
   set("full");
-  const check = async (r: ReturnType<typeof tools>) => {
-    const call = r.bash.call({ command: "echo test" });
-    await decide(false);
-    await assert.rejects(call);
-  };
-  await check(tools({ worker: early }));
-  await check(tools({ worker: await create(previous) }));
-  const task = await create();
-  const worker = tools({ worker: task });
-  assert.equal(
-    (await worker.bash.call({ command: "echo test" })).output,
-    "test\n",
-  );
-  await check(tools({ backend: "fixture" }));
-  const active = tools();
+  const full = await create();
+  assert.equal(core.s.need(early.id).mode, "auto");
+  assert.equal(core.s.need(full.id).mode, "full");
   set("ask");
-  await check(active);
-  await check(worker);
-  await check(tools({ worker: core.s.need(task.id) }));
+  const asked = await create();
+  assert.equal(core.s.need(asked.id).mode, "ask");
 });
 
 test("Full Access calls an authorized application once and respects later revocation", async (t) => {

@@ -19,7 +19,7 @@ export function ApprovalCard({
   const workQuery = useWork(Boolean(taskId));
   const automation = useAutomation(row.type === "mcp");
   const task = taskId && workQuery.data?.tasks.find((t) => t.id === taskId);
-  const chat = data.chats.find((c) => c.id === row.chat);
+  const chat = data.conversations.find((c) => c.id === row.conversationId);
   async function decide(allow: boolean, persist = false) {
     if (busy) return;
     setBusy(true);

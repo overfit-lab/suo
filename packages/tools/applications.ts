@@ -1,38 +1,48 @@
-import { applicationEffect } from "../permissions/effects.ts";
+import { applicationEffect } from "../policy/effects.ts";
 import { ensure } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
+import type { RunContext } from "../contracts/run.ts";
 import type { Expose } from "./index.ts";
-export function applicationTools(work: Life, expose: Expose) {
+
+export function applicationTools(
+  work: Life,
+  run: RunContext,
+  expose: Expose,
+) {
   const { s } = work;
-  for (const conn of s.all("connector").filter((c) => c.enabled))
-    for (const tool of conn.tools.filter((t: any) =>
-      conn.allowed.includes(t.name),
+  const allowedConnectors = new Set(run.capability.mcp);
+  for (const connector of s.all("connector")) {
+    if (!connector.enabled || !allowedConnectors.has(connector.id)) continue;
+    for (const tool of connector.tools.filter((entry: { name: string }) =>
+      connector.allowed.includes(entry.name),
     )) {
+      const name = String(tool.name);
       expose(
-        tool.name,
+        name,
         String(tool.description).slice(0, 512),
         {},
-        (a) => {
-          const current = s.need(conn.id, "connector");
+        (args) => {
+          const current = s.need(connector.id, "connector");
           ensure(
             current.enabled &&
-              current.allowed.includes(tool.name) &&
+              current.allowed.includes(name) &&
               current.tools.some(
-                (entry: any) =>
-                  entry.name === tool.name && entry.hash === tool.hash,
+                (entry: { name: string; hash: string }) =>
+                  entry.name === name && entry.hash === tool.hash,
               ),
             "Connected tool authorization changed",
             403,
           );
-          work.mcp.validate(tool.schema, a);
-          return { connector: conn.id, hash: tool.hash };
+          work.mcp.validate(tool.schema, args);
+          return { connector: connector.id, hash: tool.hash };
         },
         {
           external: true,
-          connector: conn.id,
+          connector: connector.id,
           jsonSchema: tool.schema,
-          effect: (a) => applicationEffect(tool, a),
+          effect: (args) => applicationEffect(tool, args as Record<string, unknown>),
         },
       );
     }
+  }
 }

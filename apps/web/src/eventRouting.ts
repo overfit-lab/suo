@@ -1,7 +1,7 @@
 export type ServerEvent = {
   id?: number;
   type?: string;
-  chat?: string;
+  conversationId?: string;
   ref?: string;
 };
 
@@ -30,8 +30,10 @@ function keysForEvent(event: ServerEvent): readonly (readonly unknown[])[] {
   if (type === "refresh") return ALL_QUERY_KEYS;
   const dot = type.indexOf(".");
   const kind = dot === -1 ? type : type.slice(0, dot);
-  const chat = event.chat || "";
-  const messageKey: readonly unknown[] = chat ? ["messages", chat] : ["messages"];
+  const conversationId = event.conversationId || "";
+  const messageKey: readonly unknown[] = conversationId
+    ? ["messages", conversationId]
+    : ["messages"];
 
   if (type === "run.settled") {
     return [["shell"], messageKey, ["taskActivity"]];
@@ -43,7 +45,7 @@ function keysForEvent(event: ServerEvent): readonly (readonly unknown[])[] {
     case "native_step":
     case "run":
       return [messageKey, ["taskActivity"]];
-    case "chat":
+    case "conversation":
       return [["shell"]];
     case "approval":
     case "inbox":

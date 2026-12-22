@@ -10,22 +10,26 @@ import {
 import { dirname, join, relative } from "node:path";
 import { ignoredFolders } from "../contracts/workspace.ts";
 import { digest, ensure, type Store, uid } from "../storage/index.ts";
-import { canonical, containsPath, type Workspace } from "./directories.ts";
+import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
-  projectLookup,
-  projectWorkspace,
-  verifyWorkspace,
-} from "./projects.ts";
+  workspaceRef,
+  Workspaces,
+  type WorkspaceRef,
+} from "../workspaces/index.ts";
 import { credentialPath } from "./effects.ts";
 import type { Item } from "../contracts/index.ts";
 
 type Version = { hash: string; mode: number; data: string };
 type Change = { path: string; before?: Version; after?: string };
-const ignored = new Set(ignoredFolders);
+const ignored: Record<string, true> = Object.fromEntries(
+  ignoredFolders.map((folder) => [folder, true]),
+);
+
 function excluded(path: string) {
-  return path.split(/[\\/]/).some((part) => ignored.has(part));
+  return path.split(/[\\/]/).some((part) => ignored[part]);
 }
-function read(root: string, path: string) {
+
+function readFile(root: string, path: string) {
   const file = join(root, path);
   ensure(
     path &&
@@ -49,13 +53,32 @@ function read(root: string, path: string) {
     data: data.toString("base64"),
   };
 }
-function capture(s: Store, root: string, only?: string) {
+
+function boundOwners(s: Store, namespace?: string) {
+  return s
+    .all("project")
+    .filter(
+      (project) =>
+        project.binding &&
+        project.directory &&
+        (project.namespace ?? undefined) === namespace,
+    )
+    .sort((left, right) => String(right.directory).length - String(left.directory).length);
+}
+
+function capture(
+  s: Store,
+  workspace: WorkspaceRef,
+  only?: string,
+) {
+  const root = workspace.root;
   const versions = new Map<string, Version>();
+  const owners = boundOwners(s, workspace.namespace);
+  const owner = (path: string) => owners.find((project) => containsPath(String(project.directory), path));
   let size = 0;
-  const owner = projectLookup(s);
   function visit(path: string) {
     if (credentialPath(path)) return;
-    const version = read(root, path);
+    const version = readFile(root, path);
     if (!version) return;
     size += version.data.length;
     ensure(
@@ -67,7 +90,7 @@ function capture(s: Store, root: string, only?: string) {
   }
   function walk(dir: string) {
     for (const file of readdirSync(dir, { withFileTypes: true })) {
-      if (ignored.has(file.name) || credentialPath(file.name)) continue;
+      if (ignored[file.name] || credentialPath(file.name)) continue;
       const path = join(dir, file.name);
       if (file.isDirectory()) {
         if (owner(path)?.directory !== path) walk(path);
@@ -78,17 +101,19 @@ function capture(s: Store, root: string, only?: string) {
   else walk(root);
   return versions;
 }
+
 function diff(before: Map<string, Version>, after: Map<string, Version>) {
   const changes: Change[] = [];
   for (const path of new Set([...before.keys(), ...after.keys()])) {
-    const prev = before.get(path),
-      next = after.get(path);
+    const prev = before.get(path);
+    const next = after.get(path);
     if (prev?.hash !== next?.hash || prev?.mode !== next?.mode)
       changes.push({ path, before: prev, after: next?.hash });
   }
   return changes;
 }
-function write(root: string, path: string, value?: Version) {
+
+function writeFileVersion(root: string, path: string, value?: Version) {
   const file = join(root, path);
   if (!value) {
     rmSync(file, { force: true });
@@ -106,34 +131,32 @@ function write(root: string, path: string, value?: Version) {
     rmSync(temp, { force: true });
   }
 }
+
 function apply(s: Store, rows: Item[]) {
   const pending = new Map<
     string,
     { root: string; path: string; current?: Version; value?: Version }
   >();
+  const workspaces = new Workspaces(s);
   for (const row of rows) {
     const changes = (row.changes as Change[]).filter(
       ({ path }) => !excluded(path),
     );
     if (!changes.length) continue;
-    const root = verifyWorkspace(s, row.chat, row.grant);
-    const owner = projectLookup(s);
+    const grant = row.grant as WorkspaceRef;
+    const workspace = workspaces.require(grant.id);
+    workspaces.verify(workspace);
     for (const { path, before, after } of changes) {
-      const file = join(root, path);
-      ensure(
-        row.grant.copy || owner(file)?.id === row.grant.projectId,
-        "The project that owns the file changed",
-        409,
-      );
+      const file = join(workspace.root, path);
       const entry = pending.get(file);
-      const current = entry ? entry.value : read(root, path);
+      const current = entry ? entry.value : readFile(workspace.root, path);
       ensure(
         current?.hash === after,
         `The file was modified by another operation; check ${path} first`,
         409,
       );
       pending.set(file, {
-        root,
+        root: workspace.root,
         path,
         current: entry ? entry.current : current,
         value: before,
@@ -143,18 +166,19 @@ function apply(s: Store, rows: Item[]) {
   const changed = [];
   try {
     for (const step of pending.values()) {
-      write(step.root, step.path, step.value);
+      writeFileVersion(step.root, step.path, step.value);
       changed.push(step);
     }
   } catch (error) {
     for (const step of changed.reverse())
-      write(step.root, step.path, step.current);
+      writeFileVersion(step.root, step.path, step.current);
     throw error;
   }
   return changed.length;
 }
+
 export function snapshotList(s: Store) {
-  return s.db
+  const rows = s.db
     .prepare(
       `SELECT snapshot.id, project.id AS projectId, snapshot.payload->>'created' AS created,
               snapshot.payload->>'revision' AS revision
@@ -163,41 +187,58 @@ export function snapshotList(s: Store) {
          AND project.payload->>'binding'=snapshot.payload->>'$.grant.binding'
        ORDER BY snapshot.updated DESC`,
     )
-    .all()
-    .map(({ id, projectId, created, revision }) => ({
-      id: String(id),
-      projectId: String(projectId),
-      created: Number(created),
-      revision: Number(revision),
-    }));
+    .all();
+  return rows.map((value) => {
+    const row = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+    return {
+      id: String(row.id),
+      projectId: String(row.projectId),
+      created: Number(row.created),
+      revision: Number(row.revision),
+    };
+  });
 }
-export function checkpoint(s: Store, chat: string, project: Item) {
-  const grant = projectWorkspace(project);
-  ensure(grant && !grant.ssh, "Select a connected local directory");
-  const root = verifyWorkspace(s, chat, grant);
-  const files = [...capture(s, root)];
+
+export function checkpoint(s: Store, conversationId: string, project: Item) {
+  const workspaceRow = s.get(String(project.workspaceId ?? ""));
+  ensure(workspaceRow?.kind === "workspace", "Select a connected local project");
+  const grant = workspaceRef(workspaceRow);
+  ensure(!grant.ssh, "Select a connected local directory");
+  new Workspaces(s).verify(grant);
+  const files = [...capture(s, grant)];
   return s.put("snapshot", {
-    chat,
+    conversationId,
     projectId: project.id,
+    workspaceId: grant.id,
     grant,
     files,
     title: project.title,
   });
 }
+
 export function restore(s: Store, row: Item) {
-  const root = verifyWorkspace(s, row.chat, row.grant);
-  const current = capture(s, root);
+  const project = row.projectId ? s.get(String(row.projectId)) : undefined;
+  ensure(
+    project?.binding && project.binding === row.grant?.binding,
+    "Snapshot authorization changed; confirm the project directory again",
+    403,
+  );
+  const workspace = new Workspaces(s).require(String(row.workspaceId ?? row.grant?.id));
+  new Workspaces(s).verify(workspace);
+  const current = capture(s, workspace);
   const changes = diff(new Map(row.files), current);
   const backup = s.put("snapshot", {
-    chat: row.chat,
+    conversationId: row.conversationId,
     projectId: row.projectId,
-    grant: row.grant,
+    workspaceId: workspace.id,
+    grant: workspace,
     files: [...current],
     title: row.title,
   });
   const count = apply(s, [{ ...row, changes }]);
   return { count, backup: backup.id };
 }
+
 type Observation = {
   scope: string;
   path?: string;
@@ -221,21 +262,19 @@ function synchronize(target: Observation, source: Observation) {
 type Finish = (completed?: boolean) => void;
 export type Track = (path?: string) => Finish | undefined;
 
-// Use the exact grant used for the write. Background jobs close the change set on exit.
 export function fileTracker(
   s: Store,
-  chat: string,
+  conversationId: string,
   source: string | undefined,
-  grant: Workspace,
+  grant: WorkspaceRef,
 ): Track {
   const scope = JSON.stringify([
-    chat,
+    conversationId,
     source,
-    grant.directory,
+    grant.root,
     grant.identity,
     grant.projectId,
     grant.binding,
-    grant.copy?.ownerId,
   ]);
   const running = active.get(s) ?? new Set<Observation>();
   active.set(s, running);
@@ -247,7 +286,7 @@ export function fileTracker(
         (other) =>
           other.scope === scope && (!other.path || other.path === path),
       );
-      if (!covered) observation.files = capture(s, grant.directory, path);
+      if (!covered) observation.files = capture(s, grant, path);
       for (const other of running) synchronize(observation, other);
       running.add(observation);
     } catch {
@@ -256,12 +295,11 @@ export function fileTracker(
     return (completed = true) => {
       if (!running.delete(observation) || !completed) return;
       try {
-        const root = verifyWorkspace(s, chat, grant);
-        const files = capture(s, root, path);
+        const files = capture(s, grant, path);
         const changes = diff(observation.files, files);
         if (changes.length)
           s.put("fileChange", {
-            chat,
+            conversationId,
             source,
             grant,
             changes,
@@ -269,16 +307,21 @@ export function fileTracker(
           });
         for (const other of running) synchronize(other, { scope, path, files });
       } catch {
-        // Ignore files outside snapshot range.
+        // Ignore changes outside the snapshot range.
       }
     };
   };
 }
-export function rewindFiles(s: Store, chat: string, removed: Set<string>) {
+
+export function rewindFiles(
+  s: Store,
+  conversationId: string,
+  removed: Set<string>,
+) {
   const rows = s
-    .all("fileChange", chat)
-    .filter((r) => removed.has(r.source))
-    .sort((a, b) => b.order - a.order);
+    .all("fileChange", conversationId)
+    .filter((row) => removed.has(row.source))
+    .sort((left, right) => right.order - left.order);
   apply(s, rows);
   for (const row of rows) s.del(row.id);
 }

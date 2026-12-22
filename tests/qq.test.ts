@@ -121,7 +121,7 @@ test("QQ channel rejects everything when the whitelist is empty", async (ctx) =>
   await sleep(30);
   await idle(core);
   assert.equal(transport.sent.length, 0);
-  assert.equal(core.s.all("chat").length, 1);
+  assert.equal(core.s.all("conversation").length, 1);
   assert.equal(core.s.messages("main").length, 0);
   const status = qq.status();
   assert.deepEqual(status.allowedUsers, []);
@@ -163,7 +163,7 @@ test("QQ accounts, Web and CLI share main history and reply only to the originat
   await qq.stop();
 
   assert.deepEqual(
-    core.s.all("chat").map((chat) => chat.id),
+    core.s.all("conversation").map((chat) => chat.id),
     ["main"],
   );
   const users = core.s.messages("main").filter((row) => row.role === "user");
@@ -345,7 +345,7 @@ test("QQ channel keeps only recent unauthorized openids in memory", async (ctx) 
     false,
   );
   assert.ok(logs.every((line) => !line.includes("正文_")));
-  assert.equal(core.s.all("chat").length, 1);
+  assert.equal(core.s.all("conversation").length, 1);
   await qq.stop();
 });
 
@@ -406,7 +406,7 @@ test("QQ group @ events produce no chats, records or replies", async (ctx) => {
   );
   await sleep(50);
   await idle(core);
-  assert.equal(core.s.all("chat").length, 1);
+  assert.equal(core.s.all("conversation").length, 1);
   assert.equal(core.s.messages("main").length, 0);
   assert.equal(sent.length, 0);
   await qq.stop();

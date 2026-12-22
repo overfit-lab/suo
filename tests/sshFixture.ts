@@ -100,6 +100,6 @@ export async function bindRemote(
   });
   return {
     project: bound,
-    projectChat: core.chats.new({ work_in: bound.id }).id as string,
+    projectChat: core.conversations.new({ projectId: bound.id }).id as string,
   };
 }

@@ -1,34 +1,33 @@
 import { isUserSource, type Item } from "../contracts/index.ts";
+import type { Authority } from "../contracts/capability.ts";
 import { ensure, type Store } from "../storage/index.ts";
 
-export type Authority = "owner" | "own" | "other";
-
-// Only the host assigns message sources. A delegated call keeps its initiating source.
 export function sourceAuthority(
   s: Store,
-  chat: string,
+  conversationId: string,
   source?: string,
 ): Authority {
-  if (s.need(chat, "chat").shared) return "other";
-  if (!source) return "owner"; // Direct owner actions (CLI, web and local calls).
+  const conversation = s.need(conversationId, "conversation");
+  if (conversation.visibility === "shared") return "other";
+  if (!source) return "owner";
   const message = s.msg(source);
-  if (message.chat !== chat) return "other";
+  if (message.conversationId !== conversationId) return "other";
   if (isUserSource(message.source)) return "owner";
   return ["automation", "delegate", "worker", "system"].includes(message.source)
     ? "own"
     : "other";
 }
+
 export function runAuthority(
   s: Store,
-  chat: string,
+  conversationId: string,
   runId?: string,
-  taskId?: string,
 ): Authority {
-  if (s.need(chat, "chat").shared) return "other";
-  if (taskId) return s.need(taskId, "task").authority ?? "own";
   const run = runId ? s.get(runId) : undefined;
-  return sourceAuthority(s, chat, run?.messageId);
+  if (run?.authority) return run.authority as Authority;
+  return sourceAuthority(s, conversationId, run?.source);
 }
+
 export function requireAuthority(
   level: Authority,
   project: Item | undefined,

@@ -9,7 +9,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import type { Credentials } from "../storage/credentials.ts";
 import { digest, ensure, Problem, Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
-import { sanitize } from "../context/index.ts";
+import { sanitize } from "../conversations/index.ts";
 import { McpOAuth, type OAuthStatus } from "./mcpOauth.ts";
 
 const envRecord = z.record(z.string().min(1).max(128), z.string().max(4096));

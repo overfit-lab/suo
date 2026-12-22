@@ -8,9 +8,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Suo } from "../packages/core/index.ts";
 import { uid } from "../packages/storage/index.ts";
 import { installAssistant } from "./assistant.ts";
+import { testCore } from "./testCore.ts";
 export function fixture(ctx: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "suo-test-"));
-  let core = new Suo(home);
+  let core = testCore(new Suo(home));
   installAssistant(core);
   ctx.after(async () => {
     await core.close();
@@ -21,7 +22,7 @@ export function fixture(ctx: TestContext) {
     home,
     restart: async () => {
       await core.close();
-      core = new Suo(home);
+      core = testCore(new Suo(home));
       installAssistant(core);
       core.recover();
       return core;

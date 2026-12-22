@@ -15,7 +15,6 @@ import {
   Sun,
   Workflow,
 } from "lucide-react";
-import { canChooseProject } from "../../../packages/contracts/project";
 import { ProjectPicker } from "./ProjectPicker";
 import { InboxPopover } from "./InboxPopover";
 import { Dropdown, IconButton, type MenuItem } from "./components/Actions";
@@ -53,7 +52,7 @@ export function TopBar({
   const { data, chat, panel, go, show, back, backLabel, create } = work;
   const [chatsOpen, setChatsOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
-  const activeChats = data.chats.filter((row) => !row.archived);
+  const activeChats = data.conversations.filter((row) => !row.archived);
   const activeTasks = data.activeTaskCount;
   const isDark = work.theme === "dark";
   const toggleTheme = () => {
@@ -139,7 +138,7 @@ export function TopBar({
                 </Button>
               </Dropdown>
             )}
-            {chat.id !== "main" && !canChooseProject(chat) && (
+            {chat.id !== "new" && (
               <ProjectPicker work={work} position="header" />
             )}
           </>

@@ -1,4 +1,3 @@
-import type { GitView } from "../host/sandbox.ts";
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import {
@@ -12,32 +11,14 @@ import {
   sep,
 } from "node:path";
 import { ensure, Problem, type Store } from "../storage/index.ts";
-import { workspaceDirectory, type Item } from "../contracts/index.ts";
+import { workspaceDirectory } from "../contracts/workspace.ts";
 import {
   invalidPathCharacters,
   sensitivePath,
-  type SshTarget,
 } from "../contracts/workspace.ts";
+import type { Directory } from "./types.ts";
 
-export type Directory = {
-  directory: string;
-  identity: string;
-  namespace?: string;
-};
-export type Workspace = Directory & {
-  binding?: string;
-  projectId?: string;
-  copy?: {
-    source: Workspace;
-    ownerId: string;
-    worktree: boolean;
-    git?: GitView;
-  };
-  isolated?: boolean;
-  ssh?: SshTarget;
-};
-
-export function sameDirectory(current: Directory | Item, target: Directory) {
+export function sameDirectory(current: Directory, target: Directory) {
   return (
     current.directory === target.directory &&
     current.identity === target.identity

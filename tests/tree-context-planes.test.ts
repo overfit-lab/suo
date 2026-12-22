@@ -111,7 +111,8 @@ test("minimal incremental context_assembly adapts to private, shared, automation
 
   // 1. Private interactive chat gets personal incremental providers without wake schedule or plan guide.
   const chatDecision = tree.decide("context", "message", "main", {
-    context: { kind: "chat" },
+    context: { kind: "conversation" },
+    conversation: { visibility: "private" },
   });
   for (const field of ["memory", "skills", "tasks", "profile"])
     assert.ok(chatDecision.fields.includes(field), field);
@@ -124,8 +125,8 @@ test("minimal incremental context_assembly adapts to private, shared, automation
 
   // 2. Plan mode overlays the plan_context guidance text.
   const planDecision = tree.decide("context", "message", "main", {
-    context: { kind: "chat" },
-    chat: { permission: "plan", readOnly: true },
+    context: { kind: "conversation" },
+    conversation: { visibility: "private", permission: "plan" },
   });
   assert.ok(
     planDecision.actions.some(
@@ -135,14 +136,15 @@ test("minimal incremental context_assembly adapts to private, shared, automation
 
   // 3. Shared chat isolates all personal and wake providers.
   const sharedDecision = tree.decide("context", "message", "main", {
-    context: { kind: "chat" },
-    chat: { shared: true },
+    context: { kind: "conversation" },
+    conversation: { visibility: "shared" },
   });
   assert.deepEqual(sharedDecision.fields, []);
 
   // 4. Automation wake overlays schedules & intentions alongside personal context.
   const wakeDecision = tree.decide("context", "message", "main", {
     context: { kind: "automation" },
+    conversation: { visibility: "private" },
   });
   assert.ok(wakeDecision.fields.includes("schedules"));
   assert.ok(wakeDecision.fields.includes("intentions"));
@@ -222,15 +224,21 @@ test("approvals skip inbox while feed, email and delegated chat replies deliver 
 
   // Delegated child chat replies flow through default_notice -> event_reminder.
   core.runtime.run = async () => "子聊天分析结论";
-  const child = core.chats.new({ title: "子研究", relation: "new" }, "agent");
-  s.patch(child.id, { origin: "main" });
-  core.chats.send(child.id, { text: "请研究", clientMessageId: "c1" }, "delegate");
+  const child = core.conversations.new(
+    { title: "子研究", parentId: "main" },
+    "agent",
+  );
+  core.conversations.send(
+    child.id,
+    { text: "请研究", clientMessageId: "c1" },
+    "delegate",
+  );
   await idle(core);
   await core.poll();
   assert.ok(
     s
       .all("inbox")
-      .some((row) => row.targetChat === child.id && row.body === "子聊天分析结论"),
+      .some((row) => row.conversationId === "main" && row.body === "子聊天分析结论"),
   );
 });
 
@@ -289,11 +297,9 @@ test("AST auto-probe synthesizes minimal matching facts for built-in and custom 
       ...(probe.phase === "context"
         ? {
             context: { kind: probe.contextKind },
-            chat: {
-              ...(probe.permission
-                ? { permission: probe.permission, readOnly: probe.permission === "plan" }
-                : {}),
-              shared: probe.shared,
+            conversation: {
+              ...(probe.permission ? { permission: probe.permission } : {}),
+              visibility: probe.shared ? "shared" : "private",
             },
           }
         : {}),

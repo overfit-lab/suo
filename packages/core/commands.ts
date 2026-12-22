@@ -1,9 +1,8 @@
-import { Problem } from "../storage/index.ts";
-import { ensure } from "../storage/index.ts";
+import { Problem, ensure } from "../storage/index.ts";
 import type { Suo } from "./index.ts";
 import { ruleActions } from "./actions/rule.ts";
 import { skillActions } from "./actions/skill.ts";
-import { chatActions } from "./actions/chat.ts";
+import { conversationActions } from "./actions/conversation.ts";
 import { taskActions } from "./actions/task.ts";
 import { inboxActions } from "./actions/inbox.ts";
 import { memoryActions } from "./actions/memory.ts";
@@ -18,7 +17,7 @@ export { backend } from "./actions/backend.ts";
 const handlers: Record<string, ActionHandler> = {
   ...ruleActions,
   ...skillActions,
-  ...chatActions,
+  ...conversationActions,
   ...taskActions,
   ...inboxActions,
   ...memoryActions,
@@ -36,24 +35,27 @@ const globalActionPrefixes = [
   "norm.",
 ];
 
-export async function action(
+export async function action<T = any>(
   core: Suo,
-  chat: string,
+  conversationId: string,
   op: string,
-  args: any,
-): Promise<any> {
+  args: Record<string, unknown> = {},
+): Promise<T> {
   const handler = handlers[op];
   if (!handler) throw new Problem("未知操作");
-  const effectiveChat =
-    chat === "new" &&
+  const effective =
+    conversationId === "new" &&
     globalActionPrefixes.some((prefix) =>
       prefix.endsWith(".") ? op.startsWith(prefix) : op === prefix,
     )
       ? "main"
-      : chat;
-  const conversation = core.s.need(effectiveChat, "chat");
-  const id = args.id;
-  const expectedRevision = args.expectedRevision;
+      : conversationId;
+  const conversation = core.s.need(effective, "conversation");
+  const id = typeof args.id === "string" ? args.id : "";
+  const expectedRevision =
+    typeof args.expectedRevision === "number"
+      ? args.expectedRevision
+      : undefined;
   const need = (kind: string) => {
     const row = core.s.need(id, kind);
     ensure(
@@ -63,13 +65,13 @@ export async function action(
     );
     return row;
   };
-  return handler({
+  return (await handler({
     core,
-    chat: effectiveChat,
+    conversationId: effective,
     conversation,
     args,
     id,
-    expectedRevision,
+    expectedRevision: expectedRevision ?? 0,
     need,
-  });
+  })) as T;
 }

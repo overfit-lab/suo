@@ -1,22 +1,20 @@
 import { uid, type Store } from "../storage/index.ts";
 import type { evaluation } from "./program.ts";
 
-// Synchronous checks have no event delivery. Save references for replay, keeping
-// request arguments, approval payloads and message bodies out of the journal.
 export function recordCheck(
   store: Store,
-  chat: string,
+  conversationId: string,
   { run, entries, revision }: ReturnType<typeof evaluation>,
 ) {
-  const { event, action, results, limits, ...board } = run.facts;
-  const { phase, on } = board;
+  const { event, action } = run.facts;
+  const { phase, on } = run.facts;
   const ruleIds = [...entries].flatMap(([id, entry]) =>
     entry.rule && run.frames.get(id)?.claimed ? [id] : [],
   );
   const messageId = phase === "context" ? event?.id : undefined;
   const eventId = messageId ?? uid("check");
   const facts = {
-    ...board,
+    ...run.facts,
     event: {
       kind: on,
       id: eventId,
@@ -32,7 +30,7 @@ export function recordCheck(
     },
   };
   store.put("decision", {
-    chat,
+    conversationId,
     phase,
     title: on,
     status: "completed",

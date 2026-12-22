@@ -60,7 +60,7 @@ test("a branch stop halts its own running children and preserves other rules", a
 
 test("a stale or cross-chat stop never redirects to another reply", async (context) => {
   const { core } = fixture(context);
-  const other = core.chats.new({});
+  const other = core.conversations.new({});
   core.tree.save("main", "停止报告", {
     on: "report.ready",
     root: { type: "stop" },

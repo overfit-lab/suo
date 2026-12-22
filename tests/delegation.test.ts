@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture, idle } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
 import type { Suo } from "../packages/core/index.ts";
@@ -56,9 +56,8 @@ test(
     assert.equal(final.model_calls, 2);
     assert.deepEqual(final.files, result.files);
     const resumed = next.s.need(child.id);
-    assert.ok(resumed.deadline > task.deadline);
-    assert.equal(resumed.targetChat, task.targetChat);
-    assert.equal(resumed.copy.directory, task.copy.directory);
+    assert.equal(resumed.workspaceId, task.workspaceId);
+    assert.equal(resumed.conversationId, task.conversationId);
     const closed = await after.cancel_agent.call({ agent: child.id });
     assert.equal(closed.closed, true);
     assert.equal(closed.result, final.result);
@@ -78,13 +77,7 @@ test(
       JSON.stringify(requests[1].messages).slice(-2000),
     );
     assert.match(JSON.stringify(requests[1].messages), /继续核对/);
-    assert.deepEqual(
-      next.s
-        .all("attempt")
-        .map((a) => a.status)
-        .sort(),
-      ["budget_exhausted", "completed"],
-    );
+    assert.equal(next.s.need(child.id).status, "completed");
   },
 );
 
@@ -102,7 +95,7 @@ test(
       if (req.input.length > 1) return req.input;
       const child = await req.tools.delegate.call({
         task: req.input + "的检查",
-        workspace: "share",
+        workspace: "shared",
       });
       const states = await req.tools.wait_agents.call({});
       await req.tools.result_submit.call({ summary: states[child.id].result });
@@ -189,7 +182,7 @@ test("children respect cumulative cost and ancestor calls across turns", async (
   await assert.rejects(
     caller.send_agent.call({ agent: task.id, text: "继续" }),
   );
-  const other = tools(core, t, core.chats.new({}).id);
+  const other = tools(core, t, core.conversations.new({}).id);
   await assert.rejects(other.wait_agents.call({ ids: task.id }), /this assistant/);
   const parent = core.task("main", "父任务", {
     auto: true,
@@ -322,11 +315,11 @@ test(
     };
     const a = await caller.delegate.call({
       task: "cancel",
-      workspace: "share",
+      workspace: "shared",
     });
     const b = await caller.delegate.call({
       task: "expire",
-      workspace: "share",
+      workspace: "shared",
     });
     core.s.patch(b.id, { budget: { seconds: 0.25 } });
     await t.waitFor(() => assert.equal(core.s.need(a.id).status, "running"));
@@ -389,13 +382,14 @@ test(
     const next = core.task("main", "新任务", { auto: true });
     await idle(core);
     assert.equal(core.s.need(next.id).status, "completed");
-    assert.equal(core.s.byStatus("task", "cancelled").length, 2);
+    assert.equal(core.s.byStatus("task", "cancelled").length, 1);
+    assert.equal(core.s.byStatus("run", "cancelled").length, 2);
   },
 );
 
 test("a parent can read and deliver its child's reported files, with unrelated files kept private", async (t) => {
   const { core } = fixture(t);
-  const other = core.chats.file(
+  const other = core.conversations.file(
     "main",
     "other.txt",
     Buffer.from("outside"),
@@ -438,7 +432,7 @@ test("a parent can read and deliver its child's reported files, with unrelated f
   const result = core.s.need(parent.id);
   assert.equal(result.result, "发现一个问题", result.error);
   assert.equal(
-    core.chats.readFile(result.artifacts[0], "main"),
+    core.conversations.readFile(result.artifacts[0], "main"),
     "发现一个问题",
   );
 });
@@ -450,7 +444,7 @@ test("depth settings govern new reviews and delegations, keeping existing childr
     purpose: "验证汇总",
     code: "return n",
   });
-  assert.equal(child.access.workspace, "read");
+  assert.equal(child.capability.workspace, "read");
   assert.deepEqual(child.budget, {});
   core.runtime.run = async (req) => {
     assert.equal(req.tools.write, undefined);

@@ -102,11 +102,11 @@ export function refresh(keys: readonly (readonly unknown[])[] = ALL_QUERY_KEYS) 
 }
 
 export function action(
-  chat: string,
+  conversationId: string,
   op: string,
   args: Record<string, any> = {},
 ) {
-  return api("actions", { op, chat, args });
+  return api("actions", { op, conversationId, args });
 }
 
 export const download = (id: string) => `/api/v1/artifacts/${id}/versions/1`;

@@ -97,7 +97,13 @@ export function externalProgress(s: Store, run: Item) {
       id,
       s.put(
         "native_step",
-        { chat: run.chat, runId: run.id, title, status, subject },
+        {
+          conversationId: run.conversationId,
+          runId: run.id,
+          title,
+          status,
+          subject,
+        },
         previous?.id ?? uid("step"),
       ),
     );

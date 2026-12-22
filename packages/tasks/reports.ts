@@ -1,15 +1,15 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
-import { canQueueWake } from "../core/budget.ts";
 import { z } from "zod";
 
 export function generatedFiles(store: Store, task: Item, runId?: string) {
   return store
-    .all("file", task.chat)
+    .all("file", task.conversationId)
     .filter((file) =>
       runId
         ? file.runId === runId
-        : file.runId && store.get(file.runId)?.parentRun === task.runId,
+        : file.runId &&
+          store.get(String(file.runId))?.parentRunId === task.runId,
     )
     .map((file) => file.id);
 }
@@ -17,26 +17,18 @@ export function generatedFiles(store: Store, task: Item, runId?: string) {
 export const reportSchema = z.array(
   z.object({ id: z.string(), attempt: z.number(), status: z.string() }),
 );
-type TaskReport = z.infer<typeof reportSchema>;
+export type TaskReport = z.infer<typeof reportSchema>;
 
-export function taskNotification(store: Store, task: Item) {
+export function taskNotification(task: Item) {
   if (task.parentTask) {
-    const parent = store.get(task.parentTask);
-    if (parent && ["queued", "running"].includes(parent.status)) return "none";
-    return "on_done";
+    return ["queued", "running"].includes(task.status) ? "none" : "on_done";
   }
-  if (
-    task.delegated &&
-    task.source &&
-    store.findMessage(task.source)?.status === "running"
-  )
-    return "none";
-  return task.notify;
+  return task.notify ?? "on_done";
 }
 
 export function taskNotice(store: Store, task: Item) {
   if (!task.runId) return;
-  const notify = taskNotification(store, task);
+  const notify = taskNotification(task);
   if (!["on_done", "on_all_done"].includes(notify)) return;
   if (["completed", "waiting_input", "needs_review"].includes(task.status)) {
     const body = String(task.question || task.result || "").trim();
@@ -47,24 +39,22 @@ export function taskNotice(store: Store, task: Item) {
     ["budget_exhausted", "wall_time_exhausted", "cost_exhausted"].includes(
       task.status,
     )
-  ) {
+  )
     return {
       title: "Task paused · " + task.title,
       body: String(task.progress || task.error || task.title).slice(0, 500),
       task: task.id,
     };
-  }
-  if (task.status === "failed") {
+  if (task.status === "failed")
     return {
       title: "Task incomplete · " + task.title,
       body: String(task.error || task.title).slice(0, 500),
       task: task.id,
     };
-  }
 }
 
-export function taskChatMessage(store: Store, task: Item) {
-  if (!task.runId || taskNotification(store, task) !== "note") return;
+export function taskChatMessage(task: Item) {
+  if (!task.runId || taskNotification(task) !== "note") return;
   if (!["completed", "waiting_input", "needs_review"].includes(task.status))
     return;
   const body = String(task.question || task.result || "").trim();
@@ -72,8 +62,8 @@ export function taskChatMessage(store: Store, task: Item) {
 }
 
 export function taskReport(store: Store, task: Item): TaskReport | undefined {
-  if (!["on_done", "on_all_done"].includes(taskNotification(store, task)))
-    return;
+  const notify = taskNotification(task);
+  if (!["on_done", "on_all_done"].includes(notify)) return;
   let items = [task];
   if (
     task.notify === "on_all_done" &&
@@ -81,7 +71,7 @@ export function taskReport(store: Store, task: Item): TaskReport | undefined {
     task.status !== "waiting_input"
   ) {
     items = store
-      .all("task", task.chat)
+      .all("task", task.conversationId)
       .filter(
         (other) =>
           other.batchId === task.batchId &&
@@ -100,18 +90,28 @@ export function taskReport(store: Store, task: Item): TaskReport | undefined {
   return items.map(({ id, attempt, status }) => ({ id, attempt, status }));
 }
 
-export function reportsFor(store: Store, chat: string, report: TaskReport) {
+export function reportsFor(store: Store, conversationId: string, report: TaskReport) {
   return report.flatMap((ref) => {
     const task = store.get(ref.id);
     if (
       task?.kind !== "task" ||
-      task.chat !== chat ||
+      task.conversationId !== conversationId ||
       task.attempt !== ref.attempt ||
       task.reportedAttempt === ref.attempt ||
       task.status !== ref.status
     )
       return [];
-    const { id, title, status, progress, checkpoint, question, result, error, artifacts } = task;
+    const {
+      id,
+      title,
+      status,
+      progress,
+      checkpoint,
+      question,
+      result,
+      error,
+      artifacts,
+    } = task;
     return [
       {
         id,
@@ -130,7 +130,7 @@ export function reportsFor(store: Store, chat: string, report: TaskReport) {
 
 export function queueReport(
   store: Store,
-  chat: string,
+  conversationId: string,
   report: TaskReport,
   key: string,
   text: string,
@@ -138,33 +138,19 @@ export function queueReport(
   model?: string,
   effort?: string,
 ) {
-  const results = reportsFor(store, chat, report);
-  if (
-    !results.length ||
-    results.length !== report.length ||
-    !canQueueWake(store)
-  )
-    return;
-  const source = store.get(results[0].id)?.source;
-  const parent = source && store.findMessage(source);
-  const selection =
-    parent?.chat === chat && parent.meta.projectId
-      ? {
-          projectId: parent.meta.projectId,
-          projectBinding: parent.meta.projectBinding,
-        }
-      : {};
+  const results = reportsFor(store, conversationId, report);
+  if (!results.length || results.length !== report.length) return;
+  if (store.queue().length > 0 && store.prefs().dailyBackground === "0") return;
   store.once(
     key,
-    { chat, report },
+    { conversationId, report },
     () =>
       store.add(
-        chat,
+        conversationId,
         "system",
         text,
         {
           taskReport: report,
-          ...selection,
           agent,
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),

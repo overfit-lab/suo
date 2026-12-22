@@ -88,7 +88,7 @@ test("elapsed wall time alone does not cancel a conversation or a delegated task
     request.signal.throwIfAborted();
     return run(request);
   };
-  const { messageId } = core.chats.send("main", input("处理大项目"));
+  const { messageId } = core.conversations.send("main", input("处理大项目"));
   await core.turn(core.s.msg(messageId));
   assert.equal(core.s.messages("main").at(-1)?.text, "处理大项目");
   const task = core.task("main", "汇总", { auto: true });

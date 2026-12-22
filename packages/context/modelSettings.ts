@@ -26,45 +26,33 @@ export interface EffectiveModelSettings {
   effort: string | null;
 }
 
-/**
- * Canonical 2-tier SSOT for a chat's effective (backend, model, effort):
- * Chat override -> Global default (agent.default / agent.model / agent.effort).
- *
- * Switching to a different backend or model drops inherited downstream settings
- * unless explicitly set, preventing incompatible model/effort combinations.
- */
-export function resolveChatModel(
+export function resolveConversationModel(
   prefs: Record<string, string>,
-  chat: ModelCarrier,
+  conversation: ModelCarrier,
   overrideBackend?: string,
 ): EffectiveModelSettings {
   const defaultBackend = prefs["agent.default"] || "";
   const defaultModel = prefs["agent.model"] || null;
   const defaultEffort = prefs["agent.effort"] || null;
-  const chatBackend = chat.backend || defaultBackend;
-  const effectiveBackend = overrideBackend || chatBackend;
-
-  if (overrideBackend && overrideBackend !== chatBackend) {
-    return {
-      backend: overrideBackend,
-      model: null,
-      effort: null,
-    };
-  }
-
+  const selectedBackend = conversation.backend || defaultBackend;
+  const effectiveBackend = overrideBackend || selectedBackend;
+  if (overrideBackend && overrideBackend !== selectedBackend)
+    return { backend: overrideBackend, model: null, effort: null };
   const switchedBackend =
-    !!chat.backend && !!defaultBackend && chat.backend !== defaultBackend;
+    !!conversation.backend &&
+    !!defaultBackend &&
+    conversation.backend !== defaultBackend;
   const effectiveModel = switchedBackend
-    ? chat.model || null
-    : chat.model || defaultModel;
+    ? conversation.model || null
+    : conversation.model || defaultModel;
   const switchedModel =
     !switchedBackend &&
-    !!chat.model &&
+    !!conversation.model &&
     !!defaultModel &&
-    chat.model !== defaultModel;
+    conversation.model !== defaultModel;
   const effectiveEffort =
-    chat.effort || (switchedBackend || switchedModel ? null : defaultEffort);
-
+    conversation.effort ||
+    (switchedBackend || switchedModel ? null : defaultEffort);
   return {
     backend: effectiveBackend,
     model: effectiveModel,
@@ -74,18 +62,17 @@ export function resolveChatModel(
 
 export function resolveTaskModel(
   prefs: Record<string, string>,
-  chat: ModelCarrier,
+  conversation: ModelCarrier,
   opts: { backend?: string; model?: string; effort?: string },
   parent?: ModelCarrier,
 ): EffectiveModelSettings {
   const workerBackend = prefs["agent.worker"] || "";
   const workerModel = prefs["agent.workerModel"] || null;
   const workerEffort = prefs["agent.workerEffort"] || null;
-  const chatDefault = resolveChatModel(prefs, chat);
+  const conversationDefault = resolveConversationModel(prefs, conversation);
   const base = workerBackend
     ? { backend: workerBackend, model: workerModel, effort: workerEffort }
-    : chatDefault;
-
+    : conversationDefault;
   const inherited = parent
     ? {
         backend: parent.backend || base.backend,
@@ -93,10 +80,8 @@ export function resolveTaskModel(
         effort: parent.effort ?? base.effort,
       }
     : base;
-
   const switchedBackend = !!opts.backend && opts.backend !== inherited.backend;
   const switchedModel = !!opts.model && opts.model !== inherited.model;
-
   const backend = opts.backend || inherited.backend;
   const model = switchedBackend
     ? opts.model || null
@@ -107,6 +92,5 @@ export function resolveTaskModel(
       : switchedBackend || switchedModel
         ? null
         : inherited.effort;
-
   return { backend, model, effort };
 }

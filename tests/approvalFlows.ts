@@ -18,17 +18,16 @@ export async function approvalFlows({
   const directory = join(root, "示例项目");
   mkdirSync(directory);
   writeFileSync(join(directory, "prompt.ts"), "请列出资料来源");
-  const chat = core.chats.new({ title: "检查项目文案", backend: testModel });
+  const chat = core.conversations.new({ title: "检查项目文案", backend: testModel });
   const run = core.runtime.run;
   core.runtime.run = async ({ tools, input, context }) => {
     if (context.reports) return context.reports[0].result;
-    if (tools.task_create) {
+    if (tools.create_task) {
       if (input === "还在吗") return "可以继续聊天";
-      await tools.task_create.call({
+      await tools.create_task.call({
         title: input,
-        directory: input.includes("指定") ? null : directory,
         goal: "查找项目里的提示词",
-        access: { workspace: "read" },
+        capability: { workspace: "read" },
       });
       return "已交办";
     }
@@ -79,15 +78,15 @@ export async function approvalFlows({
       .all("project")
       .find((p) => p.directory === directory)!;
     assert.equal(core.s.need(chat.id).projectId, defaultProjectId);
-    const current = core.chats.new({ work_in: project.id, backend: testModel });
+    const current = core.conversations.new({ projectId: project.id, backend: testModel });
     await page.goto(url + "/chats/" + current.id);
     core.runtime.run = async ({ tools, input, context }) => {
       if (context.reports) return context.reports[0].result;
-      if (tools.task_create) {
-        await tools.task_create.call({
+      if (tools.create_task) {
+        await tools.create_task.call({
           title: input,
           goal: input,
-          access: { workspace: "shell" },
+          capability: { workspace: "shell" },
         });
         return "已交办";
       }

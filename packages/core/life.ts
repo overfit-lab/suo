@@ -1,38 +1,43 @@
 import {
   approval,
   checkAction,
-  nativeApproval,
-  afterAction,
   requestMcp,
   decide,
-} from "../permissions/actions.ts";
+  invokeMcp,
+} from "../policy/approvals.ts";
+import { afterAction, nativeApproval } from "../policy/native.ts";
 import { poll } from "../scheduler/index.ts";
 import { watchLearningSettings } from "../learning/state.ts";
 import { schedule } from "../scheduler/calendar.ts";
 import { TaskSlots } from "../tasks/slots.ts";
-import { task, controlTask } from "../tasks/index.ts";
+import { Tasks } from "../tasks/index.ts";
 import { fire, post } from "../behavior/execute.ts";
 import { recover } from "./recovery.ts";
 import { Search } from "../tools/web.ts";
 import { FeedService } from "../feeds/service.ts";
 import { EmailService } from "../email/service.ts";
 import { Store } from "../storage/index.ts";
-import { initializeDefaultProject } from "../permissions/defaultProject.ts";
+import { Projects } from "../projects/index.ts";
+import { Workspaces } from "../workspaces/index.ts";
+import { Conversations } from "../conversations/index.ts";
 import { Memory } from "../memory/index.ts";
-import { Chats } from "../context/index.ts";
 import { Tree } from "../behavior/index.ts";
 import { Skills } from "../skills/index.ts";
 import { Runtimes } from "../runtimes/index.ts";
 import { Connectors } from "../tools/mcp.ts";
-export { err } from "./problem.ts";
 import { ProjectWatcher } from "../scheduler/watch.ts";
+export { err } from "./problem.ts";
+
 export abstract class Life {
   abstract scheduleDrain(): void;
   taskSlots = new TaskSlots();
   watcher = new ProjectWatcher();
   s: Store;
+  workspaces: Workspaces;
+  projects: Projects;
+  conversations: Conversations;
   memory: Memory;
-  chats: Chats;
+  tasks: Tasks;
   tree: Tree;
   skills: Skills;
   runtime: Runtimes;
@@ -49,13 +54,21 @@ export abstract class Life {
   busy = false;
   timer?: NodeJS.Timeout;
   closed = false;
+
   constructor(home: string) {
     this.s = new Store(home);
     watchLearningSettings(this.s);
-    initializeDefaultProject(this.s);
+    this.workspaces = new Workspaces(this.s);
+    this.projects = new Projects(this.s, this.workspaces);
     this.memory = new Memory(this.s);
-    this.chats = new Chats(this.s, this.memory);
-
+    this.conversations = new Conversations(
+      this.s,
+      this.memory,
+      this.workspaces,
+    );
+    this.projects.bootstrap();
+    this.conversations.bootstrap();
+    this.tasks = new Tasks(this);
     this.skills = new Skills(this);
     this.runtime = new Runtimes(home, this.s);
     this.tree = new Tree(this.s, this.memory, (name, background) =>
@@ -66,16 +79,16 @@ export abstract class Life {
     this.feeds = new FeedService(this.s);
     this.email = new EmailService(this.s, this.runtime.credentials);
   }
+
   approval = approval;
   checkAction = checkAction;
   nativeApproval = nativeApproval;
   afterAction = afterAction;
   requestMcp = requestMcp;
+  invokeMcp = invokeMcp;
   decide = decide;
   poll = poll;
   schedule = schedule;
-  task = task;
-  controlTask = controlTask;
   fire = fire;
   post = post;
   recover = recover;

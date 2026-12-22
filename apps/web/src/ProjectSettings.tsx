@@ -264,7 +264,7 @@ export function ProjectSettings({ work }: { work: Workspace }) {
                   variant="outline"
                   size="sm"
                   aria-label="在此新建聊天"
-                  onClick={() => work.create({ work_in: row.id })}
+                  onClick={() => work.create({ projectId: row.id })}
                 >
                   <SquarePen />
                   <span>新建聊天</span>

@@ -43,8 +43,8 @@ function collectLinks(
     const key =
       link.kind === "url"
         ? `url:${link.url}`
-        : link.kind === "chat"
-          ? `chat:${link.chat}`
+        : link.kind === "conversation"
+          ? `conversation:${link.conversationId}`
           : `page:${link.page}:${link.section ?? ""}:${link.item ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -55,8 +55,9 @@ function collectLinks(
     for (const link of row.links as NoticeLink[]) {
       if (link.kind === "url") {
         if (safeExternalUrl(link.url)) add(link);
-      } else if (link.kind === "chat") {
-        if (data.chats.some((c) => c.id === link.chat)) add(link);
+      } else if (link.kind === "conversation") {
+        if (data.conversations.some((c) => c.id === link.conversationId))
+          add(link);
       } else if (link.kind === "page") {
         add(link);
       }
@@ -68,10 +69,6 @@ function collectLinks(
   }
   if (row.schedule && schedules.some((t) => t.id === row.schedule)) {
     add({ kind: "page", page: "日程", item: row.schedule, label: "查看日程" });
-  }
-  const chatTarget = row.targetChat;
-  if (chatTarget && data.chats.some((c) => c.id === chatTarget)) {
-    add({ kind: "chat", chat: chatTarget, label: "前往聊天" });
   }
   return result;
 }
@@ -122,9 +119,9 @@ export function InboxDetail(work: Workspace) {
     workQuery.data?.tasks ?? [],
     calendarQuery.data?.schedules ?? [],
   );
-  const linkedChat = links.find((l) => l.kind === "chat");
+  const linkedChat = links.find((l) => l.kind === "conversation");
   const originChat = linkedChat
-    ? data.chats.find((c) => c.id === linkedChat.chat)
+    ? data.conversations.find((c) => c.id === linkedChat.conversationId)
     : undefined;
   const sourceText = row.sourceLabel || originChat?.title;
   const statusText = row.archived ? "已归档" : row.read ? "已读" : "未读";
@@ -196,13 +193,13 @@ export function InboxDetail(work: Workspace) {
                 </a>
               );
             }
-            if (link.kind === "chat") {
+            if (link.kind === "conversation") {
               return (
                 <Button
-                  key={`chat-${link.chat}`}
+                  key={`conversation-${link.conversationId}`}
                   size="sm"
                   variant="ghost"
-                  onClick={() => go(link.chat)}
+                  onClick={() => go(link.conversationId)}
                 >
                   <MessageCircle />
                   {link.label || "前往聊天"}

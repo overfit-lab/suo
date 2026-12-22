@@ -9,47 +9,83 @@ export function activityId(message: Message) {
   }
   return message.meta.runId as string | undefined;
 }
+
 export function taskActivity(s: Store, id: string) {
   const task = s.need(id, "task");
-  if (!task.targetChat) return [];
-  const rows = s.db
-    .prepare(
-      `SELECT id,json_extract(payload,'$.parentRun') AS attempt FROM items WHERE kind='run' AND chat=? AND json_extract(payload,'$.taskId')=? ORDER BY rowid DESC`,
+  const rows = s
+    .db.prepare(
+      `SELECT id, updated, json_extract(payload,'$.attemptId') AS attemptId,
+              json_extract(payload,'$.title') AS title,
+              json_extract(payload,'$.status') AS status
+       FROM items
+       WHERE kind='run' AND conversation=? AND json_extract(payload,'$.taskId')=?
+       ORDER BY rowid DESC`,
     )
-    .all(task.targetChat, id);
-  const activities = readActivity(
-    s,
-    task.targetChat,
-    rows.map((row) => String(row.id)),
-  );
-  return rows.map((row) => ({
-    id: row.id,
-    attempt: row.attempt,
-    activity: activities.get(String(row.id)),
-  }));
+    .all(task.conversationId, id);
+  const ids = rows.map((row) => String((row as { id?: unknown }).id));
+  const activities = readActivity(s, task.conversationId, ids);
+  return rows.map((raw) => {
+    const row = raw as Record<string, unknown>;
+    const attemptId = row.attemptId ? String(row.attemptId) : undefined;
+    const attempt = attemptId ? s.get(attemptId) : undefined;
+    return {
+      id: String(row.id),
+      attempt: Number(attempt?.attempt ?? 0),
+      activity: activities.get(String(row.id)),
+    };
+  });
 }
 
-// Fetch only turns on this page, retaining their order even when a later step finishes first.
 export function activityFor(
   s: Store,
-  chat: string,
+  conversationId: string,
   messages: Message[],
   liveId?: string,
 ) {
   const ids = messages.flatMap((message) => activityId(message) ?? []);
   if (liveId) ids.push(liveId);
-  return readActivity(s, chat, ids);
+  return readActivity(s, conversationId, ids);
 }
-function readActivity(s: Store, chat: string, ids: string[]) {
+
+function activityReceipt(
+  value: unknown,
+): {
+  id?: string;
+  status?: string;
+  bytes?: number;
+  process?: string;
+  exitCode?: number;
+  count?: number;
+  characters?: number;
+  more?: boolean;
+} | undefined {
+  if (!value || typeof value !== "object") return;
+  const row = value as Record<string, unknown>;
+  return {
+    ...(typeof row.id === "string" ? { id: row.id } : {}),
+    ...(typeof row.status === "string" ? { status: row.status } : {}),
+    ...(typeof row.bytes === "number" ? { bytes: row.bytes } : {}),
+    ...(typeof row.process === "string" ? { process: row.process } : {}),
+    ...(typeof row.exitCode === "number" ? { exitCode: row.exitCode } : {}),
+    ...(typeof row.count === "number" ? { count: row.count } : {}),
+    ...(typeof row.characters === "number"
+      ? { characters: row.characters }
+      : {}),
+    ...(typeof row.more === "boolean" ? { more: row.more } : {}),
+  };
+}
+
+function readActivity(s: Store, conversationId: string, ids: string[]) {
   const turns = new Map<string, Activity>();
-  const sources = new Set([chat]);
+  const sources = new Set([conversationId]);
   if (!ids.length) return turns;
   const page = JSON.stringify(ids);
-  for (const row of s.db
+  for (const raw of s.db
     .prepare(
-      `SELECT id,updated,json_extract(payload,'$.activityChat') AS source,json_extract(payload,'$.created') AS created,json_extract(payload,'$.status') AS status,json_extract(payload,'$.plan') AS plan FROM items WHERE kind='run' AND chat=? AND id IN (SELECT value FROM json_each(?))`,
+      `SELECT id,updated,json_extract(payload,'$.activityConversationId') AS source,json_extract(payload,'$.created') AS created,json_extract(payload,'$.status') AS status,json_extract(payload,'$.plan') AS plan FROM items WHERE kind='run' AND conversation=? AND id IN (SELECT value FROM json_each(?))`,
     )
-    .all(chat, page)) {
+    .all(conversationId, page)) {
+    const row = raw as Record<string, unknown>;
     if (row.source) sources.add(String(row.source));
     turns.set(String(row.id), {
       created: Number(row.created),
@@ -59,11 +95,13 @@ function readActivity(s: Store, chat: string, ids: string[]) {
       steps: [],
     });
   }
-  for (const row of s.db
+  for (const raw of s.db
     .prepare(
-      `SELECT payload FROM items WHERE chat IN (SELECT value FROM json_each(?)) AND kind IN ('operation','usage','native_step') AND json_extract(payload,'$.runId') IN (SELECT value FROM json_each(?)) ORDER BY json_extract(payload,'$.created'),rowid`,
+      `SELECT payload FROM items WHERE conversation IN (SELECT value FROM json_each(?)) AND kind IN ('operation','usage','native_step') AND json_extract(payload,'$.runId') IN (SELECT value FROM json_each(?)) ORDER BY json_extract(payload,'$.created'),rowid`,
     )
     .all(JSON.stringify([...sources]), page)) {
+    const parsed = (raw as { payload?: unknown }).payload;
+    if (typeof parsed !== "string") continue;
     const {
       kind,
       runId,
@@ -86,43 +124,43 @@ function readActivity(s: Store, chat: string, ids: string[]) {
       recoveries,
       summaryRequests,
       requests,
-    } = JSON.parse(String(row.payload));
-    const turn = turns.get(runId);
+    } = JSON.parse(parsed) as Record<string, unknown>;
+    const turn = turns.get(String(runId));
     if (!turn) continue;
     if (kind === "usage")
       turn.usage = {
-        reported,
-        input,
-        output,
-        cacheRead,
-        cacheWrite,
-        cost,
-        compactions,
-        recoveries,
-        summaryRequests,
-        requests,
+        reported: Boolean(reported),
+        input: Number(input ?? 0),
+        output: Number(output ?? 0),
+        cacheRead: Number(cacheRead ?? 0),
+        cacheWrite: Number(cacheWrite ?? 0),
+        cost: Number(cost ?? 0),
+        compactions: Number(compactions ?? 0),
+        recoveries: Number(recoveries ?? 0),
+        summaryRequests: Number(summaryRequests ?? 0),
+        requests: Number(requests ?? 0),
       };
     else {
       const native = kind === "native_step";
       const interrupted =
         native &&
         turn.status !== "running" &&
-        ["running", "pending"].includes(status);
+        ["running", "pending"].includes(String(status));
       turn.steps.push({
-        id,
-        title,
-        subject,
-        created,
-        updated,
+        id: String(id),
+        title: String(title ?? ""),
+        subject: typeof subject === "string" ? subject : undefined,
+        created: Number(created ?? 0),
+        updated: Number(updated ?? 0),
         status: interrupted
           ? turn.status === "cancelled"
             ? "cancelled"
             : "unreported"
-          : status,
-        ...(error ? { error } : {}),
+          : String(status),
+        ...(typeof error === "string" ? { error } : {}),
         native,
-        repeated,
-        receipt,
+        repeated: repeated ? Number(repeated) : undefined,
+        receipt: activityReceipt(receipt),
       });
     }
   }

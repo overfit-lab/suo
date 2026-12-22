@@ -438,7 +438,7 @@ export async function workspaceFlows({
     await button("停用").waitFor();
     const prior = core.s.all("skill").find((row) => row.title === title)!;
     const revision = core.skills.learn(
-      core.chats.new({}).id,
+      core.conversations.new({}).id,
       personalSkill,
       prior.id,
     );

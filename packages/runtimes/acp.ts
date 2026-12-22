@@ -2,7 +2,7 @@ import { ensure, digest } from "../storage/index.ts";
 import { webPolicy } from "../tools/web.ts";
 import type { Controls } from "./options.ts";
 import { systemPrompt, externalTurn } from "./prompt.ts";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { Request, Runtimes, Reflection } from "./index.ts";
 import { AcpSession, type AcpOpenOptions } from "./acpSession.ts";
@@ -29,10 +29,13 @@ export async function runAcp(
     "This device cannot find the selected assistant; choose another.",
   );
   const binding = conversation ? req.session : undefined;
-  const remote = conversation && !!req.context.workspace?.ssh;
+  const workspace = conversation ? req.context.workspace : undefined;
+  const remote = !!workspace?.ssh;
   const temporary = join(runtime.home, "runtime", req.runId);
-  const cwd = remote ? temporary : (binding?.directory ?? temporary);
+  const stateDirectory = binding?.directory ?? temporary;
   if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
+  const cwd =
+    workspace && !remote ? resolve(workspace.directory) : stateDirectory;
   const env: NodeJS.ProcessEnv = { ...process.env };
   const web = webPolicy(
     runtime.store?.prefs() ?? {},
@@ -41,22 +44,21 @@ export async function runAcp(
   );
   if (req.backend === "codex" && web.search !== "native")
     env.CODEX_CONFIG = JSON.stringify({ web_search: "disabled" });
+  const nativeFileTools = [
+    "Bash",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "Read",
+    "Glob",
+    "Grep",
+    "LS",
+  ];
   const disabled = [
     ...(web.search === "native" ? [] : ["WebSearch"]),
     ...(web.browser === "native" ? [] : ["WebFetch"]),
-    ...(remote || reflection
-      ? [
-          "Bash",
-          "Edit",
-          "Write",
-          "MultiEdit",
-          "NotebookEdit",
-          "Read",
-          "Glob",
-          "Grep",
-          "LS",
-        ]
-      : []),
+    ...(remote ? nativeFileTools : []),
   ];
   const system = reflection
     ? req.instruction
@@ -67,8 +69,12 @@ export async function runAcp(
           runtime.url ? req.tools : {},
           req.backend,
           web,
-        );
-  const persistentKey = binding && !remote ? binding.directory : undefined;
+        ) +
+        (remote
+          ? "\nUse the provided Suo workspace tools for file and shell operations; native file and shell tools are unavailable."
+          : "");
+  const persistentKey = binding?.directory;
+  const selection = req.selection;
   const openOpts: AcpOpenOptions = {
     adapter,
     backend: req.backend,
@@ -78,9 +84,9 @@ export async function runAcp(
     disabled,
     system,
     previous: binding?.previous,
-    selection: req.selection,
+    selection,
     conversation,
-    cleanupCwd: !binding || remote,
+    cleanupCwd: !binding,
     persistentKey,
     signal: req.signal,
   };
@@ -90,7 +96,7 @@ export async function runAcp(
     cwd,
     remote,
     disabled,
-    req.selection,
+    selection,
     runtime.url,
   ]);
   if (probe) {

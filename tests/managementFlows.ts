@@ -13,7 +13,7 @@ export async function managementFlows({
   checkPageScroll,
 }: BrowserFixture) {
   await page.setViewportSize({ width: 1366, height: 900 });
-  const chat = core.chats.new({ title: "周末计划" });
+  const chat = core.conversations.new({ title: "周末计划" });
   await page.goto(url + "/chats/" + chat.id);
   await message.fill("继续刚才的安排");
   await button("打开设置").click();

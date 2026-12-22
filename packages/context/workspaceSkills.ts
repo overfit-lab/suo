@@ -15,10 +15,11 @@ export type SkillSource = {
   readSkill: (rel: string, limit?: number) => Promise<string>;
 };
 
-type Skill = {
-  folder: string;
-  path: string;
+export type SkillEntry = {
+  name: string;
   description: string;
+  folder: string;
+  source: SkillSource;
 };
 
 export function globalSkillSources(
@@ -63,7 +64,7 @@ function metadata(source: string, folder: string) {
 
 async function scanSource(
   source: SkillSource,
-): Promise<{ rows: ({ name: string } & Skill)[]; truncated: boolean }> {
+): Promise<{ rows: SkillEntry[]; truncated: boolean }> {
   const folders = await source.skillFolders().catch(() => []);
   const candidates = folders.sort().slice(0, maxFolders);
   const loaded = await Promise.all(
@@ -75,26 +76,23 @@ async function scanSource(
           headerLimit,
         );
         const meta = metadata(header, folder);
-        if (meta) {
-          const path = source.baseDir
-            ? join(source.baseDir, folder, manifest)
-            : `.agents/skills/${folder}/${manifest}`;
-          return { folder, path, ...meta };
-        }
+        if (meta) return { folder, source, ...meta };
       } catch {
         // Invalid manifests are isolated from the remaining skills.
       }
     }),
   );
   return {
-    rows: loaded.filter((row): row is { name: string } & Skill => !!row),
+    rows: loaded.filter((row): row is SkillEntry => !!row),
     truncated: folders.length > maxFolders,
   };
 }
 
-export async function workspaceSkills(
+const emptySignal = new AbortController().signal;
+
+export async function workspaceSkillCatalog(
   { host, root }: InstructionSource,
-  signal: AbortSignal,
+  signal: AbortSignal = emptySignal,
   extras: SkillSource[] = [],
 ) {
   const workspaceSource: SkillSource = {
@@ -102,22 +100,31 @@ export async function workspaceSkills(
     skillFolders: () => host.skillFolders(root),
     readSkill: (rel, limit) => host.readSkill(root, rel, limit),
   };
-  const results = await Promise.all([
-    scanSource(workspaceSource),
-    ...extras.map((extra) => scanSource(extra)),
-  ]);
-  signal.throwIfAborted();
-  const skills = new Map<string, Skill>();
-  for (const { rows } of results)
-    for (const row of rows)
-      if (!skills.has(row.name)) skills.set(row.name, row);
-  const index = Array.from(
-    skills,
-    ([name, skill]) => `- ${name} (${skill.path}): ${skill.description}`,
+  const results = await Promise.all(
+    [workspaceSource, ...extras].map(async (source) => ({
+      source,
+      ...(await scanSource(source)),
+    })),
   );
+  signal.throwIfAborted();
+  const skills = new Map<string, SkillEntry>();
+  for (const { rows } of results)
+    for (const row of rows) if (!skills.has(row.name)) skills.set(row.name, row);
+  const entries = Array.from(skills.values());
+  const lines = entries.map((row) => `- ${row.name}: ${row.description}`);
   if (results.some((r) => r.truncated))
-    index.push(`[First ${maxFolders} folders indexed per skill directory]`);
+    lines.push(`[First ${maxFolders} folders indexed per skill directory]`);
   return {
-    index: index.join("\n"),
+    skills: entries,
+    index: lines.join("\n"),
   };
+}
+
+export async function workspaceSkills(
+  source: InstructionSource,
+  signal: AbortSignal,
+  extras: SkillSource[] = [],
+) {
+  const { index } = await workspaceSkillCatalog(source, signal, extras);
+  return { index };
 }

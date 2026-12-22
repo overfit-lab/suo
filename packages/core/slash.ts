@@ -1,37 +1,40 @@
-import { defaultProject } from "../permissions/defaultProject.ts";
+import { defaultProject } from "../projects/index.ts";
 import {
   permissions,
   permissionValues,
   defaultPermission,
   permissionNotice,
 } from "../contracts/permissions.ts";
-import { compactChat } from "../context/usage.ts";
+import { compactConversation } from "../context/usage.ts";
 import { action, backend } from "./commands.ts";
 import { registry } from "../tools/index.ts";
+import { primaryRunContext } from "../execution/context.ts";
 import {
   commands,
   slashHelp,
   stateLabels,
   type Item,
+  type Message,
 } from "../contracts/index.ts";
-import { ensure, Problem } from "../storage/index.ts";
+import { ensure, Problem, uid } from "../storage/index.ts";
 import type { Suo } from "./index.ts";
+
 export async function slash(
   core: Suo,
-  chat: string,
+  conversationId: string,
   raw: string,
   confirmed = false,
   confirmation?: { hash: string; revision: number },
 ) {
   const s = core.s;
-  const c = s.need(chat, "chat");
+  const conversation = s.need(conversationId, "conversation");
   const [name, verb = "", first = "", ...rest] = (
     raw.trim().match(/"[^"]*"|'[^']*'|\S+/g) || []
-  ).map((v) => v.replace(/^["']|["']$/g, ""));
+  ).map((value) => value.replace(/^["']|["']$/g, ""));
   const cmd = `${name} ${verb}`;
   const value = [first, ...rest].filter(Boolean).join(" ");
   const words = [verb, value].filter(Boolean).join(" ");
-  const result = (data: any, open?: string) => ({
+  const result = (data: unknown, open?: string) => ({
     text: typeof data === "string" ? data : JSON.stringify(data, null, 2),
     open,
   });
@@ -39,12 +42,13 @@ export async function slash(
     result(
       rows
         .map(
-          (row) => `${row.id}  ${row.title}  ${stateLabels[row.status] || ""}`,
+          (row) =>
+            `${row.id}  ${row.title}  ${stateLabels[row.status] || ""}`,
         )
         .join("\n") || "暂无记录",
     );
   if (name === "/help") return result(slashHelp("web"));
-  const assistant = c.backend || s.prefs()["agent.default"];
+  const assistant = conversation.backend || s.prefs()["agent.default"];
   if (name === "/permissions" && verb) {
     const selected = permissions.find(
       (mode) => mode.value === words.toLowerCase(),
@@ -52,53 +56,69 @@ export async function slash(
     ensure(selected, `请选择权限模式 ${permissionValues.join(" / ")}`);
     const text = permissionNotice(selected.value);
     if (text && !confirmed) return { confirm: true, text };
-    core.chats.change(chat, { backend: assistant, permission: selected.value });
+    core.conversations.change(conversationId, {
+      backend: assistant,
+      permission: selected.value,
+    });
     return result(`下一轮将使用${selected.name}。`);
   }
-  if (["/status", "/doctor", "/permissions"].includes(name))
+  if (["/status", "/doctor", "/permissions"].includes(name)) {
+    const runContext = primaryRunContext(core, conversationId, {
+      runId: "preview",
+      source: "web",
+    });
     return result({
       backend: assistant,
-      permission: c.permission || defaultPermission,
+      permission: conversation.permission || defaultPermission,
       tools: Object.keys(
-        registry(core, chat, "preview", new AbortController().signal, {
+        registry(core, runContext, new AbortController().signal, {
           backend: assistant,
         }),
       ),
       queue: s.queue().length,
       timezone: s.prefs().timezone,
     });
+  }
   if (name === "/search")
     return result(
       s
-        .search(words, chat)
-        .map((r) => `${r.id}  ${r.text.slice(0, 120)}`)
+        .search(words, conversationId)
+        .map((row) => `${row.id}  ${row.text.slice(0, 120)}`)
         .join("\n") || "没有匹配的记录",
     );
-  if (name === "/stop") return result(await action(core, chat, "stop", {}));
-  if (name === "/remind") return result(core.schedule(chat, value, verb));
+  if (name === "/stop")
+    return result(await action(core, conversationId, "stop", {}));
+  if (name === "/remind")
+    return result(core.schedule(conversationId, value, verb));
   if (name === "/context")
-    return result(s.currentRuns(1, chat)[0]?.context || "暂无上下文");
-  if (name === "/compact") return result(compactChat(s, chat).message);
+    return result(s.currentRuns(1, conversationId)[0]?.context || "暂无上下文");
+  if (name === "/compact")
+    return result(compactConversation(s, conversationId).message);
   if (name === "/approvals")
-    return list(s.all("approval").filter((a) => a.status === "pending"));
+    return list(s.all("approval").filter((row) => row.status === "pending"));
   if (["/approve", "/deny"].includes(name)) {
-    const a = s.need(verb, "approval");
+    const approval = s.need(verb, "approval");
     if (!confirmed)
       return {
         confirm: true,
-        text: JSON.stringify(a.details, null, 2),
-        hash: a.hash,
-        revision: a.revision,
+        text: JSON.stringify(approval.details, null, 2),
+        hash: approval.hash,
+        revision: approval.revision,
       };
     ensure(
       confirmation &&
-        confirmation.hash === a.hash &&
-        confirmation.revision === a.revision,
+        confirmation.hash === approval.hash &&
+        confirmation.revision === approval.revision,
       "审批内容已更改，请重新确认",
       409,
     );
     return result(
-      await core.decide(verb, name === "/approve", a.hash, a.revision),
+      await core.decide(
+        verb,
+        name === "/approve",
+        approval.hash,
+        approval.revision,
+      ),
     );
   }
   if (cmd === "/agent list")
@@ -111,82 +131,118 @@ export async function slash(
       ].join(" · ") || "请先在设置中连接模型服务",
     );
   if (cmd === "/agent use" || cmd === "/model set") {
-    const b = cmd === "/model set" ? "pi/" + rest[0] : first;
-    backend(core, b);
+    const selected = cmd === "/model set" ? "pi/" + rest[0] : first;
+    backend(core, selected);
     if (!confirmed)
       return {
         confirm: true,
         text:
-          "将把本聊天的上下文交给 " + b + "。外部 Agent 可能拥有本机工具权限。",
+          "将把本对话的上下文交给 " +
+          selected +
+          "。外部 Agent 可能拥有本机工具权限。",
       };
-    core.chats.change(chat, { backend: b });
-    return result("已切换到 " + b);
+    core.conversations.change(conversationId, { backend: selected });
+    return result("已切换到 " + selected);
   }
   if (cmd === "/config get")
     return result(first ? s.prefs()[first] || "未设置" : s.prefs());
   if (cmd === "/config set")
     return result(
       (
-        await action(core, chat, "config", {
+        await action(core, conversationId, "config", {
           values: { [first]: rest.join(" ") },
-        })
+        }) as { values: Record<string, string> }
       ).values,
     );
   if (verb === "list") {
-    const kind = name.slice(1) === "mcp" ? "connector" : name.slice(1);
+    const kind =
+      name.slice(1) === "mcp"
+        ? "connector"
+        : name.slice(1) === "chat"
+          ? "conversation"
+          : name.slice(1);
     ensure(commands.includes(cmd), "没有这个列表");
     return list(
-      kind === "memory" ? core.memory.owner(chat) : s.all(kind),
+      kind === "memory"
+        ? core.memory.owner(conversationId)
+        : kind === "conversation"
+          ? s.all("conversation")
+          : kind === "task"
+            ? s.all("task", conversationId)
+            : s.all(kind),
     );
   }
   const resolveId = (type: string, key: string) => {
-    const found = (
+    const rows: Item[] =
       type === "memory"
-        ? core.memory.owner(chat)
-        : s.all(type, type === "task" ? chat : undefined)
-    ).filter((r) => r.id === key || r.id.startsWith(key) || r.title === key);
+        ? core.memory.owner(conversationId)
+        : type === "chat"
+          ? s.all("conversation")
+          : type === "task"
+            ? s.all("task", conversationId)
+            : s.all(type);
+    const found = rows.filter(
+      (row) =>
+        row.id === key || row.id.startsWith(key) || row.title === key,
+    );
     ensure(key && found.length === 1, "找不到目标或名称重复");
     return found[0];
   };
   if (name === "/chat") {
     if (["sub", "new", "fork"].includes(verb)) {
-      const msg = verb === "fork" ? s.msg(first) : null;
-      const row = core.chats.new(
-        msg
-          ? {
-              relation: "new",
-              mode: "fork",
-              sourceConversationId: msg.chat,
-              throughSeq: msg.seq,
-              title: rest.join(" "),
-            }
-          : {
-              title: value,
-              relation: verb,
-              parentId: verb === "sub" ? chat : undefined,
+      if (verb === "fork") {
+        const message = s.msg(first);
+        const source = s.need(message.conversationId, "conversation");
+        const row = core.conversations.new(
+          {
+            title: rest.join(" ") || undefined,
+            projectId: source.projectId,
+            workspaceMode: "shared",
+            forkFrom: {
+              conversationId: source.id,
+              throughSeq: message.seq,
             },
+          },
+          "owner",
+        );
+        return result("已创建对话", row.id);
+      }
+      const row = core.conversations.new(
+        {
+          title: value || undefined,
+          projectId:
+            verb === "sub"
+              ? conversation.projectId
+              : conversation.projectId,
+          workspaceMode: "shared",
+          parentId: verb === "sub" ? conversationId : undefined,
+        },
+        "owner",
       );
-      return result("已创建聊天", row.id);
+      return result("已创建对话", row.id);
     }
     const row = resolveId("chat", first);
-    if (verb === "open") return result("切换聊天", row.id);
+    if (verb === "open") return result("切换对话", row.id);
     if (verb === "delete") {
       if (!confirmed)
-        return { confirm: true, text: `删除「${row.title}」及聊天记录？` };
-      core.chats.remove(row.id);
+        return { confirm: true, text: `删除「${row.title}」及对话记录？` };
+      core.conversations.remove(row.id);
       return result("已删除", "main");
     }
-    const changes: Record<string, any> = {
+    const changes: Record<string, unknown> = {
       rename: { title: rest.join(" ") },
       pin: { pinned: !row.pinned },
       archive: { archived: true },
       restore: { archived: false },
     };
-    ensure(Object.hasOwn(changes, verb), "未知聊天命令");
-    core.chats.change(row.id, changes[verb]);
+    ensure(Object.hasOwn(changes, verb), "未知对话命令");
+    core.conversations.change(
+      row.id,
+      changes[verb] as Record<string, unknown>,
+    );
     return result(
       "已更新",
-      verb === "archive" && chat === row.id ? "main" : undefined,
+      verb === "archive" && conversationId === row.id ? "main" : undefined,
     );
   }
   if (cmd === "/project default") {
@@ -203,12 +259,12 @@ export async function slash(
           confirm: true,
           text: `将默认项目目录更改为${directory || "默认位置"}？原文件保留在原处，原目录的授权、程序权限和检查命令将被清除。`,
         };
-      project = await action(core, chat, "project.configure", {
+      project = (await action(core, conversationId, "project.configure", {
         id: project.id,
         ...(first === "directory"
           ? { directory }
           : { quotaMB: Number(rest[0]) }),
-      });
+      })) as Item;
     }
     return result(
       `${project.title} · ${project.directory} · ${project.quotaMB} MB`,
@@ -216,20 +272,27 @@ export async function slash(
   }
   if (cmd === "/project open") {
     const project = resolveId("project", first);
-    const row = core.chats.new({
-      work_in: project.id,
-      title: rest.join(" ") || project.title.slice(0, 120),
-    });
-    return result("已创建聊天", row.id);
+    const row = core.conversations.new(
+      {
+        projectId: project.id,
+        workspaceMode: "shared",
+        title: rest.join(" ") || String(project.title).slice(0, 120),
+      },
+      "owner",
+    );
+    return result("已创建对话", row.id);
   }
   if (cmd === "/project add")
-    return result(await action(core, chat, "project.add", { title: value }));
+    return result(
+      await action(core, conversationId, "project.add", { title: value }),
+    );
   if (cmd === "/mcp add")
     return {
       text: "请在 Web 设置中添加并确认要启动的服务。",
       panel: "connectors",
     };
-  if (!commands.includes(cmd)) throw new Problem("未知命令，请使用 /help 查看");
+  if (!commands.includes(cmd))
+    throw new Problem("未知命令，请使用 /help 查看");
   const kind = name.slice(1);
   const target = resolveId(kind === "mcp" ? "connector" : kind, first);
   if (verb === "show") return result(target);
@@ -243,7 +306,7 @@ export async function slash(
     };
   const operation = kind === "task" ? "task.control" : `${kind}.${verb}`;
   return result(
-    await action(core, chat, operation, {
+    await action(core, conversationId, operation, {
       id: target.id,
       operation: verb,
       note: rest.join(" "),

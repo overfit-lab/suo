@@ -1,24 +1,34 @@
 import { useRef, useState } from "react";
 import { defaultProjectId } from "../../../packages/contracts/project";
+import type { CreateConversationInput, WorkspaceMode } from "../../../packages/contracts/conversation";
 import { api, query, type Item, type ShellSnapshot } from "./api";
 import { isDraftLocation } from "./routes";
 
-const draftKey = "new-chat-options";
-const mainKey = "main-project";
-type Options = {
+const draftKey = "new-conversation-options";
+export type DraftOptions = {
   projectId: string;
-  workspace: "share" | "new";
+  workspaceMode: WorkspaceMode;
   parentId?: string;
+  forkFrom?: { conversationId: string; throughSeq: number };
   backend?: string;
   permission?: string;
   effort?: string;
   model?: string;
 };
-function initial(): Options {
+function initial(): DraftOptions {
   const saved = sessionStorage.getItem(draftKey);
-  return saved
-    ? JSON.parse(saved)
-    : { projectId: defaultProjectId, workspace: "share" };
+  if (!saved) return { projectId: defaultProjectId, workspaceMode: "shared" };
+  try {
+    const parsed = JSON.parse(saved) as Partial<DraftOptions>;
+    return {
+      ...parsed,
+      projectId: parsed.projectId || defaultProjectId,
+      workspaceMode:
+        parsed.workspaceMode === "isolated" ? "isolated" : "shared",
+    };
+  } catch {
+    return { projectId: defaultProjectId, workspaceMode: "shared" };
+  }
 }
 
 export function useChatDraft(
@@ -26,37 +36,51 @@ export function useChatDraft(
   go: (id: string) => void,
   finish: (id: string) => void,
 ) {
-  const [options, setOptions] = useState<Options>(initial);
-  const [mainProject, setMain] = useState(
-    () => sessionStorage.getItem(mainKey) || defaultProjectId,
-  );
+  const [options, setOptions] = useState<DraftOptions>(initial);
   const [uploads, attach] = useState<Item[]>([]);
-  function selectMain(id: string) {
-    sessionStorage.setItem(mainKey, id);
-    setMain(id);
-  }
-  function save(value: Options) {
+  function save(value: DraftOptions) {
     sessionStorage.setItem(draftKey, JSON.stringify(value));
     setOptions(value);
   }
   function open(opts: Record<string, any>) {
     if (
-      !opts.work_in &&
       !opts.parentId &&
-      !options.parentId &&
+      !opts.projectId &&
+      !opts.sourceConversationId &&
       (localStorage.getItem("draft:new") || uploads.length)
     )
       return go("new");
-    const parent = data?.chats.find((c) => c.id === opts.parentId);
+    const parent = opts.parentId
+      ? data?.conversations.find((row) => row.id === opts.parentId)
+      : undefined;
+    const source = opts.sourceConversationId
+      ? data?.conversations.find((row) => row.id === opts.sourceConversationId)
+      : undefined;
     save({
       ...options,
-      projectId: opts.work_in ?? parent?.projectId ?? defaultProjectId,
-      workspace: opts.workspace ?? "share",
+      projectId:
+        opts.projectId ??
+        parent?.projectId ??
+        source?.projectId ??
+        options.projectId ??
+        defaultProjectId,
+      workspaceMode:
+        opts.workspaceMode === "isolated"
+          ? "isolated"
+          : opts.workspaceMode === "shared"
+            ? "shared"
+            : (parent?.workspaceMode ?? source?.workspaceMode ?? options.workspaceMode),
       parentId: opts.parentId,
+      forkFrom: opts.sourceConversationId
+        ? {
+            conversationId: opts.sourceConversationId,
+            throughSeq: Number(opts.throughSeq) || 1,
+          }
+        : undefined,
     });
     go("new");
   }
-  function edit(changes: Partial<Options>) {
+  function edit(changes: Partial<DraftOptions>) {
     const next = { ...options, ...changes };
     if (
       "backend" in changes &&
@@ -73,12 +97,19 @@ export function useChatDraft(
   const chat = {
     ...options,
     id: "new",
-    title: options.parentId ? "新建子聊天" : "新聊天",
-    kind: "chat",
-    chat: "",
+    title: options.forkFrom
+      ? "新建分支"
+      : options.parentId
+        ? "新建子对话"
+        : "新对话",
+    kind: "work",
+    conversationId: "",
     created: 0,
     updated: 0,
     revision: 0,
+    lastSeq: 0,
+    read: 0,
+    archived: false,
     backend: options.backend ?? data?.preferences["agent.default"],
   } as Item;
   const previous = useRef<{ key: string; id: string } | null>(null);
@@ -88,23 +119,29 @@ export function useChatDraft(
       previous.current = { key, id: crypto.randomUUID() };
     const clientMessageId = previous.current.id;
     const savedOptions = sessionStorage.getItem(draftKey);
-    const { projectId, workspace, parentId, backend, ...agent } = options;
+    const { projectId, workspaceMode, parentId, forkFrom, backend } = options;
+    const conversation: CreateConversationInput = {
+      projectId,
+      workspaceMode,
+      ...(parentId ? { parentId } : {}),
+      ...(forkFrom ? { forkFrom } : {}),
+      ...(backend ? { backend } : {}),
+    };
+    const agent = {
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {}),
+      ...(options.permission ? { permission: options.permission } : {}),
+    };
     const request = {
-      chat: {
-        work_in: projectId,
-        workspace,
-        parentId,
-        relation: parentId ? "sub" : "new",
-        backend,
-      },
-      agent,
+      conversation,
+      ...(Object.keys(agent).length ? { agent } : {}),
       clientMessageId,
       text,
     };
     const form = new FormData();
     form.append("request", JSON.stringify(request));
     for (const row of uploads) form.append("file", row.file, row.title);
-    const receipt = await api<{ chat: string }>(
+    const receipt = await api<{ conversationId: string }>(
       "conversations/start",
       uploads.length ? form : request,
     );
@@ -119,7 +156,7 @@ export function useChatDraft(
     sessionStorage.removeItem(draftKey);
     setOptions(initial());
     localStorage.removeItem("draft:new");
-    if (isDraftLocation()) finish(receipt.chat);
+    if (isDraftLocation()) finish(receipt.conversationId);
   }
-  return { chat, edit, open, start, mainProject, selectMain, uploads, attach };
+  return { chat, options, edit, open, start, uploads, attach };
 }

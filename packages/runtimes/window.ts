@@ -5,7 +5,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { textTokens } from "../context/tokens.ts";
-import { resetNestedInstructions } from "../tools/guidance.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import type { Request } from "./index.ts";
 import { excerpt, type Summarize } from "./summary.ts";
@@ -83,7 +82,6 @@ export function requestGuard(
         };
     }
     if (!overflow && !high && !applied) return messages;
-    if (!applied || overflow) resetNestedInstructions(req.tools);
     if (!draft) return shortenResults(messages, Math.floor(size * 0.1));
     const notes = await draft.summary;
     signal.throwIfAborted();

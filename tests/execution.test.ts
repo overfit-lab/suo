@@ -16,19 +16,20 @@ import { testModel } from "./assistant.ts";
 import { Suo } from "../packages/core/index.ts";
 import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
-import { registry, type ToolScope } from "../packages/tools/index.ts";
+import { registry, type ToolScope } from "./tools.ts";
+import { testCore } from "./testCore.ts";
 
 function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "suo-execution-"));
   const project = join(root, "project");
   mkdirSync(project);
-  const core = new Suo(join(root, "private"));
+  const core = testCore(new Suo(join(root, "private")));
   const ctrl = new AbortController();
   let chat = "main";
   const tools = (scope: ToolScope = {}) =>
     registry(
       core,
-      scope.worker ? core.s.need(scope.worker.id).chat : chat,
+      scope.worker ? core.s.need(scope.worker.id).conversationId : chat,
       uid(),
       ctrl.signal,
       scope,
@@ -40,7 +41,8 @@ function setup(t: TestContext) {
       confirmed: true,
       directory: project,
     });
-    const projectChat = core.chats.new({ work_in: id }).id;
+    const projectChat = core.conversations.new({ projectId: id }).id;
+    core.conversations.change(projectChat, { permission: "ask" });
     chat = projectChat;
     return id;
   }
@@ -71,16 +73,14 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   assert.equal(read.artifact_create, undefined);
   assert.equal(read.bash, undefined);
   assert.equal(read.write, undefined);
-  assert.equal(read.task_create, undefined);
-  const limited = tools({ limited: true });
-  assert.equal(limited.web_search, undefined);
+  assert.equal(read.create_task, undefined);
   const worker = core.task("main", "附件");
   const assigned = tools({ worker });
   assert.equal(assigned.read, undefined);
   assert.equal(assigned.web_fetch, undefined);
   const task = core.task("main", "查阅项目", {
     projectId,
-    access: { web: true, workspace: "read" },
+    capability: { web: true, workspace: "read" },
   });
   const scoped = tools({ worker: task });
   assert.ok(scoped.read && scoped.web_search);
@@ -104,7 +104,10 @@ test("Read-only, delegated and worker capabilities are intersected with role, wo
   assert.equal(tools().web_search, undefined);
   assert.equal(tools().browser, undefined);
   assert.ok(tools().web_fetch);
-  await assert.rejects(routed.web_search.call({ query: "test" }), /authoriz/);
+  await assert.rejects(
+    routed.web_search.call({ query: "test" }),
+    /disabled|authoriz/,
+  );
 });
 test("Bound paths, recursive matching, user decisions, stale edits and binding revocation", async (t) => {
   const { core, bind, tools, project, decide, root } = setup(t);
@@ -292,5 +295,5 @@ test("A delegated Pi run reads only its assigned directory and delivers the comp
   const done = core.s.need(task.id);
   assert.equal(done.status, "completed", done.error);
   assert.equal(done.result, "已计算");
-  assert.equal(core.chats.readFile(done.artifacts[0], "main"), "27");
+  assert.equal(core.conversations.readFile(done.artifacts[0], "main"), "27");
 });

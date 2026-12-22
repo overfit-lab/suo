@@ -1,40 +1,36 @@
-import { executionChat, bindProjectCall } from "../context/projectScope.ts";
-import { runAuthority } from "../permissions/authority.ts";
 import { reportTools, taskArtifact } from "./reports.ts";
-import type { ChildTurns } from "../tasks/children.ts";
+import { createTaskTool, workspaceAccessTools } from "./access.ts";
 import { delegateTools } from "./delegate.ts";
-import { verifyTask } from "../permissions/task.ts";
-import { capabilities } from "../runtimes/capabilities.ts";
+import { conversationTools } from "./conversation.ts";
+import { learningTools } from "./learning.ts";
+import { applicationTools } from "./applications.ts";
+import { invokeMcp } from "../policy/approvals.ts";
+import { type Effect } from "../policy/effects.ts";
+import { finishAction } from "../events/outcomes.ts";
 import { subjectOf } from "../runtimes/progress.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { textPage } from "./pages.ts";
 import { readOffset } from "./fields.ts";
 import { clock } from "../context/assembly.ts";
 import { actionReceipt } from "../context/actions.ts";
-import { applicationTools } from "./applications.ts";
-import { type Effect } from "../permissions/effects.ts";
-import { invokeMcp } from "../permissions/actions.ts";
-import { finishAction } from "../events/outcomes.ts";
+import { capabilities } from "../runtimes/capabilities.ts";
 import { err } from "../core/problem.ts";
-import type { Budget } from "../core/budget.ts";
-import { conversationTools } from "./conversation.ts";
 import { repetition } from "../core/repetition.ts";
-import { workspaceAccessTools, taskTool } from "./access.ts";
-import type { Workspace } from "../permissions/directories.ts";
-import {
-  runPermission,
-  type ActionGrant,
-  type ActionPolicy,
-} from "../permissions/mode.ts";
-import { isReadOnly } from "../contracts/permissions.ts";
 import { webFetch, webPolicy } from "./web.ts";
 import { feedTools } from "./feed.ts";
 import { emailTools } from "./email.ts";
 import { browserTool } from "./browser.ts";
+import { Subagents, subagentReport } from "../execution/subagents.ts";
+import { taskView } from "../tasks/index.ts";
 import { z } from "zod";
 import type { Life } from "../core/life.ts";
+import type { RunContext } from "../contracts/run.ts";
+import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { ActionGrant, ActionPolicy } from "../policy/approvals.ts";
 import { ensure } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
+import { isReadOnly } from "../contracts/permissions.ts";
+
 type Tool = {
   listed: boolean;
   external?: boolean;
@@ -42,40 +38,42 @@ type Tool = {
   readonly parameters: ReturnType<typeof z.toJSONSchema<z.ZodObject>>;
   call: (input: unknown, cell?: AbortSignal) => Promise<any>;
 };
+
 export type Tools = Record<string, Tool>;
+
 export const text = z.string().min(1).max(16000),
   id = z.string().max(100),
   obj = z.record(z.string(), z.any());
+
+export type ExposePolicy = ActionPolicy & {
+  jsonSchema?: unknown;
+  connector?: string;
+};
+
 export type Expose = (
   name: string,
   description: string,
   shape: z.ZodRawShape,
-  fn: (args: any, signal: AbortSignal, grant: ActionGrant) => any,
-  policy?: Pick<ActionPolicy, "external" | "shell"> & {
-    read?: boolean;
-    effect?: Effect | ((args: any) => Effect);
-    workspace?: (args: any) => Workspace | undefined;
-    approval?: string | ((args: any) => string | undefined);
-    directory?: string;
-    namespace?: string;
-    connector?: string;
-    jsonSchema?: unknown;
-  },
+  fn: (
+    args: any,
+    signal: AbortSignal,
+    grant: ActionGrant,
+  ) => unknown,
+  policy?: ExposePolicy,
 ) => void;
+
 export type ToolScope = {
-  children?: ChildTurns;
-  budget?: Budget;
-  worker?: Pick<Item, "id">;
+  budget?: { tool(): void };
+  task?: Item;
   outcome?: (result: {
     submission?: { summary: string; files?: string[] };
     question?: string;
   }) => void;
-  limited?: boolean;
-  readOnly?: boolean;
+  subagents?: Subagents;
   backend?: string;
+  readOnly?: boolean;
 };
-// Expose the frequent actions up front. Pi declares discovered tools on its
-// next model request without recreating the agent or losing the transcript.
+
 const primary = new Set([
   "tool_search",
   "web_search",
@@ -97,19 +95,21 @@ const primary = new Set([
   "grep",
   "bash",
   "process",
+  "workspace_guide",
+  "workspace_skill",
   "time_get",
   "status_get",
   "artifact_get",
   "artifact_create",
-  "task_create",
+  "create_task",
   "delegate",
   "review",
   "wait_agents",
   "send_agent",
-  "cancel_agent",
   "note_parent",
+  "cancel_agent",
   "project_list",
-  "chat_open",
+  "open_conversation",
   "history_search",
   "memory_search",
   "memory_propose",
@@ -125,45 +125,60 @@ const primary = new Set([
 
 export function registry(
   work: Life,
-  chat: string,
-  runId: string,
+  run: RunContext,
   signal: AbortSignal,
   scope: ToolScope = {},
 ) {
-  const { s, chats } = work;
-  const { limited = false } = scope;
-  const worker = scope.worker && s.need(scope.worker.id, "task");
-  if (worker) ensure(worker.chat === chat, "Task does not match the current chat", 403);
-  const conversation = executionChat(s, chat);
-  const project = s.get(conversation.projectId);
-  const authority = runAuthority(s, chat, runId, worker?.id);
-  const readOnly =
-    authority === "other" ||
-    (scope.readOnly ?? (!worker && isReadOnly(conversation.permission)));
+  const { s, conversations } = work;
+  const conversationId = run.conversationId ?? "main";
+  const conversation = run.conversationId
+    ? s.need(run.conversationId, "conversation")
+    : undefined;
+  const task =
+    scope.task ??
+    (run.role === "subagent" ? undefined : run.taskId ? s.get(run.taskId) : undefined);
+  if (task)
+    ensure(
+      !run.conversationId || task.conversationId === run.conversationId,
+      "Task does not match the current conversation",
+      403,
+    );
+  const authority = run.authority;
+  const planning = run.mode === "plan" || !!scope.readOnly;
   const backend =
     scope.backend ||
-    worker?.backend ||
-    conversation.backend ||
+    task?.backend ||
+    conversation?.backend ||
     s.prefs()["agent.default"];
   const pi = capabilities(backend).localTools;
   const names = toolNames(pi);
-  const permission = runPermission(s, conversation, backend, worker);
-  const planning = readOnly && permission() === "plan";
   const tools: Tools = Object.create(null);
-  const direct = repetition();
-  const own = (id: string, kind: string) => {
-    const row = s.need(id, kind);
+  const direct = repetition<{ name: string; args: Record<string, unknown> }>();
+  const conversationOnly = run.role === "primary";
+
+  const own = (recordId: string, kind: string) => {
+    const row = s.need(recordId, kind);
     ensure(
-      kind === "rule"
-        ? true
-        : kind === "skill" || row.chat === chat,
-      "Outside the current chat scope",
+      kind === "rule" || kind === "skill" || row.conversationId === conversationId,
+      "Outside the current conversation scope",
       403,
     );
     return row;
   };
-  const expose: Expose = (name, description, shape, fn, policy = {}) => {
-    if (readOnly && !policy.read && !(planning && policy.shell)) return;
+
+  const expose: Expose = (
+    name,
+    description,
+    shape,
+    fn,
+    policy = {},
+  ) => {
+    if (
+      (planning || authority === "other") &&
+      !policy.read &&
+      !(planning && policy.shell && run.mode === "plan")
+    )
+      return;
     ensure(!tools[name], `Duplicate tool name ${name}`);
     const schema = z.object(shape).strict();
     let parameters: Tool["parameters"] | undefined;
@@ -185,77 +200,77 @@ export function registry(
         delete (generated as Record<string, unknown>).$schema;
         return (parameters = generated as Tool["parameters"]);
       },
-      call: bindProjectCall<Tool["call"]>(async (input, cell) => {
+      call: async (input, cell) => {
         const active = cell ? AbortSignal.any([signal, cell]) : signal;
         active.throwIfAborted();
-        const args: any = policy.jsonSchema ? input : schema.parse(input);
+        const args = policy.jsonSchema
+          ? (input as Record<string, unknown>)
+          : (schema.parse(input) as Record<string, unknown>);
         scope.budget?.tool();
+        const source = pi ? "pi" : "acp";
         const details = {
           args,
-          runId,
-          taskId: worker?.id,
-          directory: policy.directory,
+          runId: run.runId,
+          taskId: run.taskId,
+          conversationId,
+          directory: policy.directory ?? run.workspace?.root,
           connector: policy.connector,
-          ...(policy.namespace ? { namespace: policy.namespace } : {}),
-          source: pi ? "pi" : "acp",
+          ...(policy.namespace
+            ? { namespace: policy.namespace }
+            : run.workspace?.namespace
+              ? { namespace: run.workspace.namespace }
+              : {}),
+          source,
         };
-        const op = s.put("operation", {
-          chat,
+        const operation = s.put("operation", {
+          conversationId,
           decisionId: work.behaviors.get(signal)?.key,
           title: name,
           subject: subjectOf(s, name, args),
-          runId,
+          runId: run.runId,
+          taskId: run.taskId,
           status: "running",
-          source: details.source,
+          source,
           repeated: direct({ name, args }),
           readOnly: !!policy.read,
-          publish: !readOnly && !limited,
+          publish: !planning && authority !== "other",
         });
         try {
-          const approval =
-            typeof policy.approval === "function"
-              ? policy.approval(args)
-              : policy.approval;
-          const effect =
-            typeof policy.effect === "function"
-              ? policy.effect(args)
-              : policy.effect;
-          const grant = await work.checkAction(chat, name, details, active, {
-            workspace: policy.workspace?.(args),
-            external: policy.external,
-            effect,
-            shell: policy.shell,
-            mode: planning
-              ? "plan"
-              : !limited && !readOnly
-                ? permission()
-                : undefined,
-            approval,
-          });
+          const grant = await work.checkAction(
+            run,
+            name,
+            details,
+            active,
+            policy,
+          );
           active.throwIfAborted();
-          if (worker) verifyTask(s, worker);
+          if (scope.task) work.tasks.verify(scope.task);
           const output = await fn(args, active, grant);
           if (policy.external) {
             const request = {
               ...details,
               ...grant.scope,
-              ...output,
+              ...(output && typeof output === "object" ? output : {}),
               name,
-              effect,
+              effect: grant.effect,
             };
-            if (!grant.external) return work.requestMcp(op, request, cell);
-            return JSON.parse(await invokeMcp(work, op, request));
+            if (!grant.external)
+              return work.requestMcp(operation, request, cell);
+            return JSON.parse(await invokeMcp(work, operation, request));
           }
-          finishAction(s, op, "completed", {
+          finishAction(s, operation, "completed", {
             ...actionReceipt(name, output),
             subject: subjectOf(s, name, args, output),
           });
-          if (!readOnly && !limited) await work.afterAction(op);
+          if (!planning && authority !== "other" && !task)
+            await work.afterAction(operation);
           return output === undefined ? { ok: true } : output;
-        } catch (e) {
-          const row = s.get(op.id);
+        } catch (error) {
+          const row = s.get(operation.id);
           if (row?.status === "running" && !row.approval) {
-            const code = (e as { statusCode?: number })?.statusCode;
+            const code = error instanceof Error && "statusCode" in error
+              ? Number(error.statusCode)
+              : undefined;
             const status = active.aborted
               ? "cancelled"
               : code === 408
@@ -265,16 +280,17 @@ export function registry(
                   : "failed";
             finishAction(
               s,
-              op,
+              operation,
               status,
-              status === "cancelled" ? {} : { error: err(e).slice(0, 240) },
+              status === "cancelled" ? {} : { error: err(error).slice(0, 240) },
             );
           }
-          throw e;
+          throw error;
         }
-      }),
+      },
     };
   };
+
   expose(
     "tool_search",
     "Find authorized tools and parameters by name or keywords (comma or space separated).",
@@ -283,21 +299,23 @@ export function registry(
       offset: readOffset(),
     },
     (a) => {
-      const terms = (a.query as string)
+      const terms = String(a.query)
         .toLowerCase()
         .split(/[,，\s]+/)
         .map((term) => names.local(term.trim()))
         .filter(Boolean);
-      function score(name: string) {
+      const score = (name: string) => {
         if (!terms.length || terms.includes(name.toLowerCase())) return 3;
-        if (terms.some((q) => name.toLowerCase().includes(q))) return 2;
+        if (terms.some((query) => name.toLowerCase().includes(query))) return 2;
         return Number(
-          terms.some((q) => tools[name].description.toLowerCase().includes(q)),
+          terms.some((query) =>
+            tools[name].description.toLowerCase().includes(query),
+          ),
         );
-      }
+      };
       const matches = Object.keys(tools)
         .filter((name) => score(name) > 0)
-        .sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+        .sort((left, right) => score(right) - score(left) || left.localeCompare(right));
       const pageSize = 20;
       const page = matches.slice(a.offset, a.offset + pageSize);
       for (const name of page) tools[name].listed = true;
@@ -316,34 +334,62 @@ export function registry(
     },
     { read: true },
   );
-  if (!limited && !readOnly && (pi || !!worker))
-    delegateTools(work, chat, runId, expose, worker, scope.children);
-  if (!limited && !worker && !readOnly)
-    taskTool(work, chat, runId, expose, capabilities(backend).background);
-  if (!limited && !worker) {
-    feedTools(work, expose);
-    emailTools(work, expose);
+
+  if (conversationOnly && run.capability.createTasks)
+    createTaskTool(work, run, expose);
+  if (conversationOnly) {
+    if (run.capability.writeIdentity || authority === "owner")
+      feedTools(work, expose);
+    if (authority === "owner" && !planning) emailTools(work, expose);
   }
-  if (!limited) {
-    if (
-      authority !== "other" &&
-      !(authority === "own" && project?.proactive === "off")
-    )
-      workspaceAccessTools(
-        work,
-        chat,
-        signal,
-        tools,
-        expose,
-        names.exposed,
-        worker?.source ?? s.get(runId)?.messageId,
-        readOnly,
-        worker,
-        planning,
-        pi,
-      );
-    const web = () => webPolicy(s.prefs(), backend, worker?.access.web);
-    if (web().search === "suo")
+  if (
+    run.capability.spawnSubagents ||
+    run.role === "worker" ||
+    run.role === "subagent"
+  ) {
+    const subagents =
+      scope.subagents ??
+      (s.get(run.runId)?.kind === "run"
+        ? new Subagents(work, run, {
+            depth: Number(s.get(run.runId)?.depth ?? 0),
+            task,
+            modelCarrier: {
+              backend: task?.backend ?? conversation?.backend,
+              model: task?.model ?? conversation?.model,
+              effort: task?.effort ?? conversation?.effort,
+            },
+          })
+        : undefined);
+    if (subagents && (run.capability.spawnSubagents || subagents.hasOwned()))
+      delegateTools(work, run, expose, subagents);
+  }
+  if (run.role === "worker" || run.role === "subagent")
+    reportTools(
+      work,
+      run,
+      task ?? (run.role === "subagent" ? s.get(run.runId) : undefined),
+      scope,
+      expose,
+    );
+  if (conversationOnly)
+    conversationTools(work, run, expose, own);
+
+  const project =
+    conversation?.projectId ? s.get(String(conversation.projectId)) : undefined;
+  const workspaceAllowed =
+    authority !== "other" &&
+    !(authority === "own" && project?.proactive === "off");
+  if (
+    workspaceAllowed &&
+    run.workspace &&
+    run.capability.workspace !== "none" &&
+    (pi || !!run.workspace.ssh)
+  )
+    workspaceAccessTools(work, run, expose);
+
+  const web = webPolicy(s.prefs(), backend, run.capability.web);
+  if (run.capability.web) {
+    if (web.search === "suo")
       expose(
         "web_search",
         "Search public web pages; returns titles, URLs, snippets and provider.",
@@ -352,7 +398,7 @@ export function registry(
           count: z.number().int().min(1).max(10).default(5),
         },
         (a, active) => {
-          ensure(web().search === "suo", "Search authorization changed", 403);
+          ensure(web.search === "suo", "Search authorization changed", 403);
           return work.search.query(
             s.prefs()["search.provider"],
             a.query,
@@ -362,37 +408,41 @@ export function registry(
         },
         { read: true },
       );
-    if (web().fetch)
+    if (web.fetch)
       expose(
         "web_fetch",
         "Fetch a public HTTP(S) page as Markdown with links.",
-        {
-          url: z.string().max(4096),
-          offset: readOffset(),
-        },
+        { url: z.string().max(4096), offset: readOffset() },
         (a, active) => {
-          ensure(web().fetch, "Web fetch is disabled", 403);
+          ensure(web.fetch, "Web fetch is disabled", 403);
           return webFetch(a.url, a.offset, active);
         },
         { read: true },
       );
-    if (web().browser === "suo")
+    if (web.browser === "suo")
       browserTool(
         expose,
         signal,
-        !readOnly && !worker,
-        () => web().browser === "suo",
+        !planning &&
+          run.role === "primary" &&
+          authority === "owner" &&
+          run.capability.writeIdentity,
+        () => web.browser === "suo",
       );
   }
+
   expose("time_get", "Current time and timezone", {}, () => clock(s), {
     read: true,
   });
   expose(
     "status_get",
-    "Check the current chat and available tools for this turn.",
+    "Check the current run context and available tools.",
     {},
     () => ({
-      chat,
+      conversationId,
+      role: run.role,
+      projectId: run.projectId,
+      workspaceId: run.workspace?.id,
       tools: Object.keys(tools).map(names.exposed),
     }),
     { read: true },
@@ -402,37 +452,39 @@ export function registry(
     "Deliver a UTF-8 text, Markdown or CSV file.",
     { title: text, content: z.string().max(200000) },
     (a) => {
-      const file = chats.file(chat, a.title, Buffer.from(a.content), true);
-      s.patch(file.id, { runId });
+      const file = conversations.file(
+        conversationId,
+        a.title,
+        Buffer.from(a.content),
+        true,
+      );
+      s.patch(file.id, { runId: run.runId });
       return { id: file.id, title: file.title };
     },
+    { effect: "read" },
   );
   expose(
     "artifact_get",
     "Read a text attachment by offset.",
-    {
-      id,
-      offset: readOffset(),
-    },
+    { id, offset: readOffset() },
     (a) => {
       ensure(
-        !worker ||
-          worker.files.includes(a.id) ||
-          taskArtifact(s, worker, runId, a.id),
+        !task ||
+          task.files.includes(a.id) ||
+          taskArtifact(s, task, run.runId, a.id),
         "Outside the task scope",
       );
-      const data = chats.readFile(a.id, chat);
+      const data = conversations.readFile(a.id, conversationId);
       const { text: content, nextOffset } = textPage(data, a.offset, 16000);
       return { content, nextOffset };
     },
     { read: true },
   );
-  if (
-    !limited &&
-    (!worker || (worker.projectId === project?.id && project?.connector))
-  )
-    applicationTools(work, expose);
-  if (worker) reportTools(work, runId, worker, scope, expose);
-  else conversationTools(work, chat, runId, expose, own, limited);
+  if (run.capability.mcp.length > 0) applicationTools(work, run, expose);
+  if (conversationOnly)
+    learningTools(work, run, expose);
+
   return tools;
 }
+
+export { subagentReport, taskView };

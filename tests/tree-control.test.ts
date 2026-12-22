@@ -463,7 +463,7 @@ test("in-flight clock.tick rules skip re-entry while independent sibling rules s
 
 test("Life-level rules reject legacy scope fields and invalid phase/on combinations", (t) => {
   const { core } = fixture(t);
-  const side = core.chats.new({ title: "支线" });
+  const side = core.conversations.new({ title: "支线" });
 
   assert.throws(
     () =>

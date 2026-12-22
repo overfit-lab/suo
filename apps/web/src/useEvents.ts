@@ -4,7 +4,7 @@ import { invalidationKeys, type ServerEvent } from "./eventRouting";
 import { applyDelta, type Feed } from "./messaging";
 
 interface DeltaEvent {
-  chat: string;
+  conversationId: string;
   id: string;
   delta: string;
 }
@@ -64,7 +64,7 @@ export function useEvents(
     });
     stream.addEventListener("delta", (event) => {
       const row = JSON.parse((event as MessageEvent).data) as DeltaEvent;
-      query.setQueryData<Feed>(["messages", row.chat], (feed) =>
+      query.setQueryData<Feed>(["messages", row.conversationId], (feed) =>
         applyDelta(feed, row),
       );
     });

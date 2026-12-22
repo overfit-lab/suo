@@ -77,7 +77,7 @@ export function useChat({
   const library = useLibrary();
   const filesList = library.data?.files ?? [];
   const pendingApi = usePendingMessages({
-    chatId: chat.id,
+    conversationId: chat.id,
     messages,
     historyRevision: feed?.historyRevision,
   });
@@ -92,7 +92,7 @@ export function useChat({
       !messages.length &&
       !pending.length &&
       !inlineApprovals.length &&
-      chat.mode !== "fork");
+      !chat.forkFrom);
   const suggestions =
     !panel && hint && text.startsWith("/")
       ? slashSuggestions.filter(
@@ -125,9 +125,9 @@ export function useChat({
     !pending.some((item) => item.state === "sending") &&
     !messages.some((msg) => ["running", "queued"].includes(msg.status));
   const { data: branch } = useQuery({
-    queryKey: ["branch", chat.id, chat.sourceConversationId],
+    queryKey: ["branch", chat.id],
     queryFn: () => api<Item>(base),
-    enabled: chat.mode === "fork",
+    enabled: !!chat.forkFrom,
   });
 
   useLayoutEffect(() => {
@@ -263,7 +263,7 @@ export function useChat({
     try {
       const command = (confirmation?: { hash: string; revision: number }) =>
         api("commands", {
-          chat: chat.id,
+          conversationId: chat.id,
           text,
           confirmed: !!confirmation,
           confirmation,
@@ -306,8 +306,6 @@ export function useChat({
       return;
     }
     const draft: MessageDraft = {
-      projectId:
-        chat.id === "main" && !chat.shared ? chatDraft.mainProject : undefined,
       text: text.trim(),
       attachments: files,
       replyTo: reply,
@@ -335,7 +333,6 @@ export function useChat({
     if (text || files.length || reply)
       return flash("请先发送或清空输入框中的内容");
     pendingApi.discard(clientMessageId);
-    if (item.request.projectId) chatDraft.selectMain(item.request.projectId);
     change(item.text);
     attach(item.attachments);
     quote(item.replyTo);
@@ -386,7 +383,6 @@ export function useChat({
       });
       pendingApi.clear();
       if (restore) {
-        if (row.meta.projectId) chatDraft.selectMain(row.meta.projectId);
         change(row.text);
         attach(
           (row.meta.files || []).map(

@@ -6,35 +6,41 @@ import { permitted } from "./review.ts";
 
 export type Stage = "quiet_review" | "dreaming";
 export type Job = ReturnType<typeof prepare>;
-function prepare(work: Life, now: number, chat: Item, state: Item) {
+
+function prepare(work: Life, now: number, conversation: Item, state: Item) {
   const { s } = work;
   const definition = work.tree.root();
   const allowed =
-    writable(s, chat) &&
-    chat.projectId === state.project &&
+    writable(s, conversation) &&
+    conversation.projectId === state.project &&
     !s.byStatus("learningReport", "running").length &&
-    (!chat.projectId || s.get(chat.projectId)?.proactive !== "off") &&
-    !s.byStatus("approval", "pending", chat.id).length;
-  const fields = allowed ? sources(s, chat.id, now) : [];
+    (!conversation.projectId ||
+      s.get(conversation.projectId)?.proactive !== "off") &&
+    !s.byStatus("approval", "pending", conversation.id).length;
+  const fields = allowed ? sources(s, conversation.id, now) : [];
   const history = allowed;
   const memory = fields.includes("memory");
-  const turns = history ? visibleTurns(s, state, chat) : [];
+  const turns = history ? visibleTurns(s, state, conversation) : [];
   const pressure =
     memory && state.changes?.length
-      ? work.memory.pressure(chat.id, state.changes)
+      ? work.memory.pressure(conversation.id, state.changes)
       : undefined;
   const agents = new Set(allowed ? work.runtime.agents(true) : []);
   const select = (stage: Stage) => {
     const selected = [...entries(definition)].find(
       (node) => node.builtin === stage,
     )?.agent;
-    const agent = selected || chat.backend || s.prefs()["agent.default"];
+    const agent =
+      selected || conversation.backend || s.prefs()["agent.default"];
     const backend =
       agents.has(agent) &&
-      permitted(work, chat.id, "agent_run", { agent, event: stage })
+      permitted(work, conversation.id, "agent_run", {
+        agent,
+        event: stage,
+      })
         ? agent
         : "";
-    return { backend, model: selected ? undefined : chat.model };
+    return { backend, model: selected ? undefined : conversation.model };
   };
   const review = select("quiet_review");
   const facts = {
@@ -49,7 +55,7 @@ function prepare(work: Life, now: number, chat: Item, state: Item) {
     },
   };
   return {
-    chat,
+    conversation,
     state,
     turns,
     memory,
@@ -61,12 +67,14 @@ function prepare(work: Life, now: number, chat: Item, state: Item) {
 }
 
 function nodeEnabled(
-  node: { id?: string; enabled?: boolean; children?: any[] },
+  node: { id?: string; enabled?: boolean; children?: unknown[] },
   id: string,
 ): boolean {
   if (node.enabled === false) return false;
   if (node.id === id) return true;
-  return (node.children ?? []).some((child) => nodeEnabled(child, id));
+  return (node.children ?? []).some((child) =>
+    nodeEnabled(child as { id?: string; enabled?: boolean; children?: unknown[] }, id),
+  );
 }
 
 function ready(job: Job, canReview: boolean, canDream: boolean) {
@@ -95,16 +103,20 @@ export function selectLearningJob(work: Life, now: number): Job | undefined {
   const canDream = nodeEnabled(definition, "dreaming");
   let fallback: Job | undefined;
   for (const state of s.byStatus("learningState", "pending", undefined, now)) {
-    const chat = s.get(state.chat);
-    if (!chat) continue;
-    const job = prepare(work, now, chat, state);
+    const conversation = s.get(String(state.conversationId));
+    if (!conversation) continue;
+    const job = prepare(work, now, conversation, state);
     if (ready(job, canReview, canDream)) return job;
     if (!fallback && job.facts.learning.allowed) fallback = job;
   }
   return fallback;
 }
 
-export function learningFacts(work: Life, now: number, job = selectLearningJob(work, now)) {
+export function learningFacts(
+  work: Life,
+  now: number,
+  job = selectLearningJob(work, now),
+) {
   return (
     job?.facts ?? {
       busy: !!(work.active.size || work.live.size),

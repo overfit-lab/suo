@@ -1,6 +1,6 @@
 import type { Life } from "../core/life.ts";
 import { queueDue } from "./entries.ts";
-import { expireApproval } from "../permissions/expire.ts";
+import { expireApproval } from "../policy/expire.ts";
 import { deliver, eventFacts } from "../events/index.ts";
 import { clockTick } from "../behavior/clock.ts";
 import { learningCycle } from "../learning/index.ts";
@@ -9,36 +9,40 @@ export async function poll(this: Life, now = Date.now()) {
   if (this.busy || this.closed) return;
   this.busy = true;
   try {
-    for (const a of this.s.byStatus("approval", "pending")) {
-      if (a.expires <= now) {
-        expireApproval(this.s, a);
-        this.waiting.get(a.id)?.(false);
+    for (const approval of this.s.byStatus("approval", "pending")) {
+      if (approval.expires <= now) {
+        expireApproval(this.s, approval);
+        this.waiting.get(approval.id)?.(false);
       }
     }
     await deliver(this);
-    for (const r of [
+    for (const intention of [
       ...this.s.byStatus("intention", "active", undefined, now),
       ...this.s.byStatus("intention", "due"),
     ]) {
-      if (!["active", "due"].includes(this.s.get(r.id)?.status)) continue;
+      if (
+        !["active", "due"].includes(this.s.get(intention.id)?.status)
+      )
+        continue;
       const input = {
         kind: "intention.due",
         source: "intention",
-        id: r.id,
+        id: intention.id,
         occurredAt: now,
-        title: r.title,
-        cause: r.cause,
+        title: intention.title,
+        cause: intention.cause,
       };
+      const conversationId = String(intention.conversationId ?? "main");
       const probe = this.tree.decide(
         "event",
         "intention.due",
-        r.chat,
-        eventFacts(this, r.chat, input),
+        conversationId,
+        eventFacts(this, conversationId, input),
       );
       if (probe.route === "none") continue;
-      await this.post(r.chat, input);
-      if (this.s.get(r.id)?.status !== "cancelled")
-        this.s.patch(r.id, { status: "fired" });
+      await this.post(conversationId, input);
+      if (this.s.get(intention.id)?.status !== "cancelled")
+        this.s.patch(intention.id, { status: "fired" });
     }
     for (const row of this.s.byStatus("schedule", "active", undefined, now))
       queueDue(this.s, row, now);
@@ -46,7 +50,7 @@ export async function poll(this: Life, now = Date.now()) {
       const entry = this.s.get(row.scheduleId);
       const repeat = row.repeat ?? entry?.repeat;
       const scheduleKind = entry?.scheduleKind ?? "reminder";
-      await this.post(row.chat, {
+      await this.post(String(row.conversationId ?? "main"), {
         id: row.id,
         kind: "schedule.due",
         occurredAt: now,

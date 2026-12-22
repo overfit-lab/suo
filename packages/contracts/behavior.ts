@@ -24,8 +24,8 @@ export const defaultParent: Record<Phase, Exclude<Parent, "root">> = {
 export const defaultOnForPhase: Record<Phase, string> = {
   event: "message.received",
   context: "message",
-  before_action: "task_create",
-  after_action: "task_create",
+  before_action: "create_task",
+  after_action: "create_task",
 };
 export function parentsFor(phase: Phase): Parent[] {
   return [
@@ -70,8 +70,8 @@ const conversationOperationIds = conversationListIds.flatMap(
 
 export const operationIds = [
   ...conversationOperationIds,
-  "chat_list",
-  "chat_get",
+  "conversation_list",
+  "conversation_get",
   "project_list",
   "project_get",
   "agent_list",
@@ -93,15 +93,16 @@ export const operationIds = [
   "wait_agents",
   "send_agent",
   "cancel_agent",
-  "note_parent",
   "schedule_update",
   "task_update",
   "task_cancel",
+  "task_start",
+  "task_send",
   "intention_create",
   "intention_cancel",
-  "chat_open",
-  "chat_note",
-  "chat_send",
+  "open_conversation",
+  "conversation_note",
+  "conversation_send",
   "commitment_set",
   "commitment_close",
   "tree_get",
@@ -110,13 +111,10 @@ export const operationIds = [
   "skill_test",
   "skill_remove",
   "skill_learn",
-  "agent_spawn",
-  "agent_send",
-  "agent_status",
   "progress_report",
   "input_request",
   "result_submit",
-  "task_create",
+  "create_task",
   "agent_run",
   "skill_run",
   "notify_owner",
@@ -162,7 +160,7 @@ export const eventIds = [
   "project.changed",
   "project.check_failed",
   "agent.requested",
-  "chat.replied",
+  "conversation.replied",
   "task.dispatched",
   "task.completed",
   "task.waiting_input",
@@ -190,7 +188,7 @@ export const eventIds = [
 export type EventKind = (typeof eventIds)[number];
 
 export const contextKindIds = [
-  "chat",
+  "conversation",
   "automation",
   "worker",
   "delegate",

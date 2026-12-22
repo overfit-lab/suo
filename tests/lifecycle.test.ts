@@ -6,21 +6,21 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { action, slash } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 import { tick } from "../packages/behavior/index.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { runProgram } from "../packages/skills/program.ts";
 import { fixture, idle, input } from "./fixture.ts";
 test("explicit cross-chat references are live until source deletion", async (ctx) => {
   const { core } = fixture(ctx);
-  const from = core.chats.new({ title: "来源" });
+  const from = core.conversations.new({ title: "来源" });
   const msg = core.s.add(from.id, "assistant", "结论一");
-  const row = await action(core, from.id, "chat.reference", {
+  const row = await action(core, from.id, "conversation.reference", {
     id: "main",
     messageId: msg.id,
   });
-  assert.equal(core.chats.reference(row)?.text, "结论一");
-  core.chats.remove(from.id);
-  assert.equal(core.chats.reference(row), null);
-  assert.throws(() => core.chats.send(from.id, input("未知目标")));
+  assert.equal(core.conversations.reference(row)?.text, "结论一");
+  core.conversations.remove(from.id);
+  assert.equal(core.conversations.reference(row), null);
+  assert.throws(() => core.conversations.send(from.id, input("未知目标")));
 });
 test("fixture A to B to independent C and back preserves both decisions and artifacts", async (ctx) => {
   const { core } = fixture(ctx);
@@ -28,18 +28,18 @@ test("fixture A to B to independent C and back preserves both decisions and arti
     "项目 A 的后端就用 TypeScript。数据库下次再定。",
     "今天说项目 B，它的原型先做移动端。",
   ]) {
-    core.chats.send("main", input(text));
+    core.conversations.send("main", input(text));
     await idle(core);
   }
   const attachmentIds = ["a", "b", "c"].map(
     (name) =>
-      core.chats.file(
+      core.conversations.file(
         "main",
         name + ".csv",
         Buffer.from("name,price\n" + name + ",42\n"),
       ).id,
   );
-  core.chats.send("main", {
+  core.conversations.send("main", {
     ...input("插个事，帮我把这三份报价整理成表，叫 C。"),
     attachmentIds,
   });
@@ -49,14 +49,14 @@ test("fixture A to B to independent C and back preserves both decisions and arti
 });
 test("stopping one running conversation does not cancel a parallel reply or a queued input", async (ctx) => {
   const { core } = fixture(ctx);
-  const other = core.chats.new({});
+  const other = core.conversations.new({});
   core.runtime.run = async (req) => {
     if (req.input === "慢") await sleep(1500, null, { signal: req.signal });
     return "完成 " + req.input;
   };
-  core.chats.send("main", input("慢"));
-  core.chats.send("main", { ...input("排队"), mode: "queue" });
-  core.chats.send(other.id, input("并行"));
+  core.conversations.send("main", input("慢"));
+  core.conversations.send("main", { ...input("排队"), mode: "queue" });
+  core.conversations.send(other.id, input("并行"));
   core.drain();
   await action(core, "main", "stop", {});
   await idle(core);
@@ -67,12 +67,12 @@ test("stopping one running conversation does not cancel a parallel reply or a qu
 test("Web and CLI keep ordered replies and durable request IDs", async (ctx) => {
   const { core, restart } = fixture(ctx);
   const body = input("待办 发布");
-  const ack = core.chats.send("main", body);
-  core.chats.send("main", input("记住 蓝色"), "cli");
+  const ack = core.conversations.send("main", body);
+  core.conversations.send("main", input("记住 蓝色"), "cli");
   await idle(core);
   const next = await restart();
-  assert.deepEqual(next.chats.send("main", body), ack);
-  assert.throws(() => next.chats.send("main", { ...body, text: "另一个任务" }));
+  assert.deepEqual(next.conversations.send("main", body), ack);
+  assert.throws(() => next.conversations.send("main", { ...body, text: "另一个任务" }));
   const rows = next.s.messages("main");
   assert.deepEqual(
     rows.map((row) => row.seq),
@@ -90,27 +90,27 @@ test("forks have a fixed cutoff and main chat cannot be removed", async (ctx) =>
     "项目B，决定周五交付",
     "待办 补文档",
   ]) {
-    core.chats.send("main", input(text));
+    core.conversations.send("main", input(text));
     await idle(core);
   }
   const next = await restart();
   const last = next.s.messages("main").at(-1)!;
-  const branch = next.chats.new({
-    mode: "fork",
-    sourceConversationId: "main",
-    throughSeq: 2,
+  const cutoff = 2;
+  const branch = next.conversations.new({
+    forkFrom: { conversationId: "main", throughSeq: cutoff },
   });
-  assert.equal(branch.snapshot.length, 2);
+  assert.equal(next.conversations.seed(branch.id)?.throughSeq, cutoff);
+  assert.equal(next.conversations.seed(branch.id)?.sourceConversationId, "main");
   assert.equal(next.s.messages(branch.id).length, 0);
   assert.throws(() =>
-    next.chats.send(branch.id, { ...input("继续"), replyTo: last.id }),
+    next.conversations.send(branch.id, { ...input("继续"), replyTo: last.id }),
   );
-  assert.throws(() => next.chats.remove("main"));
+  assert.throws(() => next.conversations.remove("main"));
   assert.equal(next.s.search("周四交付").length, 2);
 });
 test("forgetting retracts model access through tools, compaction and branches", async (ctx) => {
   const { core } = fixture(ctx);
-  core.chats.send("main", input("记住 宁静山谷"));
+  core.conversations.send("main", input("记住 宁静山谷"));
   await idle(core);
   await slash(core, "main", "/compact");
   const memory = core.memory.owner()[0];
@@ -119,24 +119,28 @@ test("forgetting retracts model access through tools, compaction and branches", 
   assert.deepEqual(await tools.history_search.call({ query: "宁静山谷" }), []);
   assert.doesNotMatch(
     JSON.stringify(
-      core.chats.new({
-        mode: "fork",
-        sourceConversationId: "main",
-        throughSeq: 2,
+      core.conversations.new({
+        forkFrom: {
+          conversationId: "main",
+          throughSeq: core.s.need("main").lastSeq,
+        },
       }),
     ),
     /宁静山谷/,
   );
-  const row = core.chats.send("main", input("你好"));
+  const row = core.conversations.send("main", input("你好"));
   assert.doesNotMatch(
-    JSON.stringify(core.chats.context(core.s.msg(row.messageId))),
+    JSON.stringify(core.conversations.context(core.s.msg(row.messageId))),
     /宁静山谷/,
   );
 });
 test("only one approval decision may commit after restart and interrupted operations are not replayed", async (ctx) => {
   const { core, restart } = fixture(ctx);
   const row = core.approval("main", "mcp", "外部调用", { name: "example" });
-  const op = core.s.put("operation", { chat: "main", status: "running" });
+  const op = core.s.put("operation", {
+    conversationId: "main",
+    status: "running",
+  });
   const next = await restart();
   assert.equal(next.s.need(op.id).status, "needs_review");
   await assert.rejects(next.decide(row.id, true, "changed", row.revision));

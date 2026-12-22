@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { testModel } from "./assistant.ts";
 import { fixture } from "./fixture.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { runPi } from "../packages/runtimes/pi.ts";
 import { uid } from "../packages/storage/index.ts";
 
@@ -18,7 +18,7 @@ const PNG_1X1 = Buffer.from(
 );
 
 function fullTools(core: any, ctrl: AbortController) {
-  core.chats.change("main", { permission: "full" });
+  core.conversations.change("main", { permission: "full" });
   return registry(core, "main", uid(), ctrl.signal);
 }
 

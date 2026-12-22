@@ -4,7 +4,7 @@ import { fixture } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
 import { inboxPage } from "../packages/core/inbox.ts";
 import { activityFor } from "../packages/core/activity.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { anchorAt, treeLayout, zoomAt } from "../apps/web/src/treeLayout.ts";
 import { at, moveNode, prune, setNode } from "../apps/web/src/treeEdits.ts";
 import { summarizeTree } from "../apps/web/src/treeActivity.ts";
@@ -15,12 +15,12 @@ import {
 import { buildUrl, parseLocation } from "../apps/web/src/routes.ts";
 import { resolveTheme } from "../apps/web/src/theme.ts";
 import {
-  compactChat,
+  compactConversation,
   contextUsage,
   inferContextWindow,
 } from "../packages/context/usage.ts";
 import {
-  resolveChatModel,
+  resolveConversationModel,
   resolveTaskModel,
 } from "../packages/context/modelSettings.ts";
 
@@ -99,7 +99,7 @@ test("sorting notices by arrival keeps pagination stable when they are read and 
 
 test("skill binding groups by skillId, resolves legacy row ids, and summarizes active status without versions", () => {
   const mk = (id: string, version: number, enabled: boolean, title = "同步天气") => ({
-    id, kind: "skill", chat: "main", skillId: "pkg_demo", title,
+    id, kind: "skill", conversationId: "main", skillId: "pkg_demo", title,
     version, enabled, status: "effective", kindName: "program", created: 0, updated: 0, revision: 1,
   });
   const [v1, v2] = [mk("skill_v1", 1, false, "旧标题"), mk("skill_v2", 2, true, "同步天气")];
@@ -124,7 +124,7 @@ test("skill binding groups by skillId, resolves legacy row ids, and summarizes a
 test("chat progress follows the message page and omits search terms, results and unrelated turns", async (ctx) => {
   const { core } = fixture(ctx);
   const chat = "main";
-  const run = core.s.put("run", { chat, status: "running" });
+  const run = core.s.put("run", { conversationId: chat, status: "running" });
   const tools = registry(core, chat, run.id, new AbortController().signal);
   core.s.add(chat, "user", "隐私测试词 654321 响应正文", {}, "web");
   await tools.history_search.call({ query: "隐私测试词" });
@@ -134,7 +134,11 @@ test("chat progress follows the message page and omits search terms, results and
   const msg = core.s.add(chat, "assistant", "已经找到", { runId: run.id });
   core.s.patch(run.id, { status: "completed" });
   for (let i = 0; i < 130; i++)
-    core.s.put("operation", { chat, runId: "another", title: "irrelevant" });
+    core.s.put("operation", {
+      conversationId: chat,
+      runId: "another",
+      title: "irrelevant",
+    });
   assert.deepEqual(
     activityFor(core.s, chat, [msg]).get(run.id)?.steps,
     live.steps,
@@ -326,7 +330,7 @@ test("context usage reports real windows, ACP updates and compaction resets", as
   assert.equal(acpReported.remaining, 152_000);
   assert.equal(acpReported.source, "reported");
 
-  const compacted = compactChat(core.s, "main");
+  const compacted = compactConversation(core.s, "main");
   assert.equal(compacted.count, 2);
 
   const after = contextUsage(core.s, "main", { window: 4000 });
@@ -366,7 +370,7 @@ test("canonical model and effort resolver handles global defaults, chat override
   const prefs = { "agent.default": "pi/openai/gpt-5", "agent.effort": "high" };
 
   // Default chat inherits global backend and effort
-  assert.deepEqual(resolveChatModel(prefs, { backend: undefined, model: null, effort: null }), {
+  assert.deepEqual(resolveConversationModel(prefs, { backend: undefined, model: null, effort: null }), {
     backend: "pi/openai/gpt-5",
     model: null,
     effort: "high",
@@ -374,19 +378,19 @@ test("canonical model and effort resolver handles global defaults, chat override
 
   // Chat switched to a different model does not inherit old default effort
   assert.deepEqual(
-    resolveChatModel(prefs, { backend: "pi/openai/gpt-4.1", model: null, effort: null }),
+    resolveConversationModel(prefs, { backend: "pi/openai/gpt-4.1", model: null, effort: null }),
     { backend: "pi/openai/gpt-4.1", model: null, effort: null },
   );
 
   // Explicit chat effort wins even on a different model
   assert.deepEqual(
-    resolveChatModel(prefs, { backend: "pi/openai/gpt-4.1", model: null, effort: "low" }),
+    resolveConversationModel(prefs, { backend: "pi/openai/gpt-4.1", model: null, effort: "low" }),
     { backend: "pi/openai/gpt-4.1", model: null, effort: "low" },
   );
 
   // Behavior-tree agent override to a different backend clears incompatible model & effort
   assert.deepEqual(
-    resolveChatModel(
+    resolveConversationModel(
       prefs,
       { backend: "claude", model: "pro", effort: "high" },
       "codex",
@@ -418,9 +422,9 @@ test("canonical model and effort resolver handles global defaults, chat override
   core.s.patch("preferences", {
     values: { ...core.s.prefs(), "agent.default": "pi/openai/gpt-5", "agent.effort": "medium" },
   });
-  const fresh = core.chats.new({ title: "默认新聊天" });
+  const fresh = core.conversations.new({ title: "默认新聊天" });
   assert.equal(fresh.backend, undefined);
-  assert.deepEqual(resolveChatModel(core.s.prefs(), fresh), {
+  assert.deepEqual(resolveConversationModel(core.s.prefs(), fresh), {
     backend: "pi/openai/gpt-5",
     model: null,
     effort: "medium",
@@ -434,7 +438,7 @@ test("canonical model and effort resolver handles global defaults, chat override
     "agent.workerEffort": "high",
   };
   assert.deepEqual(
-    resolveChatModel(splitPrefs, { backend: undefined, model: null, effort: null }),
+    resolveConversationModel(splitPrefs, { backend: undefined, model: null, effort: null }),
     { backend: "pi/openai/gpt-4.1-mini", model: null, effort: "low" },
   );
   assert.deepEqual(
@@ -462,29 +466,12 @@ test("canonical model and effort resolver handles global defaults, chat override
     "agent.effort": "high",
   };
   assert.deepEqual(
-    resolveChatModel(acpDefaultPrefs, { backend: undefined, model: null, effort: null }),
+    resolveConversationModel(acpDefaultPrefs, { backend: undefined, model: null, effort: null }),
     { backend: "codex", model: "gpt-5-codex", effort: "high" },
   );
   assert.deepEqual(
-    resolveChatModel(acpDefaultPrefs, { backend: undefined, model: "o4-mini", effort: null }),
+    resolveConversationModel(acpDefaultPrefs, { backend: undefined, model: "o4-mini", effort: null }),
     { backend: "codex", model: "o4-mini", effort: null },
   );
 
-  // Switching model/effort on a delegated task chat syncs to its linked task
-  const task = core.s.put("task", {
-    chat: "main",
-    title: "重构模块",
-    backend: "pi/openai/gpt-4.1-mini",
-    status: "waiting_input",
-    goal: "重构模块",
-  });
-  const taskChat = core.chats.new({ title: "重构模块", backend: "pi/openai/gpt-4.1-mini" });
-  core.s.patch(taskChat.id, { delegatedTask: task.id });
-  core.chats.change(taskChat.id, {
-    backend: "pi/openai/gpt-5",
-    effort: "high",
-  });
-  const updatedTask = core.s.need(task.id, "task");
-  assert.equal(updatedTask.backend, "pi/openai/gpt-5");
-  assert.equal(updatedTask.effort, "high");
 });

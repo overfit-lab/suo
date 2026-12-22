@@ -16,10 +16,11 @@ import { Suo } from "../packages/core/index.ts";
 import { uid } from "../packages/storage/index.ts";
 import { Credentials } from "../packages/storage/credentials.ts";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
+import { testCore } from "./testCore.ts";
 function fixture(ctx: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "suo-tree-"));
-  const core = new Suo(home);
+  const core = testCore(new Suo(home));
   ctx.after(async () => {
     await core.close();
     rmSync(home, { recursive: true, force: true });
@@ -31,7 +32,7 @@ test("approval leaves wait for a decision before effects and deny without execut
   core.tree.save(
     "main",
     "建任务前审批",
-    { phase: "before_action", on: "task_create", root: { type: "ask" } },
+    { phase: "before_action", on: "create_task", root: { type: "ask" } },
     undefined,
     undefined,
     true,
@@ -44,7 +45,7 @@ test("approval leaves wait for a decision before effects and deny without execut
     ),
   );
   for (const allow of [false, true]) {
-    const response = tools.task_create.call({
+    const response = tools.create_task.call({
       title: "测试",
       goal: "测试",
       auto: false,
@@ -161,7 +162,7 @@ test("custom credentials survive restart and are invalidated on address changes"
     JSON.stringify([core.s.get(id), runtime.providers(), core.snapshot()]),
     /separate-secret/,
   );
-  const restored = new Suo(core.s.home);
+  const restored = testCore(new Suo(core.s.home));
   ctx.after(() => restored.close());
   assert.equal(restored.runtime.key(id), "separate-secret");
   assert.equal(
@@ -260,7 +261,7 @@ test("failed credential writes leave live keys and provider definitions intact, 
 test("the bot root drives routing and context assembly in every conversation", async (ctx) => {
   const core = fixture(ctx);
   const tree = core.tree;
-  const other = core.chats.new({});
+  const other = core.conversations.new({});
   assert.deepEqual(
     tree.root().children.map((branch) => branch.id),
     ["safety", "context_assembly", "dispatch", "self_maintenance"],
@@ -271,7 +272,7 @@ test("the bot root drives routing and context assembly in every conversation", a
     return "done";
   };
   async function send(text: string) {
-    const { messageId } = core.chats.send("main", {
+    const { messageId } = core.conversations.send("main", {
       text,
       clientMessageId: uid(),
     });
@@ -306,7 +307,7 @@ test("the bot root drives routing and context assembly in every conversation", a
   await send("继续");
   assert.equal(inputs.length, 1);
   assert.deepEqual(inputs[0].extra, ["参考内容"]);
-  assert.equal(inputs[0].chat, "main");
+  assert.equal(inputs[0].conversationId, "main");
   assert.ok(Array.isArray(inputs[0].history));
   for (const key of [
     "memory",
@@ -318,8 +319,8 @@ test("the bot root drives routing and context assembly in every conversation", a
 });
 test("one bot tree serves multiple chats while receipts, cooldowns and deduplication stay local", async (ctx) => {
   const core = fixture(ctx);
-  const first = core.chats.new({ title: "A" });
-  const second = core.chats.new({ title: "B" });
+  const first = core.conversations.new({ title: "A" });
+  const second = core.conversations.new({ title: "B" });
   const shared = core.tree.save(first.id, "跟进", {
     on: "message.received",
     root: {
@@ -333,7 +334,7 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
     on: "message",
     root: {
       type: "inject",
-      when: { path: "chat.id", op: "eq", value: first.id },
+      when: { path: "conversation.id", op: "eq", value: first.id },
       template: "A 资料",
     },
   });
@@ -366,10 +367,10 @@ test("one bot tree serves multiple chats while receipts, cooldowns and deduplica
     assert.equal(core.s.all("execution", chat.id).length, 1);
   }
   assert.equal(core.s.need(shared.id).hits, 2);
-  core.chats.remove(first.id);
+  core.conversations.remove(first.id);
   assert.ok(core.s.get(shared.id));
   assert.ok(core.s.get(scoped.id));
-  const third = core.chats.new({});
+  const third = core.conversations.new({});
   await core.fire(third.id, {
     kind: "message.received",
     id: "same",
@@ -398,13 +399,13 @@ test("permission switches never auto-grant and fresh guard decisions cover pendi
   assert.throws(() => core.approval("main", "native", "请求", {}));
   core.tree.save("main", "禁止创建", {
     phase: "before_action",
-    on: "task_create",
+    on: "create_task",
     root: { type: "stop" },
   });
   await action(core, "main", "config", { values: { "learning.mode": "off" } });
   const tools = registry(core, "main", uid(), new AbortController().signal);
   await assert.rejects(
-    tools.task_create.call({ title: "demo", goal: "demo" }),
+    tools.create_task.call({ title: "demo", goal: "demo" }),
     /阻止/,
   );
   assert.equal(core.s.all("task").length, 0);

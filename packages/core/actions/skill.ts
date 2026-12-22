@@ -8,9 +8,8 @@ function disableOthers(
   keepId: string,
 ) {
   for (const other of core.s.all("skill")) {
-    if (other.skillId === skillId && other.id !== keepId && other.enabled) {
+    if (other.skillId === skillId && other.id !== keepId && other.enabled)
       core.s.patch(other.id, { enabled: false });
-    }
   }
 }
 
@@ -29,27 +28,38 @@ function rollback({ core, args, need }: ActionContext) {
   const old = core.s
     .all("skill")
     .find(
-      (item) => item.skillId === skill.skillId && item.version === args.version,
+      (item) =>
+        item.skillId === skill.skillId &&
+        item.version === Number(args.version),
     );
   ensure(old?.status === "effective", "请选择已通过自测的旧版本");
   requireSkillGrant(old);
   return core.s.tx(() => {
-    disableOthers(core, skill.skillId, old.id);
+    disableOthers(core, old.skillId, old.id);
     return core.s.patch(old.id, { enabled: true });
   });
 }
 
 export const skillActions: Record<string, ActionHandler> = {
-  "skill.add": ({ core, chat, args, id }) =>
-    core.skills.learn(chat, args.skill, id, "owner"),
+  "skill.add": ({ core, conversationId, args, id }) =>
+    core.skills.learn(
+      conversationId,
+      args.skill,
+      id,
+      "owner",
+    ),
   "skill.delete": ({ core, id, expectedRevision }) =>
     core.skills.remove(id, expectedRevision),
-  "skill.test": ({ core, chat, need }) =>
-    core.skills.test(chat, need("skill").id),
-  "skill.trial": ({ core, chat, args, need }) =>
-    core.skills.execute(chat, need("skill").id, args.input, undefined, {
-      trial: true,
-    }),
+  "skill.test": ({ core, conversationId, need }) =>
+    core.skills.test(conversationId, need("skill").id),
+  "skill.trial": ({ core, conversationId, args, need }) =>
+    core.skills.execute(
+      conversationId,
+      need("skill").id,
+      args.input,
+      undefined,
+      { trial: true },
+    ),
   "skill.authorize": ({ core, args, id, need }) => {
     const skill = need("skill");
     ensure(

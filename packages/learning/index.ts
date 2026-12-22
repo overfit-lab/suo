@@ -42,14 +42,14 @@ function summarize(result: Outcomes) {
   return (
     counts
       .filter(([count]) => count)
-      .map(([n, label]) => `${n} ${label}`)
+      .map(([count, label]) => `${count} ${label}`)
       .join(" · ") || "Nothing new"
   );
 }
 
 function learning(work: Life, job: Job): Cycle {
   const { s } = work;
-  const { state, chat, turns, limits } = job;
+  const { state, conversation, turns, limits } = job;
   const ctrl = new AbortController();
   const id = uid("learningReport");
   let report: Item | undefined;
@@ -61,25 +61,25 @@ function learning(work: Life, job: Job): Cycle {
   const cancel = ({
     type,
     ref,
-    chat: target,
+    conversationId: target,
   }: {
     type: string;
     ref: string;
-    chat: string;
+    conversationId: string;
   }) => {
     if (
-      ["preferences", "bot_tree", chat.id, state?.id].includes(ref) ||
+      ["preferences", "bot_tree", conversation.id, state?.id].includes(ref) ||
       type === "provider.updated" ||
       type.startsWith("memory.") ||
       type.startsWith("rule.") ||
       type.startsWith("skill.") ||
-      (target === chat.id && type.startsWith("message."))
+      (target === conversation.id && type.startsWith("message."))
     )
       ctrl.abort();
   };
   const review = async (stage: Stage, active: AbortSignal) => {
     ensure(
-      state && job.facts.learning.allowed && writable(s, chat),
+      state && job.facts.learning.allowed && writable(s, conversation),
       "Check learning permissions",
     );
     ensure(!report, "Select a learning task");
@@ -89,12 +89,12 @@ function learning(work: Life, job: Job): Cycle {
     report = s.put(
       "learningReport",
       {
-        chat: chat.id,
+        conversationId: conversation.id,
         title: stageTitles[stage],
         stage,
         status: "running",
         messageId: turns.at(-1)?.input.id,
-        sources: turns.map((t) => t.run.id),
+        sources: turns.map((turn) => turn.run.id),
         backend,
       },
       id,
@@ -102,12 +102,12 @@ function learning(work: Life, job: Job): Cycle {
     const signal = AbortSignal.any([active, AbortSignal.timeout(120000)]);
     s.events.on("event", cancel);
     const readMemory = () =>
-      job.memory ? work.memory.owner(chat.id, false) : [];
+      job.memory ? work.memory.owner(conversation.id, false) : [];
     const memories = readMemory();
-    stats = runtimeEvidence(s, chat.id);
+    stats = runtimeEvidence(s, conversation.id);
     const input =
       backend && (!dream || turns.length >= 2 || memories.length >= 2)
-        ? material(work, chat.id, turns, memories, dream, stats)
+        ? material(work, conversation.id, turns, memories, dream, stats)
         : undefined;
     let proposals: ReturnType<typeof parseReview> | undefined;
     if (input) {
@@ -116,7 +116,7 @@ function learning(work: Life, job: Job): Cycle {
           backend,
           signal,
           runId: id,
-          budget: new Budget(s, id, chat.id, "autonomous"),
+          budget: new Budget(s, id, conversation.id, "autonomous"),
           selection: { model, permission: "plan" },
           instruction: reviewPrompt(dream),
           input: JSON.stringify(input),
@@ -127,7 +127,7 @@ function learning(work: Life, job: Job): Cycle {
       }
     }
     signal.throwIfAborted();
-    const current = s.need(chat.id, "chat");
+    const current = s.need(conversation.id, "conversation");
     if (
       work.closed ||
       !writable(s, current) ||
@@ -142,10 +142,18 @@ function learning(work: Life, job: Job): Cycle {
     }
     s.events.off("event", cancel);
     if (input && proposals)
-      applyReview(work, report, input, memories, proposals, result, job.memory);
-
+      applyReview(
+        work,
+        report,
+        input,
+        memories,
+        proposals,
+        result,
+        job.memory,
+      );
     incomplete = !!input && !proposals;
-    if (dream) consolidate(work, chat.id, memories, result, stats);
+    if (dream)
+      consolidate(work, conversation.id, memories, result, stats);
   };
   return {
     controller: ctrl,
@@ -154,8 +162,11 @@ function learning(work: Life, job: Job): Cycle {
       quiet_review: (signal) => review("quiet_review", signal),
       dreaming: (signal) => review("dreaming", signal),
       distill: () => {
-        ensure(state && dream && report && job.history, "Consolidate experience first");
-        const prior = visibleTurns(s, state, chat, state.evidence ?? []);
+        ensure(
+          state && dream && report && job.history,
+          "Consolidate experience first",
+        );
+        const prior = visibleTurns(s, state, conversation, state.evidence ?? []);
         evidence = distill(
           work,
           report,
@@ -179,7 +190,11 @@ function learning(work: Life, job: Job): Cycle {
         if (!cancelled && s.get(state.id)?.revision === state.revision) {
           const attempts = state.attempts + 1;
           if (!dream && attempts >= 2)
-            s.patch(state.id, { reviewPending: false, attempts: 0, at: 0 });
+            s.patch(state.id, {
+              reviewPending: false,
+              attempts: 0,
+              at: 0,
+            });
           else
             s.patch(state.id, {
               attempts,
@@ -187,7 +202,6 @@ function learning(work: Life, job: Job): Cycle {
               status: attempts < 2 ? "pending" : "waiting",
             });
         }
-
         return;
       }
       const title = report.title;
@@ -200,20 +214,27 @@ function learning(work: Life, job: Job): Cycle {
             changes: [],
             reviewPending: false,
           });
-        else s.patch(state.id, { reviewPending: false, attempts: 0, at: 0 });
+        else
+          s.patch(state.id, {
+            reviewPending: false,
+            attempts: 0,
+            at: 0,
+          });
         const summary =
-          (incomplete ? "Assistant consolidation incomplete · " : "") + summarize(result);
+          (incomplete ? "Assistant consolidation incomplete · " : "") +
+          summarize(result);
         s.patch(id, { status: "completed", result, summary });
         if (
           result.skills.length ||
           result.memories.length ||
           result.rules.length
         )
-          s.inbox(chat.id, title, summary, { ref: id });
+          s.inbox(conversation.id, title, summary, { ref: id });
       });
     },
   };
 }
+
 export function learningCycle(work: Life, now: number): Cycle {
   const job = selectLearningJob(work, now);
   if (job) return learning(work, job);

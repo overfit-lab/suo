@@ -12,13 +12,13 @@ import {
 } from "./messaging";
 
 interface PendingOptions {
-  chatId: string;
+  conversationId: string;
   messages: Message[];
   historyRevision?: number;
 }
 
 export function usePendingMessages({
-  chatId,
+  conversationId,
   messages,
   historyRevision,
 }: PendingOptions) {
@@ -34,7 +34,7 @@ export function usePendingMessages({
   }, [visible, items]);
 
   function accept(receipt: MessageReceipt, pending: PendingMessage) {
-    query.setQueryData<Feed>(["messages", chatId], (feed) =>
+    query.setQueryData<Feed>(["messages", conversationId], (feed) =>
       feed ? mergeMessage(feed, receipt.message, receipt.runId) : feed,
     );
     setItems((current) =>
@@ -64,7 +64,7 @@ export function usePendingMessages({
   async function deliver(pending: PendingMessage) {
     try {
       const receipt = await api<MessageReceipt>(
-        `conversations/${chatId}/messages`,
+        `conversations/${conversationId}/messages`,
         pending.request,
       );
       accept(receipt, pending);
@@ -117,7 +117,6 @@ export function usePendingMessages({
     const nextId = crypto.randomUUID();
     const draft: MessageDraft = {
       text: pending.text,
-      projectId: pending.request.projectId,
       attachments: pending.attachments,
       replyTo: pending.replyTo,
       mode: pending.mode,

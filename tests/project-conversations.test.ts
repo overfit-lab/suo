@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture, input } from "./fixture.ts";
 import { testModel } from "./assistant.ts";
@@ -27,7 +27,7 @@ async function setup(t: TestContext) {
     directory,
     confirmed: true,
   });
-  const open = () => core.chats.new({ work_in: project.id }).id;
+  const open = () => core.conversations.new({ projectId: project.id }).id;
   const tools = (chat: string) => registry(core, chat, uid(), t.signal);
   return { ...ctx, project, directory, open, tools };
 }
@@ -35,23 +35,23 @@ async function setup(t: TestContext) {
 test("binding a project creates no chat, each new chat keeps its project and can be archived independently", async (t) => {
   const { core, project, open, tools, directory, restart } = await setup(t);
   assert.deepEqual(
-    core.s.all("chat").map((c) => c.id),
+    core.s.all("conversation").map((c) => c.id),
     ["main"],
   );
   const a = open(),
     b = open();
   assert.notEqual(a, b);
-  assert.throws(() => core.chats.change(a, { projectId: null }));
-  assert.throws(() => core.chats.change(a, { work_in: project.id }));
+  assert.throws(() => core.conversations.change(a, { projectId: null }));
+  assert.throws(() => core.conversations.change(a, { projectId: project.id }));
   assert.equal(tools(a).workspace_request, undefined);
   await tools(a).write.call({ path: "a.txt", content: "draft" });
   assert.equal((await tools(b).read.call({ path: "a.txt" })).text, "draft");
   assert.equal(readFileSync(join(directory, "a.txt"), "utf8"), "draft");
-  core.chats.change(a, { archived: true });
-  core.chats.remove(a);
+  core.conversations.change(a, { archived: true });
+  core.conversations.remove(a);
   const next = await restart();
   assert.equal(next.s.need(b).projectId, project.id);
-  assert.equal(next.s.all("chat").length, 2);
+  assert.equal(next.s.all("conversation").length, 2);
 });
 
 test("a delegated task gets a fresh child, reports to its parent and uses a private Git worktree by default", async (t) => {
@@ -76,7 +76,7 @@ test("a delegated task gets a fresh child, reports to its parent and uses a priv
     task: "review",
   });
   core.runtime.run = async (req) => {
-    assert.equal(req.context.source, "worker");
+    assert.equal(req.context.source, "delegate");
     req.budget!.request();
     const file = await req.tools.read.call({ path: "note" });
     assert.equal(file.text, "draft");
@@ -101,11 +101,14 @@ test("a delegated task gets a fresh child, reports to its parent and uses a priv
   const result = core.s.need(worker.id);
   assert.equal(result.status, "completed", result.error);
   assert.equal(result.spent.calls, 1);
-  assert.equal(core.s.need(result.targetChat).parentId, chat);
+  assert.equal(result.conversationId, chat);
+  assert.ok(result.parentRunId);
   assert.equal(result.progress, "reviewed");
+  assert.equal(result.result, "done");
   assert.ok(!core.s.messages(chat).some((m) => m.text === "reviewed"));
+  const isolated = core.s.need(result.workspaceId);
   assert.equal(
-    readFileSync(join(result.copy.directory, "note"), "utf8"),
+    readFileSync(join(isolated.root, "note"), "utf8"),
     "ready",
   );
   assert.match(git("worktree", "list").toString(), /copies/);
@@ -117,7 +120,7 @@ test("nested delegation charges model usage to every ancestor and shares a selec
   const chat = open();
   const parent = await tools(chat).delegate.call({
     task: "parent",
-    workspace: "share",
+    workspace: "shared",
   });
   core.s.patch(parent.id, { budget: { calls: 2, cost: 1 } });
   let id: string = "";
@@ -126,11 +129,12 @@ test("nested delegation charges model usage to every ancestor and shares a selec
     if (req.input === "parent") {
       const child = await req.tools.delegate.call({
         task: "child",
-        workspace: "share",
+        workspace: "shared",
         model: testModel,
       });
       id = child.id;
       assert.equal(child.budget.calls, 1);
+      await req.tools.wait_agents.call({ ids: child.id });
     } else {
       req.budget!.record({
         input: 2,
@@ -147,28 +151,22 @@ test("nested delegation charges model usage to every ancestor and shares a selec
     return "done";
   };
   await core.background(core.s.need(parent.id));
-  if (core.s.get(id)?.status === "queued")
-    await core.background(core.s.need(id));
-  for (let i = 0; i < 100 && core.active.size; i++) await wait(10);
+  for (let i = 0; i < 400 && core.active.size; i++) await wait(10);
   const task = core.s.need(parent.id);
   const child = core.s.need(id);
+  assert.equal(task.status, "completed", task.error);
   assert.equal(child.status, "completed", child.error);
-  assert.equal(child.parentTask, task.id);
+  assert.equal(child.parentRunId, task.id);
   assert.deepEqual(task.spent, { calls: 2, cost: 0.2 });
   assert.deepEqual(child.spent, { calls: 1, cost: 0.2 });
   assert.equal(readFileSync(join(directory, "child"), "utf8"), "shared");
-  assert.ok(
-    core.s.messages(task.targetChat).some((m) => m.text === "child progress"),
-  );
-  assert.ok(
-    (await tools(open()).task_list.call({})).some((r: any) => r.id === id),
-  );
+  assert.equal(child.progress, "child progress");
 });
 
 test("owner approval is scoped to a project and effect, survives restart and is revocable", async (t) => {
   const { core, open, tools, restart, project } = await setup(t);
   const chat = open();
-  core.chats.change(chat, { permission: "ask" });
+  core.conversations.change(chat, { permission: "ask" });
   const first = tools(chat).write.call({ path: "a", content: "x" });
   const [pending] = core.s.byStatus("approval", "pending");
   assert.equal(pending.details.projectId, project.id);
@@ -177,8 +175,8 @@ test("owner approval is scoped to a project and effect, survives restart and is 
   });
   await first;
   const next = await restart();
-  const b = next.chats.new({ work_in: project.id });
-  next.chats.change(b.id, { permission: "ask" });
+  const b = next.conversations.new({ projectId: project.id });
+  next.conversations.change(b.id, { permission: "ask" });
   const mounted = registry(next, b.id, uid(), t.signal);
   await mounted.write.call({ path: "b", content: "ok" });
   const deletion = mounted.bash.call({ command: "rm b" });
@@ -203,9 +201,9 @@ test("unbinding invalidates live grants and queued tasks, program rules can deny
     programs: [{ glob: "tou*", level: "deny" }],
   });
   await assert.rejects(live.bash.call({ command: "touch x" }), /disabled/);
-  const task = await live.delegate.call({ task: "write", workspace: "share" });
+  const task = await live.delegate.call({ task: "write", workspace: "shared" });
   await action(core, chat, "project.unbind", { id: project.id });
-  await assert.rejects(live.read.call({ path: "note" }), /authoriz/);
+  await assert.rejects(live.read.call({ path: "note" }), /authorization changed/);
   assert.equal(tools(chat).write, undefined);
   await core.background(core.s.need(task.id));
   assert.equal(core.s.need(task.id).status, "failed");
@@ -229,11 +227,11 @@ test("manual snapshots and chat rewind restore file changes, preserving subseque
     await tools.write.call({ path: "new", content: "added" });
     return "ok";
   };
-  const { messageId } = core.chats.send(chat, input("edit"));
+  const { messageId } = core.conversations.send(chat, input("edit"));
   await core.turn(core.s.msg(messageId));
   const lastMessageId = core.s.messages(chat).at(-1)!.id;
   const rewind = () =>
-    core.chats.rewind(chat, {
+    core.conversations.rewind(chat, {
       mode: "rewind",
       messageId,
       lastMessageId,
@@ -276,14 +274,17 @@ test("a declared folder check records the first outcome and a new one on file ch
 test("an isolated chat keeps its own files across restart and shares them only with its delegates", async (t) => {
   const { core, open, tools, project, directory, restart } = await setup(t);
   writeFileSync(join(directory, "base"), "shared");
-  const chat = core.chats.new({ work_in: project.id, workspace: "new" });
+  const chat = core.conversations.new({
+    projectId: project.id,
+    workspaceMode: "isolated",
+  });
   const isolated = tools(chat.id);
   await isolated.write.call({ path: "private", content: "only here" });
   await assert.rejects(tools(open()).read.call({ path: "private" }));
   assert.equal((await isolated.read.call({ path: "base" })).text, "shared");
   const task = await isolated.delegate.call({
     task: "inspect",
-    workspace: "share",
+    workspace: "shared",
   });
   const worker = registry(core, chat.id, uid(), t.signal, { worker: task });
   assert.equal((await worker.read.call({ path: "private" })).text, "only here");
@@ -343,11 +344,11 @@ test("rewind includes background command writes and read-only commands work in l
     assert.equal(result.exitCode, 0);
     return "done";
   };
-  const { messageId } = core.chats.send(chat, input("run"));
+  const { messageId } = core.conversations.send(chat, input("run"));
   await core.turn(core.s.msg(messageId));
   assert.equal(readFileSync(join(directory, "result"), "utf8"), "written\n");
   const lastMessageId = core.s.messages(chat).at(-1)!.id;
-  core.chats.rewind(chat, {
+  core.conversations.rewind(chat, {
     mode: "rewind",
     messageId,
     lastMessageId,

@@ -119,7 +119,9 @@ export function renderMessage(
               {row.reference && (
                 <button
                   type="button"
-                  onClick={() => go(row.reference!.chat, row.reference!.id)}
+                  onClick={() =>
+                    go(row.reference!.conversationId, row.reference!.id)
+                  }
                 >
                   <blockquote className="text-left">
                     {row.reference.text}
@@ -357,11 +359,11 @@ export function renderMessage(
                     <ReplyIcon />
                   </IconButton>
                   {row.status === "done" &&
-                    data.chats.some(
+                    data.conversations.some(
                       (item) => !item.archived && item.id !== chat.id,
                     ) && (
                       <Dropdown
-                        items={data.chats
+                        items={data.conversations
                           .filter(
                             (item) => !item.archived && item.id !== chat.id,
                           )
@@ -376,7 +378,7 @@ export function renderMessage(
                                 ))
                               )
                                 return;
-                              await action(chat.id, "chat.reference", {
+                              await action(chat.id, "conversation.reference", {
                                 messageId: row.id,
                                 id: item.id,
                               });

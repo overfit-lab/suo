@@ -1,11 +1,10 @@
-import { executionChat } from "../context/projectScope.ts";
-import { turnLimitReached } from "../contracts/policies.ts";
-import { join } from "node:path";
 import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { turnLimitReached } from "../contracts/policies.ts";
 import { digest, uid, type Store } from "../storage/index.ts";
-import type { historyFor } from "../context/recap.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import type { TurnContext } from "../context/assembly.ts";
+import type { RunContext } from "../contracts/run.ts";
 import type { Tools } from "../tools/index.ts";
 
 export interface SessionBinding {
@@ -15,48 +14,79 @@ export interface SessionBinding {
   opened: (id: string) => void;
 }
 
+export interface SessionTimeline {
+  scope: string;
+  signature: (through: number, exclude?: string, steerRun?: string) => string;
+  positions: Map<string, number>;
+  after: number;
+}
+
 const owned = /^session_[a-f0-9]{20}$/;
+
+function sessionRoot(store: Store) {
+  return join(store.home, "runtime-sessions");
+}
+
 export function pruneSessions(store: Store) {
-  const directory = join(store.home, "sessions");
+  const directory = sessionRoot(store);
   if (!existsSync(directory)) return;
   const retained = new Set(
-    store.all("nativeSession").map((item) => item.folder),
+    store.all("runtimeSession").map((item) => String(item.folder)),
   );
   for (const folder of readdirSync(directory))
     if (owned.test(folder) && !retained.has(folder))
       rmSync(join(directory, folder), { recursive: true, force: true });
 }
+
 function discardSession(store: Store, record: Item) {
   store.del(record.id);
-  if (owned.test(record.folder)) {
-    const dir = join(store.home, "sessions", record.folder);
+  const folder = String(record.folder);
+  if (owned.test(folder)) {
+    const dir = join(sessionRoot(store), folder);
     store.events.emit("session.discarded", dir);
-    rmSync(dir, {
-      recursive: true,
-      force: true,
-    });
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
 export function invalidateSessions(
   store: Store,
-  chat?: string,
+  conversationId?: string,
   taskId?: string,
 ) {
-  const archived = !!chat && !!store.get(chat)?.archived;
-  for (const record of store.all("nativeSession", chat))
-    if (
-      taskId ? record.taskId === taskId : !chat || archived || !record.taskId
-    )
+  const archived =
+    !!conversationId && !!store.get(conversationId)?.archived;
+  for (const record of store.all("runtimeSession")) {
+    if (taskId) {
+      if (record.taskId === taskId) discardSession(store, record);
+      continue;
+    }
+    if (!conversationId) {
       discardSession(store, record);
+      continue;
+    }
+    if (record.conversationId !== conversationId) continue;
+    if (archived) discardSession(store, record);
+    else if (record.scopeType !== "task") discardSession(store, record);
+  }
 }
 
 export function invalidateProjectSessions(store: Store, projectId: string) {
-  for (const chat of store.all("chat"))
-    if (chat.projectId === projectId) invalidateSessions(store, chat.id);
-  for (const record of store.all("nativeSession"))
-    if (record.taskId && store.get(record.taskId)?.projectId === projectId)
-      discardSession(store, record);
+  for (const record of store.all("runtimeSession")) {
+    if (record.scopeType === "conversation") {
+      if (store.get(String(record.conversationId))?.projectId === projectId)
+        discardSession(store, record);
+      continue;
+    }
+    if (record.taskId) {
+      if (store.get(String(record.taskId))?.projectId === projectId)
+        discardSession(store, record);
+      continue;
+    }
+    if (record.scopeType === "run") {
+      if (store.get(String(record.scopeId))?.projectId === projectId)
+        discardSession(store, record);
+    }
+  }
 }
 
 function lease(
@@ -67,15 +97,16 @@ function lease(
   resume: (saved: Item) => TurnContext | undefined,
 ) {
   const saved = store.get(key);
+  const directoryOf = (folder: string) => join(sessionRoot(store), folder);
   const delta =
     saved &&
     saved.policy === policy &&
-    owned.test(saved.folder) &&
-    existsSync(join(store.home, "sessions", saved.folder))
+    owned.test(String(saved.folder)) &&
+    existsSync(directoryOf(String(saved.folder)))
       ? resume(saved)
       : undefined;
-  const folder = delta ? saved!.folder : uid("session");
-  const directory = join(store.home, "sessions", folder);
+  const folder = delta ? String(saved!.folder) : uid("session");
+  const directory = directoryOf(folder);
   if (saved) {
     if (delta) store.del(key);
     else discardSession(store, saved);
@@ -84,7 +115,7 @@ function lease(
   let retained = false;
   const binding: SessionBinding = {
     directory,
-    previous: delta ? saved!.sessionId : undefined,
+    previous: delta ? String(saved!.sessionId) : undefined,
     delta: delta ?? context,
     opened(id) {
       handle = id;
@@ -94,11 +125,18 @@ function lease(
   };
   return {
     binding,
+    folder,
     save(fields: Record<string, unknown>) {
       if (!handle) return;
       store.put(
-        "nativeSession",
-        { ...fields, sessionId: handle, folder, policy },
+        "runtimeSession",
+        {
+          ...fields,
+          sessionId: handle,
+          folder,
+          policy,
+          backend: fields.backend,
+        },
         key,
       );
       retained = true;
@@ -115,23 +153,25 @@ function lease(
 export function workerSession(
   store: Store,
   task: Item,
+  run: RunContext,
   backend: string,
   context: TurnContext,
   tools: Tools,
   adapter: unknown,
-  branch?: string,
 ) {
-  const key = "native_" + digest(["worker", task.id, branch]);
+  const key = "runtime_" + digest(["task", task.id]);
   const policy = digest([
     backend,
     adapter,
     task.model,
     task.effort,
-    task.targetChat,
+    task.projectId,
     task.binding,
     task.authority,
-    task.permissionRevision,
-    task.access,
+    task.mode,
+    task.capability,
+    run.workspace?.id,
+    run.workspace?.root,
     context.workspace,
     context.userInstructions,
     context.instructions,
@@ -147,9 +187,11 @@ export function workerSession(
     dispose(keep: boolean) {
       try {
         const live = store.get(task.id);
+        const conversation = store.get(String(task.conversationId));
         if (
           keep &&
-          !store.need(task.chat).archived &&
+          conversation &&
+          !conversation.archived &&
           live &&
           !live.closed &&
           live.runId === task.runId &&
@@ -157,7 +199,72 @@ export function workerSession(
             turnLimitReached(live.status, live.budget) ||
             live.status === "cost_exhausted")
         )
-          current.save({ chat: task.chat, taskId: task.id, backend });
+          current.save({
+            scopeType: "task",
+            scopeId: task.id,
+            conversationId: task.conversationId,
+            taskId: task.id,
+            backend,
+          });
+      } finally {
+        current.dispose();
+      }
+    },
+  };
+}
+
+export function subagentSession(
+  store: Store,
+  run: Item,
+  backend: string,
+  context: TurnContext,
+  tools: Tools,
+  adapter: unknown,
+) {
+  const key = "runtime_" + digest(["run", run.id]);
+  const policy = digest([
+    backend,
+    adapter,
+    run.model,
+    run.effort,
+    run.projectId,
+    run.workspaceId,
+    run.authority,
+    run.mode,
+    run.capability,
+    context.workspace,
+    context.userInstructions,
+    context.instructions,
+    Object.keys(tools),
+  ]);
+  const current = lease(store, key, policy, context, () => ({
+    ...context,
+    previousGoal: undefined,
+    previousResult: undefined,
+  }));
+  return {
+    binding: current.binding,
+    dispose(keep: boolean) {
+      try {
+        const live = store.get(run.id);
+        const conversation = store.get(String(run.conversationId));
+        if (
+          keep &&
+          conversation &&
+          !conversation.archived &&
+          live &&
+          !live.closed &&
+          (live.status === "running" ||
+            turnLimitReached(live.status, live.budget) ||
+            live.status === "cost_exhausted")
+        )
+          current.save({
+            scopeType: "run",
+            scopeId: run.id,
+            conversationId: run.conversationId,
+            taskId: run.taskId ?? undefined,
+            backend,
+          });
       } finally {
         current.dispose();
       }
@@ -168,35 +275,38 @@ export function workerSession(
 export function conversationSession(
   store: Store,
   message: Message,
-  chat: Item,
+  conversation: Item,
   backend: string,
   context: TurnContext,
   tools: Tools,
   fields: string[],
   adapter: unknown,
-  timeline: ReturnType<typeof historyFor>["timeline"],
+  timeline: SessionTimeline,
 ) {
-  const key = "native_" + digest([chat.id, timeline.scope]);
-  const project = store.get(chat.projectId);
+  const key = "runtime_" + digest([conversation.id, timeline.scope]);
+  const workspace = conversation.workspaceId
+    ? store.get(String(conversation.workspaceId))
+    : undefined;
   const policy = digest([
     backend,
     adapter,
-    chat.model,
-    chat.effort,
-    chat.historyRevision,
-    chat.compactThrough,
-    project?.id,
-    project?.binding,
-    context.workspace?.directory,
-    context.workspace?.ssh,
-    context.userInstructions,
+    conversation.model,
+    conversation.effort,
+    conversation.historyRevision,
+    conversation.compactThrough,
+    conversation.projectId,
+    conversation.workspaceId,
+    workspace?.binding,
+    workspace?.root,
+    workspace?.identity,
     context.workspace?.guide,
+    context.workspace?.skills,
     fields,
     context.identity,
     context.memory,
     context.memoryIndex,
     context.unavailable,
-    context.snapshot,
+    context.seed,
     context.skills,
     context.extra,
     context.instructions,
@@ -210,8 +320,8 @@ export function conversationSession(
   const current = lease(store, key, policy, context, (saved) => {
     if (
       context.omitted ||
-      saved.through < timeline.after ||
-      saved.signature !== timeline.signature(saved.through)
+      Number(saved.through) < timeline.after ||
+      saved.signature !== timeline.signature(Number(saved.through))
     )
       return;
     return {
@@ -219,28 +329,32 @@ export function conversationSession(
       earlier: undefined,
       omitted: false,
       history: context.history?.filter(
-        (row) => timeline.positions.get(row.id)! > saved.through,
+        (row) => (timeline.positions.get(row.id) ?? 0) > Number(saved.through),
       ),
     };
   });
   return {
     binding: current.binding,
     commit(through: number, runId: string) {
-      const live = executionChat(store, chat.id);
+      const live = store.get(conversation.id);
       if (
         !context.history ||
+        !live ||
         live.archived ||
-        live.projectId !== chat.projectId
+        live.workspaceId !== conversation.workspaceId
       )
         return;
-      if (project && store.get(project.id)?.binding !== project.binding) return;
+      if (workspace && store.get(String(workspace.id))?.binding !== workspace.binding)
+        return;
       if (
         store.msg(message.id).meta.suppressed ||
         before !== timeline.signature(through - 1, message.id, runId)
       )
         return;
       current.save({
-        chat: chat.id,
+        scopeType: "conversation",
+        scopeId: conversation.id,
+        conversationId: conversation.id,
         backend,
         through,
         signature: timeline.signature(through, ""),

@@ -1,7 +1,7 @@
 import { defaultProjectSettings } from "../contracts/project.ts";
 import { profileFiles } from "../contracts/profile.ts";
 import { userInstructionFiles } from "../contracts/workspace.ts";
-import { canonical, containsPath } from "../permissions/directories.ts";
+import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
   createCipheriv,
   createDecipheriv,
@@ -227,7 +227,7 @@ export async function restoreHome(src: string, dest: string, pass: string) {
       );
       store.tx(() => {
         store.db
-          .prepare("DELETE FROM items WHERE kind IN ('nativeSession','norm')")
+          .prepare("DELETE FROM items WHERE kind IN ('runtimeSession','norm')")
           .run();
         for (const type of [
           "project",
@@ -239,7 +239,7 @@ export async function restoreHome(src: string, dest: string, pass: string) {
           "occurrence",
           "delivery",
           "intention",
-          "chat",
+          "conversation",
         ])
           for (const row of store.all(type, undefined, -1)) {
             if (type === "project")
@@ -250,8 +250,10 @@ export async function restoreHome(src: string, dest: string, pass: string) {
                 check: "",
                 proactive: "off",
                 programs: [],
+                workspaceId: undefined,
+                conversationId: undefined,
               });
-            if (type === "chat")
+            if (type === "conversation")
               store.patch(row.id, {
                 backend: "",
                 model: null,
@@ -264,13 +266,9 @@ export async function restoreHome(src: string, dest: string, pass: string) {
               store.patch(row.id, { allowed: [], enabled: false });
             if (
               type === "task" &&
-              (row.temporaryWorkspace ||
-                ["queued", "running"].includes(row.status))
+              ["queued", "running"].includes(row.status)
             )
-              store.patch(row.id, {
-                status: "needs_review",
-                temporaryWorkspace: null,
-              });
+              store.patch(row.id, { status: "needs_review" });
             if (type === "approval" && row.status === "pending")
               store.patch(row.id, { status: "expired" });
             if (type === "intention" || type === "delivery")

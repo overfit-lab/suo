@@ -31,6 +31,19 @@ import { renderTurn, systemPrompt } from "./prompt.ts";
 import { replay, assistantText } from "./transcript.ts";
 import type { Request, Runtimes } from "./index.ts";
 
+function isImageOutput(value: unknown): value is {
+  type: "image";
+  data: string;
+  mimeType: string;
+  note?: string;
+  workspaceGuide?: string;
+} {
+  if (!value || typeof value !== "object") return false;
+  if (!("type" in value) || value.type !== "image") return false;
+  if (!("data" in value) || typeof value.data !== "string") return false;
+  return "mimeType" in value && typeof value.mimeType === "string";
+}
+
 function provider(
   models: Models,
   apiKey: string,
@@ -145,25 +158,27 @@ function toolsFor(req: Request) {
             ensure(active, "This tool is currently unavailable; use the latest available tools list", 403);
             const data = await active.call(args);
             sync();
-            if (
-              data &&
-              typeof data === "object" &&
-              !Array.isArray(data) &&
-              data.type === "image" &&
-              typeof data.data === "string" &&
-              typeof data.mimeType === "string"
-            ) {
+            if (isImageOutput(data)) {
               const output: Array<
                 | { type: "image"; data: string; mimeType: string }
                 | { type: "text"; text: string }
-              > = [{ type: "image", data: data.data, mimeType: data.mimeType }];
+              > = [
+                {
+                  type: "image",
+                  data: data.data,
+                  mimeType: data.mimeType,
+                },
+              ];
               const extra = [data.note, data.workspaceGuide]
-                .filter((v): v is string => typeof v === "string" && v.length > 0)
+                .filter(
+                  (value): value is string =>
+                    typeof value === "string" && value.length > 0,
+                )
                 .join("\n\n");
               if (extra) output.push({ type: "text", text: extra });
               return {
                 output,
-                structuredOutput: data,
+                structuredOutput: JSON.parse(JSON.stringify(data)),
                 control: { addTools: listed().map((item) => item.name) },
               };
             }
@@ -178,7 +193,7 @@ function toolsFor(req: Request) {
                   });
             return {
               output: [{ type: "text", text }],
-              structuredOutput: data,
+              structuredOutput: JSON.parse(json),
               control: { addTools: listed().map((item) => item.name) },
             };
           } catch (error) {

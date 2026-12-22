@@ -3,7 +3,7 @@ import type { Suo } from "../../packages/core/index.ts";
 import type { ChannelStatus } from "../../packages/contracts/index.ts";
 import type { QqUnauthorizedOpenid } from "../../packages/contracts/qq.ts";
 import {
-  QQ_CHAT,
+  QQ_CONVERSATION,
   acceptQqMessage,
   nextQqSequence,
   prepareQqReply,
@@ -287,16 +287,16 @@ export class QqChannel {
   private handleStoreEvent({
     type,
     ref,
-    chat,
+    conversationId,
   }: {
     type: string;
     ref: string;
-    chat: string;
+    conversationId: string;
   }) {
     if (!this.running || this.stopping) return;
     if (
       type === "approval.created" ||
-      (type === "message.done" && chat === QQ_CHAT)
+      (type === "message.done" && conversationId === QQ_CONVERSATION)
     )
       this.enqueue({ type, ref });
   }
@@ -331,10 +331,10 @@ export class QqChannel {
       sent++;
     }
     if (!sent) return;
-    this.s.put(
-      "qqSent",
-      {
-        chat: QQ_CHAT,
+      this.s.put(
+        "qqSent",
+        {
+          conversationId: QQ_CONVERSATION,
         delivery,
         replyTo: reply.messageId,
         chunks: sent,

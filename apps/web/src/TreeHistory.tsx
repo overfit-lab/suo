@@ -5,7 +5,7 @@ import { action, api, flash } from "./api";
 import { invalidate } from "./queries";
 import { Button } from "./components/ui/button";
 import { confirmChoice } from "./components/Decision";
-import { LIFE_CHAT } from "./treeDraft";
+import { LIFE_CONVERSATION } from "./treeDraft";
 import type { Model } from "./treeModel";
 
 function DiffView({ diff }: { diff: string }) {
@@ -76,7 +76,7 @@ export function TreeHistory({
     if (busy || !(await confirmChoice(message, options))) return;
     setBusy(true);
     try {
-      await action(LIFE_CHAT, op, { ...args, expectedRevision: revision });
+      await action(LIFE_CONVERSATION, op, { ...args, expectedRevision: revision });
       select("");
       invalidate(["tree-commits"], ["tree-diff"]);
       await onRestored();

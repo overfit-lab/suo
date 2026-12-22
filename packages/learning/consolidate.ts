@@ -8,7 +8,8 @@ import { digest } from "../storage/index.ts";
 import { type Outcomes, permitted } from "./review.ts";
 
 function references(node: Node, ids: Set<string>) {
-  if (node.type === "inject") for (const id of node.memory ?? []) ids.add(id);
+  if (node.type === "inject")
+    for (const id of node.memory ?? []) ids.add(id);
   for (const child of node.children ?? []) references(child, ids);
 }
 
@@ -19,7 +20,7 @@ function shape(node: Node): unknown {
 
 export function consolidate(
   work: Life,
-  chat: string,
+  conversationId: string,
   memories: Item[],
   result: Outcomes,
   stats: Evidence,
@@ -29,11 +30,10 @@ export function consolidate(
   const referenced = new Set<string>();
   const rules = s.all("rule");
   const seenRules = new Set<string>();
-  // Owner rules take precedence even if a matching proposal came first.
   for (const rule of rules.sort(
-    (a, b) =>
-      Number(a.origin === "agent") - Number(b.origin === "agent") ||
-      a.created - b.created,
+    (left, right) =>
+      Number(left.origin === "agent") - Number(right.origin === "agent") ||
+      left.created - right.created,
   )) {
     const { root, phase, on } = rule.spec;
     references(root, referenced);
@@ -41,7 +41,10 @@ export function consolidate(
     const key = digest([on, shape(root)]);
     if (seenRules.has(key) && rule.origin === "agent") {
       result.duplicates.push(rule.id);
-      if (apply && permitted(work, chat, "tree_evolve", { id: rule.id })) {
+      if (
+        apply &&
+        permitted(work, conversationId, "tree_evolve", { id: rule.id })
+      ) {
         setRuleState(s, rule, false, {
           disabledReason: "An identical context rule already exists",
         });
@@ -64,7 +67,7 @@ export function consolidate(
     const key = digest([
       row.scope,
       row.project,
-      row.chat,
+      row.conversation,
       entry.visibility,
       row.title,
     ]);
@@ -74,9 +77,9 @@ export function consolidate(
         apply &&
         !referenced.has(row.id) &&
         !referenced.has(row.address) &&
-        permitted(work, chat, "memory_archive", { id: row.id })
+        permitted(work, conversationId, "memory_archive", { id: row.id })
       ) {
-        work.memory.change(chat, "archive", {
+        work.memory.change(conversationId, "archive", {
           id: row.id,
           expectedRevision: row.revision,
         });
@@ -86,14 +89,14 @@ export function consolidate(
     seen.add(key);
   }
   const versions = new Map<string, string>();
-  for (const skill of s.all("skill").sort((a, b) => a.created - b.created)) {
-    if (skill.originChat !== chat) continue;
+  for (const skill of s.all("skill").sort((left, right) => left.created - right.created)) {
+    if (skill.originConversationId !== conversationId) continue;
     const primary = versions.get(skill.hash);
     if (primary) {
       if (
         apply &&
-        permitted(work, chat, "skill_learn", { priorId: primary }) &&
-        permitted(work, chat, "skill_remove", { id: skill.id }) &&
+        permitted(work, conversationId, "skill_learn", { priorId: primary }) &&
+        permitted(work, conversationId, "skill_remove", { id: skill.id }) &&
         work.skills.mergeDraft(skill.id, primary)
       )
         result.merged.push(skill.id);

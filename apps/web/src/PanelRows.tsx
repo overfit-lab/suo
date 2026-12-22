@@ -20,17 +20,19 @@ import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { type PanelState } from "./usePanel";
 
 function taskDirectory(data: ShellSnapshot, task: Item) {
-  const access = workspaceLevels[task.access.workspace];
-  if (task.temporaryWorkspace)
-    return `项目目录 · 仅本次 · ${access} · ${task.temporaryWorkspace.directory}`;
-  if (task.access.workspace === "none") return `工作区 · ${access}`;
+  const level = task.capability?.workspace ?? "none";
+  const access = workspaceLevels[level] ?? level;
+  if (task.workspaceMode === "temp") return `临时工作区 · ${access}`;
   const project = data.projects.find(
     (project) =>
       project.id === task.projectId &&
       project.binding &&
       project.binding === task.binding,
   );
-  return project ? `${project.title} · ${access}` : "工作区 · 授权已失效";
+  if (!project) return `项目 · 授权已失效 · ${access}`;
+  const mode =
+    task.workspaceMode === "isolated" ? "隔离副本" : "共享工作区";
+  return `${project.title} · ${mode} · ${access}`;
 }
 
 export function PanelRows({
@@ -61,7 +63,7 @@ export function PanelRows({
       {rows.map((row) => {
         const args = { id: row.id, expectedRevision: row.revision };
         const control = (operation: string, note?: string) =>
-          action(row.chat, "task.control", {
+          action(row.conversationId, "task.control", {
             ...args,
             operation,
             note,
@@ -91,7 +93,7 @@ export function PanelRows({
               </small>
             </div>
             <small>
-              {row.chat && title(row.chat) + " · "}
+              {row.conversationId && title(row.conversationId) + " · "}
               {time(row.at || row.created)}
               {row.until ? ` – ${time(row.until)}` : ""}{" "}
               {panel === "日程" && (row.by === "owner" ? " · 我" : " · 助手")}{" "}
@@ -124,12 +126,10 @@ export function PanelRows({
                 <CollapsibleContent>
                   <TaskProgress task={row} data={data} />
                   <Reply text={row.goal} />
-                  <p>联网查阅 · {row.access.web ? "允许" : "未授权"}</p>
                   <p>
-                    {taskDirectory(data, row)}
-                    {row.copy ? " · 隔离副本" : ""}
+                    联网查阅 · {row.capability?.web ? "允许" : "未授权"}
                   </p>
-                  {row.copy && <p>{row.copy.directory}</p>}
+                  <p>{taskDirectory(data, row)}</p>
                   {row.spent && (
                     <p>
                       模型调用 · {row.spent.calls}
@@ -163,15 +163,21 @@ export function PanelRows({
                         {stateLabels[item.status] || "已记录"}
                       </p>
                     ))}
-                  {row.source && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => go(row.chat, row.source)}
-                    >
-                      回到请求
-                    </Button>
-                  )}
+                  {row.origin?.type === "conversation" &&
+                    row.origin.messageId && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          go(
+                            row.origin.conversationId,
+                            row.origin.messageId,
+                          )
+                        }
+                      >
+                        回到请求
+                      </Button>
+                    )}
                 </CollapsibleContent>
               </Collapsible>
             )}
@@ -179,7 +185,7 @@ export function PanelRows({
               {panel === "任务" && (
                 <>
                   {["queued", "running"].includes(row.status) &&
-                    !row.temporaryWorkspace && (
+                    row.workspaceMode !== "temp" && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -214,7 +220,7 @@ export function PanelRows({
                       variant="outline"
                       onClick={async () => {
                         const backend =
-                          row.chat === chat.id &&
+                          row.conversationId === chat.id &&
                           workers.includes(agent) &&
                           row.backend !== agent &&
                           (await confirmChoice(
@@ -228,7 +234,7 @@ export function PanelRows({
                           "",
                         );
                         if (note !== null)
-                          void action(row.chat, "task.control", {
+                          void action(row.conversationId, "task.control", {
                             ...args,
                             operation: "start",
                             backend,
@@ -252,7 +258,7 @@ export function PanelRows({
                         confirmAction(
                           "已核对完成的操作，继续执行剩余步骤？",
                           () =>
-                            action(row.chat, "task.control", {
+                            action(row.conversationId, "task.control", {
                               ...args,
                               operation: "resume",
                               confirmed: true,
@@ -270,15 +276,6 @@ export function PanelRows({
                       onClick={() => control("cancel")}
                     >
                       取消任务
-                    </Button>
-                  )}
-                  {data.chats.some((chat) => chat.id === row.targetChat) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => go(row.targetChat)}
-                    >
-                      查看执行
                     </Button>
                   )}
                 </>

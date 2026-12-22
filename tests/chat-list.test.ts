@@ -7,8 +7,8 @@ function makeChat(
   fields: Partial<Item> & { id: string; title: string },
 ): Item {
   return {
-    kind: "chat",
-    chat: fields.id,
+    kind: "conversation",
+    conversationId: fields.id,
     created: fields.activity ?? 0,
     updated: fields.activity ?? 0,
     revision: 1,

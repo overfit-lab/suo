@@ -25,7 +25,8 @@ export interface ContextUsageOptions {
   model?: string | null;
 }
 
-const CONTEXT_WINDOW_PATTERN = /(?:\[|\bcontext=)(\d+(?:\.\d+)?)([km])(?:\]|,|\b)/i;
+const CONTEXT_WINDOW_PATTERN =
+  /(?:\[|\bcontext=)(\d+(?:\.\d+)?)([km])(?:\]|,|\b)/i;
 
 export function inferContextWindow(model?: string | null): number | null {
   const text = String(model ?? "").trim();
@@ -40,38 +41,32 @@ export function inferContextWindow(model?: string | null): number | null {
 
 export function contextUsage(
   s: Store,
-  chatId: string,
+  conversationId: string,
   options: ContextUsageOptions = {},
 ): ContextUsage {
-  const chat = s.need(chatId, "chat");
+  const conversation = s.need(conversationId, "conversation");
   const external = !!options.external;
-  const after = chat.compactThrough || 0;
-  const recapKey = "recap_" + digest([chatId, "all"]);
+  const after = conversation.compactThrough || 0;
+  const recapKey = "recap_" + digest([conversationId, "all"]);
   const cached = s.get(recapKey);
   const useRecap = cached && cached.after === after;
   const from = useRecap ? cached.through : after;
 
   let estimated = 0;
   let messages = 0;
-
-  if (useRecap && cached.text) {
-    estimated += textTokens(String(cached.text));
-  }
-  const compact = (chat.compact as Message[] | undefined) ?? [];
-  if (compact.length) {
+  if (useRecap && cached.text) estimated += textTokens(String(cached.text));
+  const compact = (conversation.compact as Message[] | undefined) ?? [];
+  if (compact.length)
     estimated += textTokens(JSON.stringify(compact.map(messageForAgent)));
-  }
-  const snapshot = (chat.snapshot as Message[] | undefined) ?? [];
-  if (snapshot.length) {
-    estimated += textTokens(JSON.stringify(snapshot.map(messageForAgent)));
-  }
+  const seed = conversation.seedId ? s.get(String(conversation.seedId)) : undefined;
+  if (seed?.summary) estimated += textTokens(String(seed.summary));
 
-  for (const row of s.history(chatId, "", from)) {
+  for (const row of s.history(conversationId, "", from)) {
     messages++;
     estimated += textTokens(JSON.stringify(messageForAgent(row)));
   }
 
-  const reported = chat.contextUsage as
+  const reported = conversation.contextUsage as
     | { used?: number; window?: number; lastSeq?: number }
     | null
     | undefined;
@@ -85,7 +80,6 @@ export function contextUsage(
       : null;
   const window =
     explicitWindow ?? reportedWindow ?? inferContextWindow(options.model);
-
   const reportedUsed =
     typeof reported?.used === "number" && reported.used >= 0
       ? reported.used
@@ -93,7 +87,6 @@ export function contextUsage(
 
   let used: number | null;
   let source: ContextUsage["source"];
-
   if (external) {
     if (reportedUsed !== null) {
       used = reportedUsed;
@@ -104,7 +97,7 @@ export function contextUsage(
     }
   } else if (
     reportedUsed !== null &&
-    (reported?.lastSeq ?? -1) === (chat.lastSeq || 0) &&
+    (reported?.lastSeq ?? -1) === (conversation.lastSeq || 0) &&
     after <= (reported?.lastSeq ?? 0)
   ) {
     used = reportedUsed;
@@ -113,7 +106,6 @@ export function contextUsage(
     used = estimated;
     source = "estimated";
   }
-
   const remaining =
     used !== null && window !== null ? Math.max(0, window - used) : null;
   const ratio =
@@ -123,7 +115,7 @@ export function contextUsage(
 
   let cacheRead = 0;
   let cacheTotal = 0;
-  for (const row of s.all("usage", chatId)) {
+  for (const row of s.all("usage", conversationId)) {
     if (!row.reported || row.lane === "background") continue;
     const input = Number(row.input) || 0;
     const read = Number(row.cacheRead) || 0;
@@ -133,7 +125,6 @@ export function contextUsage(
   }
   const cacheHitRate =
     cacheTotal > 0 ? Math.min(1, cacheRead / cacheTotal) : null;
-
   return {
     used,
     window,
@@ -150,25 +141,25 @@ export function contextUsage(
   };
 }
 
-export function compactChat(s: Store, chatId: string) {
-  const chat = s.need(chatId, "chat");
-  const history = s.messages(chatId, Number.MAX_SAFE_INTEGER, 200);
+export function compactConversation(s: Store, conversationId: string) {
+  const conversation = s.need(conversationId, "conversation");
+  const history = s.messages(conversationId, Number.MAX_SAFE_INTEGER, 200);
   const snapshot = history
-    .filter((m) => !m.meta.suppressed && m.status === "done")
+    .filter((message) => !message.meta.suppressed && message.status === "done")
     .slice(-20)
-    .map((m) => ({
-      ...m,
-      text: m.text.slice(0, 280),
+    .map((message) => ({
+      ...message,
+      text: message.text.slice(0, 280),
       meta: {},
     }));
-  const recapKey = "recap_" + digest([chatId, "all"]);
+  const recapKey = "recap_" + digest([conversationId, "all"]);
   if (s.get(recapKey)) s.del(recapKey);
-  s.patch(chatId, {
+  s.patch(conversationId, {
     compact: snapshot,
-    compactThrough: chat.lastSeq || 0,
+    compactThrough: conversation.lastSeq || 0,
     contextUsage: null,
   });
-  invalidateSessions(s, chatId);
+  invalidateSessions(s, conversationId);
   return {
     count: snapshot.length,
     message: `已保留 ${snapshot.length} 条近期记录摘要。原文仍可搜索。`,

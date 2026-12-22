@@ -37,7 +37,7 @@ export function useConfiguration({
   }[kind];
   const rows =
     kind === "history"
-      ? entries.filter((row) => row.chat === chat.id)
+      ? entries.filter((row) => row.conversationId === chat.id)
       : entries;
   async function run(op: string, row: Item, args?: any) {
     lock(true);

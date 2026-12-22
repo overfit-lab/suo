@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, input } from "./fixture.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry, runContext } from "./tools.ts";
 import { turnWorkspace } from "../packages/tools/guidance.ts";
 import { uid } from "../packages/storage/index.ts";
 
@@ -39,25 +39,21 @@ test("local ACP omits duplicate basic file/shell tools and workspace AGENTS.md w
     "process",
     "workspace_guide",
     "workspace_skill",
-    "delegate",
-    "review",
-    "wait_agents",
-    "send_agent",
-    "cancel_agent",
   ]) {
     assert.equal(acpTools[name], undefined, `local ACP should not expose ${name}`);
   }
-  assert.ok(acpTools.task_create, "local ACP keeps task_create");
+  assert.ok(acpTools.create_task, "local ACP keeps create_task");
   assert.ok(acpTools.memory_search, "local ACP keeps Meta-Harness tools");
   assert.ok(acpTools.tree_get, "local ACP keeps behavior tree tools");
 
-  const acpCtx = await turnWorkspace(core.s, acpTools, t.signal);
-  assert.match(acpCtx.userInstructions ?? "", /suo global rule/);
-  assert.equal(acpCtx.workspace?.guide, undefined);
-  assert.match(
-    acpCtx.workspace?.skills ?? "",
-    new RegExp(`demo \\(${join(home, "skills/demo/SKILL.md").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\): global demo skill`),
+  const acpCtx = await turnWorkspace(
+    core,
+    runContext(core, "main", uid()),
+    t.signal,
   );
+  assert.match(acpCtx.userInstructions ?? "", /suo global rule/);
+  assert.match(acpCtx.workspace?.guide ?? "", /workspace rule/);
+  assert.match(acpCtx.workspace?.skills ?? "", /demo: global demo skill/);
 
   // Pi backend gets file/shell tools and workspace AGENTS.md, and can read SKILL.md directly via read()
   const piTools = registry(core, "main", uid(), t.signal, {
@@ -66,15 +62,17 @@ test("local ACP omits duplicate basic file/shell tools and workspace AGENTS.md w
   assert.ok(piTools.read);
   assert.ok(piTools.write);
   assert.ok(piTools.bash);
-  assert.equal(piTools.workspace_guide, undefined);
-  assert.equal(piTools.workspace_skill, undefined);
+  assert.ok(piTools.workspace_guide);
+  assert.ok(piTools.workspace_skill);
 
-  const piCtx = await turnWorkspace(core.s, piTools, t.signal);
+  const piCtx = await turnWorkspace(
+    core,
+    runContext(core, "main", uid()),
+    t.signal,
+  );
   assert.match(piCtx.workspace?.guide ?? "", /workspace rule/);
-  assert.match(piCtx.workspace?.skills ?? "", /demo \(.*SKILL\.md\): global demo skill/);
-  const skillDoc = await piTools.read.call({
-    path: join(home, "skills/demo/SKILL.md"),
-  });
+  assert.match(piCtx.workspace?.skills ?? "", /demo: global demo skill/);
+  const skillDoc = await piTools.workspace_skill.call({ name: "demo" });
   assert.match(skillDoc.text, /DEMO BODY/);
 });
 
@@ -83,7 +81,7 @@ test("ACP permission callback respects chat permission mode and toolCall.kind", 
   const results: Record<string, boolean> = {};
 
   async function probeMode(permission: "plan" | "ask" | "auto" | "full") {
-    core.chats.change("main", { permission });
+    core.conversations.change("main", { permission });
     core.runtime.run = async (req) => {
       results[`${permission}:read`] = await req.permission({
         title: "Read file",
@@ -106,7 +104,7 @@ test("ACP permission callback respects chat permission mode and toolCall.kind", 
       }
       return "ok";
     };
-    const { messageId } = core.chats.send("main", input(`check ${permission}`));
+    const { messageId } = core.conversations.send("main", input(`check ${permission}`));
     await core.turn(core.s.msg(messageId));
   }
 
@@ -128,7 +126,7 @@ test("ACP permission callback respects chat permission mode and toolCall.kind", 
   assert.equal(results["full:delete"], true);
 
   // In auto mode, delete triggers a pending approval instead of auto-approving
-  core.chats.change("main", { permission: "auto" });
+  core.conversations.change("main", { permission: "auto" });
   core.runtime.run = async (req) => {
     const p = req.permission({ title: "Delete file", kind: "delete" });
     const [approval] = core.s.byStatus("approval", "pending");
@@ -137,6 +135,6 @@ test("ACP permission callback respects chat permission mode and toolCall.kind", 
     assert.equal(await p, true);
     return "approved";
   };
-  const { messageId } = core.chats.send("main", input("delete check"));
+  const { messageId } = core.conversations.send("main", input("delete check"));
   await core.turn(core.s.msg(messageId));
 });

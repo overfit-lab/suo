@@ -1,19 +1,8 @@
-import { checkpoint, restore } from "../../permissions/snapshots.ts";
+import { checkpoint, restore } from "../../policy/snapshots.ts";
 import { z } from "zod";
-import {
-  bindProject,
-  clearProjectAccess,
-  unbindProject,
-  createProject,
-  directoryTarget,
-} from "../../permissions/projects.ts";
-import { bindSshProject } from "../../permissions/sshProjects.ts";
 import { sshTargetSchema } from "../../contracts/workspace.ts";
 import { projectKinds, defaultProjectId } from "../../contracts/project.ts";
-import {
-  defaultProjectRoot,
-  validateProjectQuota,
-} from "../../permissions/defaultProject.ts";
+import { invalidateProjectSessions, invalidateSessions } from "../../runtimes/session.ts";
 import { ensure } from "../../storage/index.ts";
 import type { ActionHandler } from "./types.ts";
 
@@ -32,9 +21,38 @@ const settings = z.object({
     .max(100)
     .optional(),
 });
+
+function syncSharedConversations(
+  core: Parameters<ActionHandler>[0]["core"],
+  projectId: string,
+  previousWorkspaceId?: string,
+) {
+  const project = core.s.need(projectId, "project");
+  const workspace = core.projects.workspace(projectId);
+  if (!workspace) return;
+  for (const conversation of core.s.all("conversation")) {
+    if (conversation.projectId !== projectId) continue;
+    if (
+      conversation.id === "main" ||
+      conversation.workspaceMode === "shared" ||
+      (previousWorkspaceId && conversation.workspaceId === previousWorkspaceId)
+    ) {
+      core.s.patchQuiet(conversation.id, {
+        workspaceId: workspace.id,
+      });
+      invalidateSessions(core.s, conversation.id);
+    }
+  }
+  invalidateProjectSessions(core.s, projectId);
+}
+
 export const projectActions: Record<string, ActionHandler> = {
-  "project.snapshot": ({ core, chat, need }) => {
-    const { id, created } = checkpoint(core.s, chat, need("project"));
+  "project.snapshot": ({ core, conversationId, need }) => {
+    const { id, created } = checkpoint(
+      core.s,
+      conversationId,
+      need("project"),
+    );
     return { id, created };
   },
   "snapshot.restore": ({ core, need, args }) => {
@@ -48,17 +66,18 @@ export const projectActions: Record<string, ActionHandler> = {
   "project.add": ({ core, args }) =>
     core.s.tx(() => {
       const kind = z.enum(projectKinds).parse(args.kind ?? "folder");
-      const row = createProject(core.s, args.title, kind);
+      const row = core.projects.create(String(args.title ?? ""), kind);
       const options = settings.parse(args);
       if (kind === "folder") {
-        const project = core.s.patch(row.id, options);
+        let project = core.s.patch(row.id, options);
         if (!args.directory) return project;
         ensure(args.confirmed === true, "请确认目录授权");
-        return bindProject(
-          core.s,
-          project,
-          directoryTarget(core.s, args.directory),
+        project = core.projects.bind(
+          project.id,
+          core.projects.directoryTarget(String(args.directory)),
         );
+        syncSharedConversations(core, project.id, project.workspaceId);
+        return core.s.need(project.id, "project");
       }
       return core.s.patch(row.id, {
         ...options,
@@ -72,46 +91,44 @@ export const projectActions: Record<string, ActionHandler> = {
     }),
   "project.configure": ({ core, need, args }) =>
     core.s.tx(() => {
-      const row = need("project");
-      const changes = settings.parse(args);
-      const root = args.directory !== undefined;
-      const quota = args.quotaMB !== undefined;
-      if (root || quota) ensure(row.id === defaultProjectId, "请选择默认项目");
-      if (quota) validateProjectQuota(args.quotaMB);
-      const target = root
-        ? defaultProjectRoot(core.s, args.directory)
+      const project = need("project");
+      const previousWorkspaceId = project.workspaceId
+        ? String(project.workspaceId)
         : undefined;
-      const moved = target && target.binding !== row.binding;
-      const next = core.s.patch(
-        row.id,
-        {
-          ...(moved ? clearProjectAccess(core.s, row.id) : {}),
-          ...changes,
-          ...target,
-          ...(quota ? { quotaMB: args.quotaMB } : {}),
-        },
-        row.revision,
-      );
-      if (moved || next.check !== row.check || next.proactive !== row.proactive)
-        core.watcher.stop(row.id);
+      const changes = settings.parse(args);
+      const next = core.projects.configure(project.id, {
+        ...changes,
+        ...(args.directory !== undefined
+          ? { directory: args.directory }
+          : {}),
+        ...(args.quotaMB !== undefined ? { quotaMB: args.quotaMB } : {}),
+      });
+      const moved = next.workspaceId !== previousWorkspaceId;
+      const changed = moved || next.check !== project.check || next.proactive !== project.proactive;
+      if (moved) syncSharedConversations(core, project.id, previousWorkspaceId);
+      if (changed) core.watcher.stop(project.id);
       return next;
     }),
   "project.unbind": ({ core, need, id }) => {
     need("project");
-    const updated = unbindProject(core.s, id);
+    const previous = core.s.need(id, "project");
+    const updated = core.projects.unbind(id);
+    invalidateProjectSessions(core.s, id);
     core.watcher.stop(id);
     return updated;
   },
-  "project.bind": async ({ core, chat, args, need }) => {
+  "project.bind": async ({ core, args, need, conversationId }) => {
     const project = need("project");
     ensure(project.id !== defaultProjectId, "请通过默认项目设置更改目录");
     ensure(args.confirmed === true, "请确认项目授权");
-    if (project.projectKind === "ssh")
-      return bindSshProject(core.s, chat, project);
-    return bindProject(
-      core.s,
-      project,
-      directoryTarget(core.s, args.directory),
-    );
+    const bound =
+      project.projectKind === "ssh"
+        ? await core.projects.bindSsh(project.id, conversationId)
+        : core.projects.bind(
+            project.id,
+            core.projects.directoryTarget(String(args.directory ?? "")),
+          );
+    syncSharedConversations(core, bound.id);
+    return core.s.need(bound.id, "project");
   },
 };

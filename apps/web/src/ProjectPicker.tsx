@@ -17,7 +17,7 @@ import {
 } from "../../../packages/contracts/project";
 import { sshLabel } from "../../../packages/contracts/workspace";
 import type { Workspace } from "./main";
-import { api, refresh, type Item, type ShellSnapshot } from "./api";
+import type { Item, ShellSnapshot } from "./api";
 import { Button } from "./components/ui/button";
 import { RadioMenu } from "./components/Actions";
 import {
@@ -59,10 +59,10 @@ function groups(data: ShellSnapshot) {
   }
   const first = take(defaultProjectId);
   const recent: Item[] = [];
-  for (const chat of [...data.chats].sort(
+  for (const conversation of [...data.conversations].sort(
     (a, b) => (b.activity ?? b.updated) - (a.activity ?? a.updated),
   )) {
-    if (!chat.archived) recent.push(...take(chat.projectId));
+    if (!conversation.archived) recent.push(...take(conversation.projectId));
     if (recent.length === 3) break;
   }
   return [
@@ -75,11 +75,11 @@ function groups(data: ShellSnapshot) {
   ] as [string, Item[]][];
 }
 const modes = [
-  { value: "share", label: "共享目录", description: "直接在项目目录中工作" },
+  { value: "shared", label: "共享工作区", description: "直接在项目工作区中工作" },
   {
-    value: "new",
+    value: "isolated",
     label: "隔离副本",
-    description: "在独立副本中工作，保留原目录",
+    description: "在独立副本中工作，保留项目工作区",
   },
 ] as const;
 export function ProjectPicker({
@@ -87,25 +87,17 @@ export function ProjectPicker({
   position,
 }: {
   work: Workspace;
-  position: "composer" | "draft" | "header";
+  position: "draft" | "header";
 }) {
   const { chat, data, draft } = work;
-  const main = position === "composer",
-    fixed = position === "header";
-  const id = main ? draft.mainProject : chat.projectId;
-  const project = data.projects.find((p) => p.id === id);
-  const mode = chat.copy || chat.workspace === "new" ? modes[1] : modes[0];
-  const label = fixed ? "聊天项目" : main ? "本次消息的项目" : "选择项目";
-  async function choose(projectId: string, workspace: "new" | "share") {
-    if (fixed) return work.create({ work_in: projectId });
-    if (main) return draft.selectMain(projectId);
-    if (chat.id === "new") return draft.edit({ projectId, workspace });
-    await api(`conversations/${chat.id}/project`, {
-      projectId,
-      workspace,
-      expectedRevision: chat.revision,
-    });
-    await refresh();
+  const fixed = position === "header";
+  const active = fixed ? chat : draft.chat;
+  const project = data.projects.find((p) => p.id === active.projectId);
+  const mode = modes.find((item) => item.value === active.workspaceMode) ?? modes[0];
+  const label = fixed ? "对话项目" : "新对话使用";
+  async function choose(projectId: string, workspaceMode: "shared" | "isolated") {
+    if (fixed) return work.create({ projectId });
+    return draft.edit({ projectId, workspaceMode });
   }
   return (
     <div
@@ -122,7 +114,7 @@ export function ProjectPicker({
           >
             {project ? <ProjectIcon project={project} /> : <Folder />}
             <span className="truncate">{project?.title ?? "选择项目"}</span>
-            {fixed && chat.copy && (
+            {fixed && active.workspaceMode === "isolated" && (
               <>
                 <GitBranch aria-label="隔离副本" />
                 <span className="copy-label">隔离副本</span>
@@ -138,11 +130,7 @@ export function ProjectPicker({
           sideOffset={6}
         >
           <DropdownMenuLabel className="menu-heading">
-            {fixed
-              ? "选择项目，新建聊天"
-              : main
-                ? "本次消息使用"
-                : "新聊天使用"}
+            {fixed ? "为新对话选择项目" : "新对话使用"}
           </DropdownMenuLabel>
           {groups(data).map(
             ([title, rows]) =>
@@ -153,19 +141,21 @@ export function ProjectPicker({
                       {title}
                     </DropdownMenuLabel>
                   )}
-                  {rows.map((p) => (
+                  {rows.map((item) => (
                     <DropdownMenuItem
-                      key={p.id}
+                      key={item.id}
                       onSelect={() => {
-                        if (fixed || id !== p.id) void choose(p.id, "share");
+                        void choose(item.id, fixed ? "shared" : mode.value);
                       }}
                     >
-                      <ProjectIcon project={p} />
+                      <ProjectIcon project={item} />
                       <span className="project-name">
-                        {p.title}
-                        <small>{projectDetail(p)}</small>
+                        {item.title}
+                        <small>{projectDetail(item)}</small>
                       </span>
-                      {!fixed && id === p.id && <Check aria-label="已选择" />}
+                      {!fixed && active.projectId === item.id && (
+                        <Check aria-label="已选择" />
+                      )}
                     </DropdownMenuItem>
                   ))}
                 </Fragment>
@@ -177,18 +167,20 @@ export function ProjectPicker({
             添加项目
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => void work.openProjects(fixed ? id : undefined)}
+            onSelect={() =>
+              void work.openProjects(fixed ? active.projectId : undefined)
+            }
           >
             <Settings2 />
             管理项目
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {position === "draft" && project?.projectKind === "folder" && (
+      {!fixed && project?.projectKind !== "ssh" && (
         <RadioMenu
           label="工作方式"
           value={mode.value}
-          change={(v) => void choose(id, v === "new" ? "new" : "share")}
+          change={(value) => void choose(project?.id ?? active.projectId, value === "isolated" ? "isolated" : "shared")}
           options={[...modes]}
         >
           <Button
@@ -196,7 +188,7 @@ export function ProjectPicker({
             size="sm"
             aria-label={`工作方式 · ${mode.label}`}
           >
-            {mode.value === "new" ? <GitBranch /> : <Folder />}
+            {mode.value === "isolated" ? <GitBranch /> : <Folder />}
             {mode.label}
             <ChevronDown />
           </Button>

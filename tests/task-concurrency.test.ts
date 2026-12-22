@@ -15,7 +15,7 @@ test("seven reviews can start while their parent is still working", async (t) =>
       for (let i = 1; i <= 7; i++)
         await req.tools.delegate.call({
           task: `检查 ${i}`,
-          workspace: "share",
+          workspace: "shared",
         });
       await gate.promise;
       const results = await req.tools.wait_agents.call({});
@@ -31,7 +31,7 @@ test("seven reviews can start while their parent is still working", async (t) =>
   core.drain();
   try {
     await t.waitFor(() => assert.equal(started.size, 8));
-    assert.equal(core.s.byStatus("task", "running").length, 8);
+    assert.equal(core.s.byStatus("run", "running").length, 8);
   } finally {
     gate.resolve();
     await idle(core);
@@ -88,7 +88,7 @@ test(
       if (req.input !== "主任务") return req.input;
       const children = await Promise.all(
         ["甲", "乙"].map((task) =>
-          req.tools.delegate.call({ task, workspace: "share" }),
+          req.tools.delegate.call({ task, workspace: "shared" }),
         ),
       );
       const reports = await Promise.all(
@@ -130,7 +130,7 @@ test(
       }
       const child = await req.tools.delegate.call({
         task: "子任务",
-        workspace: "share",
+        workspace: "shared",
       });
       const states = await req.tools.wait_agents.call({
         ids: child.id,

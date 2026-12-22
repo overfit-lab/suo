@@ -1,5 +1,5 @@
-import { rewindFiles } from "../permissions/snapshots.ts";
-import type { Chats } from "./index.ts";
+import { rewindFiles } from "../policy/snapshots.ts";
+import type { Conversations } from "../conversations/index.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import {
   isUserSource,
@@ -8,21 +8,31 @@ import {
   type Message,
 } from "../contracts/index.ts";
 import { ensure, uid } from "../storage/index.ts";
-export function rewind(this: Chats, id: string, input: unknown) {
+
+type TaskOrigin = Record<string, unknown>;
+
+function taskMessageId(task: Item): string | undefined {
+  const origin = task.origin;
+  if (!origin || typeof origin !== "object") return;
+  if ("messageId" in origin && typeof origin.messageId === "string")
+    return origin.messageId;
+}
+
+export function rewind(this: Conversations, id: string, input: unknown) {
   const body = rewindMessage.parse(input);
   const s = this.s;
   return s.once("rewind:" + id + ":" + body.clientMessageId, body, () => {
-    const chat = s.need(id, "chat");
-    ensure(!chat.archived, "无法修改只读聊天", 409);
+    const conversation = s.need(id, "conversation");
+    ensure(!conversation.archived, "无法修改只读对话", 409);
     ensure(
       s.messages(id, undefined, 1)[0]?.id === body.lastMessageId,
-      "聊天中有新消息，请核对后再试",
+      "对话中有新消息，请核对后再试",
       409,
     );
     ensure(
       !s.db
         .prepare(
-          "SELECT 1 FROM messages WHERE chat=? AND status IN ('queued','running') LIMIT 1",
+          "SELECT 1 FROM messages WHERE conversation=? AND status IN ('queued','running') LIMIT 1",
         )
         .get(id) &&
         !s.all("approval", id).some((row) => row.status === "pending"),
@@ -30,13 +40,13 @@ export function rewind(this: Chats, id: string, input: unknown) {
       409,
     );
     const selected = s.msg(body.messageId);
-    ensure(selected.chat === id, "消息不属于当前聊天");
+    ensure(selected.conversationId === id, "消息不属于当前对话");
     const anchor =
       body.mode === "retry" ? s.msg(selected.meta.replyTo || "") : selected;
     const keepAnswer = body.mode === "rewind" && anchor.role === "assistant";
     ensure(
       keepAnswer ||
-        (anchor.chat === id &&
+        (anchor.conversationId === id &&
           anchor.role === "user" &&
           isUserSource(anchor.source) &&
           !anchor.meta.suppressed),
@@ -48,23 +58,29 @@ export function rewind(this: Chats, id: string, input: unknown) {
         "请选择助手的回复",
       );
     const through = anchor.seq - (keepAnswer ? 0 : 1);
-    ensure(through < chat.lastSeq, "已在聊天末尾");
+    ensure(through < conversation.lastSeq, "已在对话末尾");
     ensure(
       !s
         .all("task", id)
-        .some(
-          (t) =>
-            t.source &&
-            ["queued", "running"].includes(t.status) &&
-            s.msg(t.source).chat === id &&
-            s.msg(t.source).seq > through,
-        ),
+        .some((task) => {
+          const messageId = taskMessageId(task);
+          return (
+            messageId &&
+            ["queued", "running"].includes(task.status) &&
+            s.msg(messageId).conversationId === id &&
+            s.msg(messageId).seq > through
+          );
+        }),
       "请先处理将回退的消息所委派的任务",
       409,
     );
-    const historyRevision = (chat.historyRevision || 0) + 1;
-    const removed = this.trimHistory(chat, through, anchor, historyRevision);
-    // Enqueue inside the same transaction. An invalid edit must leave the original turn intact.
+    const historyRevision = (conversation.historyRevision || 0) + 1;
+    const removed = this.trimHistory(
+      conversation,
+      through,
+      anchor,
+      historyRevision,
+    );
     const replacement =
       body.mode === "rewind"
         ? null
@@ -72,42 +88,53 @@ export function rewind(this: Chats, id: string, input: unknown) {
             clientMessageId: uid(),
             text: body.mode === "edit" ? body.text : anchor.text,
             attachmentIds: anchor.meta.files,
-            projectId: anchor.meta.projectId,
             replyTo: anchor.meta.replyTo,
           });
     rewindFiles(s, id, removed);
-    return { historyRevision, through, messageId: replacement?.messageId };
+    return {
+      historyRevision,
+      through,
+      messageId: replacement?.messageId,
+    };
   });
 }
+
 export function trimHistory(
-  this: Chats,
-  chat: Item,
+  this: Conversations,
+  conversation: Item,
   through: number,
   anchor: Message,
   historyRevision: number,
 ) {
-  const s = this.s,
-    id = chat.id;
+  const s = this.s;
+  const id = conversation.id;
   const suffix = s.db
-    .prepare("DELETE FROM messages WHERE chat=? AND seq>? RETURNING id")
+    .prepare("DELETE FROM messages WHERE conversation=? AND seq>? RETURNING id")
     .all(id, through);
-  const removed = new Set(suffix.map((row) => String(row.id)));
+  const removed = new Set(suffix.map((row) => String((row as { id: unknown }).id)));
   invalidateSessions(s, id);
-  for (const item of s.all("task", id)) {
-    if (removed.has(item.source)) s.patch(item.id, { source: null });
+  for (const task of s.all("task", id)) {
+    const messageId = taskMessageId(task);
+    if (!messageId || !removed.has(messageId)) continue;
+    const origin: TaskOrigin =
+      task.origin && typeof task.origin === "object"
+        ? { ...(task.origin as TaskOrigin) }
+        : {};
+    origin.messageId = null;
+    s.patch(task.id, { origin });
   }
   const last = s.messages(id, undefined, 1)[0];
   s.patch(id, {
     lastSeq: through,
     historyRevision,
-    read: Math.min(through, chat.read || 0),
+    read: Math.min(through, conversation.read || 0),
     preview: last?.text.slice(0, 96) || "",
     activity: Date.now(),
-    ...(chat.compactThrough > through
+    ...(conversation.compactThrough > through
       ? { compact: [], compactThrough: 0 }
       : {}),
-    ...(removed.has(chat.titleSource)
-      ? { title: "新聊天", named: false, titleSource: null }
+    ...(removed.has(conversation.titleSource)
+      ? { title: "新对话", named: false, titleSource: null }
       : {}),
   });
   s.emit("message.rewound", id, anchor.id);

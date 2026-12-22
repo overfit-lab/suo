@@ -61,13 +61,10 @@ function App() {
   const chat =
     nav.chatId === "new"
       ? draft.chat
-      : data?.chats.find((row) => row.id === nav.chatId) ??
-        (route.chatId ? undefined : data?.chats[0]);
+      : data?.conversations.find((row) => row.id === nav.chatId) ??
+        (route.chatId ? undefined : data?.conversations[0]);
   async function create(opts: any = {}) {
-    if (opts.mode !== "fork" && !opts.prompt) return draft.open(opts);
-    const row = await api("conversations", opts);
-    await refetch();
-    go(row.id);
+    draft.open(opts);
   }
   async function edit(changes: any, row = chat) {
     if (!row) return;
@@ -178,7 +175,9 @@ function App() {
     draft,
     data,
     theme,
-    inlineApprovals: data.approvals.filter((row) => row.chat === chat.id),
+    inlineApprovals: data.approvals.filter(
+      (row) => row.conversationId === chat.id,
+    ),
     chat,
     ...nav,
     edit,
@@ -231,7 +230,7 @@ function App() {
               {...workspace}
               chat={
                 chat.id === "new"
-                  ? data.chats.find((c) => c.id === "main")!
+                  ? data.conversations.find((c) => c.id === "main")!
                   : chat
               }
             />

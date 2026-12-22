@@ -116,7 +116,7 @@ export class FeedService {
 
     const host = new URL(cleanUrl).host || cleanUrl;
     const row = this.#s.put("feed", {
-      chat: "main",
+      conversationId: "main",
       url: cleanUrl,
       title: customTitle || host.slice(0, 120),
       sourceType: null,

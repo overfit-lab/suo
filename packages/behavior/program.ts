@@ -9,28 +9,31 @@ import type { Facts, Node } from "./evaluator.ts";
 import { BehaviorRun } from "./machine.ts";
 import { providerFields, type Provider } from "../contracts/tree.ts";
 
-// Live executions, hypothetical edits and history playback traverse the same topology.
 export function evaluation(
   store: Store,
   definition: Definition,
   phase: string,
   on: string,
-  chat: string,
+  conversationId: string,
   facts: Facts,
-  cooldowns = liveCooldowns(store, definition, chat, phase, on),
+  cooldowns = liveCooldowns(store, definition, conversationId, phase, on),
   exclude?: ReadonlySet<string>,
 ) {
   const defaults =
-    facts.chat && facts.now !== undefined
+    facts.conversation && facts.now !== undefined
       ? undefined
-      : blackboard(store, chat, facts.now ?? Date.now(), false);
+      : blackboard(store, conversationId, facts.now ?? Date.now(), false);
   const board = {
     ...defaults,
     ...facts,
-    chat: { ...defaults?.chat, ...facts.chat, id: chat },
+    conversation: {
+      ...defaults?.conversation,
+      ...facts.conversation,
+      id: conversationId,
+    },
     ...(phase === "event" ? { event: { kind: on, ...facts.event } } : {}),
     ...(phase === "context"
-      ? { context: { kind: "chat", ...facts.context } }
+      ? { context: { kind: "conversation", ...facts.context } }
       : {}),
     phase,
     on,
@@ -54,11 +57,12 @@ export function evaluation(
   });
   return { run, entries, revision: definition.revision };
 }
+
 export function program(
   tree: Tree,
   phase: string,
   on: string,
-  chat: string,
+  conversationId: string,
   facts: Facts,
   track = true,
   exclude?: ReadonlySet<string>,
@@ -69,7 +73,7 @@ export function program(
     definition,
     phase,
     on,
-    chat,
+    conversationId,
     facts,
     undefined,
     exclude,
@@ -87,6 +91,7 @@ export function program(
     };
   return result;
 }
+
 export function decision(
   { run, entries }: ReturnType<typeof evaluation>,
   phase: string,
@@ -105,7 +110,7 @@ export function decision(
       if (
         phase === "before_action" &&
         (result.trace.some((row) => row.missing) ||
-          result.plan.some((n) => n.type === "stop"))
+          result.plan.some((node) => node.type === "stop"))
       )
         throw new Problem(`规则「${rule.title}」阻止此操作`, 403);
       if (result.status !== "success") continue;
@@ -145,27 +150,28 @@ export function decision(
     trace: run.trace(),
   };
 }
+
 export function decide(
   tree: Tree,
   phase: string,
   on: string,
-  chat: string,
+  conversationId: string,
   facts: Facts,
   track = phase !== "event" && phase !== "after_action",
 ) {
-  const result = program(tree, phase, on, chat, facts, track);
+  const result = program(tree, phase, on, conversationId, facts, track);
   const { run } = result;
   run.options.clock = () => facts.now ?? Date.now();
   run.tick();
   if (track) {
     if (run.frames.get("root")?.claimed || phase === "approval")
-      tree.recordTrace(result, chat);
+      tree.recordTrace(result, conversationId);
     if (
       phase === "context" ||
       phase === "before_action" ||
       phase === "approval"
     )
-      recordCheck(tree.store, chat, result);
+      recordCheck(tree.store, conversationId, result);
   }
   return decision(result, phase);
 }

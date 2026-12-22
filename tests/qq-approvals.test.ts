@@ -171,17 +171,18 @@ test("a project approval is forwarded once to the QQ account that delegated the 
     confirmed: true,
   });
 
-  core.chats.change("main", { permission: "ask" });
+  core.conversations.change("main", { permission: "ask" });
   core.runtime.run = async ({ context, tools }) => {
     if (context.source === "worker") {
       await tools.write.call({ path: "note.txt", content: "private" });
+      await tools.result_submit.call({ summary: "完成" });
       return "完成";
     }
-    await tools.task_create.call({
+    await tools.create_task.call({
       title: "修改",
       goal: "改文件",
       projectId: id,
-      access: { workspace: "write" },
+      capability: { workspace: "write" },
       notify: "none",
     });
     return "已交办";
@@ -189,7 +190,7 @@ test("a project approval is forwarded once to the QQ account that delegated the 
   emit("B", "delegate", "交给项目");
   await until(() => pending().length === 1 && sent.length >= 2);
   const [approval] = pending();
-  assert.equal(approval.chat, "main");
+  assert.equal(approval.conversationId, "main");
   const reminder = sent.find((m) => m.text.includes("待审批"))!;
   emit("B", "decision", "n", "quote-" + (sent.indexOf(reminder) + 1));
   assert.equal(core.s.need(approval.id).status, "denied");
@@ -258,9 +259,16 @@ test("QQ sends the assistant's batch report to the delegating account after the 
   await qq.start();
   core.runtime.run = async ({ context, tools }) => {
     if (context.reports) return "汇总完毕";
-    if (!tools.task_create) return "完成";
+    if (!tools.create_task) {
+      await tools.result_submit.call({ summary: "完成" });
+      return "完成";
+    }
     for (const title of ["甲", "乙"])
-      await tools.task_create.call({ title, goal: title, relation: "sub" });
+      await tools.create_task.call({
+        title,
+        goal: title,
+        notify: "on_all_done",
+      });
     return "已交办";
   };
   transport.emit({

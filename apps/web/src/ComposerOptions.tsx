@@ -31,7 +31,7 @@ import {
 import { Input } from "./components/ui/input";
 import { confirmChoice } from "./components/Decision";
 import { api, assistantSetup } from "./api";
-import { resolveChatModel } from "../../../packages/context/modelSettings.ts";
+import { resolveConversationModel } from "../../../packages/context/modelSettings.ts";
 import { effortLabels, labelOf } from "../../../packages/contracts/labels.ts";
 import type { Controls } from "../../../packages/runtimes/options.ts";
 import type { Workspace } from "./main";
@@ -44,7 +44,7 @@ export function ComposerOptions({
   panel,
 }: Pick<Workspace, "chat" | "data" | "edit" | "show" | "panel">) {
   const [modelFilter, setModelFilter] = useState("");
-  const resolved = resolveChatModel(data.preferences, chat);
+  const resolved = resolveConversationModel(data.preferences, chat);
   const backend = resolved.backend;
   const builtin = backend.startsWith("pi/");
   const activeProviderId = builtin ? backend.split("/")[1] : backend;

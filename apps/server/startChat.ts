@@ -3,7 +3,7 @@ import { z } from "zod";
 import { rmSync } from "node:fs";
 import { backend } from "../../packages/core/commands.ts";
 import {
-  createChat,
+  createConversation,
   idSchema,
   postMessage,
 } from "../../packages/contracts/index.ts";
@@ -11,12 +11,7 @@ import { digest, ensure } from "../../packages/storage/index.ts";
 import type { Suo } from "../../packages/core/index.ts";
 
 const start = z.strictObject({
-  chat: createChat.omit({
-    prompt: true,
-    mode: true,
-    sourceConversationId: true,
-    throughSeq: true,
-  }),
+  conversation: createConversation,
   agent: z
     .strictObject({
       model: z.string().nullable().optional(),
@@ -52,30 +47,30 @@ export function registerStartChat(
       }
     }
     const body = start.parse(input);
-    if (body.chat.backend) backend(core, body.chat.backend);
+    if (body.conversation.backend) backend(core, body.conversation.backend);
     const created: string[] = [];
     try {
       const result = core.s.once(
         "start:" + body.clientMessageId,
-        { body, files: files.map((f) => [f.title, digest(f.bytes)]) },
+        { body, files: files.map((file) => [file.title, digest(file.bytes)]) },
         () => {
           const message = postMessage.parse({
             text: body.text,
             clientMessageId: body.clientMessageId,
-            attachmentIds: files.map((_, i) => String(i)),
+            attachmentIds: files.map((_, index) => String(index)),
           });
-          const { workspace, ...opts } = body.chat;
-          const chat = core.chats.new(opts);
+          const conversation = core.conversations.new(body.conversation);
           if (body.agent && Object.keys(body.agent).length)
-            core.chats.change(chat.id, body.agent);
+            core.conversations.change(conversation.id, body.agent);
           for (const file of files)
-            created.push(core.chats.file(chat.id, file.title, file.bytes).id);
-          if (workspace === "new")
-            core.chats.chooseProject(chat.id, {
-              projectId: chat.projectId,
-              workspace,
-            });
-          return core.chats.send(chat.id, {
+            created.push(
+              core.conversations.file(
+                conversation.id,
+                file.title,
+                file.bytes,
+              ).id,
+            );
+          return core.conversations.send(conversation.id, {
             ...message,
             attachmentIds: created,
           });
@@ -83,9 +78,10 @@ export function registerStartChat(
       );
       core.scheduleDrain();
       return result;
-    } catch (e) {
-      for (const id of created) rmSync(core.chats.path(id), { force: true });
-      throw e;
+    } catch (error) {
+      for (const id of created)
+        rmSync(core.conversations.path(id), { force: true });
+      throw error;
     }
   });
 }

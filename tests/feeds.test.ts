@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import {
   discoverAlternateFeeds,
   parseFeedPayload,

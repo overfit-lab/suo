@@ -1,5 +1,3 @@
-import { executionChat } from "../context/projectScope.ts";
-import { projectWorkspace } from "../permissions/projects.ts";
 import { recentEvidence } from "./evidence.ts";
 import { referencesSkill } from "../behavior/skillReferences.ts";
 import { runProgram, type Entry } from "./program.ts";
@@ -55,7 +53,7 @@ export class Skills {
       if (
         draft.id === kept.id ||
         draft.skillId === kept.skillId ||
-        draft.originChat !== kept.originChat ||
+        draft.originConversationId !== kept.originConversationId ||
         draft.hash !== kept.hash ||
         draft.version !== 1 ||
         draft.revision !== 1 ||
@@ -84,7 +82,12 @@ export class Skills {
       return true;
     });
   }
-  learn(chat: string, input: unknown, priorId?: string, source?: string) {
+  learn(
+    conversationId: string,
+    input: unknown,
+    priorId?: string,
+    source?: string,
+  ) {
     const draft = skillSchema.parse(input);
     const mode = this.store.prefs()["learning.mode"];
     ensure(learningCapabilities(mode).author, "Learning is paused");
@@ -105,7 +108,7 @@ export class Skills {
       version,
       hash: digest(draft),
       source,
-      originChat: chat,
+      originConversationId: conversationId,
       status: "proposed",
       history: [],
       enabled: false,
@@ -113,10 +116,10 @@ export class Skills {
     });
   }
   async run(
-    chat: string,
+    conversationId: string,
     id: string,
     entry: Entry,
-    value: any,
+    value: unknown,
     signal?: AbortSignal,
   ) {
     const skill = this.store.need(id, "skill");
@@ -125,35 +128,36 @@ export class Skills {
       "Program version digest mismatch; execution stopped",
     );
     ensure(skill.kindName === "program", "Select a program skill");
-    const conversation = executionChat(this.store, chat);
-    const project = conversation.projectId
-      ? this.store.get(conversation.projectId)
+    const conversation = this.store.need(conversationId, "conversation");
+    const workspace = conversation.workspaceId
+      ? this.work.workspaces.get(String(conversation.workspaceId))
       : undefined;
     ensure(
-      !projectWorkspace(project)?.ssh,
+      !workspace?.ssh,
       "Skill programs cannot run in an SSH workspace",
       403,
     );
-    const cwd = project?.directory || this.store.home;
+    const cwd = workspace?.root || this.store.home;
     const controller = new AbortController();
     const active = signal
       ? AbortSignal.any([signal, controller.signal])
       : controller.signal;
     const checkExecution = () => {
       const current = this.store.need(id, "skill");
-      const caller = this.store.need(chat, "chat");
+      const caller = this.store.need(conversationId, "conversation");
       requireSkillGrant(current);
       ensure(
         current.hash === skill.hash &&
           !caller.archived &&
+          caller.visibility !== "shared" &&
           !isReadOnly(caller.permission) &&
           learningCapabilities(this.store.prefs()["learning.mode"]).execute,
-        "Confirm that this chat allows running commands",
+        "Confirm that this conversation allows running commands",
         403,
       );
     };
     const changed = ({ ref }: { ref: string }) => {
-      if (![id, chat, "preferences"].includes(ref)) return;
+      if (![id, conversationId, "preferences"].includes(ref)) return;
       try {
         checkExecution();
       } catch (error) {
@@ -169,7 +173,7 @@ export class Skills {
       controller.abort();
     }
   }
-  async test(chat: string, id: string, signal?: AbortSignal) {
+  async test(conversationId: string, id: string, signal?: AbortSignal) {
     const skill = this.store.need(id, "skill");
     ensure(
       learningCapabilities(this.store.prefs()["learning.mode"]).execute,
@@ -180,13 +184,19 @@ export class Skills {
     let ok = false;
     let reason = "";
     try {
-      const tested = await this.run(chat, id, "test", {}, signal);
+      const tested = await this.run(conversationId, id, "test", {}, signal);
       ensure(
         tested === true || tested?.ok === true,
         "test main() must return true or {ok:true}",
       );
       for (const sample of skill.examples) {
-        const got = await this.run(chat, id, "program", sample.input, signal);
+        const got = await this.run(
+          conversationId,
+          id,
+          "program",
+          sample.input,
+          signal,
+        );
         ensure(isDeepStrictEqual(got, sample.expected), "Replay result does not match expected output");
       }
       ok = true;
@@ -199,19 +209,18 @@ export class Skills {
       time: Date.now(),
       samples: skill.examples.length,
     };
-    this.store.put("skillTest", { skill: id, chat, ...result });
+    this.store.put("skillTest", {
+      skill: id,
+      conversationId,
+      ...result,
+    });
     return this.store.patch(id, {
       tested: result,
       status: ok ? "effective" : "proposed",
       enabled: ok && skill.enabled,
     });
   }
-  private recordCheck(
-    chat: string,
-    id: string,
-    passed: boolean,
-    proof: string,
-  ) {
+  private recordCheck(id: string, passed: boolean, proof: string) {
     const skill = this.store.need(id, "skill");
     requireSkillGrant(skill);
     ensure(skill.tested?.ok, "Complete the self-test first");
@@ -233,9 +242,9 @@ export class Skills {
     });
   }
   async execute(
-    chat: string,
+    conversationId: string,
     id: string,
-    input: any,
+    input: unknown,
     signal?: AbortSignal,
     {
       trial = false,
@@ -253,7 +262,7 @@ export class Skills {
         (trial ? skill.tested?.ok : readyProgram(skill)),
       "This version has not passed its test or is disabled",
     );
-    const result = await this.run(chat, id, "program", input, signal);
+    const result = await this.run(conversationId, id, "program", input, signal);
     ensure(
       result &&
         ["ok", "escalate", "needs_input", "failed"].includes(result.status),
@@ -263,7 +272,7 @@ export class Skills {
     let checked: boolean | undefined;
     if (skill.check && completed) {
       const verdict = await this.run(
-        chat,
+        conversationId,
         id,
         "check",
         { input, result },
@@ -276,7 +285,7 @@ export class Skills {
       this.store.put(
         "skillRun",
         {
-          chat,
+          conversationId,
           skill: id,
           runId,
           hash: skill.hash,
@@ -289,7 +298,7 @@ export class Skills {
         },
         receipt,
       );
-      if (counted) this.recordCheck(chat, id, checked === true, receipt);
+      if (counted) this.recordCheck(id, checked === true, receipt);
     });
     ensure(checked !== false, "Result check failed");
     return result;

@@ -27,10 +27,10 @@ test("help explains service controls and arguments while the service stays offli
   const home = mkdtempSync(join(tmpdir(), "suo-help-"));
   ctx.after(() => rmSync(home, { recursive: true, force: true }));
   const help = await cli(home, "--help");
-  assert.match(help, /npm start.*Ctrl\+C/);
-  assert.match(help, /npm stop.*停止空闲服务/);
+  assert.match(help, /suo start -f.*Ctrl\+C/);
+  assert.match(help, /停止后台服务/);
   assert.match(help, /suo stop/);
-  assert.match(help, /npm run suo -- web/);
+  assert.match(help, /suo web/);
   assert.match(help, /\/task show <任务>/);
   assert.match(help, /\/stop.*回复/);
   assert.match(help, /\/exit.*交互/);
@@ -38,8 +38,8 @@ test("help explains service controls and arguments while the service stays offli
   for (const args of [
     ["-h"],
     ["/help"],
-    ["server", "--help"],
-    ["server", "stop", "-h"],
+    ["start", "--help"],
+    ["stop", "-h"],
     ["web", "--help"],
   ]) {
     assert.equal(await cli(home, ...args), help);
@@ -50,11 +50,11 @@ test("help explains service controls and arguments while the service stays offli
 test("service status stays local and leaves the conversation untouched", async (ctx) => {
   const offline = mkdtempSync(join(tmpdir(), "suo-status-"));
   ctx.after(() => rmSync(offline, { recursive: true, force: true }));
-  assert.match(await cli(offline, "server", "status"), /服务未连接/);
+  assert.match(await cli(offline, "status"), /服务未运行/);
   assert.deepEqual(readdirSync(offline), []);
   const { home, core } = await setup(ctx);
   const before = core.s.messages("main");
-  assert.match(await cli(home, "server", "status"), /服务运行中/);
+  assert.match(await cli(home, "status"), /服务运行中/);
   assert.deepEqual(core.s.messages("main"), before);
 });
 
@@ -109,7 +109,7 @@ test(
         return "完成";
       }
       if (request.input === "核对") {
-        await request.tools.task_create.call({ title: "核对", goal: "核对" });
+        await request.tools.create_task.call({ title: "核对", goal: "核对" });
         return "已交办";
       }
       return "收到追问";
@@ -161,50 +161,13 @@ test("Web help explains chat management and lists commands available in the curr
 });
 
 test(
-  "interactive CLI supplies a path, binds the project and continues the original request",
+  "CLI project commands create projects without changing the main conversation project",
   { timeout: 15000 },
   async (ctx) => {
     const { core, home } = await setup(ctx);
-    const directory = mkdtempSync(join(tmpdir(), "suo-cli-"));
-    writeFileSync(join(directory, "sample.md"), "完整的测试结果");
-    core.runtime.run = async ({ tools }) => {
-      await tools.workspace_request.call({
-        reason: "查阅资料",
-        directory: null,
-      });
-      return (await tools.read.call({ path: "sample.md" })).text;
-    };
-    const client = spawn(process.execPath, [entry], {
-      env: { ...process.env, SUO_HOME: home },
-    });
-    ctx.after(() => {
-      if (client.exitCode === null) client.kill();
-      rmSync(directory, { recursive: true, force: true });
-    });
-    let output = "",
-      log = "";
-    let step = 0;
-    const prompts = ["> ", "留空拒绝", "允许并绑定项目"];
-    const answers = ["扫描文案", directory, "b"];
-    client.stdout.setEncoding("utf8").on("data", (chunk) => {
-      output += chunk;
-      if (output.includes("完整的测试结果")) client.stdin.write("/exit\n");
-    });
-    client.stderr.setEncoding("utf8").on("data", (chunk) => {
-      log += chunk;
-      const approval = chunk.match(/\/approve [\w-]+/);
-      if (approval) client.stdin.write(approval[0] + "\n");
-      if (chunk.includes(prompts[step]))
-        client.stdin.write(answers[step++] + "\n");
-    });
-    const [code] = await once(client, "close");
-    assert.equal(code, 0, log);
-    assert.match(log, /查阅资料/);
-    assert.match(log, /仅本次允许/);
-    assert.match(output, /完整的测试结果/);
-    assert.equal(
-      core.s.all("project").find((p) => p.id !== defaultProjectId)?.directory,
-      directory,
-    );
+    const added = await cli(home, "/project add 演示");
+    assert.match(added, /演示/);
+    assert.ok(core.s.all("project").some((p) => p.title === "演示"));
+    assert.equal(core.s.need("main").projectId, defaultProjectId);
   },
 );

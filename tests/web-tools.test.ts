@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Suo } from "../packages/core/index.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
+import { testCore } from "./testCore.ts";
 import { parseHTML } from "linkedom";
 import { webFetch, webPolicy } from "../packages/tools/web.ts";
 import { htmlToMarkdown } from "../packages/tools/webMarkdown.ts";
@@ -38,7 +39,7 @@ test("Web access rejects private addresses, credentials, unsupported schemes and
 });
 test("Code Mode searches once, reads three HTML pages in parallel and compares prices with the actual tool registry", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "suo-web-run-"));
-  const core = new Suo(root);
+  const core = testCore(new Suo(root));
   t.after(async () => {
     await core.close();
     rmSync(root, { recursive: true, force: true });
@@ -90,7 +91,7 @@ test("Code Mode searches once, reads three HTML pages in parallel and compares p
 });
 test("Configured search providers use their own credentials and fail without silently switching services", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "suo-web-keys-"));
-  const core = new Suo(root);
+  const core = testCore(new Suo(root));
   t.after(async () => {
     await core.close();
     rmSync(root, { recursive: true, force: true });

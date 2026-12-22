@@ -8,7 +8,7 @@ import {
 } from "../../../packages/contracts/behavior";
 import { action, type Item } from "./api";
 
-export const LIFE_CHAT = "main";
+export const LIFE_CONVERSATION = "main";
 
 export type Draft = {
   id?: string;
@@ -28,7 +28,7 @@ export type Draft = {
 };
 
 export function saveBranch(draft: Draft): Promise<Draft> {
-  return action(LIFE_CHAT, "rule.save", {
+  return action(LIFE_CONVERSATION, "rule.save", {
     title: draft.title.trim(),
     id: draft.id,
     expectedRevision: draft.revision,

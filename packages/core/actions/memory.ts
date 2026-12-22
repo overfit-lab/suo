@@ -12,12 +12,13 @@ const memoryChanges = [
 ] as const;
 
 export const memoryActions: Record<string, ActionHandler> = {
-  "memory.add": ({ core, chat, args }) => core.memory.add(chat, args),
+  "memory.add": ({ core, conversationId, args }) =>
+    core.memory.add(conversationId, args),
   ...Object.fromEntries(
     memoryChanges.map((change) => [
       "memory." + change,
-      ({ core, chat, args }: Parameters<ActionHandler>[0]) =>
-        core.memory.change(chat, change, args),
+      ({ core, conversationId, args }: Parameters<ActionHandler>[0]) =>
+        core.memory.change(conversationId, change, args),
     ]),
   ),
   "commitment.close": ({ core, need }) =>

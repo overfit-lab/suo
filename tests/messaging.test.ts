@@ -20,7 +20,7 @@ function message(
 ): Message {
   return {
     id,
-    chat: "main",
+    conversationId: "main",
     seq,
     role: "user",
     text: id,
@@ -94,13 +94,13 @@ test("stream deltas accumulate for the active reply and preserve its activity", 
 test("invalidationKeys routes SSE events to domain queries without unnecessary shell refetches", () => {
   assert.deepEqual(
     invalidationKeys([
-      { type: "message.running", chat: "c1" },
-      { type: "operation.created", chat: "c1" },
+      { type: "message.running", conversationId: "c1" },
+      { type: "operation.created", conversationId: "c1" },
     ]),
     [["messages", "c1"], ["taskActivity"]],
   );
   assert.deepEqual(
-    invalidationKeys([{ type: "run.settled", chat: "c1" }]),
+    invalidationKeys([{ type: "run.settled", conversationId: "c1" }]),
     [["shell"], ["messages", "c1"], ["taskActivity"]],
   );
   assert.deepEqual(invalidationKeys([{ type: "skill.created" }]), [

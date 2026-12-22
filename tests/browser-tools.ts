@@ -5,12 +5,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Suo } from "../packages/core/index.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
+import { testCore } from "./testCore.ts";
 import { webFixture } from "./web-fixture.ts";
 
 test("Isolated Chromium renders a dynamic page, blocks local requests and gates interaction", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "suo-browse-"));
-  const core = new Suo(root);
+  const core = testCore(new Suo(root));
   const ctrl = new AbortController();
   t.after(async () => {
     ctrl.abort();

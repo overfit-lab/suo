@@ -23,10 +23,12 @@ import {
   phaseNames,
   repeatNames,
   scheduleKindNames,
-  thresholdNames,
 } from "./treeNames.ts";
 import { at } from "./treeEdits.ts";
 import type { TreeItem } from "./treeModel.ts";
+import { fields, fieldGroups } from "./treeConditionFields.ts";
+
+export { fieldGroups, fields };
 
 export type ConditionOption = { value: string; label: string };
 export type ConditionResources = {
@@ -37,125 +39,8 @@ export type ConditionResources = {
     status?: string;
   }[];
   projects?: readonly { id: string; title: string }[];
-  chats?: readonly { id: string; title: string }[];
+  conversations?: readonly { id: string; title: string }[];
 };
-
-export const fields: Record<string, string> = {
-  "event.scheduleId": "日程",
-  "event.scheduleKind": "日程类型",
-  "event.repeat": "日程重复频率",
-  "event.note": "日程备注",
-  "event.kind": "事件类型",
-  "event.title": "标题",
-  "event.text": "消息内容",
-  "event.source": "事件来源",
-  "event.projectId": "事件项目",
-  "event.notice": "提醒内容",
-  "event.chatMessage": "聊天消息",
-  "event.taskReport": "任务进展报告",
-  "context.kind": "执行场景",
-  "context.hasTaskReport": "包含任务汇报",
-  "chat.id": "所在聊天",
-  "chat.permission": "权限模式",
-  "chat.shared": "共享聊天",
-  "chat.readOnly": "只读聊天",
-  "chat.archived": "聊天已归档",
-  "chat.projectId": "所属项目",
-  hour: "当前小时",
-  minute: "当前分钟",
-  weekday: "星期（1-7）",
-  quiet: "处于免打扰时段",
-  busy: "助手忙碌",
-  proactive: "主动跟进设置",
-  canWake: "允许自动唤醒",
-  remaining: "剩余自动唤醒次数",
-  pendingWork: "有排队中的工作",
-  pendingTasks: "等待补充的任务数",
-  activeIntentions: "待跟进事项数",
-  projectCanFollow: "允许项目跟进",
-  "learning.allowed": "允许学习",
-  "learning.pendingReview": "有待复盘对话",
-  "learning.reviewAvailable": "复盘助手可用",
-  "learning.turns": thresholdNames.turns,
-  "learning.memories": thresholdNames.memories,
-  "learning.pressure": "记忆用量（%）",
-  "limits.turns": "轮数门槛",
-  "limits.memories": "记忆条数门槛",
-  "limits.pressure": "用量门槛",
-  "action.name": "操作名称",
-  "action.status": "操作状态",
-};
-
-export const fieldGroups: readonly {
-  label: string;
-  keys: readonly (keyof typeof fields)[];
-}[] = [
-  {
-    label: "日程与事件",
-    keys: [
-      "event.scheduleId",
-      "event.scheduleKind",
-      "event.repeat",
-      "event.note",
-      "event.kind",
-      "event.title",
-      "event.text",
-      "event.source",
-      "event.projectId",
-      "event.notice",
-      "event.chatMessage",
-      "event.taskReport",
-    ],
-  },
-  {
-    label: "聊天与上下文",
-    keys: [
-      "context.kind",
-      "context.hasTaskReport",
-      "chat.id",
-      "chat.permission",
-      "chat.shared",
-      "chat.readOnly",
-      "chat.archived",
-      "chat.projectId",
-    ],
-  },
-  {
-    label: "时间与运行状态",
-    keys: [
-      "hour",
-      "minute",
-      "weekday",
-      "quiet",
-      "busy",
-      "proactive",
-      "canWake",
-      "remaining",
-      "pendingWork",
-      "pendingTasks",
-      "activeIntentions",
-      "projectCanFollow",
-    ],
-  },
-  {
-    label: "学习与门槛",
-    keys: [
-      "learning.allowed",
-      "learning.pendingReview",
-      "learning.reviewAvailable",
-      "learning.turns",
-      "learning.memories",
-      "learning.pressure",
-      "limits.turns",
-      "limits.memories",
-      "limits.pressure",
-    ],
-  },
-  {
-    label: "操作检查",
-    keys: ["action.name", "action.status"],
-  },
-];
 
 export function triggerTitle({ phase, on }: { phase?: string; on?: string }) {
   if (!phase) return "每次运行行为树时";
@@ -173,9 +58,7 @@ const falseLabels: Record<string, string> = {
   quiet: "处于跟进时段",
   busy: "助手空闲",
   pendingWork: "待处理工作为 0 项",
-  "chat.archived": "聊天处于活跃状态",
-  "chat.shared": "私人聊天",
-  "chat.readOnly": "聊天允许写入",
+  "conversation.archived": "对话处于活跃状态",
 };
 
 const booleanPaths = new Set([
@@ -206,10 +89,13 @@ const choicePaths = new Set([
   "event.repeat",
   "event.kind",
   "event.projectId",
-  "chat.id",
-  "chat.projectId",
+  "conversation.id",
+  "conversation.kind",
+  "conversation.projectId",
+  "conversation.workspaceMode",
+  "conversation.visibility",
   "context.kind",
-  "chat.permission",
+  "conversation.permission",
   "proactive",
   "action.name",
 ]);
@@ -263,13 +149,28 @@ export function fieldOptions(
       }));
     case "event.repeat":
       return repeats.map((id) => ({ value: id, label: repeatNames[id] }));
-    case "chat.id":
-      return (resources?.chats ?? []).map((row) => ({
+    case "conversation.id":
+      return (resources?.conversations ?? []).map((row) => ({
         value: row.id,
         label: row.title,
       }));
+    case "conversation.kind":
+      return [
+        { value: "main", label: "主对话" },
+        { value: "work", label: "工作对话" },
+      ];
+    case "conversation.workspaceMode":
+      return [
+        { value: "shared", label: "共享工作区" },
+        { value: "isolated", label: "隔离副本" },
+      ];
+    case "conversation.visibility":
+      return [
+        { value: "private", label: "私人对话" },
+        { value: "shared", label: "共享对话" },
+      ];
     case "event.projectId":
-    case "chat.projectId":
+    case "conversation.projectId":
       return (resources?.projects ?? []).map((row) => ({
         value: row.id,
         label: row.title,
@@ -283,7 +184,7 @@ export function fieldOptions(
         value: id,
         label: contextKindNames[id],
       }));
-    case "chat.permission":
+    case "conversation.permission":
       return (
         Object.keys(permissionNames) as (keyof typeof permissionNames)[]
       ).map((id) => ({ value: id, label: permissionNames[id] }));

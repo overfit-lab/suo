@@ -72,7 +72,7 @@ export function navigation(work: Workspace, toggle: () => void) {
       items.push({
         label: "新建子聊天",
         icon: <MessagesSquare />,
-        onClick: () => void create({ relation: "sub", parentId: row.id }),
+        onClick: () => void create({ parentId: row.id }),
       });
     if (row.lastSeq)
       items.push({
@@ -142,7 +142,7 @@ export function navigation(work: Workspace, toggle: () => void) {
 }
 
 function ChatTypeIcon({ row, sub }: { row: Item; sub: boolean }) {
-  if (row.mode === "fork") return <GitBranch aria-hidden="true" />;
+  if (row.forkFrom) return <GitBranch aria-hidden="true" />;
   if (sub) return <Layers aria-hidden="true" />;
   return <MessageCircle aria-hidden="true" />;
 }
@@ -276,7 +276,7 @@ function WorkspaceNav({
 
   const query = term.trim().toLocaleLowerCase();
   const projects = new Map(data.projects.map((p) => [p.id, p.title]));
-  const { roots, children, flat } = buildChatTree(data.chats, {
+  const { roots, children, flat } = buildChatTree(data.conversations, {
     projectId,
     query,
     collapsed,

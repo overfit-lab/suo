@@ -4,7 +4,7 @@ import type { Memory } from "./index.ts";
 
 export function ledger(
   memory: Memory,
-  chat: string,
+  conversationId: string,
   rules: Item[],
   now = Date.now(),
 ) {
@@ -18,7 +18,7 @@ export function ledger(
   function walk(node: Node, rule: Item) {
     if (node.type === "inject")
       for (const key of node.memory || []) {
-        const r = memory.resolve(chat, key, true);
+        const r = memory.resolve(conversationId, key, true);
         if (!r) {
           dangling.push(rule.id);
           continue;
@@ -31,7 +31,7 @@ export function ledger(
   }
   for (const rule of rules) walk(rule.spec.root, rule);
   for (const entry of memory.files.entries.values()) {
-    if (entry.archived || !memory.resolve(chat, entry.id)) continue;
+    if (entry.archived || !memory.resolve(conversationId, entry.id)) continue;
     const usage = memory.store.get("use_" + entry.id);
     if (entry.scope === "scoped") {
       if (!mounted.has(entry.id) && usage?.count >= 3)

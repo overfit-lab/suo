@@ -275,7 +275,7 @@ function Editor({
       {panel === "仿真" && (
         <TreeSimulation
           key={`${item?.id ?? "root"}-${autoSimulate}`}
-          chats={work.data.chats}
+          conversations={work.data.conversations}
           item={item}
           model={model}
           limits={editor.limits}
@@ -370,6 +370,7 @@ function Editor({
         key={`${mode}-${drawer ? "open" : "closed"}`}
         className="bt-workbench"
         data-mode={mode}
+        aria-label="行为树工作区"
       >
         {showOutline && (
           <ResizablePanel

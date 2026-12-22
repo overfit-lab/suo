@@ -1,13 +1,14 @@
 import { ExecutionError } from "@earendil-works/pi-durable/env";
-import type { Track } from "../permissions/snapshots.ts";
+import type { Track } from "../policy/snapshots.ts";
 import { z } from "zod";
-import { ensure, uid, type Store } from "../storage/index.ts";
-import type { Workspace } from "../permissions/directories.ts";
-import { assertWritable } from "../permissions/projects.ts";
+import { ensure, uid } from "../storage/index.ts";
+import type { WorkspaceRef } from "../workspaces/types.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
 import { runPiBash } from "./piCoding.ts";
+import type { Life } from "../core/life.ts";
+import type { RunContext } from "../contracts/run.ts";
 
 const command = z.string().trim().min(1).max(16000);
 const timeout = z.number().int().min(1).max(300).default(60);
@@ -25,57 +26,56 @@ function report(id: string, job: HostJob) {
 
 export function processTools(
   expose: Expose,
-  store: Store,
-  chat: string,
-  signal: AbortSignal,
-  workspace: Workspace,
+  work: Life,
+  run: RunContext,
   open: () => Promise<{ host: Host; root: string }>,
-  track: Track,
-  readOnly: boolean,
+  track: Track | undefined,
+  attachGuide?: (
+    result: unknown,
+    command: string,
+    active: AbortSignal,
+  ) => Promise<unknown>,
 ) {
+  const workspace = run.workspace as WorkspaceRef;
+  const conversationId = run.conversationId ?? "main";
   const jobs = new Map<string, HostJob>();
   const foreground = new Set<AbortController>();
   let listening = false;
-
   const stopAll = () => {
     for (const job of jobs.values())
       if (job.state.status === "running") job.cancel();
     for (const ctrl of foreground) ctrl.abort();
   };
-  const revoke = ({ ref }: { ref: string }) => {
+  const revoke = (event: { ref?: string }) => {
     if (
-      ref !== workspace.projectId &&
-      ref !== chat &&
-      store.get(ref)?.kind !== "project"
+      event.ref !== workspace.projectId &&
+      event.ref !== conversationId
     )
       return;
     void (async () => {
       try {
         await open();
-        if (!readOnly) assertWritable(store, chat, workspace);
+        work.workspaces.verify(workspace);
+        if (workspace.projectId)
+          ensure(
+            work.s.get(workspace.projectId)?.binding === workspace.binding,
+            "Project authorization changed",
+            403,
+          );
         return;
       } catch {
-        // The chat lost its directory grant while a process was running.
+        // Workspace authorization changed while a process was running.
       }
       stopAll();
-      store.events.off("event", revoke);
+      work.s.events.off("event", revoke);
       listening = false;
     })();
   };
   const ensureRevokeListener = () => {
     if (listening) return;
     listening = true;
-    store.events.on("event", revoke);
-    signal.addEventListener(
-      "abort",
-      () => {
-        store.events.off("event", revoke);
-        listening = false;
-      },
-      { once: true },
-    );
+    work.s.events.on("event", revoke);
   };
-
   expose(
     "bash",
     "Run a Bash command in the workspace. background=true returns a process ID immediately; background processes end with this turn.",
@@ -86,37 +86,36 @@ export function processTools(
     },
     async (a, active, grant) => {
       const { host, root } = await open();
-      if (!readOnly) assertWritable(store, chat, workspace);
       ensure(
         [...jobs.values()].filter((job) => job.state.status === "running")
           .length + foreground.size < 4,
         "At most four processes can run at once",
       );
       ensureRevokeListener();
-      const finish = grant.effect === "read" ? undefined : track();
-
+      const finish = grant.effect === "read" ? undefined : track?.();
       if (!a.background) {
         const callAbort = new AbortController();
         const onAbort = () => callAbort.abort();
-        signal.addEventListener("abort", onAbort, { once: true });
         active.addEventListener("abort", onAbort, { once: true });
-        if (signal.aborted || active.aborted) callAbort.abort();
+        if (active.aborted) callAbort.abort();
         foreground.add(callAbort);
         let completed = false;
         try {
-          const env = createWorkspaceEnv(store, chat, workspace, host, root);
+          const env = createWorkspaceEnv(work.s, workspace, host, root);
           const result = await runPiBash(
             { command: a.command, timeout: a.timeout },
             env,
             callAbort.signal,
           );
           completed = true;
-          return result;
+          return attachGuide
+            ? attachGuide(result, a.command, active)
+            : result;
         } catch (error) {
           const isAbort =
             (error instanceof ExecutionError && error.code === "aborted") ||
             callAbort.signal.aborted;
-          if (isAbort && !signal.aborted && active.aborted) {
+          if (isAbort) {
             return {
               status: "cancelled" as const,
               exitCode: null,
@@ -127,12 +126,10 @@ export function processTools(
           throw error;
         } finally {
           foreground.delete(callAbort);
-          signal.removeEventListener("abort", onAbort);
           active.removeEventListener("abort", onAbort);
           finish?.(completed);
         }
       }
-
       const id = uid("process");
       let job: HostJob;
       try {
@@ -140,8 +137,8 @@ export function processTools(
           root,
           a.command,
           a.timeout,
-          signal,
-          workspace.copy?.git ?? workspace.isolated,
+          active,
+          workspace.git ?? workspace.isolated,
         );
       } catch (error) {
         finish?.(false);
@@ -152,10 +149,8 @@ export function processTools(
       return report(id, job);
     },
     {
+      shell: true,
       approval: "请求运行命令",
-      directory: workspace.directory,
-      namespace: workspace.namespace,
-      shell: readOnly ? "read" : true,
     },
   );
   expose(
@@ -193,7 +188,7 @@ export function processTools(
         try {
           await Promise.race([
             job.done,
-            new Promise((resolve) => {
+            new Promise<void>((resolve) => {
               timer = setTimeout(resolve, a.seconds * 1000);
             }),
           ]);
@@ -203,5 +198,6 @@ export function processTools(
       }
       return report(a.id, job);
     },
+    { read: true },
   );
 }

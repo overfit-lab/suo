@@ -203,8 +203,26 @@ export async function createServer(home: string, dev = false) {
       req.headers["last-event-id"] || (req.query as any).cursor || 0,
     );
     const events = s.db
-      .prepare("SELECT * FROM events WHERE id>? ORDER BY id LIMIT 201")
-      .all(last);
+      .prepare(
+        "SELECT id,at,type,conversation,ref FROM events WHERE id>? ORDER BY id LIMIT 201",
+      )
+      .all(last)
+      .map((row) => {
+        const value = row as {
+          id: number;
+          at: number;
+          type: string;
+          conversation: string;
+          ref: string;
+        };
+        return {
+          id: value.id,
+          at: value.at,
+          type: value.type,
+          conversationId: value.conversation,
+          ref: value.ref,
+        };
+      });
     if (events.length > 200 || !last) send({ type: "refresh", id: s.cursor() });
     else {
       for (const event of events) send(event);
@@ -221,12 +239,16 @@ export async function createServer(home: string, dev = false) {
   });
   registerStartChat(app, prefix, core);
   app.post(prefix + "/artifacts", async (req, res) => {
-    const chat = String((req.query as any).chat || "main");
-    s.need(chat, "chat");
+    const conversationId = String(
+      (req.query as { conversationId?: string }).conversationId || "main",
+    );
+    s.need(conversationId, "conversation");
     const data = await req.file();
     ensure(data, "没有上传文件");
     const bytes = await data.toBuffer();
-    return res.code(201).send(core.chats.file(chat, data.filename, bytes));
+    return res
+      .code(201)
+      .send(core.conversations.file(conversationId, data.filename, bytes));
   });
   app.get(prefix + "/artifacts/:id/versions/:version", async (req, res) => {
     const { id, version } = req.params as any;
@@ -239,7 +261,7 @@ export async function createServer(home: string, dev = false) {
         "Content-Disposition",
         `attachment; filename*=UTF-8''${encodeURIComponent(file.title)}`,
       )
-      .send(createReadStream(core.chats.path(file.id)));
+      .send(createReadStream(core.conversations.path(file.id)));
   });
   registerRoutes({ app, core, s, cliToken, prefix, dev, ui, qq });
   if (dev) {

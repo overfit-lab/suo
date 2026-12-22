@@ -1,4 +1,4 @@
-import { namedEffect } from "../permissions/effects.ts";
+import { namedEffect, strongest } from "../policy/effects.ts";
 import type { Browser, Page, ElementHandle } from "playwright";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
@@ -300,13 +300,20 @@ export function browserTool(
     },
     {
       read: true,
-      effect: (a) =>
-        a.action === "click"
-          ? namedEffect(controls.get(a.ref)?.info.name || "")
-          : "change",
+      effect: (a) => {
+        const action = typeof a.action === "string" ? a.action : "";
+        if (action !== "click" && action !== "fill") return "change";
+        const ref = typeof a.ref === "number" ? a.ref : 0;
+        return strongest([
+          namedEffect(controls.get(ref)?.info.name || ""),
+          "send",
+        ]);
+      },
       approval: (a) => {
-        if (a.action !== "click" && a.action !== "fill") return;
-        const control = controls.get(a.ref);
+        const action = typeof a.action === "string" ? a.action : "";
+        if (action !== "click" && action !== "fill") return;
+        const ref = typeof a.ref === "number" ? a.ref : 0;
+        const control = controls.get(ref);
         ensure(control, "Read the page again and choose a valid ref");
         const { name, role, type, url } = control.info;
         ensure(

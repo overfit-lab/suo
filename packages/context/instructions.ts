@@ -41,8 +41,8 @@ export async function instructions(
   folders: string[],
   signal: AbortSignal,
   user = false,
+  seen = new Set<string>(),
 ) {
-  const seen = new Set<string>();
   const blocks: string[] = [];
   let remaining = instructionBytes;
   let count = 0;

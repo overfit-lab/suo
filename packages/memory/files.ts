@@ -15,8 +15,8 @@ import { digest, ensure, uid } from "../storage/index.ts";
 // Adapted from The Harness, harness_agent/memory/state.py. See LICENSE.
 const entryChars = 2000;
 export const scopes = z
-  .enum(["private", "project", "chat", "scoped"])
-  .describe("chat, project, private or scoped");
+  .enum(["private", "project", "conversation", "scoped"])
+  .describe("conversation, project, private or scoped");
 export const keySchema = z
   .string()
   .trim()
@@ -42,7 +42,7 @@ const header = z
     recorded_at: z.number().optional(),
     updated: z.number().optional(),
     status: z.enum(["proposed", "confirmed"]).default("confirmed"),
-    chat: z.string().optional(),
+    conversation: z.string().optional(),
     project: z.string().optional(),
     visibility: z.enum(["private", "shared"]).default("shared"),
     provenance: z.enum(["own", "peer", "owner_verified"]).optional(),
@@ -60,14 +60,16 @@ const header = z
       .optional(),
   })
   .refine((h) =>
-    h.scope === "project" ? !!h.project : h.scope !== "chat" || !!h.chat,
+    h.scope === "project"
+      ? !!h.project
+      : h.scope !== "conversation" || !!h.conversation,
   );
 export type Head = z.infer<typeof header>;
-export function address(h: Pick<Head, "scope" | "key" | "chat" | "project">) {
+export function address(h: Pick<Head, "scope" | "key" | "conversation" | "project">) {
   const prefix = {
     private: "global",
     project: `project:${h.project}`,
-    chat: `chat:${h.chat}`,
+    conversation: `conversation:${h.conversation}`,
     scoped: "scoped",
   };
   return `${prefix[h.scope]}:${h.key}`;
@@ -78,7 +80,11 @@ function filename(h: Head) {
     .replace(/^-+|-+$/g, "")
     .toLowerCase();
   const target =
-    h.scope === "chat" ? h.chat : h.scope === "project" ? h.project : "";
+    h.scope === "conversation"
+      ? h.conversation
+      : h.scope === "project"
+        ? h.project
+        : "";
   const seed = h.scope === "private" ? h.key : `${h.scope}:${target}:${h.key}`;
   // The Harness hashes the canonical JSON string, including its quotes.
   const suffix = digest(JSON.stringify(seed)).slice(0, 8);

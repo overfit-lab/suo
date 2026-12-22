@@ -3,12 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { action, slash } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { testModel } from "./assistant.ts";
 import { fixture, idle, input } from "./fixture.ts";
 test("editing a turn replaces the suffix atomically and rebuilds the next prompt", async (ctx) => {
   const { core, restart } = fixture(ctx);
-  const { chats, s } = core;
+  const { conversations: chats, s } = core;
   const { id } = chats.new({ title: "周会" });
   chats.send(id, input("项目 A，周一讨论"));
   await idle(core);
@@ -22,12 +22,10 @@ test("editing a turn replaces the suffix atomically and rebuilds the next prompt
   await idle(core);
   const last = s.messages(id).at(-1)!;
   const fork = chats.new({
-    mode: "fork",
-    sourceConversationId: id,
-    throughSeq: last.seq,
+    forkFrom: { conversationId: id, throughSeq: last.seq },
   });
   await slash(core, id, "/compact");
-  const ref = await action(core, id, "chat.reference", {
+  const ref = await action(core, id, "conversation.reference", {
     messageId: original.messageId,
     id: "main",
   });
@@ -49,7 +47,9 @@ test("editing a turn replaces the suffix atomically and rebuilds the next prompt
   assert.deepEqual(s.messages(id).slice(0, 2), prefix);
   assert.equal(s.need(id).title, "周会");
   assert.equal(s.need(id).compactThrough, 0);
-  assert.equal(s.need(fork.id).snapshot.at(-1).id, last.id);
+  const seed = chats.seed(fork.id)!;
+  assert.equal(seed.sourceConversationId, id);
+  assert.equal(seed.throughSeq, last.seq);
   const next = s.msg(replaced.messageId!);
   const prompt = chats.context(next);
   assert.equal(prompt.quote?.id, prefix[1].id);
@@ -68,7 +68,7 @@ test("editing a turn replaces the suffix atomically and rebuilds the next prompt
 });
 test("rewind guards pending and stale writes, keeps the selected answer, and can resend a failed attachment", async (ctx) => {
   const { core } = fixture(ctx);
-  const { s, chats } = core;
+  const { s, conversations: chats } = core;
   const { id } = chats.new({});
   const first = chats.send(id, input("原来的标题"));
   const rollback = {
@@ -138,9 +138,9 @@ test("composer accepts concurrent read updates but rejects a stale permission ch
     permission: "plan",
     expectedAgentRevision: 0,
   };
-  assert.equal(core.chats.change("main", change).permission, "plan");
+  assert.equal(core.conversations.change("main", change).permission, "plan");
   assert.throws(
-    () => core.chats.change("main", { ...change, permission: "ask" }),
+    () => core.conversations.change("main", { ...change, permission: "ask" }),
     /Assistant settings updated/,
   );
 });
@@ -226,13 +226,13 @@ test("an agent-authored message rule consumes just its matching input with the b
     calls++;
     return "未命中";
   };
-  const ack = core.chats.send("main", input("收件确认"), "cli");
+  const ack = core.conversations.send("main", input("收件确认"), "cli");
   await idle(core);
   const reply = core.s.messages("main").at(-1)!;
   assert.equal(reply.meta.replyTo, ack.messageId);
   assert.equal(reply.text, "已确认 · cli");
   assert.equal(calls, 0);
-  core.chats.send("main", input("其他"));
+  core.conversations.send("main", input("其他"));
   await idle(core);
   assert.equal(calls, 1);
 });
@@ -277,6 +277,7 @@ test("selector rule dedupes by schedule keys, stays deterministic on once, and f
   const daily = core.schedule("main", "早报", now + 2000, "daily");
   await core.poll(now + 2001);
   await core.poll(now + 2002);
+  await idle(core);
   assert.equal(calls.length, 1);
   assert.match(calls[0], /每日简报/);
   await core.fire("main", {

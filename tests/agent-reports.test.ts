@@ -34,7 +34,9 @@ for (const lane of ["background", "chat"]) {
           reviewer.push(request);
           await release.promise;
           if (reviewer.length === 1) {
-            const child = core.s.all("task").find((task) => task.delegated)!;
+            const child = core.s
+              .all("run")
+              .find((run) => run.role === "subagent")!;
             core.s.patch(child.id, { budget: { calls: 1 } });
             return reply([
               {
@@ -54,7 +56,7 @@ for (const lane of ["background", "chat"]) {
                 args: {
                   code: "return a[0]",
                   purpose: "读取首项",
-                  workspace: "share",
+                  workspace: "shared",
                 },
               },
             ]);
@@ -62,7 +64,9 @@ for (const lane of ["background", "chat"]) {
             return reply("正在等待审查结果");
           }
           case 3: {
-            const id = core.s.all("task").find((task) => task.delegated)?.id;
+            const id = core.s
+              .all("run")
+              .find((run) => run.role === "subagent")?.id;
             return reply([
               { name: "send_agent", args: { agent: id, text: "请给结论" } },
               { name: "wait_agents", args: { ids: id } },
@@ -84,7 +88,7 @@ for (const lane of ["background", "chat"]) {
         expected = [task.id];
         response = core.s.need(task.id).result;
       } else {
-        const { messageId } = core.chats.send("main", input(goal));
+        const { messageId } = core.conversations.send("main", input(goal));
         await core.turn(core.s.msg(messageId));
         response = core.s.messages("main").at(-1)?.text;
       }

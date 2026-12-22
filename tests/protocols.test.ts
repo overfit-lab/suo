@@ -7,10 +7,11 @@ import { execFile } from "node:child_process";
 import { get } from "node:http";
 import assert from "node:assert/strict";
 import { createServer } from "../apps/server/app.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 import { setup } from "./server.ts";
+import { testCore } from "./testCore.ts";
 test("Web keys survive a service restart, rotate and delete without exposing values", async (ctx) => {
   const home = mkdtempSync(join(tmpdir(), "suo-api-keys-"));
   let server = await createServer(home);
@@ -221,7 +222,8 @@ test(
   "ACP sessions use the real Suo MCP bridge with per-role tools",
   { timeout: 25000 },
   async (ctx) => {
-    const { core } = await setup(ctx);
+    const { core: base } = await setup(ctx);
+    const core = testCore(base);
     core.runtime.adapters.fixture = [
       process.execPath,
       resolve("tests/acp.mjs"),
@@ -346,6 +348,8 @@ test("ACP negotiates append mode and keeps turn data out of the system prompt", 
             style: "清楚",
             owner: "小朱",
             language: "中文",
+            soul: "",
+            user: undefined,
           },
           memory: ["临时资料784"],
         },
@@ -385,7 +389,7 @@ test(
       "--progress",
     ];
     core.s.patch("main", { backend: "fixture" });
-    const { messageId } = core.chats.send("main", {
+    const { messageId } = core.conversations.send("main", {
       text: "继续",
       clientMessageId: uid(),
     });

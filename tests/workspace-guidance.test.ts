@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { fixture, input } from "./fixture.ts";
 import { bindRemote, fakeSsh } from "./sshFixture.ts";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { renderTurn } from "../packages/runtimes/prompt.ts";
 import { uid } from "../packages/storage/index.ts";
 import type { Suo } from "../packages/core/index.ts";
@@ -39,7 +39,7 @@ function skill(root: string, description: string) {
   return dir;
 }
 async function turn(core: Suo, chat = "main") {
-  const { messageId } = core.chats.send(chat, input("review this"));
+  const { messageId } = core.conversations.send(chat, input("review this"));
   await core.turn(core.s.msg(messageId));
   const answer = core.s.messages(chat).at(-1)!;
   assert.equal(core.s.msg(messageId).status, "done", answer.text);
@@ -135,18 +135,24 @@ test("a new directory supplies scoped instructions on first use and local tools 
   assert.equal(absRead.text, "outside content");
   const homeRead = await tools.read.call({ path: "~/home-note.txt" });
   assert.equal(homeRead.text, "from home");
+  const outsideWrite = join(outside, "nested/created.txt");
+  await assert.rejects(
+    tools.write.call({ path: outsideWrite, content: "outside" }),
+    /active workspace/,
+  );
+  const insideWrite = join(root, "nested/created.txt");
   const written = await tools.write.call({
-    path: join(outside, "nested/created.txt"),
+    path: insideWrite,
     content: "created directly",
   });
   assert.equal(written.ok, true);
   const edited = await tools.edit.call({
-    path: join(outside, "nested/created.txt"),
+    path: insideWrite,
     edits: [{ oldText: "created", newText: "updated" }],
   });
   assert.equal(edited.ok, true);
   assert.equal(
-    (await tools.read.call({ path: join(outside, "nested/created.txt") })).text,
+    (await tools.read.call({ path: insideWrite })).text,
     "updated directly",
   );
   const listed = await tools.ls.call({ path: outside });
@@ -197,7 +203,7 @@ for (const remote of [false, true]) {
         directory: dir,
         confirmed: true,
       });
-      chat = core.chats.new({ work_in: id }).id;
+      chat = core.conversations.new({ projectId: id }).id;
     }
     core.runtime.run = async ({ context, input }) => renderTurn(context, input);
     const prompt = await turn(core, chat);
@@ -255,7 +261,7 @@ test("an ACP conversation receives workspace rules and skill updates when restor
     process.execPath,
     resolve("tests/session-agent.mjs"),
   ];
-  core.chats.change("main", { backend: "codex" });
+  core.conversations.change("main", { backend: "codex" });
   put(root, "AGENTS.md", "标签甲");
   skill(root, "标签乙");
   const first = JSON.parse(await turn(core));
@@ -281,7 +287,7 @@ test("Pi receives project files as task context and obtains the selected skill o
   put(root, "src/AGENTS.md", "source conventions");
   put(root, "src/a.ts", "export {};");
   core.runtime.setKey("opencode-go", "fixture");
-  core.chats.change("main", { backend });
+  core.conversations.change("main", { backend });
   const calls: import("./chatStream.ts").Payload[] = [];
   const original = globalThis.fetch;
   t.after(() => {

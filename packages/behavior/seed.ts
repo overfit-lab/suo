@@ -181,7 +181,7 @@ export function eventDelivery() {
 }
 
 export function contextChildren(): Entry[] {
-  const privateChat = eq("chat.shared", false);
+  const privateConversation = eq("conversation.visibility", "private");
   return [
     inject(
       "personal_context",
@@ -189,16 +189,16 @@ export function contextChildren(): Entry[] {
       "私聊场景注入个人记忆、可用技能、任务与用户背景，共享聊天和后台任务自动隔离",
       {
         when: all(
-          oneOf("context.kind", ["chat", "automation"]),
-          privateChat,
+          oneOf("context.kind", ["conversation", "automation"]),
+          privateConversation,
         ),
       },
     ),
     inject("wake_context", ["schedule"], "自主唤醒时叠加近期日程与待跟进计划", {
-      when: all(eq("context.kind", "automation"), privateChat),
+      when: all(eq("context.kind", "automation"), privateConversation),
     }),
     node("plan_context", "inject", {
-      when: eq("chat.permission", "plan"),
+      when: eq("conversation.permission", "plan"),
       template:
         "当前处于只读规划模式：先查阅现有资料、分析方案并明确步骤，仅做读取与查询。",
       description: "只读规划模式下的工作指引",
@@ -249,7 +249,7 @@ export function seed() {
             eq("event.scheduleKind", "task"),
             "event",
             {
-              requires: eq("chat.archived", false),
+              requires: eq("conversation.archived", false),
             },
           ),
           eventDelivery(),
@@ -266,7 +266,7 @@ export function seed() {
               requires: all(
                 autonomous,
                 eq("projectCanFollow"),
-                eq("chat.archived", false),
+                eq("conversation.archived", false),
               ),
             },
           ),

@@ -21,10 +21,10 @@ export const ruleGuide = {
     parent:
       "Parent branch ID; see parents. Defaults to defaultParent when omitted.",
     phase: "Run phase ID; see phases.",
-    on: "Trigger ID: an events key in the event phase (use schedule_create with scheduleKind='task' for chat-scoped timed execution), message in context, an operations key in before_action or after_action, or native/mcp for approval.",
+    on: "Trigger ID: an events key in the event phase (use schedule_create with scheduleKind='task' for conversation-scoped timed execution), message in context, an operations key in before_action or after_action, or native/mcp for approval.",
     order: "Number; lower values run first.",
     dedupeBy: ["Fact paths used for deduplication."],
-    root: "Node tree. All rules are Life-level; use when conditions (such as chat.id, chat.projectId or event.projectId) to narrow matching.",
+    root: "Node tree. All rules are Life-level; use when conditions (such as conversation.id, conversation.projectId or event.projectId) to narrow matching.",
   },
   phases: actionsFor,
   phaseNames: modelPhaseNames,
@@ -63,9 +63,9 @@ export const ruleGuide = {
       remind:
         "Send to the inbox. template is the body and titleTemplate defaults to the rule title; both support {{path}} placeholders.",
       message:
-        "Send to the current chat. template supports {{path}} placeholders. The message stays available to the assistant afterwards.",
+        "Send to the current conversation. template supports {{path}} placeholders. The message stays available to the assistant afterwards.",
       agent:
-        "Hand off to an assistant. reason sets the work request and agent selects an assistant ID from agent_list; omit agent to follow the chat or task. Assistant and skill nodes can set output for later nodes to read from results.<name>.",
+        "Hand off to an assistant. reason sets the work request and agent selects an assistant ID from agent_list; omit agent to follow the conversation or task. Assistant and skill nodes can set output for later nodes to read from results.<name>.",
       skill:
         "Run a program skill by skillId (executes its currently enabled version).",
       nothing: "End and treat the work as handled.",

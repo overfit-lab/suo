@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture, input } from "./fixture.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 
@@ -36,7 +36,7 @@ function conversation(ctx: TestContext) {
       }
       return main(requests.push(body));
     };
-    const { messageId } = core.chats.send("main", input(question));
+    const { messageId } = core.conversations.send("main", input(question));
     await core.turn(core.s.msg(messageId));
     return core.s.messages("main").at(-1)!.text;
   };
@@ -194,6 +194,7 @@ test("a long conversation reuses the history summary and excludes withdrawn mess
       baseUrl: "https://example.invalid/v1",
       api: "openai-completions",
       models: ["small"],
+      contextWindow: 32_000,
     },
   });
   core.s.patch("main", { backend: `pi/${custom.id}/small` });
@@ -250,7 +251,7 @@ test("summary failures preserve the original request and allow the main task to 
 
 test("repeated unhandled events are marked per chat without changing delivery or routing", async (ctx) => {
   const { core } = fixture(ctx);
-  const second = core.chats.new({});
+  const second = core.conversations.new({});
   const event = {
     kind: "document.pending",
     source: "import",

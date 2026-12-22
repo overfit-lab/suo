@@ -1,199 +1,438 @@
 import { blackboard } from "../autonomy/index.ts";
 import { resolveContextDecision } from "../context/contextDecision.ts";
 import { generatedFiles } from "./reports.ts";
-import { ChildTurns } from "./children.ts";
-import { TaskLimit } from "./limits.ts";
+import { TaskLimit, beginBudget, newTurn } from "./limits.ts";
 import { workerSession } from "../runtimes/session.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
-import { withChatRun } from "../core/agent.ts";
 import { externalProgress } from "../runtimes/progress.ts";
+import { nativePermission } from "../policy/native.ts";
 import { clock, type TurnContext } from "../context/assembly.ts";
 import { checkpointForAgent } from "../context/agentView.ts";
 import { Budget } from "../core/budget.ts";
 import { registry } from "../tools/index.ts";
 import { turnWorkspace } from "../tools/guidance.ts";
-import type { Item, Message } from "../contracts/index.ts";
+import { Subagents } from "../execution/subagents.ts";
+import { finishTask } from "../events/outcomes.ts";
+import { ensure, uid } from "../storage/index.ts";
+import { err } from "../core/problem.ts";
+import type { Item } from "../contracts/index.ts";
+import type { RunContext } from "../contracts/run.ts";
 import type { Life } from "../core/life.ts";
 
-export function workerReply(
+export interface WorkerOutcome {
+  submission?: { summary: string; files?: string[] };
+  question?: string;
+}
+
+export interface AttemptOutput {
+  text: string;
+  files: string[];
+  submitted: boolean;
+  limit?: TaskLimit;
+  question?: string;
+}
+
+interface AttemptRequest {
+  backend: string;
+  instructions?: string;
+  branch?: string;
+  signal: AbortSignal;
+  runId: string;
+  attemptId: string;
+}
+
+export async function runWorker(work: Life, task: Item) {
+  const { s } = work;
+  const ctrl = new AbortController();
+  work.active.set(task.id, ctrl);
+  const runId = uid("run");
+  const attemptId = uid("attempt");
+  task = s.tx(() => {
+    const updated = s.patch(task.id, {
+      status: "running",
+      runId,
+      attemptId,
+      attempt: (task.attempt ?? 0) + 1,
+      progress: "Preparing input",
+      result: null,
+      artifacts: [],
+      question: null,
+      submission: null,
+      receivedLength: task.goal.length,
+    });
+    s.put(
+      "attempt",
+      {
+        conversationId: task.conversationId,
+        taskId: task.id,
+        runId,
+        backend: task.backend,
+        attempt: updated.attempt,
+        status: "running",
+        files: task.files,
+      },
+      attemptId,
+    );
+    s.put(
+      "run",
+      {
+        role: "worker",
+        conversationId: task.conversationId,
+        taskId: task.id,
+        attemptId,
+        projectId: task.projectId,
+        workspaceId: task.workspaceId,
+        title: task.title,
+        backend: task.backend,
+        model: task.model,
+        effort: task.effort,
+        authority: task.authority,
+        mode: task.mode,
+        capability: task.capability,
+        status: "running",
+        source: "worker",
+      },
+      runId,
+    );
+    return updated;
+  });
+  const outputs: AttemptOutput[] = [];
+  let keepSession = false;
+  let clearBudget: (() => void) | undefined;
+  try {
+    clearBudget = beginBudget(s, task, ctrl);
+    work.tasks.verify(task);
+    await work.fire(
+      task.conversationId,
+      {
+        kind: "task.dispatched",
+        projectId: task.projectId,
+        source: "task",
+        id: runId,
+        taskId: task.id,
+        title: task.title,
+        correlationId: task.id,
+      },
+      "event",
+      {
+        signal: ctrl.signal,
+        fallback: task.backend,
+        run: async (backend, instructions, signal, branch) => {
+          s.patch(runId, { backend });
+          ensure(
+            capabilities(backend).background,
+            "This assistant cannot run background tasks right now; choose another assistant.",
+          );
+          signal.throwIfAborted();
+          const latest = s.need(task.id, "task");
+          const output = await workerTurn(work, latest, {
+            backend,
+            instructions,
+            branch,
+            signal,
+            runId,
+            attemptId,
+          });
+          outputs.push(output);
+          return output.text;
+        },
+      },
+    );
+    ctrl.signal.throwIfAborted();
+    if (outputs.length) {
+      const question =
+        outputs
+          .map((output) => output.question)
+          .filter(Boolean)
+          .join("\n") || null;
+      const delivery = outputs.map((output) => output.text).join("\n\n");
+      const generated = outputs.flatMap((output) => output.files);
+      const latestTask = s.patch(task.id, {
+        question,
+        submission: outputs.every((output) => output.submitted)
+          ? { summary: delivery, files: generated }
+          : null,
+      });
+      const files = [
+        ...new Set([...(latestTask.previousArtifacts ?? []), ...generated]),
+      ];
+      const limit = outputs.find((output) => output.limit)?.limit;
+      if (
+        limit &&
+        (latestTask.goal.length <= (latestTask.receivedLength ?? 0) ||
+          limit.status === "cost_exhausted")
+      ) {
+        finishTask(s, task.id, limit.status, {
+          progress: latestTask.checkpoint?.completed || "",
+          result: delivery || null,
+          artifacts: files,
+          error: limit.message,
+        });
+        return;
+      }
+      if (latestTask.goal.length > (latestTask.receivedLength ?? 0)) {
+        const previousResult = question || delivery;
+        s.tx(() => {
+          s.patch(runId, { status: "completed", result: previousResult, artifacts: files });
+          s.patch(attemptId, {
+            status: "completed",
+            result: previousResult,
+            artifacts: files,
+            question,
+          });
+          s.patch(task.id, {
+            status: "queued",
+            ...newTurn(latestTask),
+            previousResult,
+            previousArtifacts: files,
+            files: [...new Set([...latestTask.files, ...files])],
+            continuationAt: latestTask.receivedLength,
+            progress: "Continuing with the follow-up requirement",
+            runId: null,
+            attemptId: null,
+          });
+        });
+        work.scheduleDrain();
+        return;
+      }
+      const status = question
+        ? "waiting_input"
+        : latestTask.submission
+          ? "completed"
+          : "needs_review";
+      finishTask(s, task.id, status, {
+        result: delivery,
+        artifacts: files,
+      });
+      if (status === "completed" || status === "needs_review" || status === "waiting_input")
+        keepSession = false;
+    } else if (s.need(task.id).status === "running")
+      finishTask(s, task.id, "needs_review", {
+        progress: "Handled by a rule; check the result",
+      });
+  } catch (error) {
+    if (s.need(task.id).status === "running") {
+      const problem = ctrl.signal.aborted ? ctrl.signal.reason : error;
+      if (problem instanceof TaskLimit) {
+        const current = s.need(task.id);
+        const files = [
+          ...new Set([
+            ...(current.previousArtifacts ?? []),
+            ...generatedFiles(s, current, runId),
+          ]),
+        ];
+        finishTask(s, task.id, problem.status, {
+          error: problem.message,
+          progress: current.checkpoint?.completed || "",
+          artifacts: files,
+        });
+        keepSession = true;
+      } else if (problem instanceof Error && problem.name === "AbortError") {
+        finishTask(s, task.id, "cancelled");
+      } else if (ctrl.signal.aborted) {
+        finishTask(s, task.id, "cancelled");
+      } else {
+        finishTask(s, task.id, "failed", { error: err(error) });
+      }
+    }
+  } finally {
+    clearBudget?.();
+    if (ctrl.signal.aborted) keepSession = false;
+    work.active.delete(task.id);
+    const finalTask = s.get(task.id);
+    const runRow = s.get(runId);
+    if (
+      finalTask?.runId === runId &&
+      runRow?.kind === "run" &&
+      ["queued", "running"].includes(String(runRow.status))
+    ) {
+      const status =
+        finalTask.status === "completed"
+          ? "completed"
+          : finalTask.status === "cancelled"
+            ? "cancelled"
+            : finalTask.status === "waiting_input"
+              ? "waiting_input"
+              : ["budget_exhausted", "cost_exhausted", "wall_time_exhausted"].includes(
+                    String(finalTask.status),
+                  )
+                ? finalTask.status
+                : finalTask.status === "failed"
+                  ? "failed"
+                  : "needs_review";
+      s.patch(runId, {
+        status,
+        error: finalTask.error ?? null,
+        result: finalTask.result ?? null,
+        artifacts: finalTask.artifacts ?? [],
+        deadline: null,
+      });
+    }
+    s.emit("task.updated", task.conversationId, task.id);
+    if (keepSession) {
+      // Runtime session disposal for quota pauses is handled inside workerTurn.
+    }
+    work.scheduleDrain();
+  }
+}
+
+async function workerTurn(
   work: Life,
   task: Item,
-  message: Message,
-  backend: string,
-  instructions: string | undefined,
-  signal: AbortSignal,
-  branch?: string,
-) {
+  request: AttemptRequest,
+): Promise<AttemptOutput> {
   const { s } = work;
-  const target = message.chat;
-  return withChatRun(
-    work,
-    message,
-    backend,
-    signal,
-    task.runId,
-    branch,
-    async (run) => {
-      const callId = run.id;
-      const budget = new Budget(s, callId, target, "background", task.id);
-      let outcome: {
-        submission?: { summary: string; files?: string[] };
-        question?: string;
-      } = {};
-      const children = new ChildTurns(work, task.chat, task);
-      const tools = registry(work, task.chat, callId, signal, {
-        children,
-        outcome: (result) => {
-          outcome = result;
-        },
-        backend,
-        worker: task,
-        budget,
-      });
-      const { fields, injectMemories, extra, skills } = resolveContextDecision(
-        work,
-        task.chat,
-        {
-          ...blackboard(s, task.chat, Date.now(), true),
-          context: { kind: "worker", taskId: task.id, hasTaskReport: false },
-          event: {
-            kind: "message",
-            source: "worker",
-            title: task.title,
-            text: message.text,
-            taskId: task.id,
-            projectId: task.projectId,
-          },
-        },
-        tools,
-      );
-      const decision = { fields };
-      const context: TurnContext = {
-        source: "worker",
-        ...(await turnWorkspace(s, tools, signal)),
-        ...clock(s),
-        title: task.title,
-        files: task.files.map((id: string) => ({
-          id,
-          title: s.need(id, "file").title,
-          text: undefined,
-        })),
-        checkpoint: checkpointForAgent(task.checkpoint),
-        instructions,
-        ...(extra.length ? { extra } : {}),
-        ...(skills ? { skills } : {}),
-        ...(decision.fields.includes("memory") || injectMemories.length
-          ? work.memory.hot(task.chat, injectMemories)
-          : {}),
-        previousResult: task.previousResult,
-        previousGoal: task.continuationAt
-          ? task.goal.slice(0, task.continuationAt)
-          : undefined,
-      };
-      let out = "";
-      let input = message.text;
-      let limit: TaskLimit | undefined;
-      while (true) {
-        if (!capabilities(backend).audited) budget.request();
-        const session = workerSession(
-          s,
-          task,
-          backend,
-          context,
-          tools,
-          work.runtime.scope(backend),
-          branch,
-        );
-        try {
-          out = await work.runtime.run({
-            session: session.binding,
-            runId: callId,
-            budget,
-            backend,
-            selection:
-              task.model || task.effort
-                ? { model: task.model, effort: task.effort }
-                : undefined,
-            allowWeb: task.access.web,
-            input,
-            progress: externalProgress(s, run),
-            onSteer: (handler) => {
-              children.listen(handler);
-              if (!branch) work.steering.set(task.runId, handler);
-            },
-            signal,
-            permission: async () => false,
-            context,
-            delta: () => {},
-            tools,
-          });
-        } catch (error) {
-          if (!(error instanceof TaskLimit)) throw error;
-          if (!outcome.submission && !outcome.question) limit = error;
-        } finally {
-          children.listen();
-          if (!branch) work.steering.delete(task.runId);
-          session.dispose(
-            signal.reason instanceof TaskLimit ||
-              (!signal.aborted &&
-                (task.delegated || !!limit || !!children.outstanding.length)),
-          );
-        }
-        signal.throwIfAborted();
-        if (
-          limit ||
-          outcome.submission ||
-          outcome.question ||
-          !children.outstanding.length
-        )
-          break;
-        input = await children.followUp(signal);
-        context.previousGoal = task.goal;
-        context.previousResult = out;
-      }
-      const text = outcome.submission?.summary || out;
-      const generated =
-        outcome.submission?.files ?? generatedFiles(s, task, callId);
-      const output = {
-        text,
-        files: generated,
-        submitted:
-          !!outcome.submission ||
-          (!!(task.delegated || children.started) &&
-            !!out &&
-            !limit &&
-            !outcome.question),
-        limit,
-        question: outcome.question,
-      };
-      if (limit) {
-        s.patch(callId, { status: limit.status });
-        return output;
-      }
-      s.tx(() => {
-        const reply = s.add(
-          target,
-          "assistant",
-          outcome.question || text,
-          {
-            task: task.id,
-            replyTo: message.id,
-            runId: callId,
-            backend,
-            files:
-              task.relation === "worker"
-                ? []
-                : generated.map((file) =>
-                    work.chats.copyFile(file, task.chat, target),
-                  ),
-          },
-          backend,
-        );
-        s.patch(callId, { response: reply.id });
-      });
-
-      return output;
+  const { backend, signal, runId, attemptId } = request;
+  const workspace = task.workspaceId
+    ? work.workspaces.require(String(task.workspaceId))
+    : undefined;
+  const runContext: RunContext = {
+    runId,
+    role: "worker",
+    conversationId: task.conversationId,
+    taskId: task.id,
+    attemptId,
+    projectId: task.projectId ?? null,
+    workspace,
+    authority: task.authority ?? "own",
+    mode: task.mode ?? "ask",
+    capability: task.capability,
+    shared: false,
+    source: "worker",
+  };
+  const budget = new Budget(s, runId, task.conversationId, "background", task.id);
+  let outcome: WorkerOutcome = {};
+  const subagents = new Subagents(work, runContext, {
+    depth: task.depth ?? 0,
+    task,
+    modelCarrier: {
+      backend: task.backend,
+      model: task.model,
+      effort: task.effort,
     },
-    task.chat,
+  });
+  const tools = registry(work, runContext, signal, {
+    task,
+    budget,
+    outcome: (next) => {
+      outcome = { ...outcome, ...next };
+    },
+    subagents,
+  });
+  const { fields, injectMemories, extra, skills } = resolveContextDecision(
+    work,
+    task.conversationId,
+    {
+      ...blackboard(s, task.conversationId, Date.now(), true),
+      context: { kind: "worker", taskId: task.id, hasTaskReport: false },
+      event: {
+        kind: "message",
+        source: "worker",
+        title: task.title,
+        text: task.goal,
+        taskId: task.id,
+        projectId: task.projectId,
+      },
+    },
+    tools,
   );
+  const decision = { fields };
+  const context: TurnContext = {
+    conversationId: task.conversationId,
+    source: "worker",
+    ...(await turnWorkspace(work, runContext, signal)),
+    ...clock(s),
+    title: task.title,
+    files: task.files.map((id: string) => {
+      const file = s.need(id, "file");
+      return { id, title: String(file.title) };
+    }),
+    checkpoint: checkpointForAgent(task.checkpoint),
+    instructions: request.instructions,
+    ...(extra.length ? { extra } : {}),
+    ...(skills ? { skills } : {}),
+    ...(decision.fields.includes("memory") || injectMemories.length
+      ? work.memory.hot(task.conversationId, injectMemories)
+      : {}),
+    previousResult: task.previousResult,
+    previousGoal: task.continuationAt
+      ? task.goal.slice(0, task.continuationAt)
+      : undefined,
+  };
+  let output = "";
+  let input = task.goal.slice(task.continuationAt ?? 0).trim() || task.goal;
+  let limit: TaskLimit | undefined;
+  const runItem = s.need(runId, "run");
+  while (true) {
+    if (!capabilities(backend).audited) budget.request();
+    const session = workerSession(
+      s,
+      task,
+      runContext,
+      backend,
+      context,
+      tools,
+      work.runtime.scope(backend),
+    );
+    try {
+      output = await work.runtime.run({
+        session: session.binding,
+        runId,
+        budget,
+        backend,
+        selection: {
+          model: task.model,
+          effort: task.effort,
+          permission: task.mode,
+        },
+        allowWeb: task.capability.web,
+        input,
+        progress: externalProgress(s, runItem),
+        onSteer: (handler) => {
+          subagents.listen(handler);
+          work.steering.set(runId, handler);
+        },
+        signal,
+        permission: nativePermission(work, runContext, signal),
+        context,
+        delta: () => {},
+        tools,
+      });
+    } catch (error) {
+      if (!(error instanceof TaskLimit)) throw error;
+      if (!outcome.submission && !outcome.question) limit = error;
+    } finally {
+      subagents.listen();
+      work.steering.delete(runId);
+      session.dispose(
+        signal.reason instanceof TaskLimit ||
+          (!signal.aborted &&
+            (!!limit || !!subagents.outstanding.length)),
+      );
+    }
+    signal.throwIfAborted();
+    if (
+      limit ||
+      outcome.submission ||
+      outcome.question ||
+      !subagents.outstanding.length
+    )
+      break;
+    input = await subagents.followUp(signal);
+    context.previousGoal = task.goal;
+    context.previousResult = output;
+  }
+  await subagents.close();
+  const text = outcome.submission?.summary || output;
+  const generated =
+    outcome.submission?.files ?? generatedFiles(s, task, runId);
+  return {
+    text,
+    files: generated,
+    submitted:
+      !!outcome.submission ||
+      (!!subagents.started && !!output && !limit && !outcome.question),
+    limit,
+    question: outcome.question,
+  };
 }

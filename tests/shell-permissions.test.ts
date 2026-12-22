@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { action } from "../packages/core/commands.ts";
 import { activityFor } from "../packages/core/activity.ts";
 import { actionsFor } from "../packages/context/actions.ts";
-import { commandEffect, verdict } from "../packages/permissions/mode.ts";
-import { expireApproval } from "../packages/permissions/expire.ts";
+import { commandEffect, verdict } from "./tools.ts";
+import { expireApproval } from "../packages/policy/expire.ts";
 import { subjectOf } from "../packages/runtimes/progress.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { fixture } from "./fixture.ts";
 
 async function setup(t: TestContext) {
@@ -28,7 +28,7 @@ async function setup(t: TestContext) {
     confirmed: true,
     directory,
   });
-  const otherChat = core.chats.new({ title: "其他项目" }).id;
+  const otherChat = core.conversations.new({ title: "其他项目" }).id;
   const { id: otherId } = await action(core, otherChat, "project.add", {
     title: "其他项目",
   });
@@ -37,8 +37,11 @@ async function setup(t: TestContext) {
     confirmed: true,
     directory: other,
   });
-  const chat = core.chats.new({ work_in: id }).id;
-  const run = core.s.put("run", { chat, status: "running" });
+  const chat = core.conversations.new({ projectId: id }).id;
+  const run = core.s.put("run", {
+    conversationId: chat,
+    status: "running",
+  });
   const tools = registry(
     core,
     chat,

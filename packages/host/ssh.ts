@@ -153,7 +153,7 @@ export function trustHostKey(
 async function ensureTrusted(
   store: Store,
   ssh: SshTarget,
-  chat: string,
+  conversationId: string,
 ): Promise<ScannedKey & { id: string }> {
   const scanned = await scanHostKey(ssh.target, ssh.port);
   const existing = trustedHostKey(store, ssh.target, ssh.port);
@@ -199,7 +199,7 @@ async function ensureTrusted(
     },
   };
   store.put("approval", {
-    chat,
+    conversationId,
     title: `Confirm SSH host ${ssh.target}:${ssh.port} fingerprint`,
     type: "native",
     details,
@@ -264,7 +264,7 @@ export class SshHosts {
     } catch {}
   }
 
-  async host(ssh: SshTarget, chat: string): Promise<RemoteHost> {
+  async host(ssh: SshTarget, conversationId: string): Promise<RemoteHost> {
     const key = sshNamespace(ssh);
     const existing = this.pool.get(key);
     if (existing?.connection.alive) {
@@ -272,7 +272,7 @@ export class SshHosts {
       return existing.host;
     }
     if (existing) this.drop(key);
-    const trusted = await ensureTrusted(this.store, ssh, chat);
+    const trusted = await ensureTrusted(this.store, ssh, conversationId);
     const runtime = join(this.store.home, "runtime");
     mkdirSync(runtime, { recursive: true, mode: 0o700 });
     const knownHosts = join(runtime, `ssh-${uid("kh")}.known_hosts`);

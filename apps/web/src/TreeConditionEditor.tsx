@@ -160,7 +160,7 @@ export function TriggerConditions({
   const resources: ConditionResources = {
     schedules: editor.schedules,
     projects: editor.data.projects,
-    chats: editor.data.chats,
+    conversations: editor.data.conversations,
   };
   const lines = conditionLines(path, editor.limits, value, resources);
   const visible = children ? lines.slice(1) : lines;

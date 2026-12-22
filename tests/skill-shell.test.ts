@@ -24,7 +24,7 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   await assert.rejects(
     action(core, "main", "skill.authorize", { ...grant, hash: "wrong" }),
   );
-  const peer = core.chats.new({});
+  const peer = core.conversations.new({});
   await action(core, peer.id, "skill.authorize", grant);
   const tested = await core.skills.test("main", skill.id);
   assert.equal(tested.tested.ok, true, tested.tested.reason);
@@ -44,7 +44,10 @@ test("a reviewed Shell skill runs directly from the tree and grants stay on the 
   assert.ok(
     next.s
       .all("skillRun")
-      .some((row) => row.skill === skill.id && row.chat === peer.id),
+      .some(
+        (row) =>
+          row.skill === skill.id && row.conversationId === peer.id,
+      ),
   );
   assert.equal(next.s.messages(peer.id).length, 0);
   assert.equal(next.s.all("approval").length, 0);

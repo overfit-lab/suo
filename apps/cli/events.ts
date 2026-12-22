@@ -54,7 +54,7 @@ export async function followChat(
           if (event.type === "refresh") {
             const page = await request("conversations/main/messages?limit=250");
             for (const row of page.messages) show(row);
-          } else if (event.chat === "main") {
+          } else if (event.conversationId === "main") {
             if (event.type === "message.done") {
               const { msg } = await request("messages/" + event.ref);
               show(msg);

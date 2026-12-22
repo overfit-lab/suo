@@ -16,31 +16,24 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { defaultProjectId } from "../contracts/project.ts";
-import { checkWorkspaceGrowth } from "../permissions/defaultProject.ts";
-import type { Workspace } from "../permissions/directories.ts";
-import { checkProjectTargets } from "../permissions/mode.ts";
-import { assertWritable } from "../permissions/projects.ts";
+import { checkWorkspaceGrowth } from "../projects/index.ts";
 import type { Store } from "../storage/index.ts";
-import { checkRelative, joined, locate } from "./paths.ts";
+import type { WorkspaceRef } from "../workspaces/types.ts";
 import type { GitView } from "./sandbox.ts";
+import { checkRelative, joined, locate } from "./paths.ts";
 import type { Host } from "./types.ts";
 
-// Serialize default-project quota checks and writes per workspace root so
-// concurrent write/edit calls cannot race past the configured quota.
 const quotaLocks = new Map<string, Promise<void>>();
 async function withQuotaLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = quotaLocks.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const chained = prev.then(() => current);
+  const previous = quotaLocks.get(key) ?? Promise.resolve();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const chained = previous.then(() => promise);
   quotaLocks.set(key, chained);
-  await prev;
+  await previous;
   try {
     return await fn();
   } finally {
-    release();
+    resolve();
     if (quotaLocks.get(key) === chained) quotaLocks.delete(key);
   }
 }
@@ -59,51 +52,44 @@ async function runHostExec(
   const signal = ctx.abortSignal ?? new AbortController().signal;
   const job = host.exec(root, cmd, timeout, signal, isolated);
   await job.done;
-  if (job.state.output && options?.onOutput) {
+  if (job.state.output && options?.onOutput)
     options.onOutput(job.state.output, ctx, { stream: "stdout" });
-  }
-  if (job.state.status === "timeout") {
+  if (job.state.status === "timeout")
     return err(new ExecutionError("timeout", `Command timed out after ${timeout} seconds`));
-  }
-  if (job.state.status === "cancelled") {
+  if (job.state.status === "cancelled")
     return err(new ExecutionError("aborted", "Command aborted"));
-  }
   return ok({ exitCode: job.state.exitCode ?? 1 });
 }
 
 function createLocalWorkspaceEnv(
   store: Store,
-  chat: string,
-  workspace: Workspace,
+  workspace: WorkspaceRef,
   host: Host,
   root: string,
 ): ExecutionEnv {
   const base = new NodeExecutionEnv({ cwd: root });
-  const isolated = workspace.copy?.git ?? workspace.isolated ?? false;
+  const isolated = workspace.git ?? workspace.isolated ?? false;
   const enforcedQuota =
-    workspace.projectId === defaultProjectId && !workspace.copy;
-
+    workspace.projectId === defaultProjectId && !workspace.isolated;
   const overrides: Partial<ExecutionEnv> = {
     async writeFile(
       path: string,
       content: string | Uint8Array,
       ctx: Context,
     ): Promise<Result<void, FileError>> {
-      assertWritable(store, chat, workspace);
-      checkProjectTargets(store, root, [path], workspace.namespace);
       if (!enforcedQuota) return base.writeFile(path, content, ctx);
       const newBytes =
         typeof content === "string"
           ? Buffer.byteLength(content)
           : content.byteLength;
-      return withQuotaLock(workspace.directory, async () => {
-        let prevBytes = 0;
+      return withQuotaLock(workspace.root, async () => {
+        let previousBytes = 0;
         try {
-          prevBytes = (await stat(path)).size;
+          previousBytes = (await stat(path)).size;
         } catch {
-          prevBytes = 0;
+          previousBytes = 0;
         }
-        checkWorkspaceGrowth(store, workspace, newBytes - prevBytes);
+        checkWorkspaceGrowth(store, workspace, newBytes - previousBytes);
         return base.writeFile(path, content, ctx);
       });
     },
@@ -116,12 +102,9 @@ function createLocalWorkspaceEnv(
       return runHostExec(host, root, command, options, ctx, isolated);
     },
   };
-
   return new Proxy(base, {
     get(target, prop) {
-      if (prop in overrides) {
-        return overrides[prop as keyof ExecutionEnv];
-      }
+      if (prop in overrides) return overrides[prop as keyof ExecutionEnv];
       const value = Reflect.get(target, prop, target);
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -132,26 +115,22 @@ function createLocalWorkspaceEnv(
 }
 
 function createRemoteWorkspaceEnv(
-  store: Store,
-  chat: string,
-  workspace: Workspace,
+  workspace: WorkspaceRef,
   host: Host,
   root: string,
 ): ExecutionEnv {
   const normalizedRoot = root.replace(/\/+$/, "");
   const toRel = (absOrRel: string) => {
     if (absOrRel === normalizedRoot || absOrRel === root) return ".";
-    if (absOrRel.startsWith(normalizedRoot + "/")) {
+    if (absOrRel.startsWith(normalizedRoot + "/"))
       return absOrRel.slice(normalizedRoot.length + 1);
-    }
     return absOrRel;
   };
   const unsupported = <T>(path?: string): Promise<Result<T, FileError>> =>
     Promise.resolve(
       err(new FileError("not_supported", "Not supported on SSH workspace", path)),
     );
-  const isolated = workspace.copy?.git ?? workspace.isolated ?? false;
-
+  const isolated = workspace.git ?? workspace.isolated ?? false;
   const env: ExecutionEnv = {
     id: `ssh:${workspace.identity}`,
     cwd: root,
@@ -214,16 +193,15 @@ function createRemoteWorkspaceEnv(
       });
     },
     async writeFile(absPath, content) {
-      assertWritable(store, chat, workspace);
       const rel = toRel(absPath);
       const target = await locate(host, root, rel, true);
-      checkProjectTargets(store, root, [target], workspace.namespace);
       const text =
         typeof content === "string"
           ? content
           : Buffer.from(content).toString("utf8");
       const existing = await host.lstat(root, rel);
       const prior = existing.exists ? await host.readText(root, rel) : undefined;
+      void target;
       await host.writeText(root, rel, text, prior);
       return ok(undefined);
     },
@@ -253,12 +231,11 @@ function createRemoteWorkspaceEnv(
 
 export function createWorkspaceEnv(
   store: Store,
-  chat: string,
-  workspace: Workspace,
+  workspace: WorkspaceRef,
   host: Host,
   root: string,
 ): ExecutionEnv {
   return workspace.ssh
-    ? createRemoteWorkspaceEnv(store, chat, workspace, host, root)
-    : createLocalWorkspaceEnv(store, chat, workspace, host, root);
+    ? createRemoteWorkspaceEnv(workspace, host, root)
+    : createLocalWorkspaceEnv(store, workspace, host, root);
 }

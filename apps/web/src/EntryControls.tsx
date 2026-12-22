@@ -21,7 +21,7 @@ export function EntryControls({ row }: { row: Item }) {
       <Button
         variant="outline"
         size="sm"
-        onClick={() => action(row.chat, "schedule.restore", args)}
+        onClick={() => action(row.conversationId, "schedule.restore", args)}
       >
         恢复日程
       </Button>
@@ -42,7 +42,7 @@ export function EntryControls({ row }: { row: Item }) {
             accept: "保存",
           });
           if (outcome?.trim())
-            await action(row.chat, "schedule.outcome", {
+            await action(row.conversationId, "schedule.outcome", {
               ...args,
               at: row.at,
               outcome,
@@ -55,7 +55,7 @@ export function EntryControls({ row }: { row: Item }) {
         size="sm"
         variant="ghost"
         data-agent-confirm="删除这项日程及其重复提醒"
-        onClick={() => action(row.chat, "schedule.delete", args)}
+        onClick={() => action(row.conversationId, "schedule.delete", args)}
       >
         删除日程
       </Button>
@@ -66,7 +66,10 @@ export function EntryControls({ row }: { row: Item }) {
             e.preventDefault();
             const fields = Object.fromEntries(new FormData(e.currentTarget));
             if (fields.at === format(row.start)) delete fields.at;
-            await action(row.chat, "schedule.update", { ...args, ...fields });
+            await action(row.conversationId, "schedule.update", {
+              ...args,
+              ...fields,
+            });
             edit(false);
           }}
         >

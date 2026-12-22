@@ -19,7 +19,6 @@ export interface Feed {
 }
 
 interface MessageRequest {
-  projectId?: string;
   mode: DeliveryMode;
   text: string;
   attachmentIds: string[];
@@ -31,7 +30,7 @@ interface MessageRequest {
 export interface MessageReceipt {
   messageId: string;
   seq: number;
-  chat: string;
+  conversationId: string;
   eventCursor: number;
   delivery: "running" | "queued" | "steering";
   runId?: string;
@@ -56,7 +55,6 @@ export interface PendingMessage {
 }
 
 export interface MessageDraft {
-  projectId?: string;
   text: string;
   attachments: Item[];
   replyTo?: Message;
@@ -74,7 +72,6 @@ export function createRequest(
 ): MessageRequest {
   return {
     mode: draft.mode,
-    ...(draft.projectId ? { projectId: draft.projectId } : {}),
     text: draft.text,
     attachmentIds: draft.attachments.map((item) => item.id),
     replyTo: draft.replyTo?.id,
@@ -83,10 +80,13 @@ export function createRequest(
   };
 }
 
-export function pendingRow(pending: PendingMessage, chat: string): Message {
+export function pendingRow(
+  pending: PendingMessage,
+  conversationId: string,
+): Message {
   return {
     id: "pending_" + pending.clientMessageId,
-    chat,
+    conversationId,
     seq: 0,
     role: "user",
     text: pending.text,
@@ -95,7 +95,6 @@ export function pendingRow(pending: PendingMessage, chat: string): Message {
     status: pending.state,
     meta: {
       pending: true,
-      projectId: pending.request.projectId,
       clientMessageId: pending.clientMessageId,
       files: pending.attachments.map((item) => item.id),
       replyTo: pending.replyTo?.id,

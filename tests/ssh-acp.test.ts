@@ -3,12 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { registry } from "../packages/tools/index.ts";
+import { registry, currentWorkspace, workspaceContext } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
-import {
-  currentWorkspace,
-  workspaceContext,
-} from "../packages/permissions/projects.ts";
 import { setup } from "./server.ts";
 import { bindRemote, fakeSsh } from "./sshFixture.ts";
 

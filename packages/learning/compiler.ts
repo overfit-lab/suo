@@ -7,14 +7,12 @@ import { digest } from "../storage/index.ts";
 import { type Outcomes, permitted } from "./review.ts";
 import type { Turns } from "./state.ts";
 
-// Use only arguments already published with the reviewed version. Tool calls
-// retain digests, never a second copy of the user's data.
 function verifiedCall(work: Life, row: Item) {
   const skill = work.s.get(row.skill);
   if (!skill || !readyProgram(skill) || !successfulCall(skill, row)) return;
   const input = [
     {},
-    ...skill.examples.map((e: { input: unknown }) => e.input),
+    ...skill.examples.map((example: { input: unknown }) => example.input),
   ].find((value) => digest(value) === row.inputDigest);
   if (input === undefined) return;
   return { skill, input };
@@ -28,18 +26,21 @@ export function distill(
   result: Outcomes,
   stats: Evidence,
 ) {
-  const { chat } = report;
+  const conversationId = String(report.conversationId);
   const { s } = work;
   const decisions = new Map(
-    s.decisions(chat, "message.received", "event").map((d) => [d.eventId, d]),
+    s
+      .decisions(conversationId, "message.received", "event")
+      .map((row) => [row.eventId, row]),
   );
   const operations = Map.groupBy(
-    s.all("operation", chat, 1000),
-    (op) => op.runId,
+    s.all("operation", conversationId, 1000),
+    (operation) => operation.runId,
   );
-  const projectId = s.need(chat, "chat").projectId;
+  const conversation = s.need(conversationId, "conversation");
+  const projectId = conversation.projectId;
   const retained: string[] = [];
-  const groups = Map.groupBy(turns, (t) => t.input.text);
+  const groups = Map.groupBy(turns, (turn) => turn.input.text);
   for (const [phrase, group] of groups) {
     if (
       !/^[\p{L}\p{N} _\-，。！？、!?]{2,64}$/u.test(phrase) ||
@@ -56,7 +57,7 @@ export function distill(
         decision.ruleIds.length ||
         !decision.facts.event.standalone ||
         answer.meta.runId !== run.id ||
-        decision.facts.chat.projectId !== projectId ||
+        decision.facts.conversation?.projectId !== projectId ||
         input.source !== group[0].input.source
       )
         return [];
@@ -64,9 +65,9 @@ export function distill(
       if (
         !actions?.length ||
         actions.some(
-          (op) =>
-            op.status !== "completed" ||
-            (!op.readOnly && op.title !== "skill_run"),
+          (operation) =>
+            operation.status !== "completed" ||
+            (!operation.readOnly && operation.title !== "skill_run"),
         )
       )
         return [];
@@ -86,23 +87,28 @@ export function distill(
     )
       continue;
     if (group.length < minimum) {
-      retained.push(...group.map((t) => t.run.id));
+      retained.push(...group.map((turn) => turn.run.id));
       continue;
     }
     const { skill, input } = verified;
-    const key = digest([chat, phrase]);
+    const key = digest([conversationId, phrase]);
     const title = `Call "${skill.title}" · ${phrase}`;
     const definition = {
       on: "message.received",
       root: {
         type: "sequence",
         children: [
-          { type: "condition", path: "chat.id", op: "eq", value: chat },
+          {
+            type: "condition",
+            path: "conversation.id",
+            op: "eq",
+            value: conversationId,
+          },
           ...(projectId
             ? [
                 {
                   type: "condition",
-                  path: "chat.projectId",
+                  path: "conversation.projectId",
                   op: "eq",
                   value: projectId,
                 },
@@ -125,14 +131,23 @@ export function distill(
         ],
       },
     };
-    const evidence = replay(s, chat, definition);
+    const evidence = replay(s, conversationId, definition);
     if (
       evidence.matched !== rows.length ||
       evidence.unknown ||
-      !permitted(work, chat, "tree_evolve", { title, definition })
+      !permitted(work, conversationId, "tree_evolve", {
+        title,
+        definition,
+      })
     )
       continue;
-    const rule = work.tree.learn(chat, title, definition, key, report.id);
+    const rule = work.tree.learn(
+      conversationId,
+      title,
+      definition,
+      key,
+      report.id,
+    );
     if (rule) result.rules.push(rule.id);
   }
   return retained.slice(-decisions.size);

@@ -4,7 +4,7 @@ import { fixture, idle, input } from "./fixture.ts";
 import { intend } from "../packages/autonomy/index.ts";
 import { replay } from "../packages/events/index.ts";
 import { uid } from "../packages/storage/index.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry, runContext } from "./tools.ts";
 
 test("an idle chat starts its turn synchronously on submit and queues follow-ups while busy", async (ctx) => {
   const { core } = fixture(ctx);
@@ -49,8 +49,8 @@ test("the tree can consume messages, delegated requests and dispatched work with
   for (const on of ["message.received", "agent.requested", "task.dispatched"])
     tree.save("main", on, { on, root: { type: "nothing" } });
   const task = core.task("main", "汇总", { auto: true });
-  core.chats.send("main", input("hello"));
-  core.chats.send("main", input("auto"), "automation");
+  core.conversations.send("main", input("hello"));
+  core.conversations.send("main", input("auto"), "automation");
   await idle(core);
   assert.equal(calls, 0);
   assert.equal(s.need(task.id).status, "needs_review");
@@ -63,7 +63,7 @@ test("the tree can consume messages, delegated requests and dispatched work with
 
 test("agents can define local behavior while the owner controls wider scope and existing guard rules", async (ctx) => {
   const { core } = fixture(ctx);
-  const other = core.chats.new({});
+  const other = core.conversations.new({});
   const spec = { on: "message.received", root: { type: "nothing" } };
   const local = core.tree.save(
     "main",
@@ -83,13 +83,18 @@ test("agents can define local behavior while the owner controls wider scope and 
     core.tree.save("main", "edit", spec, guard.id, guard.revision, false),
   );
   await assert.rejects(
-    core.checkAction("main", "agent_run", {}, new AbortController().signal),
+    core.checkAction(
+      runContext(core, "main", uid()),
+      "agent_run",
+      {},
+      new AbortController().signal,
+    ),
   );
 });
 
 test("queued input sees the preceding reply and excludes future requests even under a long queue", async (ctx) => {
   const { core } = fixture(ctx);
-  const { s, chats } = core;
+  const { s, conversations: chats } = core;
   const first = chats.send("main", input("first"));
   const second = chats.send("main", input("second"));
   for (let n = 0; n < 30; n++) chats.send("main", input(`future ${n}`));
@@ -281,7 +286,7 @@ test("a rule passes its requested work to the model and an event stays consumed 
     root: { type: "agent", reason: "只列出差异" },
   });
   core.runtime.run = async (req) => req.context.instructions!;
-  core.chats.send("main", input("比较两个方案"));
+  core.conversations.send("main", input("比较两个方案"));
   await idle(core);
   assert.equal(s.messages("main").at(-1)?.text, "只列出差异");
   const event = { kind: "example.created", id: uid() };

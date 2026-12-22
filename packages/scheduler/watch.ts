@@ -1,13 +1,11 @@
 import { ignoredFolders } from "../contracts/workspace.ts";
 import { enqueue } from "../events/index.ts";
 import { openWorkspaceHost } from "../host/open.ts";
-import { projectWorkspace } from "../permissions/projects.ts";
 import type { Life } from "../core/life.ts";
 import { quiet } from "../autonomy/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { err } from "../core/problem.ts";
 
-// Run the same metadata scan on the host that owns the files. No file contents cross SSH.
 const fingerprint = `python3 -I - <<'PY'
 import hashlib,os,stat
 h=hashlib.sha256()
@@ -28,43 +26,51 @@ type State = {
   controller: AbortController;
   running?: Promise<void>;
 };
+
 export class ProjectWatcher {
   private states = new Map<string, State>();
   private pending = new Set<Promise<void>>();
+
   sync(work: Life, now: number) {
     const active = new Set<string>();
-    for (const row of work.s.all("project")) {
+    for (const project of work.s.all("project")) {
       if (
-        !row.binding ||
-        !row.directory ||
-        (!row.check && row.proactive === "off")
+        !project.binding ||
+        !project.directory ||
+        (!project.check && project.proactive === "off")
       )
         continue;
-      active.add(row.id);
-      const signature = JSON.stringify([row.binding, row.check, row.proactive]);
-      let state = this.states.get(row.id);
+      active.add(project.id);
+      const signature = JSON.stringify([
+        project.binding,
+        project.check,
+        project.proactive,
+      ]);
+      let state = this.states.get(project.id);
       if (state?.signature !== signature) {
         state?.controller.abort();
         state = { signature, due: now, controller: new AbortController() };
-        this.states.set(row.id, state);
+        this.states.set(project.id, state);
       }
       if (!state.running && now >= state.due) {
-        state.due = now + (row.projectKind === "ssh" ? 15000 : 4000);
-        const running = this.scan(work, row, state)
+        state.due = now + (project.projectKind === "ssh" ? 15000 : 4000);
+        const running = this.scan(work, project, state)
           .catch(() => {
-            if (!state.controller.signal.aborted) {
-              state.due = now + 60000;
-              enqueue(work.s, "main", {
+            if (!state!.controller.signal.aborted) {
+              state!.due = now + 60000;
+              const conversationId =
+                work.s.get(String(project.conversationId))?.id ?? "main";
+              enqueue(work.s, conversationId, {
                 kind: "project.check_failed",
-                id: `${row.id}_${now}`,
+                id: `${project.id}_${now}`,
                 source: "project",
-                projectId: row.id,
-                title: row.title,
+                projectId: project.id,
+                title: project.title,
               });
             }
           })
           .finally(() => {
-            state.running = undefined;
+            state!.running = undefined;
             this.pending.delete(running);
           });
         state.running = running;
@@ -73,20 +79,30 @@ export class ProjectWatcher {
     }
     for (const id of this.states.keys()) if (!active.has(id)) this.stop(id);
   }
+
   stop(id: string) {
     this.states.get(id)?.controller.abort();
     this.states.delete(id);
   }
+
   async close() {
     for (const state of this.states.values()) state.controller.abort();
     await Promise.all(this.pending);
   }
-  private async scan(work: Life, row: Item, state: State) {
+
+  private async scan(work: Life, project: Item, state: State) {
     const { s } = work;
     const signal = state.controller.signal;
-    const grant = projectWorkspace(row)!;
+    const grant = work.projects.workspace(project.id);
+    if (!grant) return;
+    const conversationId =
+      s.get(String(project.conversationId))?.id ?? "main";
     const run = async (command: string, seconds: number) => {
-      const { host, root } = await openWorkspaceHost(s, grant, "main");
+      const { host, root } = await openWorkspaceHost(
+        s,
+        grant,
+        conversationId,
+      );
       signal.throwIfAborted();
       const job = host.exec(root, command, seconds, signal, true);
       await job.done;
@@ -99,20 +115,20 @@ export class ProjectWatcher {
     const baseline = !state.fingerprint;
     if (scan.output === state.fingerprint) return;
     state.fingerprint = scan.output;
-    const latest = s.get(row.id);
-    if (latest?.revision !== row.revision) return;
-    if (baseline && !row.check) return;
+    const latest = s.get(project.id);
+    if (latest?.revision !== project.revision) return;
+    if (baseline && !project.check) return;
     const check = s.put("check", {
-      projectId: row.id,
-      binding: row.binding,
-      title: row.title,
-      status: row.check ? "running" : "completed",
+      projectId: project.id,
+      binding: project.binding,
+      title: project.title,
+      status: project.check ? "running" : "completed",
       at: Date.now(),
-      outcome: row.check ? undefined : "Directory updated",
+      outcome: project.check ? undefined : "Directory updated",
     });
-    if (row.check) {
+    if (project.check) {
       try {
-        const result = await run(row.check, 120);
+        const result = await run(project.check, 120);
         if (!signal.aborted) {
           const after = await run(fingerprint, 20);
           if (after.status === "completed") state.fingerprint = after.output;
@@ -132,20 +148,18 @@ export class ProjectWatcher {
     if (
       signal.aborted ||
       baseline ||
-      row.proactive !== "do" ||
+      project.proactive !== "do" ||
       s.prefs().proactive === "off" ||
       quiet(s, Date.now())
     )
       return;
-    for (const chat of s.all("chat"))
-      if (chat.projectId === row.id && !chat.archived && !chat.origin)
-        enqueue(s, chat.id, {
-          kind: "project.changed",
-          source: "project",
-          projectId: row.id,
-          id: check.id,
-          title: row.title,
-          outcome: s.need(check.id).outcome,
-        });
+    enqueue(s, conversationId, {
+      kind: "project.changed",
+      source: "project",
+      projectId: project.id,
+      id: check.id,
+      title: project.title,
+      outcome: s.need(check.id).outcome,
+    });
   }
 }

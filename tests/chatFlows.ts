@@ -13,10 +13,10 @@ export async function chatFlows({
   checkPageScroll,
 }: BrowserFixture) {
   await page.emulateMedia({ colorScheme: "light" });
-  const thread = core.chats.new({ title: "客户会准备" });
+  const thread = core.conversations.new({ title: "客户会准备" });
   const agenda =
     "### 周四客户会议程\n\n**14:00 – 14:05**　确认这次试用的目标。\n\n**14:05 – 14:20**　演示新流程，请客户挑一个真实案例走一遍。\n\n**14:20 – 14:30**　敲定试用范围、双方负责人和下次回访时间。";
-  const note = core.chats.file(
+  const note = core.conversations.file(
     thread.id,
     "周四客户会议程.md",
     Buffer.from(agenda),
@@ -232,7 +232,7 @@ export async function chatFlows({
   );
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
-  const long = core.chats.new({ title: "跨窗口回退" });
+  const long = core.conversations.new({ title: "跨窗口回退" });
   const retain = core.s.add(long.id, "assistant", "保留开场");
   const questionToRemove = core.s.add(long.id, "user", "从旧页撤回", {}, "web");
   core.s.tx(() => {
@@ -353,7 +353,7 @@ export async function receiptFlow({
 }: BrowserFixture) {
   const original = globalThis.fetch;
   core.runtime.setKey("opencode-go", "fixture");
-  const thread = core.chats.new({ title: "核对资料", backend });
+  const thread = core.conversations.new({ title: "核对资料", backend });
   let round = 0;
   const gate = Promise.withResolvers<void>();
   globalThis.fetch = async (url, init) => {

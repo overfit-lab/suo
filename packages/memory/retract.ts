@@ -13,11 +13,11 @@ export function retract(s: Store, source: string) {
     const m = s.findMessage(id);
     if (m) s.updateMessage(id, m.status, { suppressed: true });
   }
-  for (const chat of s.all("chat", undefined, -1)) {
-    for (const field of ["compact", "snapshot"]) {
-      const rows: Message[] = chat[field] || [];
-      if (rows.some((m) => ids.has(m.id)))
-        s.patch(chat.id, { [field]: rows.filter((m) => !ids.has(m.id)) });
-    }
+  for (const conversation of s.all("conversation", undefined, -1)) {
+    const rows: Message[] = conversation.compact || [];
+    if (rows.some((message) => ids.has(message.id)))
+      s.patch(conversation.id, {
+        compact: rows.filter((message) => !ids.has(message.id)),
+      });
   }
 }

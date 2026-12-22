@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry, currentWorkspace, workspaceContext } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import {
   closeSshHosts,
@@ -24,10 +24,6 @@ import {
   sshHosts,
   trustedHostKey,
 } from "../packages/host/ssh.ts";
-import {
-  currentWorkspace,
-  workspaceContext,
-} from "../packages/permissions/projects.ts";
 import { fixture } from "./fixture.ts";
 import { KEY_ONE, KEY_TWO, bindRemote, fakeSsh } from "./sshFixture.ts";
 

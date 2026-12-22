@@ -4,7 +4,8 @@ import type { Store } from "../storage/index.ts";
 
 type Pool = keyof typeof workspaceLimits;
 function poolFor(task: Item): Pool | undefined {
-  if (task.access.workspace !== "none") return "projectWorkers";
+  if (task.capability?.workspace && task.capability.workspace !== "none")
+    return "projectWorkers";
 }
 
 export class TaskSlots {

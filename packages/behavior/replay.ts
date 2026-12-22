@@ -50,13 +50,21 @@ function proposal(s: Store, definition: unknown, id?: string) {
 function simulate(
   s: Store,
   definition: Definition,
-  chat: string,
+  conversationId: string,
   facts: Facts,
   phase: string,
   on: string,
   cooldowns?: Record<string, number>,
 ) {
-  const { run } = evaluation(s, definition, phase, on, chat, facts, cooldowns);
+  const { run } = evaluation(
+    s,
+    definition,
+    phase,
+    on,
+    conversationId,
+    facts,
+    cooldowns,
+  );
   run.options.clock = () => facts.now ?? Date.now();
   run.tick();
   if (cooldowns) Object.assign(cooldowns, run.touched);
@@ -69,14 +77,14 @@ function effects(run: ReturnType<typeof simulate>) {
 }
 export function preview(
   s: Store,
-  chat: string,
+  conversationId: string,
   definition: unknown,
   facts: Facts,
   ruleId?: string,
 ) {
   const { before, after, spec, id } = proposal(s, definition, ruleId);
   const evaluate = (tree: Definition) =>
-    simulate(s, tree, chat, facts, spec.phase, spec.on);
+    simulate(s, tree, conversationId, facts, spec.phase, spec.on);
   const current = evaluate(before);
   const next = evaluate(after);
   const result = next.frames.has(id)
@@ -91,12 +99,12 @@ export function preview(
 }
 export function replay(
   s: Store,
-  chat: string,
+  conversationId: string,
   definition: unknown,
   ruleId?: string,
 ) {
   const { before, after, spec, id } = proposal(s, definition, ruleId);
-  const rows = s.decisions(chat, spec.on, spec.phase);
+  const rows = s.decisions(conversationId, spec.on, spec.phase);
   const seen = new Set<string>();
   const previous = {},
     proposed = {};
@@ -117,13 +125,21 @@ export function replay(
     const current = simulate(
       s,
       before,
-      chat,
+      conversationId,
       facts,
       spec.phase,
       spec.on,
       previous,
     );
-    const next = simulate(s, after, chat, facts, spec.phase, spec.on, proposed);
+    const next = simulate(
+      s,
+      after,
+      conversationId,
+      facts,
+      spec.phase,
+      spec.on,
+      proposed,
+    );
     const frame = next.frames.get(id);
     if (!frame || frame.skipped) continue;
     if (frame.missing) {

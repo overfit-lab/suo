@@ -20,8 +20,8 @@ try {
           " 的计划，保留所有决定与断点，跟进第 " +
           seq +
           " 次讨论。",
-        "web",
         Date.now(),
+        "web",
         "done",
         "{}",
       );
@@ -31,13 +31,13 @@ try {
   const times: number[][] = [[], [], []];
   for (let index = 0; index < 110; index++) {
     const start = performance.now();
-    const row = core.chats.send("main", {
+    const row = core.conversations.send("main", {
       text: `回到项目 P${100 + index}，下一步呢？`,
       clientMessageId: uid(),
     });
     const ack = performance.now();
     const message = s.msg(row.messageId);
-    core.chats.context(message);
+    core.conversations.context(message);
     s.search(`P${100 + index}`, "main", 10);
     const recall = performance.now();
     s.updateMessage(message.id, "done");

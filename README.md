@@ -2,7 +2,7 @@
 
 **以行为树为核心架构、支持递归自进化（RSI）的本地 Meta-Harness。**
 
-[架构与设计](docs/spec.md) · [QQ 机器人](docs/qq.md) · [开发与验证](docs/verification.md)
+[架构与设计](docs/spec.md) · [项目、对话与执行模型](docs/model.md) · [QQ 机器人](docs/qq.md) · [开发与验证](docs/verification.md)
 
 ![梭的行为树编辑器](docs/screenshots/suo-tree.png)
 
@@ -91,5 +91,6 @@ npm run test:browser  # 浏览器端到端测试（需安装 Playwright Chromium
 ```
 
 - [产品与架构设计](docs/spec.md)
+- [项目、对话与执行模型](docs/model.md)
 - [QQ 机器人接入](docs/qq.md)
 - [开发与验证指南](docs/verification.md)

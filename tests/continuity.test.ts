@@ -25,7 +25,7 @@ function conversation(ctx: TestContext) {
       requests.push(body);
       return answers.shift() ?? reply("收到");
     };
-    const { messageId } = core.chats.send("main", input(text));
+    const { messageId } = core.conversations.send("main", input(text));
     await core.turn(core.s.msg(messageId));
     assert.equal(core.s.msg(messageId).status, "done");
     return requests.at(-1)!;
@@ -47,7 +47,7 @@ test("approval settings stay outside model messages and preserve the conversatio
   const { core, send } = conversation(ctx);
   let previous = await send("记下代号青梨");
   for (const permission of ["ask", "full", "auto"]) {
-    core.chats.change("main", { permission });
+    core.conversations.change("main", { permission });
     const next = await send("继续");
     assert.deepEqual(next.tools, previous.tools);
     assert.deepEqual(
@@ -64,7 +64,7 @@ test("approval settings stay outside model messages and preserve the conversatio
 
 test("model-facing chat, task and history queries expose useful data without execution records", async (ctx) => {
   const { core, send } = conversation(ctx);
-  core.chats.change("main", { permission: "auto" });
+  core.conversations.change("main", { permission: "auto" });
   await send("请记下代号青橙", reply("确认代号青橙"));
   const answer = core.s.messages("main").at(-1)!;
   const task = core.task("main", "整理草稿", {
@@ -75,11 +75,11 @@ test("model-facing chat, task and history queries expose useful data without exe
     reply([
       {
         name: "tool_search",
-        args: { query: "chat_get,task_list,message_get,task_get" },
+        args: { query: "conversation_get,task_list,message_get,task_get" },
       },
     ]),
     reply([
-      { name: "chat_get", args: { id: "main" } },
+      { name: "conversation_get", args: { id: "main" } },
       { name: "task_get", args: { id: task.id } },
       { name: "task_list" },
       { name: "history_search", args: { query: "确认代号青橙" } },
@@ -163,7 +163,7 @@ test("prior actions survive restart as bounded receipts without raw arguments, a
   assert.ok(text.includes(file.id));
   assert.doesNotMatch(text, /private-payload-512/);
   const rows = core.s.messages("main");
-  core.chats.rewind("main", {
+  core.conversations.rewind("main", {
     mode: "rewind",
     messageId: rows[0].id,
     lastMessageId: rows.at(-1)!.id,
@@ -242,18 +242,18 @@ test("read-only and limited turns only advertise operations available on this re
     "tree_get",
   ])
     assert.ok(names(interactive).includes(name));
-  core.chats.change("main", { permission: "plan" });
+  core.conversations.change("main", { permission: "plan" });
   const plan = await send("请帮忙看看");
   assert.doesNotMatch(
     JSON.stringify(plan.messages),
     /当前权限|\bPlan\b|系统审批/,
   );
-  for (const name of ["memory_propose", "task_create", "tree_evolve"]) {
+  for (const name of ["memory_propose", "create_task", "tree_evolve"]) {
     assert.ok(!names(plan).includes(name));
     assert.ok(!plan.messages[0].content.includes(name));
   }
-  core.chats.change("main", { permission: "auto" });
-  const { messageId } = core.chats.send(
+  core.conversations.change("main", { permission: "auto" });
+  const { messageId } = core.conversations.send(
     "main",
     input("系统跟进事件"),
     "automation",
@@ -264,9 +264,9 @@ test("read-only and limited turns only advertise operations available on this re
   assert.match(automated.messages[0].content, /Web search is disabled/);
   assert.doesNotMatch(
     automated.messages[0].content,
-    /workspace_request|web_search|memory_propose|task_create|当前权限 Auto/,
+    /workspace_request|web_search|memory_propose|create_task|当前权限 Auto/,
   );
-  assert.ok(!names(automated).includes("task_create"));
+  assert.ok(!names(automated).includes("create_task"));
 });
 
 test("disabled personal_context omits memory and personal profile while keeping conversation history", async (ctx) => {
@@ -297,7 +297,7 @@ test("a worker has its own instructions and can submit a text answer without cre
   assert.match(first.messages[0].content, /result_submit/);
   assert.doesNotMatch(
     JSON.stringify(first.messages),
-    /仅限聊天的资料ABC|普通回复|memory_search|task_create/,
+    /仅限聊天的资料ABC|普通回复|memory_search|create_task/,
   );
   assert.equal(core.s.need(job.id).status, "completed");
   assert.equal(core.s.need(job.id).result, "结果42");
@@ -306,7 +306,7 @@ test("a worker has its own instructions and can submit a text answer without cre
 test("attachment pages preserve escaped text and give a usable continuation offset at the provider", async (ctx) => {
   const { core, send } = conversation(ctx);
   const text = '一行"\\\n🍐'.repeat(2800);
-  const file = core.chats.file("main", "样本.txt", Buffer.from(text));
+  const file = core.conversations.file("main", "样本.txt", Buffer.from(text));
   let restored = "";
   for (let i = 0; i < 8; i++) {
     const { messages } = await send(

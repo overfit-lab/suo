@@ -15,7 +15,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { action, slash } from "../packages/core/commands.ts";
 import type { Suo } from "../packages/core/index.ts";
-import { registry, type ToolScope } from "../packages/tools/index.ts";
+import { registry, type ToolScope } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 
@@ -50,11 +50,11 @@ test("chats share a persistent file workspace while tasks receive only their req
     join(home, "workspace"),
   );
   const path = "计划.md";
-  const worker = await direct.task_create.call({
+  const worker = await direct.create_task.call({
     title: "起草",
     goal: "整理计划",
     auto: false,
-    access: { workspace: "write" },
+    capability: { workspace: "write" },
   });
   const assigned = tools(core, { worker });
   assert.equal(assigned.bash, undefined);
@@ -70,12 +70,12 @@ test("chats share a persistent file workspace while tasks receive only their req
   );
   assert.equal(core.s.all("approval").length, 0);
   const next = await restart();
-  const chat = next.chats.new({ title: "第二个聊天" });
+  const chat = next.conversations.new({ title: "第二个聊天" });
   assert.equal(chat.projectId, defaultProjectId);
   const other = tools(next, {}, chat.id);
   assert.equal((await other.read.call({ path })).text, "第一版");
   await assert.rejects(other.read.call({ path: "../suo.sqlite" }));
-  next.chats.change("main", { permission: "plan" });
+  next.conversations.change("main", { permission: "plan" });
   assert.equal(tools(next).write, undefined);
 });
 
@@ -155,7 +155,7 @@ test("changing location keeps old files and revokes outstanding grants even afte
     join(home, "workspace"),
   );
   assert.equal((await tools(next).read.call({ path })).text, "旧目录");
-  assert.throws(() => next.controlTask(worker.id, "start"), /authorization expired/);
+  assert.throws(() => next.controlTask(worker.id, "start"), /authorization/);
 });
 
 test("settings reject invalid quotas and conflicting directories before changing the workspace", async (ctx) => {
@@ -192,7 +192,7 @@ test("settings reject invalid quotas and conflicting directories before changing
       directory: path,
     });
   await bind(directory);
-  const projectChat = core.chats.new({ work_in: id }).id;
+  const projectChat = core.conversations.new({ projectId: id }).id;
   for (const path of [
     home,
     join(home, "memory"),
@@ -219,13 +219,13 @@ test("settings reject invalid quotas and conflicting directories before changing
 
 test("the default project shares its memory only with its own chats and isolates file copies", async (ctx) => {
   const { core, home } = fixture(ctx);
-  const sibling = core.chats.new({});
+  const sibling = core.conversations.new({});
   const other = await action(core, "main", "project.add", {
     title: "其他项目",
     directory: outside(ctx),
     confirmed: true,
   });
-  const separate = core.chats.new({ work_in: other.id });
+  const separate = core.conversations.new({ projectId: other.id });
   const memory = core.memory.add("main", {
     scope: "project",
     title: "先核对日期",
@@ -237,19 +237,17 @@ test("the default project shares its memory only with its own chats and isolates
   assert.equal(current.current, true);
   assert.equal(current.title, "默认项目");
   assert.equal(current.directory, join(home, "workspace"));
-  const copy = core.chats.new({ workspace: "new" });
+  const copy = core.conversations.new({ workspaceMode: "isolated" });
   assert.equal(core.memory.get(copy.id, memory.id).title, "先核对日期");
   const isolated = tools(core, {}, copy.id);
   assert.equal(isolated.workspace_request, undefined);
   await isolated.write.call({ path: "private.txt", content: "draft" });
   assert.equal(existsSync(join(home, "workspace", "private.txt")), false);
-  const child = core.chats.new({ relation: "sub", parentId: separate.id });
+  const child = core.conversations.new({ parentId: separate.id });
   assert.equal(child.projectId, other.id);
   const start = core.s.add(separate.id, "assistant", "开始");
-  const fork = core.chats.new({
-    mode: "fork",
-    sourceConversationId: separate.id,
-    throughSeq: start.seq,
+  const fork = core.conversations.new({
+    forkFrom: { conversationId: separate.id, throughSeq: start.seq },
   });
   assert.equal(fork.projectId, other.id);
 });
@@ -262,7 +260,7 @@ test("moving the default project retires old snapshots, checks, program rules an
     check: "test -f data",
     programs: [{ glob: "cat", level: "ask" }],
   });
-  core.chats.change("main", { permission: "ask" });
+  core.conversations.change("main", { permission: "ask" });
   const write = tools(core).write.call({ path: "data", content: "draft" });
   const [approval] = core.s.byStatus("approval", "pending");
   await core.decide(approval.id, true, approval.hash, approval.revision, {

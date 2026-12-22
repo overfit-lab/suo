@@ -1,4 +1,5 @@
 import type { Suo } from "../../packages/core/index.ts";
+import type { Item } from "../../packages/contracts/index.ts";
 import { digest, type Store } from "../../packages/storage/index.ts";
 import type { QqIncoming, QqStoredConfig } from "./qq-types.ts";
 import {
@@ -9,7 +10,7 @@ import {
 } from "./qq-approvals.ts";
 
 // Every account belongs to the same person. Only the return address varies.
-export const QQ_CHAT = "main";
+export const QQ_CONVERSATION = "main";
 export type QqDelivery = {
   type: "message.done" | "approval.created" | "query";
   ref: string;
@@ -31,11 +32,11 @@ export async function acceptQqMessage(
     if (s.get(clientMessageId)) return;
     const messageId = query
       ? undefined
-      : core.submit(QQ_CHAT, { text, clientMessageId }, "qq").messageId;
+      : core.submit(QQ_CONVERSATION, { text, clientMessageId }, "qq").messageId;
     s.put(
       "qqReply",
       {
-        chat: QQ_CHAT,
+        conversationId: QQ_CONVERSATION,
         messageId,
         appId,
         sandbox,
@@ -93,7 +94,7 @@ function replyContent(
     return { messageId: undefined, text: response ?? approvalList(s, now) };
   const message = s.findMessage(ref);
   if (
-    message?.chat !== QQ_CHAT ||
+    message?.conversationId !== QQ_CONVERSATION ||
     message.role === "user" ||
     message.meta.taskReport ||
     !message.meta.replyTo
@@ -119,7 +120,7 @@ export function prepareQqReply(
     const report = parent?.meta.taskReport;
     if (!report) break;
     if (
-      parent?.chat !== QQ_CHAT ||
+      parent?.conversationId !== QQ_CONVERSATION ||
       parent.role !== "system" ||
       parent.source !== "automation" ||
       visited.has(messageId) ||
@@ -129,16 +130,15 @@ export function prepareQqReply(
       return;
     visited.add(messageId);
     const tasks = report.map((ref) => s.get(ref.id));
-    const source = tasks[0]?.source;
-    if (
-      !source ||
-      tasks.some(
-        (task) =>
-          task?.kind !== "task" ||
-          task.chat !== QQ_CHAT ||
-          task.source !== source,
-      )
-    )
+    const originMessage = (task: Item | undefined) =>
+      task?.kind === "task" &&
+      task.conversationId === QQ_CONVERSATION &&
+      task.origin?.type === "conversation" &&
+      typeof task.origin.messageId === "string"
+        ? task.origin.messageId
+        : undefined;
+    const source = originMessage(tasks[0]);
+    if (!source || tasks.some((task) => originMessage(task) !== source))
       return;
     messageId = source;
     taskReport = true;
@@ -147,7 +147,7 @@ export function prepareQqReply(
   if (messageId) {
     const request = s.findMessage(messageId);
     if (
-      request?.chat !== QQ_CHAT ||
+      request?.conversationId !== QQ_CONVERSATION ||
       request.source !== "qq" ||
       request.role !== "user" ||
       !request.meta.clientMessageId

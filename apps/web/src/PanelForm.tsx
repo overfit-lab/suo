@@ -52,9 +52,11 @@ export function PanelForm({
   );
   const library = useLibrary(panel === "任务");
   const project = data.projects.find((row) => row.id === chat.projectId);
-  const hasDirectory = !!project?.directory;
+  const hasDirectory = !!project?.binding && !!project?.directory;
   const workspace =
-    project?.id === defaultProjectId ? project.title : "项目目录";
+    project?.id === defaultProjectId
+      ? project.title
+      : project?.title || "项目目录";
   return (
     <form
       className="create-item"
@@ -63,28 +65,40 @@ export function PanelForm({
         const form = event.currentTarget;
         const fields = new FormData(form);
         const args = Object.fromEntries(fields);
-        await action(chat.id, submit[panel], {
-          ...args,
-          files: fields.getAll("file"),
-          auto: args.auto === "on",
-          ...(panel === "任务"
-            ? {
-                ...(workerModel ? { model: workerModel } : {}),
-                ...(workerEffort ? { effort: workerEffort } : {}),
-                delegated: args.useProject === "on",
-                workspace: args.copyMode || "share",
-                budget: Object.fromEntries(
-                  ["calls", "cost", "seconds"]
-                    .filter((k) => args[k])
-                    .map((k) => [k, Number(args[k])]),
-                ),
-                access: {
-                  web: args.web === "on",
-                  workspace: args.workspace || "none",
-                },
-              }
-            : {}),
-        });
+        const files = fields.getAll("file") as string[];
+        if (panel === "任务") {
+          const budget = Object.fromEntries(
+            ["calls", "cost", "seconds"]
+              .filter((key) => args[key])
+              .map((key) => [key, Number(args[key])]),
+          );
+          await action(chat.id, "task.add", {
+            title: String(args.title || "").trim(),
+            goal: String(args.goal || "").trim(),
+            projectId: project?.id ?? chat.projectId,
+            workspaceMode:
+              project?.projectKind === "ssh"
+                ? "shared"
+                : String(args.workspaceMode || "isolated"),
+            capability: {
+              workspace: String(args.workspace || "none"),
+              web: args.web === "on",
+              mcp: [],
+              spawnSubagents: false,
+            },
+            auto: args.auto === "on",
+            ...(workerBackend ? { backend: workerBackend } : {}),
+            ...(workerModel ? { model: workerModel } : {}),
+            ...(workerEffort ? { effort: workerEffort } : {}),
+            files,
+            ...(Object.keys(budget).length ? { budget } : {}),
+          });
+        } else {
+          await action(chat.id, submit[panel], {
+            ...args,
+            files,
+          });
+        }
         set("");
         form.reset();
         setAccess("none");
@@ -156,6 +170,17 @@ export function PanelForm({
         </>
       )}
       {panel === "任务" && (
+        <Label>
+          任务目标
+          <Textarea
+            name="goal"
+            required
+            maxLength={65536}
+            placeholder="说明交给助手的目标和验收要求"
+          />
+        </Label>
+      )}
+      {panel === "任务" && (
         <Collapsible>
           <CollapsibleTrigger>交给助手处理</CollapsibleTrigger>
           <CollapsibleContent keepMounted>
@@ -178,11 +203,6 @@ export function PanelForm({
                     {labelOf(id)}
                   </NativeSelectOption>
                 ))}
-              </NativeSelect>
-              <NativeSelect aria-label="执行方式" name="relation">
-                <NativeSelectOption value="worker">临时执行</NativeSelectOption>
-                <NativeSelectOption value="sub">子聊天</NativeSelectOption>
-                <NativeSelectOption value="new">独立聊天</NativeSelectOption>
               </NativeSelect>
             </div>
             {workerControls.isExternal &&
@@ -244,18 +264,18 @@ export function PanelForm({
               <Label>
                 工作方式
                 <NativeSelect
-                  name="copyMode"
+                  name="workspaceMode"
                   defaultValue={
-                    project?.projectKind === "ssh" ? "share" : "new"
+                    project?.projectKind === "ssh" ? "shared" : "isolated"
                   }
                   aria-label="工作方式"
                 >
                   {project?.projectKind !== "ssh" && (
-                    <NativeSelectOption value="new">
+                    <NativeSelectOption value="isolated">
                       隔离副本
                     </NativeSelectOption>
                   )}
-                  <NativeSelectOption value="share">
+                  <NativeSelectOption value="shared">
                     共享工作区
                   </NativeSelectOption>
                 </NativeSelect>
@@ -299,12 +319,6 @@ export function PanelForm({
               <Checkbox name="web" />
               允许联网查阅资料
             </Label>
-            {project?.connector && project.binding && (
-              <Label>
-                <Checkbox name="useProject" />
-                使用当前项目 · {project.title}
-              </Label>
-            )}
             {hasDirectory && (
               <Label>
                 {workspace}
@@ -325,7 +339,7 @@ export function PanelForm({
             )}
             <p>外部助手自带的工具由其自身管理。</p>
             {(library.data?.files ?? [])
-              .filter((row) => row.chat === chat.id)
+              .filter((row) => row.conversationId === chat.id)
               .map((row) => (
                 <Label key={row.id}>
                   <Checkbox name="file" value={row.id} />

@@ -29,7 +29,7 @@ export function SearchPage({ data, go, initialSearch }: Workspace) {
   const term = useDeferredValue(text.trim());
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
-  const chats = data.chats.filter((chat) =>
+  const chats = data.conversations.filter((chat) =>
     term
       ? chat.title.toLowerCase().includes(term.toLowerCase())
       : !chat.archived,
@@ -143,11 +143,13 @@ export function SearchPage({ data, go, initialSearch }: Workspace) {
                 <button
                   type="button"
                   key={hit.id}
-                  onClick={() => go(hit.chat, hit.id)}
+                  onClick={() => go(hit.conversationId, hit.id)}
                 >
                   <span>
                     <small>
-                      {data.chats.find((chat) => chat.id === hit.chat)?.title ||
+                      {data.conversations.find(
+                        (chat) => chat.id === hit.conversationId,
+                      )?.title ||
                         "已删除的聊天"}{" "}
                       · {timestamp(hit.created, data.preferences.timezone)}
                     </small>

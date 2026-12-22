@@ -20,22 +20,23 @@ import { skillSummaryForAgent } from "../context/agentView.ts";
 import { skillGuide, skillSchema } from "../skills/definition.ts";
 import { z } from "zod";
 import type { Life } from "../core/life.ts";
+import type { RunContext } from "../contracts/run.ts";
 import { ensure } from "../storage/index.ts";
 import { type Expose, text, id, obj } from "./index.ts";
 
 export function learningTools(
   work: Life,
-  chat: string,
-  runId: string,
+  run: RunContext,
   expose: Expose,
 ) {
   const { s } = work;
+  const conversationId = run.conversationId ?? "main";
   expose(
     "tree_get",
-    "View the behavior tree, built-in events and rules visible to this chat.",
+    "View the behavior tree, built-in events and rules visible to this conversation.",
     {},
     () => ({
-      ...work.tree.forAgent(chat),
+      ...work.tree.forAgent(conversationId),
       events: modelEventNames,
       operations: modelOperationNames,
       branches: modelBranchNames,
@@ -61,7 +62,7 @@ export function learningTools(
     (a) =>
       preview(
         s,
-        chat,
+        conversationId,
         a.definition ?? {
           on: a.event.kind ?? "message.received",
           root: a.root,
@@ -71,6 +72,7 @@ export function learningTools(
       ),
     { read: true },
   );
+  if (!run.capability.writeIdentity || run.authority === "other") return;
   const learning = learningCapabilities(s.prefs()["learning.mode"]);
   if (learning.author) {
     if (learning.execute)
@@ -91,14 +93,14 @@ export function learningTools(
             args.id,
             treeEdit.parse(args.edit),
             args.revision,
-            chat,
+            conversationId,
           );
           return { revision: result.version, nodeId: result.nodeId };
         },
         { effect: "send", approval: "更改全局行为树分支或触发条件" },
       );
-
-    expose(
+    if (conversationId === "main")
+      expose(
       "tree_set_learning",
       "Set shared learning thresholds using all limits and the root revision from tree_get.",
       { revision: z.number().int().nonnegative(), limits: thresholds },
@@ -112,10 +114,10 @@ export function learningTools(
       },
       { effect: "send", approval: "更改全局经验整理和规则提炼条件" },
     );
-    if (learning.execute)
+    if (learning.execute && conversationId === "main")
       expose(
         "tree_set_agent",
-        "Set the built-in assistant node shared by all chats.",
+        "Set the built-in assistant node shared by all conversations.",
         {
           id: id.describe("Node ID from tree_get"),
           revision: z.number().int().nonnegative().describe("Root revision"),
@@ -133,8 +135,12 @@ export function learningTools(
         },
         {
           effect: "send",
-          approval: (args) =>
-            `更改全局助手设置，${args.agent ? `将相关内容交给 ${args.agent}` : "恢复跟随聊天或任务"}`,
+          approval: (args) => {
+            const input = z
+              .object({ agent: z.string().nullable() })
+              .parse(args);
+            return `更改全局助手设置，${input.agent ? `将相关内容交给 ${input.agent}` : "恢复跟随对话或任务"}`;
+          },
         },
       );
     expose(
@@ -148,18 +154,34 @@ export function learningTools(
       },
       (a) =>
         ruleForAgent(
-          work.tree.save(chat, a.title, a.definition, a.id, a.revision, false),
+          work.tree.save(
+            conversationId,
+            a.title,
+            a.definition,
+            a.id,
+            a.revision,
+            false,
+          ),
         ),
-      {
-        effect: chat === "main" ? "change" : "send",
-        approval: (args) => {
-          const agents = validateTree(args.definition.root, "simulation");
-          validateSkills(s, args.definition.root);
-          if (agents.size)
-            return `允许规则「${args.title}」将相关内容交给 ${[...agents].join("、")}？`;
-          if (chat !== "main") return `允许修改全局行为树规则「${args.title}」？`;
+        {
+          effect: (args) => {
+            const definition = obj.parse(args.definition);
+            const agents = validateTree(definition.root, "simulation");
+            return agents.size || conversationId !== "main"
+              ? "send"
+              : "change";
+          },
+          approval: (args) => {
+            const definition = obj.parse(args.definition);
+            const agents = validateTree(definition.root, "simulation");
+            validateSkills(s, definition.root);
+            const title = String(args.title ?? "");
+            if (agents.size)
+              return `允许规则「${title}」将相关内容交给 ${[...agents].join("、")}？`;
+            if (conversationId !== "main")
+              return `允许修改全局行为树规则「${title}」？`;
+          },
         },
-      },
     );
     expose(
       "tree_remove",
@@ -168,18 +190,26 @@ export function learningTools(
         id: id.describe("Rule ID"),
         revision: z.number().int().positive().describe("Current revision"),
       },
-      (a) => work.tree.remove(chat, a.id, a.revision, false),
+      (a) => work.tree.remove(conversationId, a.id, a.revision, false),
       {
         effect: "delete",
-        approval: (a) => {
-          const rule = work.tree.deletionTarget(chat, a.id, a.revision, false);
+        approval: (args) => {
+          const input = z
+            .object({ id: z.string(), revision: z.number() })
+            .parse(args);
+          const rule = work.tree.deletionTarget(
+            conversationId,
+            input.id,
+            input.revision,
+            false,
+          );
           return `删除规则「${rule.title}」及其全部子节点`;
         },
       },
     );
     expose(
       "skill_remove",
-      "Delete all versions of one shared skill across all chats. Use the latest version's id and revision from skill_list.",
+      "Delete all versions of one shared skill. Use the latest version's id and revision from skill_list.",
       { id, revision: z.number().int().positive() },
       (a) => {
         ensure(
@@ -190,8 +220,14 @@ export function learningTools(
       },
       {
         effect: "delete",
-        approval: (a) => {
-          const { skill, ids } = work.skills.deletionTarget(a.id, a.revision);
+        approval: (args) => {
+          const input = z
+            .object({ id: z.string(), revision: z.number() })
+            .parse(args);
+          const { skill, ids } = work.skills.deletionTarget(
+            input.id,
+            input.revision,
+          );
           return `删除技能「${skill.title}」的全部 ${ids.size} 个版本`;
         },
       },
@@ -205,21 +241,26 @@ export function learningTools(
           .optional()
           .describe("Existing skill version ID to create a new version for"),
       },
-      (a) => skillSummaryForAgent(work.skills.learn(chat, a, a.priorId, runId)),
+      (a) =>
+        skillSummaryForAgent(
+          work.skills.learn(conversationId, a, a.priorId, run.runId),
+        ),
     );
   }
   if (!learning.execute) return;
   expose("skill_test", "Run a skill's test.", { id }, async (a, active) =>
-    skillSummaryForAgent(await work.skills.test(chat, a.id, active)),
+    skillSummaryForAgent(
+      await work.skills.test(conversationId, a.id, active),
+    ),
   );
   expose(
     "skill_run",
     "Run a program skill or trial a version pending verification.",
     { id, input: obj },
     (a, active) =>
-      work.skills.execute(chat, a.id, a.input, active, {
+      work.skills.execute(conversationId, a.id, a.input, active, {
         trial: !s.need(a.id, "skill").enabled,
-        runId,
+        runId: run.runId,
       }),
   );
   expose(
@@ -228,7 +269,7 @@ export function learningTools(
     { id, input: obj, result: obj },
     (a, active) =>
       work.skills.run(
-        chat,
+        conversationId,
         a.id,
         "check",
         { input: a.input, result: a.result },

@@ -12,8 +12,10 @@ export function successfulCall(skill: Item, row: Item) {
   );
 }
 
-export function runtimeEvidence(s: Store, chat: string) {
-  const calls = s.all("skillRun", chat, 500).filter((row) => !row.trial);
+export function runtimeEvidence(s: Store, conversationId: string) {
+  const calls = s
+    .all("skillRun", conversationId, 500)
+    .filter((row) => !row.trial);
   const bySkill = Map.groupBy(calls, (row) => row.skill);
   return {
     byRun: Map.groupBy(

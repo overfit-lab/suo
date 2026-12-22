@@ -7,7 +7,7 @@ import { action, flash } from "./api";
 import { confirmChoice } from "./components/Decision";
 import { createNode, nodeTypes } from "./TreeNodes";
 import {
-  LIFE_CHAT,
+  LIFE_CONVERSATION,
   newBranch,
   saveBranch,
   triggerDefaults,
@@ -226,13 +226,13 @@ export function useTreeEditor(
     if (!item) return;
     return run(async () => {
       if (item.entry)
-        await action(LIFE_CHAT, "tree.toggle", {
+        await action(LIFE_CONVERSATION, "tree.toggle", {
           id: active,
           expectedRevision: definition.revision,
           enabled,
         });
       else
-        await action(LIFE_CHAT, enabled ? "rule.enable" : "rule.disable", {
+        await action(LIFE_CONVERSATION, enabled ? "rule.enable" : "rule.disable", {
           id: active,
           expectedRevision: current!.draft.revision,
         });
@@ -246,7 +246,7 @@ export function useTreeEditor(
     effort?: string;
   }) {
     return run(async () => {
-      await action(LIFE_CHAT, "tree.agent", {
+      await action(LIFE_CONVERSATION, "tree.agent", {
         id: active,
         agent: selection.agent ?? null,
         model: selection.model ?? null,
@@ -280,7 +280,7 @@ export function useTreeEditor(
     return run(async () => {
       if (next) await saveBranch(setRoot(draft, next.root));
       else
-        await action(LIFE_CHAT, "rule.delete", {
+        await action(LIFE_CONVERSATION, "rule.delete", {
           id: draft.id,
           expectedRevision: draft.revision,
         });
@@ -369,7 +369,7 @@ export function useTreeEditor(
     policy: (editOp: TreeEdit) =>
       run(
         async () => {
-          const result = await action(LIFE_CHAT, "tree.edit", {
+          const result = await action(LIFE_CONVERSATION, "tree.edit", {
             id: active,
             edit: editOp,
             expectedRevision: definition.revision,
@@ -390,7 +390,7 @@ export function useTreeEditor(
       ),
     saveLimits: (limits: Record<string, number>) =>
       run(async () => {
-        await action(LIFE_CHAT, "tree.learning", {
+        await action(LIFE_CONVERSATION, "tree.learning", {
           limits,
           expectedRevision: definition.revision,
         });
@@ -398,7 +398,7 @@ export function useTreeEditor(
       }, "已保存"),
     reorderEntry: (id: string, parent: string, index: number) =>
       run(async () => {
-        await action(LIFE_CHAT, "tree.edit", {
+        await action(LIFE_CONVERSATION, "tree.edit", {
           id,
           edit: { op: "move", parent, index },
           expectedRevision: definition.revision,

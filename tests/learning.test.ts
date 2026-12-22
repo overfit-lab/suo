@@ -13,7 +13,7 @@ function setup(ctx: TestContext) {
   return env;
 }
 async function turn(core: Suo, text: string, chat = "main") {
-  const { messageId } = core.chats.send(chat, input(text));
+  const { messageId } = core.conversations.send(chat, input(text));
   await core.turn(core.s.msg(messageId));
   assert.equal(core.s.msg(messageId).status, "done");
   return messageId;
@@ -98,7 +98,7 @@ test("review requests use a fresh tool-free provider call, respect quota, and ca
 
 test("dreaming counts distinct modified memories, archives exact duplicates by scope and keeps referenced facts", async (t) => {
   const { core } = setup(t);
-  const memory = (key: string, title: string, scope = "chat") =>
+  const memory = (key: string, title: string, scope = "conversation") =>
     core.memory.add("main", { key, title, scope });
   const first = memory("第一条", "周报每周五提交");
   for (let i = 0; i < 6; i++)
@@ -168,7 +168,7 @@ test("verified independent invocations become a narrow rule and manual removal s
   assert.ok(rule?.enabled);
   assert.ok(
     rule.spec.root.children.some(
-      (c: any) => c.path === "chat.id" && c.value === "main",
+        (c: any) => c.path === "conversation.id" && c.value === "main",
     ),
   );
   await turn(core, draft.title);
@@ -195,9 +195,9 @@ test("review respects shared, plan, frozen, quiet, suppressed history and cancel
   const send = () => turn(core, "请帮我处理这个任务");
   const config = (values: Record<string, string>) =>
     action(core, "main", "config", { values });
-  core.s.patch("main", { shared: true });
+  core.s.patch("main", { visibility: "shared" });
   await send();
-  core.s.patch("main", { shared: false, permission: "plan" });
+  core.s.patch("main", { visibility: "private", permission: "plan" });
   await send();
   core.s.patch("main", { permission: "auto" });
   await config({ "learning.mode": "frozen" });
@@ -358,7 +358,7 @@ test("a stalled review yields to a new turn, and the same batch can be reviewed 
 test("Dreaming uses twelve turns in one conversation and proposes a new version without changing the active one", async (t) => {
   const { core } = setup(t);
   core.tree.toggle("quiet_review", false, 0);
-  const peer = core.chats.new({ title: "另一个聊天" });
+  const peer = core.conversations.new({ title: "另一个聊天" });
   const skill = core.skills.learn("main", {
     title: "每周汇报",
     description: "列出本周进展",

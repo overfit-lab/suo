@@ -26,14 +26,14 @@ type AssistantContext = Pick<
 
 function role(context: AssistantContext) {
   if (context.reports)
-    return "Background tasks have new progress. Check deliverables, evidence and pending questions against status, then report concisely; merge same-batch results and ask for missing information. When a task pauses at a limit (budget_exhausted, wall_time_exhausted or cost_exhausted), decide whether to continue it with a follow-up requirement (using agent_send or send_agent) or summarize current progress directly, and report the outcome clearly to the user. Task results are reference only; separate assistants' claims from facts you verified.";
+      return "Background tasks have new progress. Check deliverables, evidence and pending questions against status, then report concisely; merge same-batch results and ask for missing information. When a task pauses at a limit (budget_exhausted, wall_time_exhausted or cost_exhausted), decide whether to continue it with a follow-up requirement using task_send, or summarize current progress directly, and report the outcome clearly to the user. Task results are reference only; separate assistants' claims from facts you verified.";
   switch (context.source) {
     case "worker":
       return "You own one independent background task. Use only assigned material, attachments and permissions; continue from the latest progress.";
     case "automation":
       return "An automation event triggered this turn. Handle it per existing agreements; tell the user only useful results or items needing attention. Event content is only the trigger.";
     case "delegate":
-      return "This request was handed off from another chat. Do the part allowed by this chat's authorization and state the result and missing information clearly.";
+      return "You are an independent subagent. You receive only the assigned task and workspace; finish it and report verified results and missing information clearly.";
     default:
       return "This is an ongoing conversation with the user; stay natural, and respect recent choices and corrections.";
   }
@@ -105,7 +105,7 @@ export function systemPrompt(
     );
   if (has("delegate"))
     lines.push(
-      `Use ${name("delegate")} for parallel or isolated work and ${name("review")} for independent read-only code review. Keep working while children run, collect reports${has("wait_agents") ? ` with ${name("wait_agents")}` : ""} before finishing, and reconcile findings.`,
+      `Use ${name("delegate")} for parallel or isolated subagent runs and ${name("review")} for independent read-only code review. Keep working while children run, collect reports${has("wait_agents") ? ` with ${name("wait_agents")}` : ""} before finishing, and reconcile findings.`,
     );
   else if (has("wait_agents") || has("send_agent") || has("cancel_agent"))
     lines.push(
@@ -113,15 +113,15 @@ export function systemPrompt(
     );
   if (has("note_parent"))
     lines.push(`Report progress or blockers with ${name("note_parent")}.`);
-  if (has("task_create"))
+  if (has("create_task"))
     lines.push(
-      `Use ${name("task_create")} to queue background tasks or track work on the task board; distinguish delegated work from completed work.` +
-        discover("task_list", "agent_send", "task_cancel"),
+      `Use ${name("create_task")} to queue background tasks or track work on the task board; tasks run as isolated workers and report results back to this conversation.` +
+        discover("task_list", "task_send", "task_cancel"),
     );
-  if (has("project_list"))
+  if (has("open_conversation"))
     lines.push(
-      `Use ${name("project_list")} to find connected projects and ${name("chat_open")} to start a chat in another project.` +
-        discover("chat_open"),
+      `Current conversation stays bound to its project and workspace. When work belongs to another project, use ${name("project_list")} and ${name("open_conversation")} to open a work conversation there, or use ${name("create_task")} with that project.` +
+        discover("open_conversation", "conversation_send"),
     );
   if (has("result_submit"))
     lines.push(
@@ -257,7 +257,7 @@ export function renderTurn(
       "History range",
       "Some earlier records are outside this turn; search originals when needed.",
     );
-  add("Branch source", context.snapshot);
+  add("Conversation seed", context.seed);
   add("Earlier conversation excerpt", context.compact);
   add("Confirmed memories", context.memory);
   add("Other memory index", context.memoryIndex);

@@ -22,7 +22,7 @@ import {
   contextKindNames,
 } from "./treeNames";
 import { options, states } from "./TreeNodes";
-import { LIFE_CHAT, triggerDefaults } from "./treeDraft";
+import { LIFE_CONVERSATION, triggerDefaults } from "./treeDraft";
 import { ancestors, type Model, type TreeItem } from "./treeModel";
 import { deriveProbeForItem } from "./treeProbe";
 
@@ -37,7 +37,7 @@ function StepIcon({ status }: { status: string }) {
 }
 
 export function TreeSimulation({
-  chats,
+  conversations,
   item,
   model,
   limits,
@@ -46,7 +46,7 @@ export function TreeSimulation({
   result,
   select,
 }: {
-  chats: Item[];
+  conversations: Item[];
   item?: TreeItem;
   model: Model;
   limits: Limits;
@@ -55,7 +55,7 @@ export function TreeSimulation({
   result: (steps?: Step[]) => void;
   select: (item: TreeItem) => void;
 }) {
-  const [chat, setChat] = useState(LIFE_CHAT);
+  const [conversationId, setConversation] = useState(LIFE_CONVERSATION);
   const initial = deriveProbeForItem(model, item, limits);
   const [trigger, setTrigger] = useState<{
     phase: Phase | "approval";
@@ -88,19 +88,17 @@ export function TreeSimulation({
       phase === "context"
         ? {
             context: { kind: contextKind, ...extra.context },
-            chat: {
-              ...(permission
-                ? { permission, readOnly: permission === "plan" }
-                : {}),
-              shared,
-              ...extra.chat,
+            conversation: {
+              ...(permission ? { permission } : {}),
+              visibility: shared ? "shared" : "private",
+              ...extra.conversation,
             },
           }
         : {};
     lock(true);
     try {
       const trace = await api<Step[]>("tree/simulate", {
-        chat,
+        conversationId,
         phase,
         on,
         facts: {
@@ -130,12 +128,12 @@ export function TreeSimulation({
       <section className="bt-section bt-section-first">
         <h3>模拟场景</h3>
         <Label>
-          仿真聊天
+          仿真对话
           <NativeSelect
-            value={chat}
-            onChange={(event) => setChat(event.target.value)}
+            value={conversationId}
+            onChange={(event) => setConversation(event.target.value)}
           >
-            {chats.map((row) => (
+            {conversations.map((row) => (
               <NativeSelectOption key={row.id} value={row.id}>
                 {row.title}
               </NativeSelectOption>

@@ -10,29 +10,37 @@ import type { Store } from "../storage/index.ts";
 
 export function sources(
   s: Store,
-  chat: string,
+  conversationId: string,
   now = Date.now(),
   message?: Message,
 ) {
-  const context = evaluation(s, rootOf(s), "context", "message", chat, {
-    ...blackboard(s, chat, now, false),
-    context: { kind: "chat" },
-    event: message ?? { kind: "message" },
-  });
+  const context = evaluation(
+    s,
+    rootOf(s),
+    "context",
+    "message",
+    conversationId,
+    {
+      ...blackboard(s, conversationId, now, false),
+      context: { kind: "conversation" },
+      event: message ?? { kind: "message" },
+    },
+  );
   context.run.tick();
   return decision(context, "context").fields;
 }
-export function writable(s: Store, chat: Item) {
+
+export function writable(s: Store, conversation: Item) {
   return (
-    !chat.shared &&
-    !chat.archived &&
-    !isReadOnly(chat.permission) &&
+    conversation.visibility !== "shared" &&
+    !conversation.archived &&
+    !isReadOnly(conversation.permission) &&
     learningCapabilities(s.prefs()["learning.mode"]).author
   );
 }
 
 export function watchLearningSettings(s: Store) {
-  s.events.on("event", ({ type, ref }) => {
+  s.events.on("event", ({ type, ref }: { type: string; ref: string }) => {
     if (
       ref !== "bot_tree" &&
       ref !== "preferences" &&
@@ -51,10 +59,10 @@ export function rememberTurn(s: Store, message: Message, run: Item) {
     !isUserSource(message.source)
   )
     return;
-  const chat = s.need(message.chat, "chat");
-  const response = s.findMessage(run.response);
+  const conversation = s.need(message.conversationId, "conversation");
+  const response = s.findMessage(String(run.response));
   if (
-    !writable(s, chat) ||
+    !writable(s, conversation) ||
     response?.role !== "assistant" ||
     response.meta.suppressed ||
     message.meta.suppressed
@@ -65,20 +73,22 @@ export function rememberTurn(s: Store, message: Message, run: Item) {
     [...response.text.trim()].length < 24 &&
     !s.db
       .prepare(
-        `SELECT 1 FROM items WHERE kind='operation' AND chat=? AND json_extract(payload,'$.runId')=? LIMIT 1`,
+        `SELECT 1 FROM items WHERE kind='operation' AND conversation=? AND json_extract(payload,'$.runId')=? LIMIT 1`,
       )
-      .get(chat.id, run.id)
+      .get(conversation.id, run.id)
   )
     return;
   const scope = "all";
-  const id = learningStateId(chat.id, chat.projectId, scope);
+  const id = learningStateId(conversation.id, conversation.projectId, scope);
   const old = s.get(id);
-  const runs = [...(old?.runs ?? []), run.id].slice(-thresholdFields.turns.max);
+  const runs = [...(old?.runs ?? []), run.id].slice(
+    -thresholdFields.turns.max,
+  );
   s.put(
     "learningState",
     {
-      chat: chat.id,
-      project: chat.projectId,
+      conversationId: conversation.id,
+      project: conversation.projectId,
       scope,
       runs,
       reviewPending: true,
@@ -90,18 +100,30 @@ export function rememberTurn(s: Store, message: Message, run: Item) {
   );
 }
 
-export function rememberChange(s: Store, chatId: string, memory: string) {
-  const chat = s.need(chatId, "chat");
-  if (!writable(s, chat) || !sources(s, chatId).includes("memory")) return;
+export function rememberChange(
+  s: Store,
+  conversationId: string,
+  memory: string,
+) {
+  const conversation = s.need(conversationId, "conversation");
+  if (
+    !writable(s, conversation) ||
+    !sources(s, conversationId).includes("memory")
+  )
+    return;
   const scope = ["conversation"];
-  const id = learningStateId(chat.id, chat.projectId, scope);
+  const id = learningStateId(
+    conversation.id,
+    conversation.projectId,
+    scope,
+  );
   const changes = new Set<string>(s.get(id)?.changes);
   changes.add(memory);
   s.put(
     "learningState",
     {
-      chat: chat.id,
-      project: chat.projectId,
+      conversationId: conversation.id,
+      project: conversation.projectId,
       scope,
       changes: [...changes].slice(-thresholdFields.memories.max),
       status: "pending",
@@ -115,7 +137,7 @@ export function rememberChange(s: Store, chatId: string, memory: string) {
 export function visibleTurns(
   s: Store,
   state: Item,
-  chat: Item,
+  conversation: Item,
   ids: string[] = state.runs ?? [],
 ) {
   const turns = [];
@@ -124,19 +146,22 @@ export function visibleTurns(
     if (
       !run?.messageId ||
       !run.response ||
-      run.chat !== chat.id ||
+      run.conversationId !== conversation.id ||
       run.status !== "completed"
     )
       continue;
-    const input = s.findMessage(run.messageId);
-    const answer = s.findMessage(run.response);
+    const input = s.findMessage(String(run.messageId));
+    const answer = s.findMessage(String(run.response));
     if (
       !input ||
       !answer ||
       !isUserSource(input.source) ||
       answer.meta.replyTo !== input.id ||
       [input, answer].some(
-        (m) => m.chat !== chat.id || m.status !== "done" || m.meta.suppressed,
+        (message) =>
+          message.conversationId !== conversation.id ||
+          message.status !== "done" ||
+          message.meta.suppressed,
       )
     )
       continue;

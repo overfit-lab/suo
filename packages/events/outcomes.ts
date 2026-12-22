@@ -5,27 +5,29 @@ import {
   taskChatMessage,
   taskNotice,
   taskReport,
+  taskNotification,
 } from "../tasks/reports.ts";
 
 export function finishAction(
   s: Store,
-  op: Item,
+  operation: Item,
   status: string,
   fields: Record<string, unknown> = {},
 ) {
   return s.tx(() => {
-    const result = s.patch(op.id, { ...fields, status });
-    if (op.publish)
-      enqueue(s, op.chat, {
+    const result = s.patch(operation.id, { ...fields, status });
+    if (operation.publish)
+      enqueue(s, operation.conversationId, {
         kind: `action.${status}`,
-        id: op.id,
+        id: operation.id,
         source: "tool",
-        action: { name: op.title, status },
-        correlationId: op.runId,
+        action: { name: operation.title, status },
+        correlationId: operation.runId,
       });
     return result;
   });
 }
+
 export function finishTask(
   s: Store,
   id: string,
@@ -33,23 +35,45 @@ export function finishTask(
   fields: Record<string, unknown> = {},
 ) {
   return s.tx(() => {
-    const task = s.patch(id, { ...fields, status, temporaryWorkspace: null });
-    const attempt = task.runId && s.get(task.runId);
-    if (attempt?.status === "running")
-      s.patch(attempt.id, {
-        status,
-        result: task.result,
-        error: task.error,
-        artifacts: task.artifacts,
-      });
-    enqueue(s, task.chat, {
+    const task = s.patch(id, { ...fields, status });
+    if (task.runId) {
+      const run = s.get(String(task.runId));
+      if (run?.status === "running")
+        s.patch(run.id, {
+          status,
+          result: task.result,
+          error: task.error,
+          artifacts: task.artifacts,
+        });
+    }
+    if (task.attemptId) {
+      const attempt = s.get(String(task.attemptId));
+      if (attempt?.status === "running")
+        s.patch(attempt.id, {
+          status,
+          result: task.result,
+          error: task.error,
+          artifacts: task.artifacts,
+          question: task.question,
+        });
+    }
+    const notify = taskNotification(task);
+    if (notify === "none") return task;
+    const report = taskReport(s, task);
+    if (
+      task.notify === "on_all_done" &&
+      ["completed", "failed", "cancelled"].includes(status) &&
+      !report
+    )
+      return task;
+    enqueue(s, task.conversationId, {
       kind: `task.${status}`,
-      id: task.runId || `${id}_${task.revision}`,
+      id: task.attemptId || `${id}_${task.revision}`,
       source: "task",
       taskId: id,
-      taskReport: taskReport(s, task),
+      taskReport: report,
       notice: taskNotice(s, task),
-      chatMessage: taskChatMessage(s, task),
+      chatMessage: taskChatMessage(task),
       files: task.artifacts,
       title: task.title,
       correlationId: id,

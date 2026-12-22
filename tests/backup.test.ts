@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { action } from "../packages/core/commands.ts";
 import { Suo } from "../packages/core/index.ts";
+import { testCore } from "./testCore.ts";
 import { exportHome, restoreHome } from "../packages/storage/backup.ts";
 import { uid } from "../packages/storage/index.ts";
 import assert from "node:assert/strict";
@@ -22,7 +23,7 @@ test("authenticated backup round trip preserves history while disabling automati
     dest = join(base, "restored"),
     archive = join(base, "data.suo");
   const pass = uid();
-  const core = new Suo(home);
+  const core = testCore(new Suo(home));
   writeFileSync(join(home, "AGENTS.md"), "按项目要求运行测试");
   writeFileSync(join(home, "workspace", "工作 记录.md"), "草稿");
   const customDirectory = join(base, "custom");
@@ -49,12 +50,12 @@ test("authenticated backup round trip preserves history while disabling automati
     at: schedule.start,
     outcome: "已记录",
   });
-  const file = core.chats.file("main", "quote.csv", Buffer.from("amount\n12"));
+  const file = core.conversations.file("main", "quote.csv", Buffer.from("amount\n12"));
   const rule = core.tree.save("main", "rule", {
     on: "event",
     root: { type: "nothing" },
   });
-  core.chats.send("main", { text: "test", clientMessageId: uid() });
+  core.conversations.send("main", { text: "test", clientMessageId: uid() });
   const memory = core.memory.add("main", {
     scope: "private",
     key: "偏好",
@@ -80,7 +81,7 @@ test("authenticated backup round trip preserves history while disabling automati
   assert.ok(existsSync(join(home, "credentials.json")));
   assert.ok(!existsSync(join(dest, "credentials.json")));
   assert.ok(!readFileSync(join(dest, "suo.sqlite")).includes(token));
-  const next = new Suo(dest);
+  const next = testCore(new Suo(dest));
   try {
     assert.equal(next.s.all("occurrence")[0].outcome, "已记录");
     const restored = next.s.need(defaultProjectId).directory;
@@ -96,7 +97,7 @@ test("authenticated backup round trip preserves history while disabling automati
     assert.equal(next.runtime.key(custom.id), undefined);
     assert.notEqual(next.runtime.key("opencode-go"), token);
     assert.equal(next.s.need(rule.id).enabled, false);
-    assert.equal(next.chats.readFile(file.id, "main"), "amount\n12");
+    assert.equal(next.conversations.readFile(file.id, "main"), "amount\n12");
     assert.ok(existsSync(join(dest, "tree", ".git", "HEAD")));
     await assert.rejects(restoreHome(archive, home, pass));
   } finally {

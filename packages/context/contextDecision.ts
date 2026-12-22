@@ -4,14 +4,14 @@ import type { Tools } from "../tools/index.ts";
 
 export function resolveContextDecision(
   work: Life,
-  chatId: string,
+  conversationId: string,
   facts: Record<string, unknown>,
   tools: Tools,
 ) {
   const s = work.s;
-  const decision = work.tree.decide("context", "message", chatId, facts);
+  const decision = work.tree.decide("context", "message", conversationId, facts);
   for (const { rule, result } of decision.selected) {
-    saveRuleCooldowns(s, chatId, rule, result.touched);
+    saveRuleCooldowns(s, conversationId, rule, result.touched);
     s.patchQuiet(rule.id, { hits: (rule.hits || 0) + 1, lastHit: Date.now() });
   }
   const injectActions = decision.actions.filter(
@@ -32,7 +32,7 @@ export function resolveContextDecision(
           .map(({ id, title, description }) => ({
             id,
             title,
-            description: description.slice(0, 80),
+            description: String(description).slice(0, 80),
           }))
       : undefined;
   return {

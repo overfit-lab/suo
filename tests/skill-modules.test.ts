@@ -1,7 +1,7 @@
 import { authorizeSkill, fixture } from "./fixture.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 
 const draft = {

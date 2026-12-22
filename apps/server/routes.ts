@@ -1,8 +1,4 @@
 import { learningFacts } from "../../packages/learning/schedule.ts";
-import {
-  projectWorkspace,
-  verifyWorkspace,
-} from "../../packages/permissions/projects.ts";
 import { validateSkills } from "../../packages/behavior/skillNodes.ts";
 import {
   activityFor,
@@ -12,7 +8,7 @@ import {
 import {
   defaultProject,
   workspaceUsage,
-} from "../../packages/permissions/defaultProject.ts";
+} from "../../packages/projects/index.ts";
 import { treeCommits, treeDiff } from "../../packages/behavior/versions.ts";
 import { program } from "../../packages/behavior/program.ts";
 import {
@@ -38,12 +34,13 @@ import {
   feedSubscribeInput,
   feedUpdateInput,
 } from "../../packages/contracts/feed.ts";
-import { sanitize } from "../../packages/context/index.ts";
+import { sanitize } from "../../packages/conversations/index.ts";
 import { contextUsage } from "../../packages/context/usage.ts";
-import { resolveChatModel } from "../../packages/context/modelSettings.ts";
+import { resolveConversationModel } from "../../packages/context/modelSettings.ts";
 import { transport } from "../../packages/runtimes/capabilities.ts";
 import { apiKey } from "../../packages/storage/credentials.ts";
 import { ledger } from "../../packages/memory/ledger.ts";
+import { taskView } from "../../packages/tasks/index.ts";
 import type { FastifyInstance } from "fastify";
 import type { QqChannel } from "./qq-channel.ts";
 
@@ -58,7 +55,6 @@ interface RouteContext {
   qq: QqChannel;
 }
 
-/** 注册页面使用的全部 JSON 接口与幂等请求处理。 */
 export function registerRoutes({
   app,
   core,
@@ -69,7 +65,12 @@ export function registerRoutes({
   ui,
   qq,
 }: RouteContext) {
-  type Handler = (id: string, args: any, query: any, cli: boolean) => any;
+  type Handler = (
+    id: string,
+    args: Record<string, any>,
+    query: Record<string, any>,
+    cli: boolean,
+  ) => unknown;
   function route(
     method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
@@ -79,11 +80,12 @@ export function registerRoutes({
       method,
       url: prefix + path,
       handler: async (req, res) => {
-        const id = (req.params as any)?.id;
-        const args = (req.body as any) || {};
+        const id = (req.params as { id?: string })?.id ?? "";
+        const args = (req.body as Record<string, any>) || {};
+        const query = (req.query as Record<string, any>) || {};
         const key = req.headers["idempotency-key"];
         const cli = req.headers.authorization === `Bearer ${cliToken}`;
-        const response = async () => fn(id, args, req.query, cli);
+        const response = async () => fn(id, args, query, cli);
         if (path.endsWith("/messages") && method === "POST") res.code(202);
         if (path === "/conversations" && method === "POST") res.code(201);
         if (
@@ -99,10 +101,12 @@ export function registerRoutes({
         const hash = digest([method, req.url, args]);
         const cached = s.db
           .prepare("SELECT * FROM requests WHERE key=?")
-          .get("op:" + key);
+          .get("op:" + key) as
+          | { hash: string; response: string }
+          | undefined;
         if (cached) {
           ensure(cached.hash === hash, "请求编号冲突", 409);
-          return JSON.parse(String(cached.response));
+          return JSON.parse(cached.response);
         }
         ensure(!pending.has(key), "请求处理中", 409);
         pending.add(key);
@@ -117,14 +121,22 @@ export function registerRoutes({
     });
   }
   const pending = new Set<string>();
-  route("GET", "/projects/default/usage", () => ({
-    bytes: workspaceUsage(
-      verifyWorkspace(s, "main", projectWorkspace(defaultProject(s))!),
-    ),
-  }));
+  route("GET", "/projects/default/usage", () => {
+    const workspace = core.projects.workspace(defaultProject(s).id);
+    ensure(workspace, "Default project workspace is unavailable");
+    return { bytes: workspaceUsage(workspace.root) };
+  });
   route("GET", "/profile/:id", (id) => readProfile(s, id));
-  route("PATCH", "/profile/:id", (id, body) => writeProfile(s, id, body));
-  route("GET", "/inbox", (_, __, q) => inboxPage(s, q.filter, q.before));
+  route("PATCH", "/profile/:id", (id, body) =>
+    writeProfile(
+      s,
+      id,
+      z.object({ text: z.string(), version: z.string() }).parse(body),
+    ),
+  );
+  route("GET", "/inbox", (_, __, query) =>
+    inboxPage(s, query.filter, query.before),
+  );
   route("GET", "/inbox/:id", (id) => inboxItem(s, id));
   route("GET", "/shell", () => core.shell());
   route("GET", "/work", () => core.work());
@@ -178,83 +190,105 @@ export function registerRoutes({
     const newItems = await core.feeds.poll(body.id, { force: true });
     return { newItems, count: newItems.length };
   });
-  route("GET", "/feeds/:id/items", (id, _, q) => ({
+  route("GET", "/feeds/:id/items", (id, _, query) => ({
     items: core.feeds.readItems(
       id === "all" ? undefined : id,
-      Number(q.limit || 20),
+      Number(query.limit || 20),
     ),
   }));
-  route("GET", "/conversations", (_, _body, q) => {
-    const ids = q.q ? s.search(q.q, undefined, 200).map((m) => m.chat) : [];
+  route("GET", "/projects", () => core.projects.list());
+  route("GET", "/projects/:id", (id) => core.projects.get(id));
+  route("GET", "/conversations", (_, __, query) => {
+    const ids = query.q
+      ? s.search(String(query.q), undefined, 200).map((m) => m.conversationId)
+      : [];
     return core
       .shell()
-      .chats.filter(
-        (c) =>
-          !!c.archived === (q.archived === "true") &&
-          (!q.parentId || c.parentId === q.parentId) &&
-          (!q.projectId || c.projectId === q.projectId) &&
-          (!q.q || c.title.includes(q.q) || ids.includes(c.id)),
+      .conversations.filter(
+        (conversation) =>
+          !!conversation.archived === (query.archived === "true") &&
+          (!query.parentId || conversation.parentId === query.parentId) &&
+          (!query.projectId || conversation.projectId === query.projectId) &&
+          (!query.q ||
+            conversation.title.includes(String(query.q)) ||
+            ids.includes(conversation.id)),
       );
   });
   route("POST", "/conversations", (_, body) => {
     if (body.backend) backend(core, body.backend);
-    const c = core.chats.new(body);
+    const conversation = core.conversations.new(body);
     core.scheduleDrain();
-    return { id: c.id, conversationId: c.id, revision: c.revision };
+    return {
+      id: conversation.id,
+      conversationId: conversation.id,
+      revision: conversation.revision,
+    };
   });
-  route("GET", "/conversations/:id", (id) => s.need(id, "chat"));
-  route("POST", "/conversations/:id/project", (id, args) =>
-    sanitize(core.chats.chooseProject(id, args)),
-  );
-  route("GET", "/conversations/new/options", (_id, _body, q) => {
-    if (!q.backend) return {};
-    return core.runtime.options(backend(core, q.backend), q.model || undefined);
+  route("GET", "/conversations/:id", (id) => {
+    const conversation = s.need(id, "conversation");
+    return {
+      ...conversation,
+      seed: core.conversations.seed(id) ?? null,
+    };
+  });
+  route("GET", "/conversations/new/options", (_id, _body, query) => {
+    if (!query.backend) return {};
+    return core.runtime.options(
+      backend(core, String(query.backend)),
+      query.model || undefined,
+    );
   });
   route("GET", "/conversations/:id/options", (id) => {
-    const chat = s.need(id, "chat");
-    const resolved = resolveChatModel(s.prefs(), chat);
+    const conversation = s.need(id, "conversation");
+    const resolved = resolveConversationModel(s.prefs(), conversation);
     if (!resolved.backend) return {};
     backend(core, resolved.backend);
-    return core.runtime.options(resolved.backend, resolved.model || undefined);
+    return core.runtime.options(
+      resolved.backend,
+      resolved.model || undefined,
+    );
   });
   route("PATCH", "/conversations/:id", (id, args) => {
     if (args.backend) backend(core, args.backend);
-    return sanitize(core.chats.change(id, args));
+    return sanitize(core.conversations.change(id, args));
   });
   route("DELETE", "/conversations/:id", (id, args) => {
     ensure(args.confirmed, "删除前需要确认");
-    core.chats.remove(id, args.expectedRevision);
+    core.conversations.remove(id, args.expectedRevision);
     return { ok: true };
   });
   route("POST", "/conversations/:id/read", (id, args) => {
-    const c = s.need(id, "chat");
-    const seq = Math.min(c.lastSeq || 0, Number(args.throughSeq));
-    if (seq > (c.read || 0)) s.patch(id, { read: seq });
+    const conversation = s.need(id, "conversation");
+    const seq = Math.min(conversation.lastSeq || 0, Number(args.throughSeq));
+    if (seq > (conversation.read || 0)) s.patch(id, { read: seq });
     return { ok: true };
   });
   route("GET", "/conversations/:id/queue", (id) =>
-    s.queue().filter((m) => m.chat === id),
+    s.queue().filter((message) => message.conversationId === id),
   );
-  route("GET", "/conversations/:id/messages", (id, _body, q) => {
-    const c = s.need(id, "chat");
+  route("GET", "/conversations/:id/messages", (id, _body, query) => {
+    const conversation = s.need(id, "conversation");
     const messages = s.messages(
       id,
-      Number(q.beforeSeq) || undefined,
-      Math.min(250, Math.max(1, +q.limit || 100)),
+      Number(query.beforeSeq) || undefined,
+      Math.min(250, Math.max(1, Number(query.limit) || 100)),
     );
     const live = core.live.get(id);
     const turns = activityFor(s, id, messages, live?.id);
-    const resolved = resolveChatModel(s.prefs(), c);
+    const resolved = resolveConversationModel(s.prefs(), conversation);
     const activeBackend = resolved.backend;
-    const external = !!activeBackend && transport(activeBackend) === "acp";
+    const external =
+      !!activeBackend && transport(activeBackend) === "acp";
     let contextWindow: number | undefined;
     try {
       contextWindow = core.runtime.window(activeBackend);
-    } catch {}
+    } catch {
+      contextWindow = undefined;
+    }
     return {
       messages: messages.map((row) => ({
         ...row,
-        reference: core.chats.reference(row),
+        reference: core.conversations.reference(row),
         activity: turns.get(activityId(row) ?? ""),
       })),
       live: live ? { ...live, activity: turns.get(live.id) } : null,
@@ -264,8 +298,8 @@ export function registerRoutes({
         model: resolved.model,
       }),
       cursor: s.cursor(),
-      historyRevision: c.historyRevision || 0,
-      revision: c.revision,
+      historyRevision: conversation.historyRevision || 0,
+      revision: conversation.revision,
     };
   });
   route("POST", "/conversations/:id/messages", (id, body, _query, cli) => {
@@ -273,38 +307,47 @@ export function registerRoutes({
     return core.submit(id, body, cli ? "cli" : "web");
   });
   route("POST", "/conversations/:id/rewind", (id, body, _query, cli) => {
-    ensure(!cli, "请在网页中修改聊天", 403);
-    const result = core.chats.rewind(id, body);
+    ensure(!cli, "请在网页中修改对话", 403);
+    const result = core.conversations.rewind(id, body);
     if (result.messageId) core.scheduleDrain();
     return result;
   });
   route("GET", "/messages/:id", (id) => {
-    const msg = s.msg(id);
-    const run = s.all("run", msg.chat).find((r) => r.messageId === id);
+    const message = s.msg(id);
+    const run = s
+      .all("run", message.conversationId)
+      .find((item) => item.messageId === id);
     return {
-      msg,
+      msg: message,
       run,
-      response: run?.response ? (s.findMessage(run.response) ?? null) : null,
+      response: run?.response
+        ? (s.findMessage(String(run.response)) ?? null)
+        : null,
       approval:
         run?.status === "running"
           ? s
-              .all("approval", msg.chat, 100)
+              .all("approval", message.conversationId, 100)
               .find(
-                (a) => a.status === "pending" && a.details?.runId === run.id,
+                (approval) =>
+                  approval.status === "pending" &&
+                  approval.details?.runId === run.id,
               )
           : undefined,
     };
   });
-  route("GET", "/search", (_, _body, q) =>
-    s.search(String(q.q || "").slice(0, 200), q.chat),
+  route("GET", "/search", (_, _body, query) =>
+    s.search(
+      String(query.q || "").slice(0, 200),
+      query.conversationId ? String(query.conversationId) : undefined,
+    ),
   );
   route("GET", "/commands", () => commands);
   route("POST", "/commands", (_, body, _query, cli) => {
-    ensure(!cli || !body.text.trim().startsWith("/chat"), "聊天管理请使用 Web");
+    ensure(!cli || !String(body.text).trim().startsWith("/chat"), "对话管理请使用 Web");
     return slash(
       core,
-      cli ? "main" : body.chat || "main",
-      body.text,
+      cli ? "main" : String(body.conversationId || "main"),
+      String(body.text || ""),
       body.confirmed,
       body.confirmation,
     );
@@ -312,28 +355,28 @@ export function registerRoutes({
   route("POST", "/actions", async (_, body) => {
     const result = await action(
       core,
-      body.chat || "main",
-      body.op,
+      String(body.conversationId || "main"),
+      String(body.op || ""),
       body.args || {},
     );
     core.scheduleDrain();
     return result;
   });
   route("GET", "/learning/:id", (id) => {
-    s.need(id, "chat");
+    s.need(id, "conversation");
     return s.all("learningReport", id, 30);
   });
   route("GET", "/memory/:id/index", (id) => core.memory.catalog(id));
-  route("GET", "/memory/:id", (id, _, q) =>
+  route("GET", "/memory/:id", (id, _, query) =>
     core.memory.page(id, {
-      status: q.status,
-      query: q.q,
-      offset: Number(q.offset || 0),
-      limit: Number(q.limit || 20),
+      status: query.status,
+      query: query.q,
+      offset: Number(query.offset || 0),
+      limit: Number(query.limit || 20),
     }),
   );
-  route("GET", "/memory/:id/ledger", (chat) =>
-    ledger(core.memory, chat, core.tree.rules()),
+  route("GET", "/memory/:id/ledger", (conversationId) =>
+    ledger(core.memory, conversationId, core.tree.rules()),
   );
   route("GET", "/tree", () => core.tree.overview());
   route("GET", "/tree/commits", (_, __, query) => {
@@ -365,9 +408,9 @@ export function registerRoutes({
     });
   });
   route("POST", "/tree/simulate", (_id, args) => {
-    const { chat, phase, on, facts } = z
+    const { conversationId, phase, on, facts } = z
       .object({
-        chat: z.string(),
+        conversationId: z.string(),
         phase: z.enum([...phaseIds, "approval"]),
         on: z.string().min(1),
         facts: z.record(z.string(), z.unknown()),
@@ -375,14 +418,16 @@ export function registerRoutes({
       .parse(args);
     const now = typeof facts.now === "number" ? facts.now : Date.now();
     const defaults =
-      phase === "event" && on === "clock.tick" ? learningFacts(core, now) : {};
+      phase === "event" && on === "clock.tick"
+        ? learningFacts(core, now)
+        : {};
     const { run } = program(
       core.tree,
       phase,
       on,
-      chat,
+      conversationId,
       {
-        ...blackboard(s, chat, now, core.live.has(chat)),
+        ...blackboard(s, conversationId, now, core.live.has(conversationId)),
         ...defaults,
         ...facts,
       },
@@ -399,31 +444,41 @@ export function registerRoutes({
   route("GET", "/skills/:id/evidence", (id) => {
     s.need(id, "skill");
     return [...s.all("skillRun"), ...s.all("skillTest")]
-      .filter((r) => r.skill === id)
+      .filter((row) => row.skill === id)
       .sort((left, right) => right.created - left.created)
       .slice(0, 30);
   });
   route("GET", "/skills/:id/versions", (id) =>
-    s.all("skill").filter((r) => r.skillId === s.need(id, "skill").skillId),
+    s
+      .all("skill")
+      .filter((row) => row.skillId === s.need(id, "skill").skillId),
   );
   for (const kind of ["task", "run", "skill", "approval"])
     route("GET", `/${kind}s/:id`, (id) => s.need(id, kind));
+  route("GET", "/tasks/:id/activity", (id) => taskActivity(s, id));
+  route("GET", "/tasks/:id/view", (id) =>
+    taskView(s.need(id, "task"), s.prefs().timezone),
+  );
   route("GET", "/connectors/:id", (id) => core.mcp.detail(id));
   app.post(prefix + "/connectors/:id/oauth/start", async (req: any) => {
     const host = req.headers.host;
     const redirectUri = `http://${host}/oauth/mcp/callback`;
     return core.mcp.startOAuth(req.params.id, redirectUri);
   });
-  route("GET", "/tasks/:id/activity", (id) => taskActivity(s, id));
   route("GET", "/context/:id", (id) => s.need(id, "run").context || {});
   route("POST", "/runs/:id/cancel", (id) => {
-    const r = s.need(id, "run");
-    core.stopTurn(r.chat, id);
+    const run = s.need(id, "run");
+    core.stopTurn(String(run.conversationId), id);
     return { ok: true };
   });
   route("POST", "/runs/:id/steer", (id, body) => {
-    const r = s.need(id, "run");
-    return core.submit(r.chat, { ...body, mode: "steer" }, "web", id);
+    const run = s.need(id, "run");
+    return core.submit(
+      String(run.conversationId),
+      { ...body, mode: "steer" },
+      "web",
+      id,
+    );
   });
   route("POST", "/approvals/:id/decision", (id, body) => {
     const { allow, hash, expectedRevision, persist } = z

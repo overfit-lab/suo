@@ -213,16 +213,18 @@ export function deriveProbeForItem(
           : defaultOnForPhase[phase]);
   const text = typeof facts.event?.text === "string" ? facts.event.text : "";
   if (facts.event?.text !== undefined) delete facts.event.text;
-  const contextKind = (facts.context?.kind ?? "chat") as ContextKind;
+  const contextKind = (facts.context?.kind ?? "conversation") as ContextKind;
   if (facts.context && Object.keys(facts.context).length <= 1)
     delete facts.context;
   const permission =
-    typeof facts.chat?.permission === "string" ? facts.chat.permission : "";
-  const shared = Boolean(facts.chat?.shared);
-  if (facts.chat) {
-    delete facts.chat.permission;
-    delete facts.chat.shared;
-    if (!Object.keys(facts.chat).length) delete facts.chat;
+    typeof facts.conversation?.permission === "string"
+      ? facts.conversation.permission
+      : "";
+  const shared = facts.conversation?.visibility === "shared";
+  if (facts.conversation) {
+    delete facts.conversation.permission;
+    delete facts.conversation.visibility;
+    if (!Object.keys(facts.conversation).length) delete facts.conversation;
   }
   if (facts.event && !Object.keys(facts.event).length) delete facts.event;
   return { phase, on, text, contextKind, permission, shared, facts };

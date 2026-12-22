@@ -3,8 +3,6 @@ import { createHash } from "node:crypto";
 import { digest, type Store } from "../storage/index.ts";
 import type { Message } from "../contracts/index.ts";
 
-// A rolling fingerprint of exactly the rows visible to the model, including
-// resolved references. Rewinds and withdrawals invalidate it.
 export function historyFor<T extends { id: string }>(
   s: Store,
   current: Message,
@@ -12,10 +10,10 @@ export function historyFor<T extends { id: string }>(
   render: (row: Message) => T,
   window?: number,
 ) {
-  const { chat, id } = current;
-  const key = "recap_" + digest([chat, "all"]);
+  const { conversationId, id } = current;
+  const key = "recap_" + digest([conversationId, "all"]);
   function* read(from: number, through?: number, exclude = id) {
-    yield* s.history(chat, exclude, from, through);
+    yield* s.history(conversationId, exclude, from, through);
   }
   const signature = (through: number, exclude = id, steerRun?: string) => {
     const hash = createHash("sha256");
@@ -47,8 +45,6 @@ export function historyFor<T extends { id: string }>(
     remaining -= textTokens(JSON.stringify(info));
   }
   history.reverse();
-  // Only completed summaries of history enter storage. Validate the prefix
-  // again in case the user changed it while the model was working.
   const save = (last: string, text: string) => {
     const end = history.findIndex((row) => row.id === last);
     const source = s.findMessage(last);
@@ -60,15 +56,22 @@ export function historyFor<T extends { id: string }>(
     )
       return;
     const through = source.seq;
-    let i = end;
+    let index = end;
     for (const row of read(cached?.through ?? after, through)) {
-      if (i < 0) break;
-      if (JSON.stringify(render(row)) !== JSON.stringify(history[i--])) return;
+      if (index < 0) break;
+      if (JSON.stringify(render(row)) !== JSON.stringify(history[index--]))
+        return;
     }
-    if (i < 0)
+    if (index < 0)
       s.put(
         "recap",
-        { chat, after, through, text, signature: signature(through) },
+        {
+          conversationId,
+          after,
+          through,
+          text,
+          signature: signature(through),
+        },
         key,
       );
   };

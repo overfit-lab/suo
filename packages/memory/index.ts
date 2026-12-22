@@ -1,4 +1,3 @@
-import { executionChat } from "../context/projectScope.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { z } from "zod";
 import { Store, digest, ensure, uid } from "../storage/index.ts";
@@ -16,122 +15,122 @@ import { SearchIndex } from "./search.ts";
 import { enqueue } from "../events/index.ts";
 import { retract } from "./retract.ts";
 import { rememberChange } from "../learning/state.ts";
-
-const priority = { scoped: 4, project: 3, private: 2, chat: 1 };
 import { hotView, type MemoryUsage } from "./context.ts";
-import { includeArchive, readOffset } from "../tools/fields.ts";
-export const memoryInput = {
-  title: bodySchema,
-  key: keySchema.optional(),
-  scope: scopes.optional(),
-};
-export const queryInput = {
-  query: z
-    .string()
-    .trim()
-    .max(500)
-    .default("")
-    .describe("Keywords; empty lists index"),
-  includeArchive,
-  offset: readOffset(),
-  limit: z.number().int().min(1).max(100).default(20),
-};
-const clock = () => Date.now() / 1000;
+import { clock, memoryInput, priority, queryInput } from "./inputs.ts";
+
+export { memoryInput, queryInput } from "./inputs.ts";
+
 export class Memory {
   files: Files;
   store: Store;
   index = new SearchIndex();
+
   constructor(store: Store) {
     this.store = store;
     this.files = new Files(store.home);
   }
-  private location(chat: string, scope: Head["scope"]) {
-    const project = executionChat(this.store, chat).projectId;
+
+  private conversation(conversationId: string) {
+    return this.store.need(conversationId, "conversation");
+  }
+
+  private isShared(conversationId: string) {
+    return this.conversation(conversationId).visibility === "shared";
+  }
+
+  private location(conversationId: string, scope: Head["scope"]) {
+    const conversation = this.conversation(conversationId);
+    const project = conversation.projectId;
     ensure(
-      scope !== "project" ||
-        (project && this.store.get(project)?.kind === "project"),
+      scope !== "project" || (project && this.store.get(project)?.kind === "project"),
       "Link a project first",
     );
     return {
       scope,
       project: scope === "project" ? project : undefined,
-      chat: scope === "chat" ? chat : undefined,
+      conversation: scope === "conversation" ? conversationId : undefined,
     };
   }
+
   private visible(
-    chat: string,
-    r: Entry,
-    current = executionChat(this.store, chat),
+    conversationId: string,
+    entry: Entry,
+    current = this.conversation(conversationId),
   ) {
-    if (current.shared && !r.outline && r.visibility === "private")
+    if (current.visibility === "shared" && !entry.outline && entry.visibility === "private")
       return false;
-    return r.scope === "project"
-      ? r.project === current.projectId
-      : r.scope !== "chat" || r.chat === chat;
+    return entry.scope === "project"
+      ? entry.project === current.projectId
+      : entry.scope !== "conversation" ||
+          entry.conversation === conversationId;
   }
-  private rows(chat?: string, includeArchive = false, owner = false) {
+
+  private rows(conversationId?: string, includeArchive = false, owner = false) {
     this.files.refresh();
-    const current = chat ? executionChat(this.store, chat) : undefined;
+    const current = conversationId
+      ? this.conversation(conversationId)
+      : undefined;
     return [...this.files.entries.values()]
       .filter(
-        (r) =>
-          (includeArchive || !r.archived) &&
-          (owner || r.status === "confirmed") &&
-          (!chat || this.visible(chat, r, current)),
+        (entry) =>
+          (includeArchive || !entry.archived) &&
+          (owner || entry.status === "confirmed") &&
+          (!conversationId ||
+            this.visible(conversationId, entry, current)),
       )
-      .sort((a, b) => b.updated - a.updated);
+      .sort((left, right) => right.updated - left.updated);
   }
+
   private status(row: Entry) {
     return row.archived ? "archived" : row.status;
   }
-  private view(
-    r: Entry,
-    includeBody = true,
-    shared = false,
-    hotIds?: ReadonlySet<string>,
-  ): Item {
-    const use = this.store.get("use_" + r.id);
-    const tier = r.archived
+
+  private view(row: Entry, includeBody = true, shared = false, hotIds?: ReadonlySet<string>): Item {
+    const use = this.store.get("use_" + row.id);
+    const tier = row.archived
       ? "archived"
-      : r.scope === "scoped"
+      : row.scope === "scoped"
         ? "scoped"
-        : r.pinned && (!hotIds || hotIds.has(r.id))
+        : row.pinned && (!hotIds || hotIds.has(row.id))
           ? "pinned"
-          : hotIds?.has(r.id)
+          : hotIds?.has(row.id)
             ? "hot"
             : "cold";
     return {
-      id: r.id,
+      id: row.id,
       kind: "memory",
-      key: r.key,
-      name: r.generated_key ? undefined : r.key,
-      address: r.address,
-      scope: r.scope,
-      project: r.project,
-      chat: r.chat || "",
-      status: this.status(r),
-      pinned: !!r.pinned,
+      conversationId: row.conversation || "",
+      key: row.key,
+      name: row.generated_key ? undefined : row.key,
+      address: row.address,
+      scope: row.scope,
+      project: row.project,
+      conversation: row.conversation || "",
+      status: this.status(row),
+      pinned: !!row.pinned,
       tier,
       recallCount: use?.recallCount ?? 0,
-      revision: r.revision,
-      updated: r.updated * 1000,
-      created: (r.recorded_at ?? r.updated) * 1000,
+      revision: row.revision,
+      updated: row.updated * 1000,
+      created: (row.recorded_at ?? row.updated) * 1000,
       title: includeBody
-        ? this.files.text(r, shared)
-        : shared && r.outline
-          ? r.outline
-          : r.preview,
-      source: r.source_message_id,
-      provenance: r.provenance,
+        ? this.files.text(row, shared)
+        : shared && row.outline
+          ? row.outline
+          : row.preview,
+      source: row.source_message_id,
+      provenance: row.provenance,
     };
   }
-  owner(chat?: string, includeArchive = true) {
-    const shared = !!(chat && this.store.need(chat, "chat").shared);
-    return this.rows(chat, includeArchive, true).map((r) =>
-      this.view(r, true, shared),
+
+  owner(conversationId?: string, includeArchive = true) {
+    const shared = !!(conversationId && this.isShared(conversationId));
+    return this.rows(conversationId, includeArchive, true).map((row) =>
+      this.view(row, true, shared),
     );
   }
-  page(chat: string, query: unknown) {
+
+  page(conversationId: string, query: unknown) {
     const {
       offset,
       limit,
@@ -143,22 +142,25 @@ export class Memory {
         status: z.enum(["confirmed", "proposed", "archived"]).optional(),
       })
       .parse(query);
-    const shared = !!this.store.need(chat, "chat").shared;
-    const allVisible = this.rows(chat, true, true);
-    const confirmed = allVisible.filter((r) => r.status === "confirmed");
+    const shared = this.isShared(conversationId);
+    const allVisible = this.rows(conversationId, true, true);
+    const confirmed = allVisible.filter(
+      (row) => row.status === "confirmed",
+    );
     const hotIds = new Set(
       hotView(this.files, confirmed, shared, this.usageMap(confirmed)).kept.keys(),
     );
     const rows = allVisible
       .filter((row) => !status || this.status(row) === status)
       .sort(
-        (a, b) =>
-          Number(!!b.pinned) - Number(!!a.pinned) || b.updated - a.updated,
+        (left, right) =>
+          Number(!!right.pinned) - Number(!!left.pinned) ||
+          right.updated - left.updated,
       );
     const result = term
       ? rows.filter((row) =>
-          [row.key, this.files.text(row, shared)].some((t) =>
-            t.toLowerCase().includes(term.toLowerCase()),
+          [row.key, this.files.text(row, shared)].some((text) =>
+            text.toLowerCase().includes(term.toLowerCase()),
           ),
         )
       : rows;
@@ -166,16 +168,20 @@ export class Memory {
       total: result.length,
       items: result
         .slice(offset, offset + limit)
-        .map((r) => this.view(r, true, shared, hotIds)),
+        .map((row) => this.view(row, true, shared, hotIds)),
       invalidFiles: this.files.errors.length,
     };
   }
-  catalog(chat: string) {
-    const shared = !!this.store.need(chat, "chat").shared;
-    return this.rows(chat, true, true).map((r) => this.view(r, false, shared));
+
+  catalog(conversationId: string) {
+    const shared = this.isShared(conversationId);
+    return this.rows(conversationId, true, true).map((row) =>
+      this.view(row, false, shared),
+    );
   }
-  private usage(r: Entry, via: "hot" | "recall" | "inject") {
-    const key = "use_" + r.id;
+
+  private usage(row: Entry, via: "hot" | "recall" | "inject") {
+    const key = "use_" + row.id;
     const old = this.store.get(key);
     const now = Date.now();
     if (via === "hot") {
@@ -203,6 +209,7 @@ export class Memory {
       key,
     );
   }
+
   private usageMap(rows: Entry[]) {
     const map = new Map<string, MemoryUsage>();
     for (const row of rows) {
@@ -216,69 +223,88 @@ export class Memory {
     }
     return map;
   }
-  recall(chat: string, args: unknown) {
+
+  recall(conversationId: string, args: unknown) {
     const { query, offset, limit, includeArchive } = z
       .object(queryInput)
       .parse(args);
-    const all = this.rows(chat, includeArchive);
-    const shared = !!this.store.need(chat, "chat").shared;
+    const all = this.rows(conversationId, includeArchive);
+    const shared = this.isShared(conversationId);
     const found = query
       ? this.index.search(this.files, all, query, shared)
       : all;
     return {
       total: found.length,
-      items: found.slice(offset, offset + limit).map((r) => {
+      items: found.slice(offset, offset + limit).map((row) => {
         if (!query) {
-          const { title, ...meta } = this.view(r, false);
+          const { title, ...meta } = this.view(row, false);
           return meta;
         }
-        this.usage(r, "recall");
-        return this.view(r, true, shared);
+        this.usage(row, "recall");
+        return this.view(row, true, shared);
       }),
     };
   }
-  resolve(chat: string, ref: string, includeArchive = false) {
-    const direct = this.files.byAddress.get(ref) || this.files.entries.get(ref);
+
+  resolve(
+    conversationId: string,
+    ref: string,
+    includeArchive = false,
+  ) {
+    const direct =
+      this.files.byAddress.get(ref) || this.files.entries.get(ref);
     const candidates = direct
       ? [direct]
       : [...this.files.entries.values()]
-          .filter((r) => r.key === ref)
-          .sort((a, b) => priority[b.scope] - priority[a.scope]);
+          .filter((row) => row.key === ref)
+          .sort((left, right) => priority[right.scope] - priority[left.scope]);
     return candidates.find(
-      (r) =>
-        r.status === "confirmed" &&
-        (includeArchive || !r.archived) &&
-        this.visible(chat, r),
+      (row) =>
+        row.status === "confirmed" &&
+        (includeArchive || !row.archived) &&
+        this.visible(conversationId, row),
     );
   }
-  get(chat: string, ref: string, includeArchive = false) {
+
+  get(
+    conversationId: string,
+    ref: string,
+    includeArchive = false,
+  ) {
     this.files.refresh();
-    const row = this.resolve(chat, ref, includeArchive);
+    const row = this.resolve(conversationId, ref, includeArchive);
     ensure(row, "Select an available memory", 404);
     this.usage(row, "recall");
-    return this.view(row, true, !!this.store.need(chat, "chat").shared);
+    return this.view(row, true, this.isShared(conversationId));
   }
-  add(chat: string, input: unknown, runId?: string) {
-    ensure(!this.store.need(chat, "chat").shared, "Manage memories in a private chat");
+
+  add(conversationId: string, input: unknown, runId?: string) {
+    ensure(
+      !this.isShared(conversationId),
+      "Manage memories in a private conversation",
+    );
     const args = z.object(memoryInput).parse(input);
     const now = clock();
     const key = args.key || digest(args.title).slice(0, 16);
-    const target = { ...this.location(chat, args.scope || "chat"), key };
+    const target = {
+      ...this.location(conversationId, args.scope || "conversation"),
+      key,
+    };
     this.files.refresh();
     const old = this.files.byAddress.get(address(target));
     if (old) {
       ensure(
-        this.visible(chat, old) &&
+        this.visible(conversationId, old) &&
           !old.archived &&
           this.files.read(old).body === args.title,
         "Memory already exists; check it before updating",
         409,
       );
       if (!runId && old.status === "proposed") {
-        this.change(chat, "confirm", { id: old.id });
-        return this.get(chat, old.id);
+        this.change(conversationId, "confirm", { id: old.id });
+        return this.get(conversationId, old.id);
       }
-      return this.view(old, true, !!this.store.need(chat, "chat").shared);
+      return this.view(old, true, this.isShared(conversationId));
     }
     const row = this.files.write(
       {
@@ -286,8 +312,10 @@ export class Memory {
         id: uid("memory"),
         revision: 1,
         generated_key: !args.key,
-        source: chat,
-        source_message_id: runId ? this.store.get(runId)?.messageId : undefined,
+        source: conversationId,
+        source_message_id: runId
+          ? this.store.get(runId)?.messageId
+          : undefined,
         recorded_at: now,
         updated: now,
         visibility: "private",
@@ -296,15 +324,20 @@ export class Memory {
       },
       args.title,
     );
-    return this.changed(chat, row);
+    return this.changed(conversationId, row);
   }
-  private changed(chat: string, row: Entry, confirmed = true) {
+
+  private changed(
+    conversationId: string,
+    row: Entry,
+    confirmed = true,
+  ) {
     this.store.tx(() => {
-      this.store.emit("memory.updated", chat, row.id);
+      this.store.emit("memory.updated", conversationId, row.id);
       if (row.status === "confirmed" && !row.archived)
-        rememberChange(this.store, chat, row.id);
+        rememberChange(this.store, conversationId, row.id);
       if (confirmed && row.status === "confirmed" && !row.archived)
-        enqueue(this.store, chat, {
+        enqueue(this.store, conversationId, {
           kind: "memory.confirmed",
           id: row.id + "_" + row.revision,
           source: "memory",
@@ -313,38 +346,57 @@ export class Memory {
     });
     return this.view(row);
   }
-  change(chat: string, op: string, args: any) {
+
+  change(
+    conversationId: string,
+    op: string,
+    args: Record<string, unknown>,
+  ) {
     this.files.refresh();
-    const r = this.files.entries.get(args.id);
-    ensure(r && this.visible(chat, r), "Select a memory in the current scope");
+    const entryId = String(args.id ?? "");
+    const row = this.files.entries.get(entryId);
+    ensure(
+      row && this.visible(conversationId, row),
+      "Select a memory in the current scope",
+    );
     ensure(
       args.expectedRevision === undefined ||
-        r.revision === args.expectedRevision,
+        row.revision === args.expectedRevision,
       "Memory changed; refresh",
       409,
     );
-    ensure(!this.store.need(chat, "chat").shared, "Manage memories in a private chat");
-    const { head, body } = this.files.read(r);
+    ensure(
+      !this.isShared(conversationId),
+      "Manage memories in a private conversation",
+    );
+    const { head, body } = this.files.read(row);
     if (op === "forget") {
       this.store.tx(() => {
         invalidateSessions(this.store);
         if (
           head.source_message_id &&
-          this.store.findMessage(head.source_message_id)?.chat === head.source
+          this.store.findMessage(head.source_message_id)?.conversationId ===
+            head.source
         )
           retract(this.store, head.source_message_id);
-        if (this.store.get("use_" + r.id)) this.store.del("use_" + r.id);
-        this.store.emit("memory.forgotten", chat, r.id);
+        if (this.store.get("use_" + row.id))
+          this.store.del("use_" + row.id);
+        this.store.emit("memory.forgotten", conversationId, row.id);
       });
-      this.index.forget(this.files, r.id);
-      this.files.remove(r);
+      this.index.forget(this.files, row.id);
+      this.files.remove(row);
       return { ok: true };
     }
     const now = clock();
-    const next = { ...head, id: r.id, revision: r.revision + 1, updated: now };
+    const next = {
+      ...head,
+      id: row.id,
+      revision: row.revision + 1,
+      updated: now,
+    };
     let text = body;
     if (op === "confirm") {
-      ensure(r.status === "proposed", "Select a proposed memory");
+      ensure(row.status === "proposed", "Select a proposed memory");
       Object.assign(next, {
         status: "confirmed",
         provenance: "owner_verified",
@@ -357,7 +409,7 @@ export class Memory {
     } else if (op === "restore") delete next.archived_at;
     else if (op === "pin") {
       ensure(
-        r.status === "confirmed" && !r.archived && r.scope !== "scoped",
+        row.status === "confirmed" && !row.archived && row.scope !== "scoped",
         "仅已确认的常用记忆可设为常驻",
       );
       next.pinned = true;
@@ -365,53 +417,61 @@ export class Memory {
     else if (op === "update") text = bodySchema.parse(args.title);
     else if (op === "move") {
       const targetScope = scopes.parse(args.scope);
-      Object.assign(next, this.location(chat, targetScope), {
-        key: keySchema.parse(args.key ?? r.key),
-        generated_key: args.key ? false : r.generated_key,
+      Object.assign(next, this.location(conversationId, targetScope), {
+        key: keySchema.parse(args.key ?? row.key),
+        generated_key: args.key ? false : row.generated_key,
       });
       if (targetScope === "scoped") delete next.pinned;
       const conflict = this.files.byAddress.get(address(next));
-      ensure(!conflict || conflict.id === r.id, "A memory with that key already exists at the destination", 409);
+      ensure(
+        !conflict || conflict.id === row.id,
+        "A memory with that key already exists at the destination",
+        409,
+      );
     } else throw new Error("Select a memory operation");
     return this.changed(
-      chat,
-      this.files.write(next, text, r),
+      conversationId,
+      this.files.write(next, text, row),
       op === "confirm",
     );
   }
-  pressure(chat: string, changes: string[]) {
-    const rows = this.rows(chat);
+
+  pressure(conversationId: string, changes: string[]) {
+    const rows = this.rows(conversationId);
     const changed = new Set(changes);
-    const current = this.store.need(chat, "chat");
+    const current = this.conversation(conversationId);
     return {
-      count: rows.filter((r) => changed.has(r.id)).length,
-      pressure: hotView(this.files, rows, !!current.shared, this.usageMap(rows))
-        .pressure,
+      count: rows.filter((row) => changed.has(row.id)).length,
+      pressure: hotView(
+        this.files,
+        rows,
+        current.visibility === "shared",
+        this.usageMap(rows),
+      ).pressure,
     };
   }
-  hot(chat: string, refs: string[] = []) {
-    const rows = this.rows(chat, true);
-    const current = this.store.need(chat, "chat");
+
+  hot(conversationId: string, refs: string[] = []) {
+    const rows = this.rows(conversationId, true);
+    const current = this.conversation(conversationId);
+    const shared = current.visibility === "shared";
     const { kept, memoryIndex } = hotView(
       this.files,
       rows,
-      !!current.shared,
+      shared,
       this.usageMap(rows),
     );
     for (const id of kept.keys())
       this.usage(this.files.entries.get(id)!, "hot");
     const unavailable: string[] = [];
     for (const ref of new Set(refs)) {
-      const row = this.resolve(chat, ref);
+      const row = this.resolve(conversationId, ref);
       if (!row) {
-        unavailable.push(this.store.get(chat)?.shared ? "Memory unavailable" : ref);
+        unavailable.push(shared ? "Memory unavailable" : ref);
         continue;
       }
       if (kept.has(row.id)) continue;
-      kept.set(
-        row.id,
-        `[${row.address}] ${this.files.text(row, !!current.shared)}`,
-      );
+      kept.set(row.id, `[${row.address}] ${this.files.text(row, shared)}`);
       this.usage(row, "inject");
     }
     return {
@@ -420,12 +480,17 @@ export class Memory {
       unavailable: unavailable.length ? unavailable : undefined,
     };
   }
-  removeChat(chat: string) {
-    for (const r of this.rows(undefined, true, true))
-      if (r.scope === "chat" && r.chat === chat) {
-        if (this.store.get("use_" + r.id)) this.store.del("use_" + r.id);
-        this.index.forget(this.files, r.id);
-        this.files.remove(r);
+
+  removeConversation(conversationId: string) {
+    for (const row of this.rows(undefined, true, true))
+      if (
+        row.scope === "conversation" &&
+        row.conversation === conversationId
+      ) {
+        if (this.store.get("use_" + row.id))
+          this.store.del("use_" + row.id);
+        this.index.forget(this.files, row.id);
+        this.files.remove(row);
       }
   }
 }

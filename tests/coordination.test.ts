@@ -37,15 +37,15 @@ test(
         return reply([
           { name: "time_get" },
           {
-            name: "task_create",
+            name: "create_task",
             args: {
               title: "查资料",
               goal: "查公开资料",
-              access: { web: true },
+              capability: { web: true },
             },
           },
         ]);
-      if (!names.includes("task_create")) return reply("共 27 条");
+      if (!names.includes("create_task")) return reply("共 27 条");
       return reply(
         body.messages.at(-1)?.role === "tool"
           ? "资料查好后我会汇报"
@@ -60,13 +60,8 @@ test(
       );
       assert.equal(core.s.messages("main").at(-1)?.text, "资料查好后我会汇报");
       const tools = requests[0].tools!.map((tool) => tool.function.name);
-      assert.ok(tools.includes("task_create") && tools.includes("tool_search"));
-      for (const name of [
-        "bash",
-        "workspace_request",
-        "web_search",
-        "codemode",
-      ])
+      assert.ok(tools.includes("create_task") && tools.includes("tool_search"));
+      for (const name of ["bash", "web_search", "codemode"])
         assert.ok(tools.includes(name));
       assert.ok(
         requests.some(
@@ -92,9 +87,9 @@ test(
     assert.equal(
       requests.filter(
         (request) =>
-          !request.tools?.some((t) =>
-            ["task_create", "result_submit"].includes(t.function.name),
-          ),
+            !request.tools?.some((t) =>
+              ["create_task", "result_submit"].includes(t.function.name),
+            ),
       ).length,
       1,
     );
@@ -109,8 +104,8 @@ test("an active worker receives a new instruction once while a sibling can be ca
   const updates: string[] = [];
   const release = Promise.withResolvers<void>();
   core.runtime.run = async (request) => {
-    if (request.tools.agent_send) {
-      await request.tools.agent_send.call({ id: first.id, note: "也核对终端" });
+    if (request.tools.task_send) {
+      await request.tools.task_send.call({ id: first.id, note: "也核对终端" });
       await request.tools.task_cancel.call({ id: other.id });
       return "已补充";
     }
@@ -127,12 +122,12 @@ test("an active worker receives a new instruction once while a sibling can be ca
   await tick();
   try {
     await assert.rejects(
-      action(core, core.chats.new({}).id, "task.control", {
+      action(core, core.conversations.new({}).id, "task.control", {
         id: first.id,
         operation: "send",
         note: "越界",
       }),
-      /本聊天/,
+      /本对话/,
     );
     core.submit("main", input("补充"), "web");
     await tick();
@@ -175,13 +170,18 @@ test("sub chats report as a batch and independent chats keep their results", asy
       reports.push(request);
       return "汇总完毕";
     }
-    if (!request.tools.task_create) return original(request);
-    for (const [title, relation] of [
-      ["甲", "sub"],
-      ["乙", "sub"],
-      ["丙", "new"],
+    if (!request.tools.create_task) {
+      if (request.tools.result_submit) {
+        await request.tools.result_submit.call({ summary: request.input });
+      }
+      return request.input;
+    }
+    for (const [title, notify] of [
+      ["甲", "on_all_done"],
+      ["乙", "on_all_done"],
+      ["丙", "none"],
     ])
-      await request.tools.task_create.call({ title, relation, goal: title });
+      await request.tools.create_task.call({ title, notify, goal: title });
     return "已交办";
   };
   core.submit("main", input("分头处理"), "web");
@@ -190,8 +190,7 @@ test("sub chats report as a batch and independent chats keep their results", asy
   await idle(core);
   const tasks = core.s.all("task");
   assert.equal(tasks.length, 3);
-  for (const task of tasks)
-    assert.equal(core.s.messages(task.targetChat).at(-1)?.text, task.result);
+  for (const task of tasks) assert.equal(task.result, task.title);
   assert.equal(reports.length, 1);
   assert.deepEqual(reports[0].context.reports?.map((row) => row.title).sort(), [
     "乙",
@@ -251,7 +250,8 @@ test("a question can resume its task before a stale report is sent, and note and
   await core.poll();
   await idle(core);
   assert.equal(reports.length, 1);
-  assert.match(reports[0].context.reports![0].result, /哪个平台\n终端/);
+  assert.match(reports[0].context.reports![0].result, /终端/);
+  assert.equal(core.s.need(task.id).question, null);
   assert.ok(
     !core.s.messages("main").some((message) => message.text.includes("none")),
   );
@@ -259,7 +259,7 @@ test("a question can resume its task before a stale report is sent, and note and
 
 test("steering carries attachments and queued messages can be edited and steered without stopping active turns", async (ctx) => {
   const { core } = fixture(ctx);
-  const file = core.chats.file("main", "资料.txt", Buffer.from("内容"));
+  const file = core.conversations.file("main", "资料.txt", Buffer.from("内容"));
   const worker = core.task("main", "后台工作", { auto: true });
   const release = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();

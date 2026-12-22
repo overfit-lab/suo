@@ -15,8 +15,8 @@ function connect(core: Suo, mode = "resume") {
     ];
 }
 async function turn(core: Suo, assistant: string, text: string) {
-  core.chats.change("main", { backend: assistant });
-  const { messageId } = core.chats.send("main", input(text));
+  core.conversations.change("main", { backend: assistant });
+  const { messageId } = core.conversations.send("main", input(text));
   await core.turn(core.s.msg(messageId));
   const answer = core.s.messages("main").at(-1)!;
   assert.equal(core.s.msg(messageId).status, "done", answer.text);
@@ -46,10 +46,10 @@ test("same assistant resumes across restart while switching assistants rebuilds 
   );
   // Corrupting local Pi sqlite falls back to full visible history.
   const local = reopened.s
-    .all("nativeSession")
+    .all("runtimeSession")
     .find((item) => item.backend === backend)!;
   writeFileSync(
-    resolve(reopened.s.home, "sessions", local.folder, "pi.sqlite"),
+    resolve(reopened.s.home, "runtime-sessions", local.folder, "pi.sqlite"),
     "corrupt",
   );
   await turn(reopened, backend, "标签丙");
@@ -58,17 +58,17 @@ test("same assistant resumes across restart while switching assistants rebuilds 
 
   // Switching from Pi to ACP discards the old Pi session and starts cleanly with full history.
   const firstAcp = JSON.parse((await turn(reopened, "codex", "标签丁")).text);
-  assert.equal(reopened.s.all("nativeSession").length, 1);
-  assert.equal(reopened.s.all("nativeSession")[0].backend, "codex");
+  assert.equal(reopened.s.all("runtimeSession").length, 1);
+  assert.equal(reopened.s.all("runtimeSession")[0].backend, "codex");
   assert.ok(firstAcp.history);
   assert.deepEqual(firstAcp.labels, ["标签甲", "标签乙", "标签丙", "标签丁"]);
 
   // Changing permission without switching assistant preserves the ACP session.
-  reopened.chats.change("main", { permission: "ask" });
+  reopened.conversations.change("main", { permission: "ask" });
   const changed = JSON.parse((await turn(reopened, "codex", "继续")).text);
   assert.equal(changed.sessionId, firstAcp.sessionId);
   assert.equal(changed.history, false);
-  reopened.chats.change("main", { permission: "full" });
+  reopened.conversations.change("main", { permission: "full" });
   const next = JSON.parse((await turn(reopened, "codex", "继续")).text);
   assert.equal(next.sessionId, firstAcp.sessionId);
   assert.equal(next.history, false);
@@ -76,14 +76,14 @@ test("same assistant resumes across restart while switching assistants rebuilds 
   // Switching to another ACP assistant discards the previous ACP session and starts fresh.
   const other = JSON.parse((await turn(reopened, "claude", "继续")).text);
   assert.notEqual(other.sessionId, firstAcp.sessionId);
-  assert.equal(reopened.s.all("nativeSession").length, 1);
-  assert.equal(reopened.s.all("nativeSession")[0].backend, "claude");
+  assert.equal(reopened.s.all("runtimeSession").length, 1);
+  assert.equal(reopened.s.all("runtimeSession")[0].backend, "claude");
   assert.ok(other.history);
 
   // Switching back from ACP to Pi starts a clean Pi session with visible history.
   await turn(reopened, backend, "回到内置");
-  assert.equal(reopened.s.all("nativeSession").length, 1);
-  assert.equal(reopened.s.all("nativeSession")[0].backend, backend);
+  assert.equal(reopened.s.all("runtimeSession").length, 1);
+  assert.equal(reopened.s.all("runtimeSession")[0].backend, backend);
   assert.ok(requests.at(-1)!.messages.some((row) => row.content.endsWith("回到内置")));
 });
 
@@ -100,7 +100,7 @@ for (const mode of ["load", "expired"])
     assert.ok(next.methods.includes("session/load"));
     assert.equal(next.history, mode === "expired");
     const anchor = reopened.s.messages("main")[1];
-    reopened.chats.rewind("main", {
+    reopened.conversations.rewind("main", {
       clientMessageId: input("").clientMessageId,
       messageId: anchor.id,
       lastMessageId: second.id,

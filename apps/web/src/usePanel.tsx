@@ -68,11 +68,11 @@ export function usePanel(work: Workspace) {
     任务: allTasks,
     日程: allSchedules.slice().sort((left, right) => left.at - right.at),
     文件: allFiles,
-    已归档: data.chats.filter((row) => row.archived),
+    已归档: data.conversations.filter((row) => row.archived),
   };
   const split = !!submit[panel] && !calendar;
   const rows = (calendar ? schedules : group[panel] || [])
-    .filter((row) => panel !== "文件" || row.chat === chat.id)
+    .filter((row) => panel !== "文件" || row.conversationId === chat.id)
     .filter(
       (row) =>
         !["任务", "日程"].includes(panel) ||
@@ -80,7 +80,7 @@ export function usePanel(work: Workspace) {
         done === ended(row),
     );
   const title = (id: string) =>
-    data.chats.find((row) => row.id === id)?.title || "聊天已删除";
+    data.conversations.find((row) => row.id === id)?.title || "对话已删除";
   const time = (ms: number) => timestamp(ms, data.preferences.timezone);
   const { preferences } = data;
   const agent = chat.backend || preferences["agent.default"];

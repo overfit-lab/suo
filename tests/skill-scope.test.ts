@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { authorizeSkill, fixture } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
-import { registry } from "../packages/tools/index.ts";
+import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 
 const draft = {
@@ -31,8 +31,8 @@ test("shared skills follow the calling project, including discovery, receipts an
     confirmed: true,
     directory: folder,
   });
-  const chat = core.chats.new({ work_in: project.id }).id;
-  const origin = core.chats.new({});
+  const chat = core.conversations.new({ projectId: project.id }).id;
+  const origin = core.conversations.new({});
   const skill = core.skills.learn(origin.id, draft);
   core.s.patch(origin.id, { archived: true });
   const tools = registry(core, chat, uid(), t.signal);
@@ -52,8 +52,8 @@ test("shared skills follow the calling project, including discovery, receipts an
     input: {},
   });
   assert.equal(result.data, "project-only");
-  assert.equal(core.s.all("skillRun")[0].chat, chat);
-  assert.equal(core.s.all("skillTest")[0].chat, chat);
+  assert.equal(core.s.all("skillRun")[0].conversationId, chat);
+  assert.equal(core.s.all("skillTest")[0].conversationId, chat);
   assert.equal(core.s.need(skill.id).enabled, false);
   const revised = await tools.skill_learn.call({ ...draft, priorId: skill.id });
   assert.equal(core.s.need(revised.id).skillId, skill.skillId);

@@ -22,7 +22,7 @@ import {
 } from "./TreeNodes";
 import { TriggerConditions } from "./TreePolicy";
 import {
-  LIFE_CHAT,
+  LIFE_CONVERSATION,
   triggerDefaults,
   type Draft,
 } from "./treeDraft";
@@ -53,7 +53,7 @@ export function TreeNodeForm({
   const { spec } = draft;
   const { phase, on, parent } = spec;
   const value = node!;
-  const scope = LIFE_CHAT;
+  const scope = LIFE_CONVERSATION;
   const setSpec = (fields: Partial<Draft["spec"]>) =>
     update({ ...draft, spec: { ...spec, ...fields } });
   const patch = (fields: Record<string, unknown>) =>

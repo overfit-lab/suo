@@ -1,43 +1,54 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, input, idle } from "./fixture.ts";
 import { ledger } from "../packages/memory/ledger.ts";
+import { action } from "../packages/core/commands.ts";
 
-test("memory recall follows scope, precedence, confirmation and archive visibility", (ctx) => {
+test("memory recall follows scope, precedence, confirmation and archive visibility", async (ctx) => {
   const { core } = fixture(ctx);
   const { s, memory } = core;
-  const project = s.put("project", { title: "demo", binding: "connected" });
-  s.patch("main", { projectId: project.id });
-  const same = core.chats.new({ work_in: project.id });
-  const other = core.chats.new({});
-  for (const scope of ["chat", "private", "project", "scoped"]) {
-    memory.add("main", { scope, key: "语言", title: scope });
-    assert.equal(memory.get("main", "语言").title, scope);
+  const directory = mkdtempSync(join(tmpdir(), "suo-memory-"));
+  ctx.after(() => rmSync(directory, { recursive: true, force: true }));
+  const project = await action(core, "main", "project.add", {
+    title: "demo",
+    directory,
+    confirmed: true,
+  });
+  const base = core.conversations.new({ projectId: project.id });
+  const same = core.conversations.new({ projectId: project.id });
+  const other = core.conversations.new({});
+  for (const scope of ["conversation", "private", "project", "scoped"]) {
+    memory.add(base.id, { scope, key: "语言", title: scope });
+    assert.equal(memory.get(base.id, "语言").title, scope);
   }
-  assert.equal(memory.get(same.id, `project:${project.id}:语言`).title, "project");
+  assert.equal(
+    memory.get(same.id, `project:${project.id}:语言`).title,
+    "project",
+  );
   assert.throws(() => memory.get(other.id, `project:${project.id}:语言`));
-  assert.throws(() => memory.get(same.id, "chat:main:语言"));
-  const mounted = memory.get("main", "scoped:语言");
-  assert.equal(memory.hot("main").memory.length, 3);
-  assert.equal(memory.hot("main", [mounted.id, mounted.id]).memory.length, 4);
-  memory.change("main", "archive", mounted);
-  assert.equal(memory.get("main", "语言").title, "project");
-  assert.throws(() => memory.get("main", mounted.id));
-  assert.equal(memory.recall("main", { includeArchive: true }).total, 4);
-  memory.change("main", "restore", mounted);
+  assert.throws(() => memory.get(same.id, `conversation:${base.id}:语言`));
+  const mounted = memory.get(base.id, "scoped:语言");
+  assert.equal(memory.hot(base.id).memory.length, 3);
+  assert.equal(memory.hot(base.id, [mounted.id, mounted.id]).memory.length, 4);
+  memory.change(base.id, "archive", mounted);
+  assert.equal(memory.get(base.id, "语言").title, "project");
+  assert.throws(() => memory.get(base.id, mounted.id));
+  assert.equal(memory.recall(base.id, { includeArchive: true }).total, 4);
+  memory.change(base.id, "restore", mounted);
   assert.throws(() =>
-    memory.change("main", "update", {
+    memory.change(base.id, "update", {
       ...mounted,
       expectedRevision: mounted.revision,
     }),
   );
-  const proposal = memory.add("main", { title: "待确认内容" }, "agent");
-  assert.equal(memory.recall("main", { query: "待确认" }).total, 0);
-  memory.change("main", "confirm", proposal);
-  assert.equal(memory.recall("main", { query: "待确认" }).total, 1);
-  s.patch(other.id, { shared: true });
+  const proposal = memory.add(base.id, { title: "待确认内容" }, "agent");
+  assert.equal(memory.recall(base.id, { query: "待确认" }).total, 0);
+  memory.change(base.id, "confirm", proposal);
+  assert.equal(memory.recall(base.id, { query: "待确认" }).total, 1);
+  s.patch(other.id, { visibility: "shared" });
   assert.deepEqual(memory.recall(other.id, {}).items, []);
 });
 
@@ -148,7 +159,7 @@ test("markdown edits update multilingual recall and malformed entries stay isola
 test("a context rule mounts a stable memory only when it matches and respects later changes of scope", async (ctx) => {
   const { core } = fixture(ctx);
   const { memory, tree, s } = core;
-  const other = core.chats.new({});
+  const other = core.conversations.new({});
   const row = memory.add("main", {
     scope: "scoped",
     key: "review",
@@ -174,7 +185,7 @@ test("a context rule mounts a stable memory only when it matches and respects la
   assert.equal(inspect().neverTriggered.length, 1);
   core.runtime.run = async (req) => req.context.memory!.join(",") || "空";
   async function request(chat: string, text: string) {
-    core.chats.send(chat, input(text));
+    core.conversations.send(chat, input(text));
     await idle(core);
     return s.messages(chat).at(-1)!.text;
   }
@@ -183,7 +194,7 @@ test("a context rule mounts a stable memory only when it matches and respects la
   assert.deepEqual(inspect().neverTriggered, []);
   memory.change("main", "move", { id: row.id, key: "edited", scope: "scoped" });
   assert.match(await request("main", "审查"), /edited/);
-  memory.change("main", "move", { id: row.id, scope: "chat" });
+  memory.change("main", "move", { id: row.id, scope: "conversation" });
   assert.equal(await request(other.id, "审查"), "空");
   memory.change("main", "archive", row);
   assert.equal(inspect().archived.length, 1);
@@ -194,7 +205,7 @@ test("a context rule mounts a stable memory only when it matches and respects la
 
 test("forgetting removes the source and answer from model context including compacted excerpts", async (ctx) => {
   const { core } = fixture(ctx);
-  const { memory, s, chats } = core;
+  const { memory, s, conversations: chats } = core;
   chats.send("main", input("记住 小满喜欢橙色"));
   await idle(core);
   const row = memory.owner()[0];
@@ -211,8 +222,8 @@ test("forgetting removes the source and answer from model context including comp
 test("private context can use a sealed entry while shared readers see only its public outline", (ctx) => {
   const { core, home } = fixture(ctx);
   const { memory, s } = core;
-  const room = core.chats.new({});
-  s.patch(room.id, { shared: true });
+  const room = core.conversations.new({});
+  s.patch(room.id, { visibility: "shared" });
   writeFileSync(
     join(home, "memory", "plan.md"),
     `---
@@ -259,21 +270,21 @@ test("project memory lends unused context space and archived items remain discov
 
 test("chat memories survive restart and deleting a chat removes only its own memories", async (ctx) => {
   const { core, restart } = fixture(ctx);
-  const chat = core.chats.new({});
+  const chat = core.conversations.new({});
   const title = "原文".repeat(1000);
-  core.memory.add(chat.id, { title, scope: "chat" });
+  core.memory.add(chat.id, { title, scope: "conversation" });
   core.memory.add(chat.id, {
     scope: "private",
     key: "保留",
     title: "独立条目",
   });
   const again = await restart();
-  const parts = again.memory.owner(chat.id).filter((r) => r.scope === "chat");
+  const parts = again.memory.owner(chat.id).filter((r) => r.scope === "conversation");
   assert.deepEqual(
     parts.map((r) => r.title),
     [title],
   );
-  again.chats.remove(chat.id);
+  again.conversations.remove(chat.id);
   assert.deepEqual(
     again.memory.owner().map((r) => r.title),
     ["独立条目"],

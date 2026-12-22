@@ -86,7 +86,7 @@ test("the current time block and message headers share the same timestamp", () =
 
 test("task progress entries carry local timestamps and server-derived relative strings", (ctx) => {
   const { core } = fixture(ctx);
-  const { s, chats } = core;
+  const { s, conversations: chats } = core;
   const task = core.task("main", "整理资料", { goal: "列出目录" });
   const run = s.put("attempt", {
     taskId: task.id,
