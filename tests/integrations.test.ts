@@ -208,7 +208,7 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
     undefined,
   );
   assert.ok(
-    (await core.runtime.options("pi/openai/gpt-5")).effort?.options.some(
+    (await core.runtime.options("pi/openai/gpt-5.4")).effort?.options.some(
       (option) => option.value === "high",
     ),
   );
@@ -258,7 +258,7 @@ test("Pi discovers tools, executes code and edits a rule through streamed tool c
   const signal = AbortSignal.timeout(10000);
   const text = await core.runtime.run({
     runId: uid(),
-    backend: "pi/openai/gpt-5",
+    backend: "pi/openai/gpt-5.4",
     selection: { effort: "high" },
     input: "hello",
     context: {},

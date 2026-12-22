@@ -282,7 +282,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
         {
           models: client.models,
           registry: tools.registry,
-          settings: { toolExecution: "sequential", retry: { enabled: false } },
+          settings: { toolExecution: "sequential" },
         },
         context,
       );

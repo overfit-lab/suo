@@ -134,6 +134,20 @@ test("ordinary provider errors pass through on the first attempt", async (ctx) =
   assert.equal(summaries.length, 0);
 });
 
+test("transient upstream errors retry through Pi and succeed", async (ctx) => {
+  const { run, requests } = conversation(ctx);
+  let calls = 0;
+  const result = await run(() =>
+    ++calls === 1
+      ? failure(
+          "Upstream request failed: [400001] The request is invalid: the request was rejected by an internal MaaS component.",
+        )
+      : reply(answer),
+  );
+  assert.equal(result, answer);
+  assert.equal(requests.length, 2);
+});
+
 test(
   "stopping during a summary aborts it and skips the next model call",
   { timeout: 15000 },

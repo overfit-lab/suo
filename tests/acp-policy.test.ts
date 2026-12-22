@@ -57,7 +57,7 @@ test("local ACP omits duplicate basic file/shell tools and workspace AGENTS.md w
 
   // Pi backend gets file/shell tools and workspace AGENTS.md, and can read SKILL.md directly via read()
   const piTools = registry(core, "main", uid(), t.signal, {
-    backend: "pi/openai/gpt-5",
+    backend: "pi/openai/gpt-5.4",
   });
   assert.ok(piTools.read);
   assert.ok(piTools.write);

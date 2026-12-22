@@ -367,11 +367,11 @@ test("context usage reports real windows, ACP updates and compaction resets", as
 
 test("canonical model and effort resolver handles global defaults, chat overrides, workers and tree overrides", async (t) => {
   const { core } = fixture(t);
-  const prefs = { "agent.default": "pi/openai/gpt-5", "agent.effort": "high" };
+  const prefs = { "agent.default": "pi/openai/gpt-5.4", "agent.effort": "high" };
 
   // Default chat inherits global backend and effort
   assert.deepEqual(resolveConversationModel(prefs, { backend: undefined, model: null, effort: null }), {
-    backend: "pi/openai/gpt-5",
+    backend: "pi/openai/gpt-5.4",
     model: null,
     effort: "high",
   });
@@ -420,12 +420,12 @@ test("canonical model and effort resolver handles global defaults, chat override
 
   // New chat without explicit backend stays unpinned and follows global default
   core.s.patch("preferences", {
-    values: { ...core.s.prefs(), "agent.default": "pi/openai/gpt-5", "agent.effort": "medium" },
+    values: { ...core.s.prefs(), "agent.default": "pi/openai/gpt-5.4", "agent.effort": "medium" },
   });
   const fresh = core.conversations.new({ title: "默认新聊天" });
   assert.equal(fresh.backend, undefined);
   assert.deepEqual(resolveConversationModel(core.s.prefs(), fresh), {
-    backend: "pi/openai/gpt-5",
+    backend: "pi/openai/gpt-5.4",
     model: null,
     effort: "medium",
   });
@@ -434,7 +434,7 @@ test("canonical model and effort resolver handles global defaults, chat override
   const splitPrefs = {
     "agent.default": "pi/openai/gpt-4.1-mini",
     "agent.effort": "low",
-    "agent.worker": "pi/openai/gpt-5",
+    "agent.worker": "pi/openai/gpt-5.4",
     "agent.workerEffort": "high",
   };
   assert.deepEqual(
@@ -443,7 +443,7 @@ test("canonical model and effort resolver handles global defaults, chat override
   );
   assert.deepEqual(
     resolveTaskModel(splitPrefs, { backend: undefined, model: null, effort: null }, {}),
-    { backend: "pi/openai/gpt-5", model: null, effort: "high" },
+    { backend: "pi/openai/gpt-5.4", model: null, effort: "high" },
   );
 
   // Global ACP worker model + effort separates fast foreground chat from strong ACP tasks
