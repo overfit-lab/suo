@@ -301,7 +301,10 @@ export async function runPi(runtime: Runtimes, req: Request) {
       {
         model: { provider: model.provider, modelId: model.id },
         thinkingLevel: thinkingLevel ?? null,
-        instructions: systemPrompt(req.context, req.tools, req.backend, web),
+        instructions: systemPrompt(req.context, req.tools, req.backend, web, {
+          codemode:
+            req.codemode !== false && Object.keys(req.tools).length > 0,
+        }),
         modelTools: tools.listed(),
       },
       context,
