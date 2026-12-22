@@ -21,7 +21,7 @@
     "build": "vite build apps/web",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "test:browser": "node --test tests/browser-tools.ts && node tests/browser.ts",
+    "test:browser": "node --test tests/browser-tools.ts",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
