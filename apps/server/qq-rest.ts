@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { QqOutgoing, QqStoredConfig } from "./qq-types.ts";
+import { toQqPlainText } from "./qq-markdown.ts";
 
 export const QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
 const QQ_API_BASE = "https://api.sgroup.qq.com";
@@ -115,13 +116,19 @@ export class QqRestClient {
   }
 
   async send(message: QqOutgoing) {
-    const markdown = message.format === "markdown" && !this.markdownDisabled;
+    if (message.format !== "markdown") return this.sendBody(message, false);
+    const plain = (): QqOutgoing => ({
+      ...message,
+      text: toQqPlainText(message.text),
+      format: "text",
+    });
+    if (this.markdownDisabled) return this.sendBody(plain(), false);
     try {
-      return await this.sendBody(message, markdown);
+      return await this.sendBody(message, true);
     } catch (error) {
-      if (!markdown || !isMarkdownRejected(error)) throw error;
+      if (!isMarkdownRejected(error)) throw error;
       if (isMarkdownDisabled(error)) this.markdownDisabled = true;
-      return await this.sendBody(message, false);
+      return await this.sendBody(plain(), false);
     }
   }
 
