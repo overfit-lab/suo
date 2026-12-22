@@ -363,7 +363,8 @@ export class QqChannel {
         reply.openid,
         {
           msgId: reply.msgId,
-          allowActive: reply.taskReport,
+          allowActive:
+            delivery.type === "approval.created" || reply.taskReport,
           receivedAt: Number(reply.receivedAt) || 0,
         },
         now,

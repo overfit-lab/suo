@@ -60,6 +60,80 @@ test("QQ sends a safe reminder during a live approval, then replies to the same 
   assert.equal(sent[3].text, "当前没有待审批事项。");
 });
 
+test("QQ sends an approval reminder after the old five-minute mark within the 60-minute window", async (ctx) => {
+  const { core } = fixture(ctx);
+  const transport = new FakeTransport();
+  let now = Date.now() - 10 * 60 * 1000;
+  const qq = enableQq(core, transport, { allowedUsers: ["A"], now: () => now });
+  core.channels.qq = qq;
+  await qq.start();
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  core.runtime.run = async (request) => {
+    started.resolve();
+    await gate.promise;
+    return (await request.permission({ title: "操作", kind: "delete", rawInput: {} }))
+      ? "继续"
+      : "停止";
+  };
+  transport.emit({ openid: "A", msgId: "ask", text: "执行", receivedAt: now });
+  await started.promise;
+  now = Date.now();
+  gate.resolve();
+  await until(() => transport.sent.length === 1);
+  const reminder = transport.sent[0];
+  assert.match(reminder.text, /待审批/);
+  assert.equal(reminder.passive, true);
+  assert.equal(reminder.msgId, "ask");
+  const [approval] = core.s.byStatus("approval", "pending");
+  await core.decide(approval.id, false, approval.hash, approval.revision);
+  await idle(core);
+  await qq.stop();
+});
+
+test("QQ pushes an approval reminder after the passive window and executes a quoted y/n", async (ctx) => {
+  const { core } = fixture(ctx);
+  const transport = new FakeTransport();
+  let now = Date.now() - 61 * 60 * 1000;
+  const qq = enableQq(core, transport, { allowedUsers: ["A"], now: () => now });
+  core.channels.qq = qq;
+  await qq.start();
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  core.runtime.run = async (request) => {
+    started.resolve();
+    await gate.promise;
+    return (await request.permission({ title: "操作", kind: "delete", rawInput: {} }))
+      ? "继续"
+      : "停止";
+  };
+  transport.emit({ openid: "A", msgId: "ask", text: "执行", receivedAt: now });
+  await started.promise;
+  now = Date.now();
+  gate.resolve();
+  await until(() => transport.sent.length === 1);
+  const reminder = transport.sent[0];
+  assert.match(reminder.text, /待审批/);
+  assert.match(reminder.text, /引用本消息回复 y/);
+  assert.equal(reminder.passive, false);
+  assert.equal(reminder.msgId, undefined);
+  const [approval] = core.s.byStatus("approval", "pending");
+  assert.ok(approval);
+  assert.equal(core.s.get("qq_sent_" + approval.id)?.refMsgIdx, "quote-1");
+  transport.emit({
+    openid: "A",
+    msgId: "answer",
+    text: "y",
+    refMsgIdx: "quote-1",
+    receivedAt: now,
+  });
+  await until(() => transport.sent.length === 2);
+  assert.match(transport.sent[1].text, /已批准/);
+  assert.equal(core.s.need(approval.id).status, "approved");
+  await idle(core);
+  await qq.stop();
+});
+
 test("Web approvals are visible on request only, and expired requests stay out of the summary", async (ctx) => {
   const { core, emit, pending, sent, qq } = await setup(ctx);
   core.runtime.run = async (r) =>
@@ -197,7 +271,7 @@ test("QQ sends the assistant's batch report to the delegating account after the 
   });
   await idle(core);
   await until(() => transport.sent.length === 1);
-  now += 6 * 60 * 1000;
+  now += 61 * 60 * 1000;
   await core.poll();
   await idle(core);
   await until(() => transport.sent.length === 2);

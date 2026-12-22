@@ -196,7 +196,7 @@ test("QQ channel sends assistant replies as markdown and keeps notices as text",
     transportFactory: () => transport,
     sleep: async () => {},
     logger: silent,
-    limits: { c2cPassive: 20, passiveTtlMs: 60 * 60 * 1000 },
+    limits: { c2cPassive: 20, passiveWindowMs: 60 * 60 * 1000 },
   });
   await qq.start();
 
@@ -244,7 +244,7 @@ test("QQ channel chunks long markdown replies at safe boundaries", async (ctx) =
     transportFactory: () => transport,
     sleep: async () => {},
     logger: silent,
-    limits: { c2cPassive: 20, passiveTtlMs: 60 * 60 * 1000 },
+    limits: { c2cPassive: 20, passiveWindowMs: 60 * 60 * 1000 },
   });
   await qq.start();
   transport.emit({ openid: "A", msgId: "long", text: "长回复", receivedAt: Date.now() });

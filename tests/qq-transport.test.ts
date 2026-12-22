@@ -27,56 +27,93 @@ const config: QqStoredConfig = {
   secretSource: "local",
 };
 
-test("QQ rate limiter enforces passive C2C windows, TTL and send QPS", () => {
-  let now = 1_800_000_000_000;
-  const limiter = new QqRateLimiter({
-    now: () => now,
-    limits: {
-      c2cPassive: 2,
-      passiveWindowMs: 60 * 60 * 1000,
-      passiveTtlMs: 5 * 60 * 1000,
-      sendPerSecond: 2,
-    },
-  });
+test("QQ rate limiter applies the 60-minute C2C passive window per msg_id", () => {
+  const now = 1_800_000_000_000;
+  const limiter = new QqRateLimiter({ now: () => now });
+  const within = limiter.plan(
+    "openid-1",
+    { msgId: "m1", receivedAt: now },
+    now + 59 * 60 * 1000,
+  );
+  assert.equal(within.allowed, true);
+  assert.equal(within.passive, true);
+  const beyond = limiter.plan(
+    "openid-1",
+    { msgId: "m1", receivedAt: now },
+    now + 61 * 60 * 1000,
+  );
+  assert.equal(beyond.allowed, false);
+  assert.equal(beyond.passive, false);
+  assert.match(beyond.reason || "", /窗口/);
+  const active = limiter.plan(
+    "openid-1",
+    { msgId: "m1", receivedAt: now, allowActive: true },
+    now + 61 * 60 * 1000,
+  );
+  assert.equal(active.allowed, true);
+  assert.equal(active.passive, false);
+  const noMessage = limiter.plan("openid-1", {}, now);
+  assert.equal(noMessage.allowed, false);
+  assert.match(noMessage.reason || "", /主动消息/);
+});
+
+test("QQ rate limiter counts four replies per inbound msg_id instead of per account", () => {
+  const now = 1_800_000_000_000;
+  const limiter = new QqRateLimiter({ now: () => now });
   const send = (
     openid: string,
-    input: { msgId?: string; receivedAt?: number },
+    input: { msgId?: string; receivedAt?: number; allowActive?: boolean },
   ) => {
     const plan = limiter.plan(openid, input, now);
     if (plan.allowed) limiter.commit(plan, openid, now);
     return plan;
   };
-  const fresh = { msgId: "m1", receivedAt: now };
-  assert.equal(send("openid-1", fresh).passive, true);
-  assert.equal(send("openid-1", fresh).passive, true);
-  const blocked = send("openid-1", fresh);
+  for (let index = 0; index < 4; index++) {
+    const plan = send("openid-1", { msgId: "m1", receivedAt: now });
+    assert.equal(plan.allowed, true);
+    assert.equal(plan.passive, true);
+  }
+  const blocked = send("openid-1", { msgId: "m1", receivedAt: now });
   assert.equal(blocked.allowed, false);
   assert.match(blocked.reason || "", /上限/);
 
-  const expired = send("openid-2", {
-    msgId: "old",
-    receivedAt: now - 6 * 60 * 1000,
+  const otherMessage = send("openid-1", { msgId: "m2", receivedAt: now });
+  assert.equal(otherMessage.allowed, true);
+  assert.equal(otherMessage.passive, true);
+
+  const otherAccount = send("openid-2", { msgId: "m1", receivedAt: now });
+  assert.equal(otherAccount.allowed, true);
+  assert.equal(otherAccount.passive, true);
+
+  const fallback = send("openid-1", {
+    msgId: "m1",
+    receivedAt: now,
+    allowActive: true,
   });
-  assert.equal(expired.allowed, false);
-  assert.match(expired.reason || "", /窗口/);
+  assert.equal(fallback.allowed, true);
+  assert.equal(fallback.passive, false);
 
-  const active = send("openid-3", {});
-  assert.equal(active.allowed, false);
-  assert.match(active.reason || "", /主动消息/);
+  for (let index = 0; index < 6; index++) {
+    const active = send("openid-1", { allowActive: true });
+    assert.equal(active.allowed, true);
+    assert.equal(active.passive, false);
+  }
+});
 
-  const qpsNow = now;
-  const qps = new QqRateLimiter({
-    now: () => qpsNow,
+test("QQ rate limiter enforces the shared send QPS", () => {
+  const now = 1_800_000_000_000;
+  const limiter = new QqRateLimiter({
+    now: () => now,
     limits: { sendPerSecond: 2 },
   });
-  const freshAtQps = { msgId: "qm", receivedAt: qpsNow };
-  const q1 = qps.plan("q", freshAtQps, qpsNow);
+  const fresh = { msgId: "qm", receivedAt: now };
+  const q1 = limiter.plan("q", fresh, now);
   assert.equal(q1.allowed, true);
-  qps.commit(q1, "q", qpsNow);
-  const q2 = qps.plan("q", freshAtQps, qpsNow);
+  limiter.commit(q1, "q", now);
+  const q2 = limiter.plan("q", fresh, now);
   assert.equal(q2.allowed, true);
-  qps.commit(q2, "q", qpsNow);
-  const q3 = qps.plan("q", freshAtQps, qpsNow);
+  limiter.commit(q2, "q", now);
+  const q3 = limiter.plan("q", fresh, now);
   assert.equal(q3.allowed, true);
   assert.equal(q3.waitMs, 1000);
 });
@@ -122,6 +159,7 @@ test("QQ REST client caches tokens, sends passive C2C replies and retries failur
       assert.equal(body.msg_seq, 2);
     } else {
       assert.equal(body.msg_id, undefined);
+      assert.equal(body.msg_seq, undefined);
     }
     return new Response(
       JSON.stringify({ id: "ok", ext_info: { ref_idx: "quote-id" } }),
@@ -152,12 +190,13 @@ test("QQ REST client caches tokens, sends passive C2C replies and retries failur
   });
   assert.equal(calls[1].url, QQ_SANDBOX_API_BASE + "/v2/users/user-a/messages");
   assert.equal(calls[1].init.headers.authorization, "QQBot token-1");
-  await client.send({
+  const activeReceipt = await client.send({
     openid: "user-b",
     text: "active",
     msgSeq: 1,
     passive: false,
   });
+  assert.equal(activeReceipt, "quote-id");
   assert.equal(calls.length, 4);
   assert.equal(calls[3].url, QQ_SANDBOX_API_BASE + "/v2/users/user-b/messages");
   assert.equal(calls.filter((call) => call.url === QQ_TOKEN_URL).length, 1);

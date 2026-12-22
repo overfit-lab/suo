@@ -255,6 +255,28 @@ test("removing a QQ account blocks a late reply without redirecting it", async (
   );
 });
 
+test("QQ replies to an ordinary message within the 60-minute passive window", async (ctx) => {
+  const { core } = fixture(ctx);
+  core.runtime.run = async (request) => "回复：" + request.input;
+  const transport = new FakeTransport();
+  const receivedAt = Date.now() - 10 * 60 * 1000;
+  const now = Date.now();
+  const qq = enableQq(core, transport, { allowedUsers: ["A"], now: () => now });
+  await qq.start();
+  transport.emit({
+    openid: "A",
+    msgId: "late",
+    text: "十分钟前的问题",
+    receivedAt,
+  });
+  await idle(core);
+  await until(() => transport.sent.length === 1);
+  assert.equal(transport.sent[0].passive, true);
+  assert.equal(transport.sent[0].msgId, "late");
+  assert.equal(transport.sent[0].text, "回复：十分钟前的问题");
+  await qq.stop();
+});
+
 test("QQ configure applies whitelist changes immediately and rejects invalid entries", async (ctx) => {
   const { core } = fixture(ctx);
   withEnv(ctx, QQ_ALLOWED_USERS_ENV, undefined);
