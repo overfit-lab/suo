@@ -144,7 +144,7 @@ export function useChatDraft(
       "conversations/start",
       uploads.length ? form : request,
     );
-    await query.refetchQueries({ queryKey: ["snapshot"] });
+    await query.refetchQueries({ queryKey: ["shell"] });
     previous.current = null;
     if (
       sessionStorage.getItem(draftKey) !== savedOptions ||

@@ -274,7 +274,7 @@ export function useChat({
         row = await command({ hash: row.hash, revision: row.revision });
       }
       if (row.open) {
-        await query.refetchQueries({ queryKey: ["snapshot"] });
+        await query.refetchQueries({ queryKey: ["shell"] });
         go(row.open);
       } else output(row.text || "操作成功");
       change("");
