@@ -315,7 +315,7 @@ export class QqChannel {
     const reply = prepareQqReply(this.s, delivery, this.config(), this.now());
     if (!reply) return;
     const plan = planQqMessage(reply.text, {
-      markdown: delivery.type === "message.done",
+      format: delivery.type === "message.done" ? "markdown" : "text",
       limit: QQ_TEXT_LIMIT,
     });
     const approval =

@@ -1,6 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { QqOutgoing, QqStoredConfig } from "./qq-types.ts";
-import { toQqPlainText } from "./qq-markdown.ts";
 
 export const QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
 const QQ_API_BASE = "https://api.sgroup.qq.com";
@@ -44,7 +43,7 @@ function errorCode(error: QqHttpError): number {
   }
 }
 
-/** QQ 明确拒绝 Markdown 内容时允许把同一条消息改为纯文本重发。 */
+/** QQ 明确拒绝 Markdown 内容时允许把同一条消息改为文字消息重发。 */
 function isMarkdownRejected(error: unknown): boolean {
   if (!(error instanceof QqHttpError)) return false;
   if (error.status !== 400 && error.status !== 403) return false;
@@ -116,19 +115,13 @@ export class QqRestClient {
   }
 
   async send(message: QqOutgoing) {
-    if (message.format !== "markdown") return this.sendBody(message, false);
-    const plain = (): QqOutgoing => ({
-      ...message,
-      text: toQqPlainText(message.text),
-      format: "text",
-    });
-    if (this.markdownDisabled) return this.sendBody(plain(), false);
+    const markdown = message.format === "markdown" && !this.markdownDisabled;
     try {
-      return await this.sendBody(message, true);
+      return await this.sendBody(message, markdown);
     } catch (error) {
-      if (!isMarkdownRejected(error)) throw error;
+      if (!markdown || !isMarkdownRejected(error)) throw error;
       if (isMarkdownDisabled(error)) this.markdownDisabled = true;
-      return await this.sendBody(plain(), false);
+      return await this.sendBody(message, false);
     }
   }
 

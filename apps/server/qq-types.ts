@@ -17,7 +17,7 @@ export interface QqIncoming {
   refMsgIdx?: string;
 }
 
-/** Outgoing message format. Markdown falls back to plain text when rejected. */
+/** Outgoing message format. Markdown falls back to a text message when rejected. */
 export type QqFormat = "text" | "markdown";
 
 /** A passive C2C reply addressed to a QQ user openid. */
