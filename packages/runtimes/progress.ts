@@ -11,6 +11,7 @@ export type ProgressUpdate = Extract<
 
 // Keep presentation details separate from model receipts. Command summaries
 // help the owner audit actions, while search queries and arbitrary output stay private.
+const maxCommand = 16000;
 function fileLabel(path: unknown) {
   if (typeof path !== "string") return;
   const name = basename(path.replaceAll("\\", "/")).replace(/[\x00-\x1f]/g, "");
@@ -24,6 +25,18 @@ function commandSummary(command: unknown) {
     ? normalized.slice(0, 159) + "…"
     : normalized;
 }
+export function commandOf(name: string, args: Record<string, unknown>) {
+  if (name !== "bash" || typeof args.command !== "string") return;
+  const command = args.command.slice(0, maxCommand);
+  return command.trim() ? command : undefined;
+}
+function nativeCommand(raw: unknown) {
+  if (!raw || typeof raw !== "object") return;
+  const input = raw as Record<string, unknown>;
+  const value = input.command ?? input.cmd;
+  if (typeof value !== "string" || !value.trim()) return;
+  return value.slice(0, maxCommand);
+}
 export function subjectOf(
   s: Store,
   name: string,
@@ -34,6 +47,8 @@ export function subjectOf(
   if (["read", "edit", "write", "ls", "find", "grep"].includes(name))
     return fileLabel(args.path);
   if (name === "artifact_get" && typeof args.id === "string")
+    return s.get(args.id)?.title;
+  if (name === "skill_run" && typeof args.id === "string")
     return s.get(args.id)?.title;
   if (name === "web_fetch" || name === "web_search") {
     const results = Array.isArray(output) ? output : [output];
@@ -82,15 +97,23 @@ export function externalProgress(s: Store, run: Item) {
       event.status === "in_progress"
         ? "running"
         : (event.status ?? previous?.status ?? "pending");
+    const title = event.kind ?? previous?.title ?? "other";
+    const command =
+      title === "execute"
+        ? (nativeCommand(event.rawInput) ??
+          (typeof previous?.command === "string"
+            ? previous.command
+            : undefined))
+        : undefined;
     const subject = event.locations
       ? fileLabel(event.locations[0]?.path)
-      : previous?.subject;
-    const title = event.kind ?? previous?.title ?? "other";
+      : (previous?.subject ?? (command ? commandSummary(command) : undefined));
     if (
       previous &&
       previous.status === status &&
       previous.subject === subject &&
-      previous.title === title
+      previous.title === title &&
+      previous.command === command
     )
       return;
     entries.set(
@@ -103,6 +126,7 @@ export function externalProgress(s: Store, run: Item) {
           title,
           status,
           subject,
+          ...(command ? { command } : {}),
         },
         previous?.id ?? uid("step"),
       ),

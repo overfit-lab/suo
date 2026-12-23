@@ -83,12 +83,16 @@ function result(
   const state = stateLabels[status] || "待核对";
   const withReason = () => {
     const reason = reasonOf(step.error);
-    return reason && reason !== state ? `${state} · ${reason}` : state;
+    const text = reason && reason !== state ? `${state} · ${reason}` : state;
+    return text === "已完成" ? undefined : text;
   };
   if (!r) return withReason();
   if (r.exitCode != null)
-    return r.exitCode === 0 ? "执行成功" : `命令退出，状态码 ${r.exitCode}`;
-  if (r.process) return stateLabels[r.process] || state;
+    return r.exitCode === 0 ? undefined : `命令退出，状态码 ${r.exitCode}`;
+  if (r.process) {
+    const label = stateLabels[r.process] || state;
+    return label === "已完成" ? undefined : label;
+  }
   if (r.bytes != null) return `写入 ${r.bytes.toLocaleString()} 字节`;
   if (r.characters != null)
     return (
@@ -104,12 +108,12 @@ function result(
     );
   if (r.id) {
     const resource = resources.find((item) => item.id === r.id);
-    if (resource)
-      return (
-        resource.title +
-        " · " +
-        ((resource.status && stateLabels[resource.status]) || state)
-      );
+    if (resource) {
+      const label = (resource.status && stateLabels[resource.status]) || state;
+      return label === "已完成"
+        ? resource.title
+        : resource.title + " · " + label;
+    }
   }
   return withReason();
 }
@@ -169,7 +173,15 @@ export function Progress({
 }) {
   const [expanded, toggle] = useState(live);
   const [all, reveal] = useState(false);
+  const [commands, setCommands] = useState<Set<string>>(new Set());
   const [now, tick] = useState(Date.now);
+  const toggleCommand = (id: string) =>
+    setCommands((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const steps = activity?.steps ?? [];
   const hasReceiptId = steps.some((step) => Boolean(step.receipt?.id));
   const library = useLibrary(expanded && hasReceiptId).data;
@@ -293,20 +305,64 @@ export function Progress({
                 : step.status === "completed"
                   ? Check
                   : Clock3;
-            return (
-              <li key={step.id} data-failed={failed(step)}>
+            const command =
+              step.title === "bash" || step.title === "execute"
+                ? (step.command ?? step.subject)
+                : undefined;
+            const open = !!command && commands.has(step.id);
+            const time = duration(
+              (running ? now : step.updated) - step.created,
+            );
+            const detail = [
+              running && pending ? "等待确认" : result(step, resources),
+              step.repeated ? `已连续尝试 ${step.repeated} 次` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const failure = command && failed(step) ? detail : "";
+            const rowDetail = failure ? "" : detail;
+            const row = (
+              <>
                 <Icon className={Icon === LoaderCircle ? "animate-spin" : ""} />
-                <div>
+                <div className="activity-step-text">
                   <strong>{nameOf(step)}</strong>
-                  {step.subject && <bdi>{step.subject} · </bdi>}
-                  <span>
-                    {running && pending ? "等待确认" : result(step, resources)}
-                    {step.repeated ? ` · 已连续尝试 ${step.repeated} 次` : ""}
-                  </span>
+                  {step.subject && (
+                    <bdi>
+                      {step.subject}
+                      {rowDetail ? " · " : ""}
+                    </bdi>
+                  )}
+                  {rowDetail && <span>{rowDetail}</span>}
                 </div>
-                <time>
-                  {duration((running ? now : step.updated) - step.created)}
-                </time>
+              </>
+            );
+            return (
+              <li key={step.id} className="activity-step" data-failed={failed(step)}>
+                {command ? (
+                  <button
+                    type="button"
+                    className="activity-step-row"
+                    aria-expanded={open}
+                    onClick={() => toggleCommand(step.id)}
+                  >
+                    {row}
+                    <ChevronDown className="disclosure" aria-hidden />
+                  </button>
+                ) : (
+                  <div className="activity-step-row">{row}</div>
+                )}
+                {open && (
+                  <div className="activity-command">
+                    <div className="activity-command-meta">
+                      <span>执行时间</span>
+                      <time>{time}</time>
+                    </div>
+                    {failure && (
+                      <div className="activity-command-error">{failure}</div>
+                    )}
+                    <pre aria-label="具体命令">{command}</pre>
+                  </div>
+                )}
               </li>
             );
           })}

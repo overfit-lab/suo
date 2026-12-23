@@ -3,6 +3,7 @@ export type ActivityStep = {
   title: string;
   native?: boolean;
   subject?: string;
+  command?: string;
   status: string;
   error?: string;
   created: number;

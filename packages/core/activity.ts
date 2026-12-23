@@ -108,6 +108,7 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
       id,
       title,
       subject,
+      command,
       created,
       updated,
       status,
@@ -150,6 +151,7 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
         id: String(id),
         title: String(title ?? ""),
         subject: typeof subject === "string" ? subject : undefined,
+        ...(typeof command === "string" ? { command } : {}),
         created: Number(created ?? 0),
         updated: Number(updated ?? 0),
         status: interrupted

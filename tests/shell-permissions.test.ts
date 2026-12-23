@@ -8,7 +8,7 @@ import { activityFor } from "../packages/core/activity.ts";
 import { actionsFor } from "../packages/context/actions.ts";
 import { commandEffect, verdict } from "./tools.ts";
 import { expireApproval } from "../packages/policy/expire.ts";
-import { subjectOf } from "../packages/runtimes/progress.ts";
+import { commandOf, subjectOf } from "../packages/runtimes/progress.ts";
 import { registry } from "./tools.ts";
 import { fixture } from "./fixture.ts";
 
@@ -74,10 +74,12 @@ test("denied and expired bash operations keep command subject, error reason, and
   assert.equal(activity.steps.length, 2);
   assert.equal(activity.steps[0].status, "denied");
   assert.equal(activity.steps[0].subject, deniedCmd);
+  assert.equal(activity.steps[0].command, deniedCmd);
   assert.match(activity.steps[0].error || "", /target project/i);
-
+ 
   assert.equal(activity.steps[1].status, "expired");
   assert.equal(activity.steps[1].subject, expiringCmd);
+  assert.equal(activity.steps[1].command, expiringCmd);
   assert.equal(activity.steps[1].error, "Approval expired");
 
   const summary = actionsFor(core.s, chat, [{ runId: run.id }])!;
@@ -98,6 +100,11 @@ test("subjectOf formats bash commands cleanly and preserves search privacy", asy
   assert.equal(summary.length, 160);
   assert.ok(summary.startsWith("a b echo "));
   assert.ok(summary.endsWith("…"));
+  assert.equal(
+    commandOf("bash", { command: `  a\n\tb   ${longCmd}` }),
+    `  a\n\tb   ${longCmd}`,
+  );
+  assert.equal(commandOf("read", { command: "ignored" }), undefined);
   assert.equal(subjectOf(core.s, "find", { path: "src/app.ts" }), "app.ts");
   assert.equal(subjectOf(core.s, "grep", { path: "packages/core" }), "core");
   assert.equal(

@@ -7,7 +7,7 @@ import { applicationTools } from "./applications.ts";
 import { invokeMcp } from "../policy/approvals.ts";
 import { type Effect } from "../policy/effects.ts";
 import { finishAction } from "../events/outcomes.ts";
-import { subjectOf } from "../runtimes/progress.ts";
+import { commandOf, subjectOf } from "../runtimes/progress.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { textPage } from "./pages.ts";
 import { readOffset } from "./fields.ts";
@@ -222,11 +222,13 @@ export function registry(
               : {}),
           source,
         };
+        const command = commandOf(name, args);
         const operation = s.put("operation", {
           conversationId,
           decisionId: work.behaviors.get(signal)?.key,
           title: name,
           subject: subjectOf(s, name, args),
+          ...(command ? { command } : {}),
           runId: run.runId,
           taskId: run.taskId,
           status: "running",
