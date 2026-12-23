@@ -1,7 +1,22 @@
-import type { ActionIntent, PolicyDecision, RunContext } from "../contracts/run.ts";
+import type {
+  ActionIntent,
+  PolicyDecision,
+  PolicyTarget,
+  RunContext,
+} from "../contracts/run.ts";
+import { defaultProjectId } from "../contracts/project.ts";
 import type { Item } from "../contracts/index.ts";
-import { containsPath, canonical } from "../workspaces/paths.ts";
-import { credentialPath, effectTitles, strongestEffect, type Effect } from "./effects.ts";
+import {
+  builtInWorkspace,
+  containsPath,
+  canonical,
+} from "../workspaces/paths.ts";
+import {
+  credentialPath,
+  effectTitles,
+  strongestEffect,
+  type Effect,
+} from "./effects.ts";
 import { operationRequires } from "../contracts/operations.ts";
 import type { Store } from "../storage/index.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
@@ -17,7 +32,11 @@ const mutating: Record<string, true> = {
   irreversible: true,
 };
 
-export function projectAt(store: Store, namespace: string | undefined, path: string): Item | undefined {
+export function projectAt(
+  store: Store,
+  namespace: string | undefined,
+  path: string,
+): Item | undefined {
   const target = namespace ? path : canonical(path);
   return store
     .all("project")
@@ -27,11 +46,20 @@ export function projectAt(store: Store, namespace: string | undefined, path: str
         project.directory &&
         (project.namespace ?? undefined) === (namespace ?? undefined),
     )
-    .sort((left, right) => String(right.directory).length - String(left.directory).length)
-    .find((project) => containsPath(String(project.directory), target, namespace));
+    .sort(
+      (left, right) =>
+        String(right.directory).length - String(left.directory).length,
+    )
+    .find((project) =>
+      containsPath(String(project.directory), target, namespace),
+    );
 }
 
-export function inWorkspace(run: RunContext, path: string, namespace?: string): boolean {
+export function inWorkspace(
+  run: RunContext,
+  path: string,
+  namespace?: string,
+): boolean {
   const workspace = run.workspace;
   if (!workspace) return false;
   if (namespace && workspace.namespace !== namespace) return false;
@@ -49,7 +77,10 @@ export function inWorkspace(run: RunContext, path: string, namespace?: string): 
   return containsPath(canonical(workspace.root), canonical(path));
 }
 
-function capabilityDenied(run: RunContext, intent: ActionIntent): PolicyDecision | undefined {
+function capabilityDenied(
+  run: RunContext,
+  intent: ActionIntent,
+): PolicyDecision | undefined {
   if (
     run.capability.workspace === "none" &&
     (operationRequires(intent.tool, "workspace") || intent.command)
@@ -59,17 +90,20 @@ function capabilityDenied(run: RunContext, intent: ActionIntent): PolicyDecision
       code: "workspace_capability",
       message: "This execution has no workspace permission",
     };
-  if (
-    intent.command &&
-    run.capability.workspace !== "shell"
-  )
+  if (intent.command && run.capability.workspace !== "shell")
     return {
       verdict: "deny",
       code: "shell_capability",
       message: "This execution cannot run shell commands",
     };
-  const pathAction = intent.targets.some((target) => target.kind === "path");
-  if (pathAction && run.capability.workspace === "read" && intent.effect !== "read")
+  const nonRead =
+    intent.effect !== "read" ||
+    intent.targets.some((target) => target.effect && target.effect !== "read");
+  if (
+    nonRead &&
+    run.capability.workspace === "read" &&
+    intent.targets.some((target) => target.kind === "path")
+  )
     return {
       verdict: "deny",
       code: "read_only_workspace",
@@ -79,24 +113,41 @@ function capabilityDenied(run: RunContext, intent: ActionIntent): PolicyDecision
     operationRequires(intent.tool, "conversations") &&
     !run.capability.openConversations
   )
-    return { verdict: "deny", code: "conversation_capability", message: "This execution cannot open conversations" };
-  if (
-    operationRequires(intent.tool, "tasks") &&
-    !run.capability.createTasks
-  )
-    return { verdict: "deny", code: "task_capability", message: "This execution cannot create tasks" };
+    return {
+      verdict: "deny",
+      code: "conversation_capability",
+      message: "This execution cannot open conversations",
+    };
+  if (operationRequires(intent.tool, "tasks") && !run.capability.createTasks)
+    return {
+      verdict: "deny",
+      code: "task_capability",
+      message: "This execution cannot create tasks",
+    };
   if (
     operationRequires(intent.tool, "subagents") &&
     !run.capability.spawnSubagents
   )
-    return { verdict: "deny", code: "subagent_capability", message: "This execution cannot create subagents" };
+    return {
+      verdict: "deny",
+      code: "subagent_capability",
+      message: "This execution cannot create subagents",
+    };
   if (
     operationRequires(intent.tool, "identity") &&
     !run.capability.writeIdentity
   )
-    return { verdict: "deny", code: "identity_capability", message: "This execution cannot change assistant state" };
-  if (run.authority === "other" && intent.effect !== "read")
-    return { verdict: "deny", code: "shared_authority", message: "Only the owner can perform this operation" };
+    return {
+      verdict: "deny",
+      code: "identity_capability",
+      message: "This execution cannot change assistant state",
+    };
+  if (run.authority === "other" && nonRead)
+    return {
+      verdict: "deny",
+      code: "shared_authority",
+      message: "Only the owner can perform this operation",
+    };
   return;
 }
 
@@ -104,12 +155,11 @@ function workspaceBoundary(
   store: Store,
   run: RunContext,
   intent: ActionIntent,
+  target: PolicyTarget | undefined,
+  effect: Effect,
 ): PolicyDecision | undefined {
-  if (!mutating[intent.effect]) {
-    if (
-      intent.effect === "credentials" &&
-      run.authority !== "owner"
-    )
+  if (!mutating[effect]) {
+    if (effect === "credentials" && run.authority !== "owner")
       return {
         verdict: "deny",
         code: "credentials_authority",
@@ -117,10 +167,7 @@ function workspaceBoundary(
       };
     return;
   }
-  for (const target of intent.targets) {
-    if (target.kind !== "path") continue;
-    const effect = target.effect ?? intent.effect;
-    if (!mutating[effect]) continue;
+  if (target?.kind === "path") {
     const owner = projectAt(store, intent.namespace, target.value);
     if (owner && owner.id !== run.projectId)
       return {
@@ -129,7 +176,7 @@ function workspaceBoundary(
         message: `This path belongs to target project ${owner.title}; use that project's conversation or task`,
         route: { type: "open_work", projectId: owner.id },
       };
-    if (inWorkspace(run, target.value, intent.namespace)) continue;
+    if (inWorkspace(run, target.value, intent.namespace)) return;
     return {
       verdict: "deny",
       code: "workspace_boundary",
@@ -141,10 +188,12 @@ function workspaceBoundary(
   return;
 }
 
-export function verdictFor(mode: string | undefined, effect: Effect): PolicyDecision["verdict"] {
+export function verdictFor(
+  mode: string | undefined,
+  effect: Effect,
+): PolicyDecision["verdict"] {
   const selected = mode || defaultPermission;
-  if (effect === "login")
-    return "deny";
+  if (effect === "login") return "deny";
   if (effect === "read") return "allow";
   if (selected === "plan") return "deny";
   if (selected === "full" || (selected === "auto" && effect === "change"))
@@ -152,15 +201,19 @@ export function verdictFor(mode: string | undefined, effect: Effect): PolicyDeci
   return "ask";
 }
 
-export function evaluatePolicy(
+function evaluateTarget(
   store: Store,
   run: RunContext,
   intent: ActionIntent,
+  target?: PolicyTarget,
 ): PolicyDecision {
-  if (intent.effect === "login")
-    return { verdict: "deny", code: "login", message: "Complete login yourself" };
-  const capability = capabilityDenied(run, intent);
-  if (capability) return capability;
+  const effect = target?.effect ?? intent.effect;
+  if (effect === "login")
+    return {
+      verdict: "deny",
+      code: "login",
+      message: "Complete login yourself",
+    };
   if (run.authority === "own" && run.projectId) {
     const project = store.get(run.projectId);
     if (project?.proactive === "off")
@@ -169,16 +222,31 @@ export function evaluatePolicy(
         code: "proactive_off",
         message: "Project proactive work is disabled",
       };
-    if (project?.proactive === "learn" && intent.effect !== "read")
+    if (project?.proactive === "learn" && effect !== "read")
       return {
         verdict: "deny",
         code: "proactive_learn",
         message: "This project allows autonomous reading only",
       };
   }
-  const boundary = workspaceBoundary(store, run, intent);
+  const boundary = workspaceBoundary(store, run, intent, target, effect);
   if (boundary) return boundary;
-  const raw = verdictFor(run.mode, intent.effect);
+  const workspace = run.workspace;
+  if (
+    run.mode === "auto" &&
+    effect === "delete" &&
+    target?.cleanup &&
+    workspace &&
+    !workspace.ssh &&
+    !workspace.namespace &&
+    target.value !== workspace.root &&
+    (workspace.kind === "temp" ||
+      (workspace.kind === "shared" &&
+        workspace.projectId === defaultProjectId &&
+        workspace.root === builtInWorkspace(store)))
+  )
+    return { verdict: "allow" };
+  const raw = verdictFor(run.mode, effect);
   if (raw === "deny")
     return {
       verdict: "deny",
@@ -191,9 +259,34 @@ export function evaluatePolicy(
   if (raw === "ask")
     return {
       verdict: "ask",
-      title: intent.approval || `请求${effectTitles[intent.effect]}`,
+      title: intent.approval || `请求${effectTitles[effect]}`,
     };
   return { verdict: "allow" };
+}
+
+export function evaluatePolicy(
+  store: Store,
+  run: RunContext,
+  intent: ActionIntent,
+  granted?: (effect: Effect) => boolean,
+): PolicyDecision {
+  const capability = capabilityDenied(run, intent);
+  if (capability) return capability;
+  const targets: (PolicyTarget | undefined)[] = [...intent.targets];
+  if (!targets.some((target) => target?.effect === intent.effect))
+    targets.push(undefined);
+  const asks = new Map<Effect, string>();
+  for (const target of targets) {
+    const next = evaluateTarget(store, run, intent, target);
+    if (next.verdict === "deny") return next;
+    if (next.verdict === "ask")
+      asks.set(target?.effect ?? intent.effect, next.title);
+  }
+  const titles = new Set<string>();
+  for (const [effect, title] of asks) if (!granted?.(effect)) titles.add(title);
+  return titles.size
+    ? { verdict: "ask", title: [...titles].join("、") }
+    : { verdict: "allow" };
 }
 
 export function classifyPaths(
@@ -202,20 +295,18 @@ export function classifyPaths(
   effect: Effect,
   namespace?: string,
 ) {
-  return values
-    .filter(Boolean)
-    .map((value) => {
-      const path = namespace
-        ? value
-        : workspaceRoot
-          ? canonical(resolveLocalPath(workspaceRoot, value))
-          : canonical(value);
-      return {
-        kind: "path" as const,
-        value: path,
-        effect: credentialPath(path) ? ("credentials" as Effect) : effect,
-      };
-    });
+  return values.filter(Boolean).flatMap((value) => {
+    const path = namespace
+      ? value
+      : workspaceRoot
+        ? canonical(resolveLocalPath(workspaceRoot, value))
+        : canonical(value);
+    const target = { kind: "path" as const, value: path, effect };
+    return (credentialPath(value) || credentialPath(path)) &&
+      effect !== "credentials"
+      ? [target, { ...target, effect: "credentials" as const }]
+      : [target];
+  });
 }
 
 export function shellIntent(
@@ -223,12 +314,20 @@ export function shellIntent(
   workspaceRoot: string,
   namespace?: string,
   tool = "bash",
-): { effect: Effect; targets: ActionIntent["targets"] } {
-  const raw = commandTargets(tool, command, workspaceRoot, namespace);
-  const targets = raw.map((target) => ({
-    kind: "path" as const,
-    value: namespace ? target.path : canonical(target.path),
-    effect: target.effect,
-  }));
-  return { effect: strongestEffect(raw.map((target) => target.effect)), targets };
+) {
+  const programs = new Set<string>();
+  const raw = commandTargets(tool, command, workspaceRoot, namespace, programs);
+  const targets = raw.flatMap((target) =>
+    classifyPaths(undefined, [target.path], target.effect, namespace).map(
+      (item) =>
+        "cleanup" in target && target.cleanup && item.effect === "delete"
+          ? { ...item, cleanup: true }
+          : item,
+    ),
+  );
+  return {
+    effect: strongestEffect(targets.map((target) => target.effect)),
+    targets,
+    programs: [...programs],
+  };
 }

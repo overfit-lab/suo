@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { action } from "../packages/core/commands.ts";
@@ -50,6 +50,66 @@ async function setup(t: TestContext) {
   );
   return { core, chat, run, tools, directory, other };
 }
+
+test("shell tracks project targets through assignments, directory stacks and pipelines", async (ctx) => {
+  const { core, directory, other } = await setup(ctx);
+  const effect = (command: string) => commandEffect(core.s, directory, command);
+  symlinkSync(other, join(directory, "linked"), "dir");
+  for (const command of [
+    `dest='${other}'; echo hello > "\${dest}/new"`,
+    `dest='${other}'; cd "$dest" && touch new`,
+    `pushd '${other}'; pushd '${directory}'; popd; touch new`,
+    `cd '${other}'; cd '${directory}'; cd -; touch new`,
+    "find linked/ -type f -print0 | xargs -0 rm",
+    `printf '%s\\n' '${other}/new' | sort | xargs -n 1 touch`,
+    "cat .env && echo bad > linked/new",
+    "echo bad > linked/new; cat .env",
+    "echo bad > linked/.env",
+  ]) assert.throws(() => effect(command), /target project/i, command);
+  for (const command of [
+    `pushd '${other}'; popd; touch local`,
+    `dest=local; (dest='${other}'); touch "$dest"`,
+    `cd '${other}' | cat; touch local`,
+  ]) assert.equal(effect(command), "change", command);
+  assert.equal(effect('file=.env; cat "$file"'), "credentials");
+  assert.equal(effect('echo hello > "$UNKNOWN"'), "irreversible");
+  assert.equal(effect('python3 -c "print(\'$UNKNOWN\')"'), "irreversible");
+});
+
+test("Python inline reads require literal paths and known operations", async (ctx) => {
+  const { core, directory } = await setup(ctx);
+  writeFileSync(join(directory, ".env"), "");
+  symlinkSync(".env", join(directory, "settings"));
+  for (const [script, expected] of [
+    ["print(1 + 2)", "read"],
+    ['print(len(open("file.txt", "rb").read()))', "read"],
+    ['open("settings").readlines()', "credentials"],
+    ['open("file.txt", "w").write("hello")', "irreversible"],
+    ['open(input()).read()', "irreversible"],
+    ['print(1); unknown()', "irreversible"],
+    ['print(', "irreversible"],
+  ]) {
+    const command = `python3 -c '${script}'`;
+    assert.equal(commandEffect(core.s, directory, command), expected, command);
+  }
+});
+
+test("changing a directory link during approval stops the pending write", async (ctx) => {
+  const { core, chat, directory, other, run } = await setup(ctx);
+  core.conversations.change(chat, { permission: "ask" });
+  const alias = join(directory, "linked");
+  symlinkSync(directory, alias, "dir");
+  const tools = registry(core, chat, run.id, AbortSignal.timeout(5000));
+  const pending = tools.bash.call({ command: "echo hi > linked/new" });
+  const [row] = core.s.byStatus("approval", "pending");
+  unlinkSync(alias);
+  symlinkSync(other, alias, "dir");
+  await assert.rejects(core.decide(row.id, true, row.hash, row.revision, { scope: "project" }), { statusCode: 409 });
+  assert.deepEqual(core.snapshot().norms, []);
+  await core.decide(row.id, true, row.hash, row.revision);
+  await assert.rejects(pending, /target project/i);
+  assert.equal(existsSync(join(other, "new")), false);
+});
 
 test("denied and expired bash operations keep command subject, error reason, and distinct status", async (t) => {
   const { core, chat, run, tools, other } = await setup(t);

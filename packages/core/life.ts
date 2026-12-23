@@ -57,7 +57,10 @@ export abstract class Life {
   behaviors = new WeakMap<AbortSignal, { key: string; wake: () => void }>();
   live = new Map<string, RunStream>();
   steering = new Map<string, (text: string, consumed: () => void) => void>();
-  waiting = new Map<string, (decision: boolean, result?: string) => void>();
+  waiting = new Map<string, {
+    (decision: boolean, result?: string): void;
+    canPersist?: () => boolean;
+  }>();
   unhandled = new Map<string, (key: string) => number | undefined>();
   busy = false;
   timer?: NodeJS.Timeout;

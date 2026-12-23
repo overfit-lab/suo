@@ -192,7 +192,7 @@ export function ProjectControls({
       {row.binding && <ProgramRules row={row} chat={chat.id} />}
       {norms.map((n) => (
         <div className="row" key={n.id}>
-          <small>始终允许 · {n.title}</small>
+          <small>{n.conversationId ? `聊天「${work.data.conversations.find((item) => item.id === n.conversationId)?.title ?? "已删除"}」允许` : "项目始终允许"} · {n.title}</small>
           <Button
             size="sm"
             variant="ghost"

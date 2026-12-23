@@ -11,6 +11,7 @@ import { sshNamespace, sshTargetSchema } from "../contracts/workspace.ts";
 import { checkSshFolder } from "../host/paths.ts";
 import { sshHosts } from "../host/ssh.ts";
 import {
+  builtInWorkspace,
   canonical,
   checkDirectory,
   containsPath,
@@ -53,13 +54,10 @@ function sameProjectDirectory(project: Item, target: Directory) {
 }
 
 function defaultRoot(store: Store, input: unknown) {
-  const builtIn = join(canonical(store.home), defaultProjectSettings.folder);
-  const directory =
-    input === "" || input === undefined ? builtIn : directoryPath(input);
-  ensure(
-    canonical(directory) === directory,
-    "Enter the real path of the directory",
-  );
+  const builtIn = builtInWorkspace(store);
+  const requested = input === "" || input === undefined ? builtIn : directoryPath(input);
+  const directory = canonical(requested);
+  ensure(requested !== builtIn || directory === builtIn, "Check the built-in workspace directory", 403);
   if (directory !== builtIn) checkDirectory(store, directory);
   ensure(
     !store

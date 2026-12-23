@@ -9,6 +9,7 @@ import {
   workspaceLimits,
 } from "../../../packages/contracts/settings";
 import { eventNames } from "./treeNames";
+import { approvalTtlMs } from "../../../packages/contracts/approvals";
 import { action, type ShellSnapshot, type Item, timestamp } from "./api";
 import { useWork } from "./queries";
 import {
@@ -48,6 +49,14 @@ export function RunSettings({
   }
   return (
     <>
+      <SettingsGroup title="审批">
+        {field(
+          "approvalTimeoutMinutes",
+          "审批等待时间（分钟）",
+          "默认",
+          `填 0 持续等待。留空时，普通操作等待 ${approvalTtlMs.native / 60_000} 分钟，应用调用和 SSH 主机确认等待 ${approvalTtlMs.extended / 3_600_000} 小时。`,
+        )}
+      </SettingsGroup>
       <SettingsGroup title="主动跟进">
         <SettingRow
           title="按约定跟进"

@@ -75,6 +75,7 @@ export function waitForOwner(
   title: string,
   details: unknown,
   signal: AbortSignal,
+  canPersist?: () => boolean,
 ) {
   signal.throwIfAborted();
   const conversationId = run.conversationId ?? "main";
@@ -91,8 +92,8 @@ export function waitForOwner(
       expireApproval(work.s, a);
       done();
     };
-    const timer = setTimeout(expire, a.expires - Date.now());
-    work.waiting.set(a.id, done);
+    const timer = a.expires === null ? undefined : setTimeout(expire, a.expires - Date.now());
+    work.waiting.set(a.id, Object.assign(done, { canPersist }));
     if (signal.aborted) expire();
     else signal.addEventListener("abort", expire, { once: true });
   });

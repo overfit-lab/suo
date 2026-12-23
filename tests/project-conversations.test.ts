@@ -170,7 +170,7 @@ test("owner approval is scoped to a project and effect, survives restart and is 
   const [pending] = core.s.byStatus("approval", "pending");
   assert.equal(pending.details.projectId, project.id);
   await core.decide(pending.id, true, pending.hash, pending.revision, {
-    persist: true,
+    scope: "project",
   });
   await first;
   const next = await restart();

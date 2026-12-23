@@ -16,7 +16,8 @@ import {
   type Item,
   type Message,
 } from "../contracts/index.ts";
-import { ensure, Problem, uid } from "../storage/index.ts";
+import { digest, ensure, Problem, uid } from "../storage/index.ts";
+import { approvalScopes } from "../contracts/approvals.ts";
 import type { Suo } from "./index.ts";
 
 export async function slash(
@@ -103,16 +104,19 @@ export async function slash(
     return list(s.all("approval").filter((row) => row.status === "pending"));
   if (["/approve", "/deny"].includes(name)) {
     const approval = s.need(verb, "approval");
+    const scope = approvalScopes.find((item) => item === (value || "once"));
+    ensure(scope && (scope === "once" || (name === "/approve" && approval.details.persistent)), "请选择可用的审批范围");
+    const hash = digest([approval.id, approval.hash, name, scope]);
     if (!confirmed)
       return {
         confirm: true,
-        text: JSON.stringify(approval.details, null, 2),
-        hash: approval.hash,
+        text: `${name === "/deny" ? "拒绝" : {once: "批准一次", session: "此聊天持续允许", project: "此项目持续允许"}[scope]} · ${approval.title}\n${JSON.stringify(approval.details, null, 2)}`,
+        hash,
         revision: approval.revision,
       };
     ensure(
       confirmation &&
-        confirmation.hash === approval.hash &&
+        confirmation.hash === hash &&
         confirmation.revision === approval.revision,
       "审批内容已更改，请重新确认",
       409,
@@ -123,6 +127,7 @@ export async function slash(
         name === "/approve",
         approval.hash,
         approval.revision,
+        { scope },
       ),
     );
   }

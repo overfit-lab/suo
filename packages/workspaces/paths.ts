@@ -18,6 +18,11 @@ import {
 } from "../contracts/workspace.ts";
 import type { Directory } from "./types.ts";
 import { localSlashes } from "../policy/paths.ts";
+import { defaultProjectSettings } from "../contracts/project.ts";
+
+export function builtInWorkspace(store: Store) {
+  return join(canonical(store.home), defaultProjectSettings.folder);
+}
 
 export function sameDirectory(current: Directory, target: Directory) {
   return (

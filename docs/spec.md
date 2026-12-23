@@ -60,7 +60,11 @@ Web 新聊天先在本地保存草稿。首次发送调用 `POST /api/v1/convers
 
 新建项目默认主动策略为 `do`。`off` 关闭主动跟进和学习，`learn` 允许学习，`do` 允许进一步行动。全局免打扰和额度仍然适用。声明 `check` 后，[目录监视](../packages/scheduler/watch.ts)在连接时和目录变化后执行检查，结果进入时间线。检查由用户单独启用，独立于主动策略。
 
-[来源](../packages/permissions/authority.ts)取 `owner`、`own` 或 `other`。委派继承父任务的来源。执行前结合[操作影响](../packages/permissions/effects.ts)、聊天权限模式和行为树判断。用户可以在审批卡片确认项目内某类操作的持续授权。[授权签名](../packages/permissions/norms.ts)绑定项目、当前连接、操作类型和审批编号，使用本地密钥验证。解除绑定或恢复备份后重新授权。程序名规则按 glob 顺序匹配，显式拒绝、每次询问和 Plan 的只读约束优先。登录由用户完成。
+[来源](../packages/policy/authority.ts)取 `owner`、`own` 或 `other`。委派继承父任务的来源。[权限判断](../packages/policy/engine.ts)逐个检查操作目标，按拒绝、询问、允许的优先级合并结果。程序名规则按 glob 顺序匹配，显式拒绝、每次询问和 Plan 的只读约束优先。登录由用户完成。
+
+[Bash 分析](../packages/policy/shell.ts)追踪简单变量、目录栈、重定向和管道传给 `xargs` 的路径。`python -c` 仅对能静态确认的只读表达式和字面量文件读取放行，文件路径仍参与凭据检查。命令分析用于审批，实际执行范围取决于命令执行策略。
+
+`/approve 编号 [once|session|project]` 默认批准一次。[持续授权](../packages/policy/norms.ts)绑定项目、当前连接、操作类型和审批编号，聊天授权还绑定聊天编号。解除绑定或恢复备份后重新授权。凭据、明确要求确认和混合多类修改的申请仅支持单次审批。`approvalTimeoutMinutes` 接受 0 至 10080 的整数，0 表示持续等待，留空使用各类申请的默认时限。
 
 `delegate(task, workspace, model)` 建立子任务，`review(code, purpose)` 委派独立的代码审查，目录权限限于读取。两者均可指定工作区和模型。默认允许委派两层，可在「跟进与额度」中设置 0 至 16 层，设为 0 暂停新委派。`note_parent` 汇报进展。`isolated` 为本机目录创建独立副本，有提交的 Git 仓库使用新分支和 worktree。`shared` 沿用当前工作区。SSH 任务使用 `shared`。本机工作区类型与[命令执行策略](model.md#命令执行策略)分别设置。
 

@@ -1,5 +1,5 @@
 import { actionScope, allowed, sign } from "./norms.ts";
-import { evaluatePolicy, classifyPaths, shellIntent } from "./engine.ts";
+import { evaluatePolicy } from "./engine.ts";
 import { expireApproval } from "./expire.ts";
 import { waitForOwner } from "./native.ts";
 import { enqueue } from "../events/index.ts";
@@ -7,56 +7,37 @@ import { finishAction } from "../events/outcomes.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
 import { trustHostKey } from "../host/ssh.ts";
-import { ensure, Problem, digest, type Store } from "../storage/index.ts";
+import { ensure, Problem, digest } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
-import type { ActionIntent, PolicyDecision, RunContext } from "../contracts/run.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
-import { effectTitles, type Effect } from "./effects.ts";
-import { operationSpec } from "../contracts/operations.ts";
-import { approvalExpiresAt } from "../contracts/approvals.ts";
-import type { PermissionMode } from "../contracts/permissions.ts";
+import type { RunContext } from "../contracts/run.ts";
+import { effectTitles } from "./effects.ts";
+import {
+  approvalExpiresAt,
+  approvalIsLive,
+  type ApprovalScope,
+} from "../contracts/approvals.ts";
 
-export type ActionGrant = {
-  effect?: Effect;
-  workspace?: WorkspaceRef;
-  external?: boolean;
-  scope: Record<string, unknown>;
-};
+import {
+  buildIntent,
+  normalizeActionPolicy,
+  type ActionPolicy,
+  type ActionGrant,
+} from "./intent.ts";
+export {
+  normalizeActionPolicy,
+  type ActionPolicy,
+  type ActionGrant,
+} from "./intent.ts";
 
-export type ActionPolicy = {
-  approval?: string | ((args: Record<string, unknown>) => string | undefined);
-  external?: boolean;
-  effect?: Effect | ((args: Record<string, unknown>) => Effect);
-  shell?: boolean | "read";
-  read?: boolean;
-  confirm?: boolean;
-  targets?: (
-    args: Record<string, unknown>,
-    workspace: WorkspaceRef | undefined,
-  ) => string[];
-  directory?: string;
-  namespace?: string;
-};
-
-export function normalizeActionPolicy(
-  name: string,
-  policy: ActionPolicy = {},
-): ActionPolicy {
-  const spec = operationSpec(name);
-  if (!spec || policy.external) return policy;
-  return {
-    ...policy,
-    read: spec.readOnly,
-    effect: spec.dynamicEffect ? (policy.effect ?? spec.effect) : spec.effect,
-    shell: spec.shell ?? policy.shell,
-    confirm: spec.confirm ?? policy.confirm,
-  };
-}
-
-function checkApproval(work: Life, conversationId: string, type: string, details: unknown) {
+function checkApproval(
+  work: Life,
+  conversationId: string,
+  type: string,
+  details: unknown,
+) {
   ensure(
-    work.tree.decide("approval", type, conversationId, { action: details }).approval ===
-      "ask",
+    work.tree.decide("approval", type, conversationId, { action: details })
+      .approval === "ask",
     "Behavior tree denied this permission request",
     403,
   );
@@ -77,7 +58,11 @@ export function approval(
     details,
     status: "pending",
     hash: digest(details),
-    expires: approvalExpiresAt(type, details),
+    expires: approvalExpiresAt(
+      type,
+      details,
+      this.s.prefs().approvalTimeoutMinutes,
+    ),
   });
   enqueue(this.s, conversationId, {
     kind: "approval.created",
@@ -87,136 +72,6 @@ export function approval(
   });
   this.s.emit("approval.created", conversationId, row.id);
   return row;
-}
-
-function toolPaths(
-  args: Record<string, unknown>,
-  policy: ActionPolicy,
-  workspace: WorkspaceRef | undefined,
-) {
-  if (policy.targets) return policy.targets(args, workspace);
-  const result: string[] = [];
-  for (const [key, value] of Object.entries(args)) {
-    if (
-      typeof value === "string" &&
-      /(?:^|_)(?:path|file|directory|dir)$/i.test(key)
-    )
-      result.push(value);
-  }
-  return result;
-}
-
-function buildIntent(
-  run: RunContext,
-  name: string,
-  details: Record<string, unknown>,
-  policy: ActionPolicy,
-): { intent: ActionIntent; effect: Effect; shell: boolean } {
-  const args =
-    details.args && typeof details.args === "object"
-      ? (details.args as Record<string, unknown>)
-      : {};
-  const workspace = run.workspace;
-  const effectFactory =
-    typeof policy.effect === "function" ? policy.effect(args) : policy.effect;
-  const baseEffect: Effect =
-    effectFactory ?? (policy.read ? "read" : policy.shell ? "change" : "change");
-  const shell = !!policy.shell;
-  if (shell) {
-    const command = typeof args.command === "string" ? args.command : "";
-    ensure(
-      workspace,
-      "Select a connected workspace before running commands",
-      403,
-    );
-    const parsed = shellIntent(command, workspace.root, workspace.namespace, name);
-    const effect = parsed.effect;
-    const targets = parsed.targets;
-    return {
-      intent: {
-        tool: name,
-        verb: name,
-        effect,
-        targets,
-        directory: workspace.root,
-        namespace: workspace.namespace,
-        command,
-        external: policy.external,
-        confirm: policy.confirm,
-      },
-      effect,
-      shell: true,
-    };
-  }
-  const rawPaths = toolPaths(args, policy, workspace);
-  const targets = workspace
-    ? classifyPaths(workspace.root, rawPaths, baseEffect, workspace.namespace)
-    : [];
-  const effect = targets.reduce<Effect>(
-    (current, target) => {
-      const next = target.effect ?? baseEffect;
-      return effectiveRank(next) > effectiveRank(current) ? next : current;
-    },
-    baseEffect,
-  );
-  const approval =
-    typeof policy.approval === "function"
-      ? policy.approval(args)
-      : policy.approval;
-  return {
-    intent: {
-      tool: name,
-      verb: name,
-      effect,
-      targets,
-      directory: workspace?.root ?? policy.directory,
-      namespace: workspace?.namespace ?? policy.namespace,
-      external: policy.external,
-      approval,
-      confirm: policy.confirm,
-    },
-    effect,
-    shell: false,
-  };
-}
-
-function effectiveRank(effect: Effect) {
-  const ranks: Record<Effect, number> = {
-    read: 0,
-    change: 1,
-    irreversible: 2,
-    delete: 3,
-    send: 4,
-    publish: 5,
-    pay: 6,
-    credentials: 7,
-    login: 8,
-  };
-  return ranks[effect];
-}
-
-function policyDecision(
-  decision: PolicyDecision,
-  required: boolean,
-  program: string | undefined,
-  normAllowed: boolean,
-  trusted: boolean,
-  confirm: boolean,
-  mode: string | undefined,
-  title: string,
-): PolicyDecision {
-  if (decision.verdict === "deny") return decision;
-  if (required || program === "ask")
-    return { verdict: "ask", title: decision.verdict === "ask" ? decision.title : "Confirm this operation" };
-  let result: PolicyDecision = decision;
-  if (result.verdict === "ask" && normAllowed && trusted)
-    result = { verdict: "allow" };
-  if (result.verdict === "allow" && confirm && mode !== "full")
-    return {
-      verdict: "ask",
-      title: decision.verdict === "ask" ? decision.title : title,
-    };
-  return result;
 }
 
 export async function checkAction(
@@ -243,8 +98,7 @@ export async function checkAction(
   const scope = actionScope(
     this.s,
     { ...details, name },
-    effect,
-    shell,
+    intent,
     run.authority,
   );
   const action = {
@@ -259,28 +113,32 @@ export async function checkAction(
     name,
     ...(intent.confirm ? { confirm: true } : {}),
   };
-  const required = this.tree
-    .evaluate("before_action", name, run.conversationId ?? "", { action })
-    .some((check) => check.result.plan.some((step) => step.type === "ask"));
+  const requiresApproval = () =>
+    this.tree
+      .evaluate("before_action", name, run.conversationId ?? "", { action })
+      .some((check) => check.result.plan.some((step) => step.type === "ask"));
+  const required = requiresApproval();
   const project =
-    typeof scope.projectId === "string" ? this.s.get(scope.projectId) : undefined;
-  const normAllowed = !!(
-    scope.persistent &&
-    effect &&
-    project &&
-    allowed(this.s, project, effect)
-  );
+    typeof scope.projectId === "string"
+      ? this.s.get(scope.projectId)
+      : undefined;
   const trusted = run.authority !== "other";
-  let decision = evaluatePolicy(this.s, run, intent);
-  decision = policyDecision(
-    decision,
-    required,
-    typeof scope.program === "string" ? scope.program : undefined,
-    normAllowed,
-    trusted,
-    !!intent.confirm,
-    run.mode,
-    intent.approval || `请求${effectTitles[effect]}`,
+  const forceAsk =
+    required ||
+    scope.program === "ask" ||
+    (intent.confirm && run.mode !== "full");
+  const decision = evaluatePolicy(
+    this.s,
+    run,
+    intent,
+    (targetEffect) =>
+      !!(
+        scope.inScope &&
+        project &&
+        !forceAsk &&
+        (allowed(this.s, project, targetEffect, run.conversationId) ||
+          allowed(this.s, project, targetEffect))
+      ),
   );
   if (decision.verdict === "deny") throw new Problem(decision.message, 403);
 
@@ -292,7 +150,8 @@ export async function checkAction(
     !required &&
     scope.program !== "ask";
   if (policy.external) {
-    if (!externalAllowed) checkApproval(this, run.conversationId ?? "main", "mcp", action);
+    if (!externalAllowed)
+      checkApproval(this, run.conversationId ?? "main", "mcp", action);
     return {
       effect,
       workspace,
@@ -301,51 +160,54 @@ export async function checkAction(
     };
   }
 
-  let approved = decision.verdict === "allow";
-  if (!approved) {
+  if (decision.verdict === "ask" || forceAsk) {
+    const verify = () => {
+      signal.throwIfAborted();
+      const after = buildIntent(run, name, details, policy).intent;
+      const current = actionScope(
+        this.s,
+        { ...details, name },
+        after,
+        run.authority,
+      );
+      const verified = evaluatePolicy(this.s, run, after);
+      if (verified.verdict === "deny") throw new Problem(verified.message, 403);
+      ensure(
+        digest(after) === digest(intent) &&
+          current.authority === scope.authority &&
+          current.binding === scope.binding &&
+          current.projectId === scope.projectId,
+        "Project authorization updated; confirm again",
+        409,
+      );
+      return !requiresApproval() && !!current.persistent;
+    };
+    const persistent = !!scope.persistent && !required;
+    const canPersist = () => {
+      try {
+        if (workspace) this.workspaces.verify(workspace);
+        return verify();
+      } catch {
+        return false;
+      }
+    };
     const row = await waitForOwner(
       this,
       run,
-      decision.verdict === "ask" ? decision.title : name,
-      action,
+      decision.verdict === "ask"
+        ? decision.title
+        : intent.approval || `请求${effectTitles[effect]}`,
+      { ...action, persistent },
       signal,
+      persistent ? canPersist : undefined,
     );
     signal.throwIfAborted();
     if (row.status === "expired") throw new Problem("Approval expired", 408);
     ensure(row.status === "approved", "Operation was not authorized", 403);
-    const current = actionScope(
-      this.s,
-      { ...details, name },
-      effect,
-      shell,
-      run.authority,
-    );
-    ensure(
-      current.authority === scope.authority &&
-        current.binding === scope.binding &&
-        current.projectId === scope.projectId,
-      "Project authorization updated; confirm again",
-      409,
-    );
-    this.tree.evaluate("before_action", name, run.conversationId ?? "", { action });
-    if (shell && workspace) {
-      const after = shellIntent(
-        String((details.args as { command?: unknown } | undefined)?.command ?? ""),
-        workspace.root,
-        workspace.namespace,
-        name,
-      );
-      ensure(after.effect === effect, "A project referenced by the command updated; confirm again", 409);
-    }
-    approved = true;
+    verify();
   }
-  if (approved && (policy.approval || policy.external))
-    checkApproval(
-      this,
-      run.conversationId ?? "main",
-      policy.external ? "mcp" : "native",
-      action,
-    );
+  if (policy.approval)
+    checkApproval(this, run.conversationId ?? "main", "native", action);
   return { effect, workspace, scope };
 }
 
@@ -375,16 +237,23 @@ export function requestMcp(
       expireApproval(this.s, a);
       reject(cell.reason);
     };
-    const timer = setTimeout(() => {
-      cleanup();
-      expireApproval(this.s, a);
-      reject(new Problem("Approval expired", 408));
-    }, Math.max(0, a.expires - Date.now()));
-    timer.unref();
+    const timer =
+      a.expires === null
+        ? undefined
+        : setTimeout(
+            () => {
+              cleanup();
+              expireApproval(this.s, a);
+              reject(new Problem("Approval expired", 408));
+            },
+            Math.max(0, a.expires - Date.now()),
+          );
+    timer?.unref();
     this.waiting.set(a.id, (allowed, result) => {
       cleanup();
       if (allowed && result !== undefined) resolve(JSON.parse(String(result)));
-      else reject(new Problem(result || "Connected tool was not approved", 403));
+      else
+        reject(new Problem(result || "Connected tool was not approved", 403));
     });
     if (cell.aborted) cancel();
     else cell.addEventListener("abort", cancel, { once: true });
@@ -397,12 +266,12 @@ export async function decide(
   allow: boolean,
   hash: string,
   revision: number,
-  choice: { persist?: boolean } = {},
+  { scope = "once" }: { scope?: ApprovalScope } = {},
 ) {
   const a = this.s.need(id, "approval");
   ensure(
     a.status === "pending" &&
-      a.expires > Date.now() &&
+      approvalIsLive(a.expires) &&
       a.revision === revision &&
       a.hash === hash &&
       digest(a.details) === hash,
@@ -410,15 +279,51 @@ export async function decide(
     409,
   );
   const d = a.details as Record<string, unknown>;
+  const related: string[] = [];
   if (allow) checkApproval(this, a.conversationId, a.type, d);
   const operation = this.s.tx(() => {
-    if (allow && d.projectId && d.binding && (choice.persist || a.type === "mcp"))
+    if (
+      allow &&
+      d.projectId &&
+      d.binding &&
+      (scope !== "once" || a.type === "mcp")
+    )
       ensure(
         this.s.get(String(d.projectId))?.binding === d.binding,
         "Project authorization changed",
         409,
       );
-    if (allow && choice.persist) sign(this.s, a);
+    if (allow && scope !== "once") {
+      ensure(
+        d.persistent,
+        "Choose a one-time approval for this operation",
+        403,
+      );
+      ensure(
+        this.waiting.get(id)?.canPersist?.(),
+        "Project authorization updated; confirm again",
+        409,
+      );
+      sign(this.s, a, scope);
+      for (const row of this.s.byStatus("approval", "pending")) {
+        if (
+          row.id === id ||
+          row.type !== "native" ||
+          !row.details.persistent ||
+          (scope === "session" && row.conversationId !== a.conversationId) ||
+          row.details.projectId !== d.projectId ||
+          row.details.binding !== d.binding ||
+          row.details.effect !== d.effect ||
+          !approvalIsLive(row.expires) ||
+          digest(row.details) !== row.hash ||
+          !this.waiting.get(row.id)?.canPersist?.()
+        )
+          continue;
+        checkApproval(this, row.conversationId, row.type, row.details);
+        this.s.patch(row.id, { status: "approved" }, row.revision);
+        related.push(row.id);
+      }
+    }
     if (allow && d.hostKey && typeof d.hostKey === "object")
       trustHostKey(
         this.s,
@@ -447,6 +352,7 @@ export async function decide(
     ensure(!allow || a.type === "native", "Missing execution record");
   });
   if (a.type === "native") {
+    for (const sibling of related) this.waiting.get(sibling)?.(true);
     this.waiting.get(id)?.(allow);
     return { allowed: allow };
   }
@@ -464,7 +370,12 @@ export async function decide(
 export async function invokeMcp(
   work: Life,
   op: Item,
-  details: Record<string, unknown> & { name?: string; connector?: string; args?: unknown; hash?: string },
+  details: Record<string, unknown> & {
+    name?: string;
+    connector?: string;
+    args?: unknown;
+    hash?: string;
+  },
   approval?: Item,
 ) {
   const name = String(details.name ?? "");
@@ -474,7 +385,9 @@ export async function invokeMcp(
   let result: string;
   try {
     if (approval)
-      work.tree.evaluate("before_action", name, op.conversationId, { action: details });
+      work.tree.evaluate("before_action", name, op.conversationId, {
+        action: details,
+      });
     result = await work.mcp.call(connector, name, args as never, hash);
     work.s.tx(() => {
       finishAction(work.s, op, "completed", { result });
@@ -486,7 +399,9 @@ export async function invokeMcp(
         );
     });
   } catch (error) {
-    work.s.tx(() => finishAction(work.s, op, "needs_review", { error: err(error) }));
+    work.s.tx(() =>
+      finishAction(work.s, op, "needs_review", { error: err(error) }),
+    );
     if (approval) work.waiting.get(approval.id)?.(false, err(error));
     throw error;
   }

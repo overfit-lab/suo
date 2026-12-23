@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { approvalScopes } from "../../packages/contracts/approvals.ts";
 import { existsSync, createReadStream } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import type { Suo } from "../../packages/core/index.ts";
@@ -76,7 +77,7 @@ const approvalInput = z.object({
   allow: z.boolean(),
   hash: z.string(),
   expectedRevision: z.number().int(),
-  persist: z.boolean().optional(),
+  scope: z.enum(approvalScopes).optional(),
 });
 const keyInput = z.object({ provider: z.string().min(1).max(180), key: apiKey });
 const searchKeyInput = z.object({
@@ -359,7 +360,7 @@ export function registerRoutes({
       parsed.allow,
       parsed.hash,
       parsed.expectedRevision,
-      { persist: parsed.persist },
+      { scope: parsed.scope },
     );
   });
 

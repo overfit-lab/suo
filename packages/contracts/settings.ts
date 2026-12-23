@@ -139,6 +139,7 @@ const specs = {
   persona: text("", { page: "general" }),
   style: text("", { page: "general" }),
   quiet: text("22:00-08:00", { page: "runs" }),
+  approvalTimeoutMinutes: integer(0, 10080, "", { page: "runs", unit: "分钟" }),
   proactive: choice(proactiveIds, proactiveLabels, "on", { page: "runs" }),
   tellBudget: choice(
     tellBudgetIds,

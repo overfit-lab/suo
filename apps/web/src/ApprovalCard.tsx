@@ -1,4 +1,5 @@
 import { commandWarning } from "../../../packages/contracts/permissions.ts";
+import type { ApprovalScope } from "../../../packages/contracts/approvals.ts";
 import "./approval.css";
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
@@ -20,13 +21,13 @@ export function ApprovalCard({
   const automation = useAutomation(row.type === "mcp");
   const task = taskId && workQuery.data?.tasks.find((t) => t.id === taskId);
   const chat = data.conversations.find((c) => c.id === row.conversationId);
-  async function decide(allow: boolean, persist = false) {
+  async function decide(allow: boolean, scope: ApprovalScope = "once") {
     if (busy) return;
     setBusy(true);
     try {
       await api(`approvals/${row.id}/decision`, {
         allow,
-        persist,
+        scope,
         hash: row.hash,
         expectedRevision: row.revision,
       });
@@ -44,7 +45,9 @@ export function ApprovalCard({
       </div>
       <small>
         {chat?.title || "聊天已删除"} ·{" "}
-        {timestamp(row.expires, data.preferences.timezone)} 失效
+        {row.expires === null
+          ? "等待审批"
+          : `${timestamp(row.expires, data.preferences.timezone)} 失效`}
       </small>
       {task && <p>任务 · {task.title}</p>}
       {hostKey && (
@@ -100,7 +103,12 @@ export function ApprovalCard({
         >
           拒绝
         </Button>
-        <Button size="sm" disabled={busy} onClick={() => decide(true)}>
+        <Button
+          size="sm"
+          disabled={busy}
+          data-agent-confirm="批准本次操作"
+          onClick={() => decide(true)}
+        >
           {hostKey ? "信任此指纹" : "批准一次"}
         </Button>
         {row.details.persistent && (
@@ -108,8 +116,19 @@ export function ApprovalCard({
             variant="outline"
             size="sm"
             disabled={busy}
+            data-agent-confirm="在此聊天持续允许这类操作"
+            onClick={() => decide(true, "session")}
+          >
+            此聊天允许{row.details.effectTitle}
+          </Button>
+        )}
+        {row.details.persistent && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
             data-agent-confirm="在此项目持续允许这类操作"
-            onClick={() => decide(true, true)}
+            onClick={() => decide(true, "project")}
           >
             始终允许在
             {data.projects.find((p) => p.id === row.details.projectId)?.title}中

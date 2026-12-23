@@ -26,6 +26,7 @@ export interface PolicyTarget {
   kind: PolicyTargetKind;
   value: string;
   effect?: Effect;
+  cleanup?: boolean;
 }
 
 export interface ActionIntent {
@@ -36,6 +37,7 @@ export interface ActionIntent {
   directory?: string;
   namespace?: string;
   command?: string;
+  programs?: string[];
   external?: boolean;
   approval?: string;
   confirm?: boolean;

@@ -1,4 +1,5 @@
 import type { Item } from "../../packages/contracts/index.ts";
+import { approvalIsLive } from "../../packages/contracts/approvals.ts";
 import { resolveTimezone } from "../../packages/context/time.ts";
 import {
   effectTitles,
@@ -16,7 +17,7 @@ export function pendingApproval(
   return (
     approval?.kind === "approval" &&
     approval.status === "pending" &&
-    approval.expires > now
+    approvalIsLive(approval.expires, now)
   );
 }
 
@@ -28,6 +29,7 @@ function summary(s: Store, approval: Item) {
   else if (Object.hasOwn(effectTitles, effect))
     category = effectTitles[effect as Effect];
   else if (approval.type === "mcp") category = "调用外部应用";
+  if (approval.expires === null) return `${category} · 等待审批`;
   const deadline = new Date(approval.expires).toLocaleString("zh-CN", {
     timeZone: resolveTimezone(s.prefs().timezone),
     month: "numeric",
@@ -44,7 +46,7 @@ export function approvalList(s: Store, now: number) {
   const pending = s
     .byStatus("approval", "pending")
     .filter((row) => pendingApproval(row, now))
-    .sort((a, b) => a.expires - b.expires);
+    .sort((a, b) => (a.expires ?? Infinity) - (b.expires ?? Infinity));
   if (!pending.length) return "当前没有待审批事项。";
   const rows = pending.slice(0, 5).map((row) => summary(s, row));
   return [`待审批 ${pending.length} 项`, ...rows, nextStep].join("\n");

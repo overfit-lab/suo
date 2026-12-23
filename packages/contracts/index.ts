@@ -124,7 +124,7 @@ export interface LibrarySnapshot {
     created: number;
     revision: number;
   }[];
-  norms: { id: string; projectId: string; title: string }[];
+  norms: { id: string; projectId: string; title: string; conversationId?: string }[];
   memoryErrors: number;
 }
 

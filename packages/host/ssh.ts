@@ -11,7 +11,7 @@ import {
   type Store,
 } from "../storage/index.ts";
 import { sshNamespace, type SshTarget } from "../contracts/workspace.ts";
-import { approvalExpiresAt } from "../contracts/approvals.ts";
+import { approvalExpiresAt, approvalIsLive } from "../contracts/approvals.ts";
 import { sshConnectionError } from "./errors.ts";
 import { RemoteConnection, RemoteHost } from "./remote.ts";
 
@@ -204,7 +204,7 @@ export function defaultHostKeyApprovalGateway(
         .byStatus("approval", "pending")
         .find(
           (item) =>
-            item.details?.hostKey?.target === ssh.target &&
+            approvalIsLive(item.expires) && item.details?.hostKey?.target === ssh.target &&
             item.details?.hostKey?.port === ssh.port,
         );
       const fingerprint = row?.details?.hostKey?.fingerprint;
@@ -219,7 +219,7 @@ export function defaultHostKeyApprovalGateway(
         details,
         status: "pending",
         hash: digest(details),
-        expires: approvalExpiresAt("native", details),
+        expires: approvalExpiresAt("native", details, store.prefs().approvalTimeoutMinutes),
       });
     },
   };

@@ -113,7 +113,7 @@ const groups: Group[] = [
       ["/mcp test", "<连接>", "测试连接并查找工具"],
       ["/mcp disable", "<连接>", "停用连接"],
       ["/approvals", "", "列出待审批的操作"],
-      ["/approve", "<审批编号>", "批准一次操作"],
+      ["/approve", "<审批编号> [once|session|project]", "批准一次，或在此聊天、此项目持续允许"],
       ["/deny", "<审批编号>", "拒绝一次操作"],
     ],
   },

@@ -15,7 +15,7 @@ export const permissions = [
     value: "auto",
     name: "Auto",
     description:
-      "自动执行本地操作，删除、外发、发布和访问凭据等敏感操作先询问。",
+      "自动执行本地操作和私人工作区清理。删除项目文件、外发、发布和访问凭据前先询问。",
   },
   {
     value: "full",

@@ -1,198 +1,70 @@
 import { parse, forEachChild, type Command, type SyntaxNode } from "unbash";
 import path from "node:path";
-import { strongestEffect, type Effect } from "./effects.ts";
+import type { Effect } from "./effects.ts";
 import { credentialPath } from "./paths.ts";
-
-// A program effect is either a fixed effect or a small matcher for option
-// dependent tools. Anything not listed defaults to "change"; opaque code
-// execution (interpreters, shells without -c) defaults to "irreversible".
-type ProgramRule = Effect | ((args: string[], program: string) => Effect);
-
-const readers = `ls dir cat type head tail less more wc stat file pwd rg grep egrep fgrep fd tree which where readlink realpath du df echo printf sort uniq cut tr basename dirname printenv true false test [ nl tac rev comm diff cmp md5sum sha256sum cksum uname whoami id hostname date jq bat column fold fmt expand unexpand paste join seq expr bc ps free uptime lscpu nproc arch getconf strings hexdump xxd od base64 lsblk lsof readelf objdump nm`.split(
-  " ",
-);
-const gitReaders = new Set(
-  `status log diff show rev-parse ls-files ls-tree describe shortlog blame grep cat-file for-each-ref name-rev merge-base rev-list show-ref count-objects`.split(
-    " ",
-  ),
-);
-const shells = new Set(["sh", "bash", "dash", "zsh", "ksh", "fish"]);
-const opaqueInterpreters =
-  /^(?:python[\d.]*|pypy[\d.]*|node(?:js)?|ruby|perl(?:5)?|php[\d.]*|deno|bun|lua[\d.]*|luajit|Rscript|java|julia|awk|gawk|mawk|nawk)$/;
+import { literalWord, ShellState, unresolvedPath } from "./shellState.ts";
+import { pythonReads } from "./python.ts";
+import {
+  programEffect,
+  shells,
+  opaqueInterpreters,
+  opaqueEffect,
+} from "./programs.ts";
 const quotedLiteralPattern = /(["'`])((?:\\.|(?!\1)[^\\\n])+)\1/g;
 
-function readerEffect(args: string[], program: string): Effect {
-  if (
-    args.some((arg) =>
-      /^--(?:pre|exec|output|files0-from|compress-program|exec-batch|set)(?:=|$)/.test(
-        arg,
-      ),
-    ) ||
-    (program === "sort" && args.some((arg) => arg.startsWith("-o"))) ||
-    (program === "fd" && args.some((arg) => /^-[xX]/.test(arg))) ||
-    (program === "date" && args.some((arg) => arg.startsWith("-s"))) ||
-    (program === "hostname" && args.length > 0) ||
-    (program === "uniq" &&
-      args.filter((arg) => !arg.startsWith("-")).length > 1)
-  )
-    return "change";
-  return "read";
-}
-
-function gitEffect([sub, ...args]: string[]): Effect {
-  if (sub === "push") return "send";
-  if (
-    sub === "rm" ||
-    sub === "clean" ||
-    (sub === "reset" && args.includes("--hard")) ||
-    (sub === "worktree" && args[0] === "remove") ||
-    (["branch", "tag"].includes(sub) &&
-      args.some((arg) => ["-D", "-d", "--delete"].includes(arg)))
-  )
-    return "delete";
-  if (args.some((arg) => /^--(?:output|ext-diff|textconv)(=|$)/.test(arg)))
-    return "change";
-  if (
-    gitReaders.has(sub) ||
-    (sub === "remote" && args[0] === "-v") ||
-    (sub === "worktree" && args[0] === "list")
-  )
-    return "read";
-  if (
-    ["branch", "tag"].includes(sub) &&
-    args.every((arg) => /^(-a|-r|-v+|--all|--list|--show-current)$/.test(arg))
-  )
-    return "read";
-  return "change";
-}
-
-function packageEffect([first, second]: string[], _program: string): Effect {
-  if (first === "login" || (first === "auth" && second === "login"))
-    return "login";
-  if (
-    ["publish", "upload", "push"].includes(first) ||
-    (first === "release" && second === "create")
-  )
-    return "publish";
-  if (
-    (first === "pr" && ["create", "merge"].includes(second)) ||
-    (first === "issue" && second === "create")
-  )
-    return "send";
-  return "change";
-}
-
-function curlEffect(args: string[], _program: string): Effect {
-  if (
-    args.some(
-      (arg, index) =>
-        /^-[^-]*[dFT]/.test(arg) ||
-        /^(?:--(?:data(?:-\w+)?|json|form|upload-file)\b|(?:-X|--request=)(?:POST|PUT|PATCH|DELETE))/i.test(
-          arg,
-        ) ||
-        (["-X", "--request"].includes(arg) &&
-          /^(POST|PUT|PATCH|DELETE)$/i.test(args[index + 1] ?? "")),
-    )
-  )
-    return "send";
-  return "change";
-}
-
-function wgetEffect(args: string[], _program: string): Effect {
-  return args.some((arg) => /^--(?:post|body|method)/.test(arg))
-    ? "send"
-    : "change";
-}
-
-function findEffect(args: string[], _program: string): Effect {
-  if (args.includes("-delete")) return "delete";
-  if (args.some((arg) => /^-(?:exec|ok|execdir|okdir|fprint|fls)/.test(arg)))
-    return "change";
-  return "read";
-}
-
-function sedEffect(args: string[], _program: string): Effect {
-  return args.some((arg) => /^(?:-[a-zA-Z]*i|--in-place(?:=|$))/.test(arg))
-    ? "change"
-    : "read";
-}
-
-function yqEffect(args: string[], _program: string): Effect {
-  return args.some((arg) =>
-    /^(?:-[a-zA-Z]*i|--in-?place(?:=|$))/.test(arg),
-  )
-    ? "change"
-    : "read";
-}
-
-const programRules: Record<string, ProgramRule> = {};
-function define(effect: Effect, names: string) {
-  for (const name of names.split(" ")) programRules[name] = effect;
-}
-for (const name of readers) programRules[name] = readerEffect;
-define(
-  "delete",
-  "rm rmdir unlink shred del erase rd remove-item",
-);
-define(
-  "irreversible",
-  "mkfs shutdown reboot poweroff dd halt",
-);
-define(
-  "send",
-  "scp rsync sftp sendmail mail",
-);
-define(
-  "change",
-  "touch mkdir mv cp ln chmod chown chgrp tar unzip zip gzip gunzip bzip2 xz patch install tee truncate fallocate mktemp mkfifo",
-);
-define("read", "sed yq");
-define("read", "sh bash dash zsh ksh fish");
-for (const name of ["npm", "pnpm", "yarn", "cargo", "docker", "gh", "pip", "twine"])
-  programRules[name] = packageEffect;
-programRules.git = gitEffect;
-programRules.find = findEffect;
-programRules.sed = sedEffect;
-programRules.yq = yqEffect;
-programRules.curl = curlEffect;
-programRules.wget = wgetEffect;
-
-export function programEffect(program: string, args: string[]): Effect {
-  if (program.startsWith("mkfs")) return "irreversible";
-  const rule = programRules[program];
-  if (rule === undefined) return "change";
-  return typeof rule === "function" ? rule(args, program) : rule;
-}
-
-function opaqueEffect(args: string[]): Effect {
-  const helpOnly =
-    args.length > 0 &&
-    args.every((arg) => /^(?:-v|-V|--version|-h|--help)$/.test(arg));
-  return helpOnly ? "read" : "irreversible";
-}
-
-function extractInlineScripts(args: string[]) {
-  const scripts: string[] = [];
+function inlineIndices(args: string[]) {
   const indices = new Set<number>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--") break;
-    if (arg === "-c" || arg === "-e" || arg === "--eval" || /^-[a-zA-Z]*[ce]$/.test(arg)) {
+    if (
+      arg === "-c" ||
+      arg === "-e" ||
+      arg === "--eval" ||
+      /^-[a-zA-Z]*[ce]$/.test(arg)
+    ) {
       indices.add(i);
       if (i + 1 < args.length) {
-        scripts.push(args[i + 1]);
         indices.add(i + 1);
         i++;
       }
     } else if (arg.startsWith("--eval=")) {
-      scripts.push(arg.slice("--eval=".length));
       indices.add(i);
     }
   }
-  return { scripts, indices };
+  return indices;
 }
 
-function searchPatternIndices(program: string, args: string[], gitSub?: string) {
+function pipelineSources(program: string, args: string[]) {
+  if (
+    ![
+      "find",
+      "ls",
+      "fd",
+      "echo",
+      "printf",
+      "pwd",
+      "realpath",
+      "readlink",
+      "rg",
+    ].includes(program)
+  )
+    return [];
+  const values = args.slice(program === "printf" || program === "fd" ? 1 : 0);
+  const sources: string[] = [];
+  for (const value of values) {
+    if (program === "find" && value.startsWith("-")) break;
+    if (value && !value.startsWith("-") && !value.includes("://"))
+      sources.push(value);
+  }
+  return sources.length ? sources : ["."];
+}
+
+function searchPatternIndices(
+  program: string,
+  args: string[],
+  gitSub?: string,
+) {
   const skip = new Set<number>();
   const isSearch =
     ["rg", "grep", "egrep", "fgrep"].includes(program) ||
@@ -276,14 +148,15 @@ function cpTargets(args: string[]) {
   return { sources, destinations };
 }
 
-type ShellTarget = { effect: Effect; path: string };
+type ShellTarget = { effect: Effect; path: string; cleanup?: boolean };
 export function shellTargets(
   command: string,
   root: string,
   programs?: Set<string>,
   remote = false,
 ): ShellTarget[] {
-  const { basename, resolve } = remote ? path.posix : path;
+  const paths = remote ? path.posix : path;
+  const { basename, resolve } = paths;
   const targets: ShellTarget[] = [];
   const add = (effect: Effect, path: string) => targets.push({ effect, path });
   function scan(source: string, base: string, depth: number) {
@@ -291,18 +164,27 @@ export function shellTargets(
       add("irreversible", base);
       return;
     }
-    let cwd = base;
-    const path = (value: string) =>
-      resolve(cwd, value.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, root));
+    let state = new ShellState(base, paths);
+    let upstream: string[] = [];
+    let outputs: string[] | undefined;
+    const path = (value: string) => resolve(state.cwd, value);
     function classify(node: Command) {
-      if (!node.name) return;
-      let program = basename(node.name.value);
+      const cwd = state.cwd;
+      if (!node.name || node.name.value === "export") {
+        for (const part of [...node.prefix, ...node.suffix])
+          if (part.type === "Assignment") state.assign(part);
+        add("read", cwd);
+        return;
+      }
+      const executable = state.value(node.name);
+      let program = basename(executable);
       const args = node.args.map((arg) =>
-        arg.type === "Word" ? arg.value : arg.text,
+        arg.type === "Word" ? state.value(arg) : arg.text,
       );
+      let piped = false;
       if (
-        node.name.value !== program &&
-        !/^\/(?:usr\/)?bin\/[^/]+$/.test(node.name.value)
+        executable !== program &&
+        !/^\/(?:usr\/)?bin\/[^/]+$/.test(executable)
       )
         add("change", cwd);
       while (
@@ -319,17 +201,30 @@ export function shellTargets(
         args.length
       ) {
         add("change", cwd);
-        while (args.length && (/^-/.test(args[0]) || /^\w+=/.test(args[0])))
-          args.shift();
+        programs?.add(program);
+        piped ||= program === "xargs";
+        while (args.length && (/^-/.test(args[0]) || /^\w+=/.test(args[0]))) {
+          const option = args.shift();
+          if (
+            program === "xargs" &&
+            option &&
+            ["-n", "-P", "-I", "-L", "-d", "-s"].includes(option)
+          )
+            args.shift();
+        }
         program = basename(args.shift() || "");
       }
       programs?.add(program);
       if (!program || /[$`]/.test(program)) add("irreversible", cwd);
-      if (["cd", "pushd"].includes(program)) {
-        cwd = path(args.find((arg) => !arg.startsWith("-")) || root);
-        add(credentialPath(cwd) ? "credentials" : "read", cwd);
+      if (["cd", "pushd", "popd"].includes(program)) {
+        if (!state.navigate(program, args)) add("irreversible", cwd);
+        else add("read", state.cwd);
         return;
       }
+      if (program === "unset") {
+        for (const arg of args) state.unset(arg);
+      }
+      if (outputs) outputs.push(...pipelineSources(program, args).map(path));
       let directory = cwd;
       let customConfig = false;
       if (program === "git") {
@@ -376,29 +271,36 @@ export function shellTargets(
         const index = args.findIndex((arg) =>
           ["-exec", "-execdir", "-ok", "-okdir"].includes(arg),
         );
-        if (index >= 0)
-          add(
-            programEffect(
-              basename(args[index + 1] || ""),
-              args.slice(index + 2),
-            ),
-            directory,
-          );
+        if (index >= 0) {
+          const child = basename(args[index + 1] || "");
+          programs?.add(child);
+          add(programEffect(child, args.slice(index + 2)), directory);
+        }
       }
       const gitSub = program === "git" ? args[0] : undefined;
       const opaque = opaqueInterpreters.test(program);
-      const inline = opaque
-        ? extractInlineScripts(args)
-        : { scripts: [] as string[], indices: new Set<number>() };
+      const inline = opaque ? inlineIndices(args) : new Set<number>();
       const patternSkip = searchPatternIndices(program, args, gitSub);
-      const effects: Effect[] = [
-        opaque ? opaqueEffect(args) : programEffect(program, args),
-      ];
+      const reads =
+        opaque &&
+        executable === program &&
+        node.args.every((arg) => arg.type === "Word" && literalWord(arg))
+          ? pythonReads(program, args)
+          : undefined;
+      const effect = reads
+        ? "read"
+        : opaque
+          ? opaqueEffect(args)
+          : programEffect(program, args);
+      if (effect === "change" && args.some(unresolvedPath))
+        add("irreversible", directory);
+      if (piped) for (const source of upstream) add(effect, source);
+      if (reads) for (const file of reads) add("read", path(file));
       if (
         customConfig ||
         node.prefix.some((part) => part.type === "Assignment")
       )
-        effects.push("change");
+        add("change", directory);
       const literalPaths: string[] = [];
       if (!["echo", "printf"].includes(program)) {
         if (
@@ -406,16 +308,15 @@ export function shellTargets(
           args.some(
             (arg, index) =>
               !patternSkip.has(index) &&
-              !inline.indices.has(index) &&
-              (credentialPath(arg) ||
-                credentialPath(resolve(directory, arg))),
+              !inline.has(index) &&
+              (credentialPath(arg) || credentialPath(resolve(directory, arg))),
           )
         )
-          effects.push("credentials");
-        if (opaque) {
+          add("credentials", directory);
+        if (opaque && !reads) {
           for (const match of args.join(" ").matchAll(quotedLiteralPattern)) {
             const literal = match[2];
-            if (credentialPath(literal)) effects.push("credentials");
+            if (credentialPath(literal)) add("credentials", directory);
             if (
               /^(?:\.{0,2}\/|[A-Za-z]:[\\/])/.test(literal) &&
               !literal.includes("://")
@@ -424,43 +325,90 @@ export function shellTargets(
           }
         }
       }
-      const effect = strongestEffect(effects);
+      if (
+        ["rm", "rmdir", "unlink"].includes(program) &&
+        !piped &&
+        executable === program
+      ) {
+        const separator = args.indexOf("--");
+        const files = args.filter(
+          (arg, index) =>
+            arg &&
+            (!arg.startsWith("-") || (separator >= 0 && index > separator)),
+        );
+        if (!files.length) add("delete", directory);
+        for (const file of files) {
+          const cleanup =
+            depth === 0 && !unresolvedPath(file) && !/[*?{}\[\]]/.test(file);
+          targets.push({ effect: "delete", path: path(file), cleanup });
+        }
+        return;
+      }
       add(effect, directory);
       for (const literal of literalPaths) add("change", path(literal));
       if (effect !== "read") {
         if (program === "cp") {
           const { sources, destinations } = cpTargets(args);
           for (const src of sources)
-            if (src && !src.includes("://")) add("read", resolve(directory, src));
+            if (src && !src.includes("://"))
+              add("read", resolve(directory, src));
           for (const dst of destinations)
-            if (dst && !dst.includes("://")) add(effect, resolve(directory, dst));
+            if (dst && !dst.includes("://"))
+              add(effect, resolve(directory, dst));
         } else {
           for (let i = 0; i < args.length; i++) {
-            if (inline.indices.has(i)) continue;
+            if (inline.has(i)) continue;
             const value = args[i].replace(/^--?[\w-]+=/, "");
             if (value && !value.startsWith("-") && !value.includes("://"))
               add(effect, resolve(directory, value));
           }
         }
+      } else if (
+        ["cat", "head", "tail", "stat", "ls", "find", "wc", "file"].includes(
+          program,
+        )
+      ) {
+        for (const arg of args) {
+          if (program === "find" && arg.startsWith("-")) break;
+          if (arg && !arg.startsWith("-")) add("read", path(arg));
+        }
       }
     }
     function visit(node: SyntaxNode) {
+      if (node.type === "Pipeline") {
+        const outer = { state, upstream, outputs };
+        upstream = [];
+        for (const stage of node.commands) {
+          state = outer.state.fork();
+          outputs = [];
+          visit(stage);
+          upstream.push(...outputs);
+        }
+        ({ state, upstream, outputs } = outer);
+        return;
+      }
+      if (
+        ["Subshell", "CommandExpansion", "ProcessSubstitution"].includes(
+          node.type,
+        )
+      ) {
+        const parent = state;
+        state = parent.fork();
+        forEachChild(node, visit);
+        state = parent;
+        return;
+      }
       if (node.type === "Script" && "errors" in node && node.errors)
-        add("irreversible", cwd);
+        add("irreversible", state.cwd);
       if (node.type === "Command") classify(node);
       if (node.type === "Redirect" && node.target) {
-        const value = node.target.value;
+        const value = state.value(node.target);
         const fd =
           [">&", "<&"].includes(node.operator) && /^[\d-]+$/.test(value);
-        if (!fd && value !== "/dev/null")
-          add(
-            credentialPath(value)
-              ? "credentials"
-              : node.operator === "<"
-                ? "read"
-                : "change",
-            path(value),
-          );
+        if (!fd && value !== "/dev/null") {
+          if (unresolvedPath(value)) add("irreversible", state.cwd);
+          add(node.operator === "<" ? "read" : "change", path(value));
+        }
       }
       forEachChild(node, visit);
     }

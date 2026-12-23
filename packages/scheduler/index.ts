@@ -1,6 +1,7 @@
 import type { Life } from "../core/life.ts";
 import { queueDue } from "./entries.ts";
 import { expireApproval } from "../policy/expire.ts";
+import { approvalIsLive } from "../contracts/approvals.ts";
 import { deliver } from "../events/index.ts";
 import { learningTick } from "../learning/index.ts";
 
@@ -9,7 +10,7 @@ export async function poll(this: Life, now = Date.now()) {
   this.busy = true;
   try {
     for (const approval of this.s.byStatus("approval", "pending")) {
-      if (approval.expires <= now) {
+      if (!approvalIsLive(approval.expires, now)) {
         expireApproval(this.s, approval);
         this.waiting.get(approval.id)?.(false);
       }

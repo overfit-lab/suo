@@ -157,6 +157,47 @@ test("changing location keeps old files and revokes outstanding grants even afte
   assert.throws(() => next.controlTask(worker.id, "start"), /authorization/);
 });
 
+test("directory aliases share one binding and only built-in workspace cleanup runs automatically", async (ctx) => {
+  const { core, home } = fixture(ctx);
+  const base = outside(ctx);
+  const alias = join(base, "alias");
+  const builtIn = join(home, "workspace");
+  const binding = core.s.need(defaultProjectId).binding;
+  symlinkSync(builtIn, alias, "dir");
+  await configure(core, { directory: alias });
+  assert.equal(core.s.need(defaultProjectId).binding, binding);
+  const direct = tools(core);
+  await direct.write.call({ path: "old", content: "x" });
+  await direct.bash.call({ command: `rm '${alias}/old'` });
+  assert.equal(existsSync(join(builtIn, "old")), false);
+  const custom = join(base, "custom");
+  const linked = join(base, "linked");
+  mkdirSync(custom);
+  symlinkSync(custom, linked, "dir");
+  await configure(core, { directory: linked });
+  const project = core.s.need(defaultProjectId);
+  assert.equal(project.directory, custom);
+  await configure(core, { directory: custom });
+  assert.equal(core.s.need(defaultProjectId).binding, project.binding);
+  const mounted = tools(core);
+  await mounted.write.call({ path: "old", content: "x" });
+  assert.equal(readFileSync(join(custom, "old"), "utf8"), "x");
+  const pending = mounted.bash.call({ command: `rm '${linked}/old'` });
+  const [row] = core.s.byStatus("approval", "pending");
+  assert.equal(row.details.persistent, true);
+  await core.decide(row.id, false, row.hash, row.revision);
+  await assert.rejects(pending);
+  assert.equal(existsSync(join(custom, "old")), true);
+  core.conversations.change("main", { permission: "ask" });
+  const approved = tools(core).write.call({ path: "new", content: "ok" });
+  const [request] = core.s.byStatus("approval", "pending");
+  await core.decide(request.id, true, request.hash, request.revision, { scope: "session" });
+  await approved;
+  await configure(core, { directory: linked });
+  await tools(core).write.call({ path: join(custom, "later"), content: "ok" });
+  assert.equal(readFileSync(join(linked, "later"), "utf8"), "ok");
+});
+
 test("settings reject invalid quotas and conflicting directories before changing the workspace", async (ctx) => {
   const { core, home } = fixture(ctx);
   const base = outside(ctx);
@@ -263,7 +304,7 @@ test("moving the default project retires old snapshots, checks, program rules an
   const write = tools(core).write.call({ path: "data", content: "draft" });
   const [approval] = core.s.byStatus("approval", "pending");
   await core.decide(approval.id, true, approval.hash, approval.revision, {
-    persist: true,
+    scope: "project",
   });
   await write;
   const snap = await action(core, "main", "project.snapshot", { id });
