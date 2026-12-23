@@ -1,18 +1,23 @@
-import type { TreeEdit } from "../../../packages/contracts/tree";
+import type { TreeEdit } from "../../../packages/contracts/tree.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { Node } from "../../../packages/behavior/index.ts";
-import { actionsFor, parentsFor } from "../../../packages/contracts/behavior";
+import { actionsFor, parentsFor } from "../../../packages/contracts/behavior.ts";
+import {
+  isNodeType,
+  nodeAllowedInPhase,
+} from "../../../packages/contracts/nodes.ts";
 import { useAutomation, useCalendar } from "./queries";
 import { action, flash } from "./api";
 import { confirmChoice } from "./components/Decision";
-import { createNode, nodeTypes } from "./TreeNodes";
+import { createNode } from "./treeNodeModel.ts";
 import {
   LIFE_CONVERSATION,
   newBranch,
   saveBranch,
-  triggerDefaults,
   type Draft,
 } from "./treeDraft";
+import { triggerDefaults } from "./treeTriggers";
+import type { ConditionResources } from "./treeConditions.ts";
 import {
   acceptsChildren,
   buildTree,
@@ -24,10 +29,12 @@ import {
 import { at, moveNode, prune, setNode } from "./treeEdits";
 
 function insert(parent: TreeItem, name = "", previous?: Node): Edit {
-  const trigger = parent.draft?.spec ?? triggerDefaults(parent.group!);
+  const trigger = parent.draft?.spec ?? triggerDefaults(parent.group ?? "root");
   const { phase, on } = trigger;
   const node =
-    previous && Object.hasOwn(nodeTypes(phase), previous.type)
+    previous &&
+    isNodeType(previous.type) &&
+    nodeAllowedInPhase(previous.type, phase)
       ? previous
       : createNode(actionsFor[phase][0], phase, undefined, on);
   const path = parent.path ? [...parent.path, parent.children!.length] : [];
@@ -83,9 +90,13 @@ export function useTreeEditor(
   const [addingEntry, setAddingEntry] = useState<string>();
   const [open, show] = useState(false);
   const [busy, lock] = useState(false);
-  const resources = useMemo(
-    () => ({ schedules, projects: data.projects }),
-    [schedules, data.projects],
+  const resources = useMemo<ConditionResources>(
+    () => ({
+      schedules,
+      projects: data.projects,
+      conversations: data.conversations,
+    }),
+    [schedules, data.projects, data.conversations],
   );
   const original = useMemo(
     () => buildTree(definition, skills, undefined, resources),
@@ -181,21 +192,36 @@ export function useTreeEditor(
       );
   }
 
-  function reparent(parentId: string) {
+  async function reparent(parentId: string) {
     if (!current || !node) return;
-    const parent = original.byId.get(parentId)!;
+    const parent = original.byId.get(parentId);
+    const group = parent?.group;
+    if (!parent || !group) return;
     const { draft, path } = current;
+    const trigger = parent.draft?.spec ?? triggerDefaults(group);
     if (current.creating && (path.length || parent.draft)) {
+      if (!nodeAllowedInPhase(node.type, trigger.phase)) {
+        const accepted = await confirmChoice(
+          "切换触发时机会替换当前节点和子节点。",
+          { accept: "切换" },
+        );
+        if (!accepted) return;
+      }
       change(insert(parent, path.length ? node.label : draft.title, node));
       return;
     }
-    const group = parent.group!;
     const config = parentsFor(draft.spec.phase).includes(group)
       ? { parent: group }
       : triggerDefaults(group);
     const spec = { ...draft.spec, ...config };
-    if (spec.phase !== draft.spec.phase)
+    if (spec.phase !== draft.spec.phase) {
+      const accepted = await confirmChoice(
+        "切换触发时机会替换当前节点和子节点。",
+        { accept: "切换" },
+      );
+      if (!accepted) return;
       spec.root = createNode(actionsFor[spec.phase][0], spec.phase);
+    }
     change({ ...current, under: parentId, draft: { ...draft, spec } });
   }
 
@@ -343,6 +369,7 @@ export function useTreeEditor(
     item,
     model,
     original,
+    resources,
     active,
     open,
     show,
@@ -369,11 +396,15 @@ export function useTreeEditor(
     policy: (editOp: TreeEdit) =>
       run(
         async () => {
-          const result = await action(LIFE_CONVERSATION, "tree.edit", {
-            id: active,
-            edit: editOp,
-            expectedRevision: definition.revision,
-          });
+          const result = await action<{ nodeId?: string } | undefined>(
+            LIFE_CONVERSATION,
+            "tree.edit",
+            {
+              id: active,
+              edit: editOp,
+              expectedRevision: definition.revision,
+            },
+          );
           setAddingEntry(undefined);
           return (
             result?.nodeId ??

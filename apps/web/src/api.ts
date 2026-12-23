@@ -11,7 +11,7 @@ import type {
   WebSettingsSnapshot,
   WorkSnapshot,
 } from "../../../packages/contracts/index.ts";
-import { ALL_QUERY_KEYS } from "./eventRouting";
+import { ALL_QUERY_KEYS } from "./queryKeys";
 
 export type {
   AutomationSnapshot,
@@ -52,9 +52,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = any>(
+export async function api<T>(
   path: string,
-  body?: any,
+  body?: unknown,
   method = body ? "POST" : "GET",
 ): Promise<T> {
   const form = body instanceof FormData;
@@ -73,17 +73,26 @@ export async function api<T = any>(
     if (method !== "GET") flash(reason);
     throw new ApiError(reason, { status: 0, code: "NETWORK" });
   }
-  const data = await res.json();
+  const data: unknown = await res.json();
   if (!res.ok) {
-    const reason = data.message || "请求失败";
+    const error = (data && typeof data === "object" ? data : {}) as {
+      message?: unknown;
+      code?: unknown;
+      retryable?: unknown;
+    };
+    const reason =
+      typeof error.message === "string" && error.message
+        ? error.message
+        : "请求失败";
     if (method !== "GET") flash(reason);
     throw new ApiError(reason, {
       status: res.status,
-      code: data.code,
-      retryable: data.retryable,
+      code: typeof error.code === "string" ? error.code : "",
+      retryable:
+        typeof error.retryable === "boolean" ? error.retryable : undefined,
     });
   }
-  return data;
+  return data as T;
 }
 
 export const ended = (row: Item) =>
@@ -95,18 +104,20 @@ export function assistantSetup(data: ShellSnapshot) {
     : { section: "models", title: "配置模型服务" };
 }
 
-export function refresh(keys: readonly (readonly unknown[])[] = ALL_QUERY_KEYS) {
-  for (const queryKey of keys) {
-    void query.invalidateQueries({ queryKey });
-  }
+export async function refresh(
+  keys: readonly (readonly unknown[])[] = ALL_QUERY_KEYS,
+): Promise<void> {
+  await Promise.all(
+    keys.map((queryKey) => query.invalidateQueries({ queryKey })),
+  );
 }
 
-export function action(
+export function action<T = unknown>(
   conversationId: string,
   op: string,
-  args: Record<string, any> = {},
-) {
-  return api("actions", { op, conversationId, args });
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  return api<T>("actions", { op, conversationId, args });
 }
 
 export const download = (id: string) => `/api/v1/artifacts/${id}/versions/1`;

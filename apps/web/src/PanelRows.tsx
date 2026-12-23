@@ -11,6 +11,7 @@ import { Download } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { action, download, type Item, type ShellSnapshot } from "./api";
 import { useLibrary, useWork } from "./queries";
+import { workspaceModeLabels } from "../../../packages/contracts/conversation.ts";
 import { turnLimitReached } from "../../../packages/contracts/policies.ts";
 import { labelOf, stateLabels } from "../../../packages/contracts/labels.ts";
 import { Reply } from "./Reply";
@@ -31,7 +32,9 @@ function taskDirectory(data: ShellSnapshot, task: Item) {
   );
   if (!project) return `项目 · 授权已失效 · ${access}`;
   const mode =
-    task.workspaceMode === "isolated" ? "隔离副本" : "共享工作区";
+    task.workspaceMode === "isolated"
+      ? workspaceModeLabels.isolated
+      : workspaceModeLabels.shared;
   return `${project.title} · ${mode} · ${access}`;
 }
 
@@ -44,14 +47,15 @@ export function PanelRows({
   edit,
   done,
   rows,
-  title,
+  group,
+  chatTitle,
   time,
   agent,
   workers,
 }: PanelState) {
   const target = useRef<HTMLElement>(null);
-  const workData = useWork(panel === "任务").data;
-  const libraryData = useLibrary(panel === "任务").data;
+  const workData = useWork(panel === "tasks").data;
+  const libraryData = useLibrary(panel === "tasks").data;
   const tasks = workData?.tasks ?? [];
   const attempts = workData?.attempts ?? [];
   const files = libraryData?.files ?? [];
@@ -61,6 +65,18 @@ export function PanelRows({
   return (
     <>
       {rows.map((row) => {
+        const schedule =
+          panel === "calendar"
+            ? group.calendar.find((item) => item.id === row.id)
+            : undefined;
+        const editRow = schedule
+          ? {
+              ...row,
+              ...schedule,
+              at: row.at ?? schedule.at,
+              status: row.status,
+            }
+          : row;
         const args = { id: row.id, expectedRevision: row.revision };
         const control = (operation: string, note?: string) =>
           action(row.conversationId, "task.control", {
@@ -81,7 +97,7 @@ export function PanelRows({
                 data-suo-slot="row-status"
                 data-status={row.status || undefined}
               >
-                {panel === "日程"
+                {panel === "calendar"
                   ? (
                       {
                         deleted: "已删除",
@@ -93,11 +109,17 @@ export function PanelRows({
               </small>
             </div>
             <small>
-              {row.conversationId && title(row.conversationId) + " · "}
+              {row.conversationId && chatTitle(row.conversationId) + " · "}
               {time(row.at || row.created)}
-              {row.until ? ` – ${time(row.until)}` : ""}{" "}
-              {panel === "日程" && (row.by === "owner" ? " · 我" : " · 助手")}{" "}
-              {panel === "日程" && row.scheduleKind === "task" && " · 拉起助手执行"}{" "}
+              {row.until
+                ? row.kind === "schedule"
+                  ? ` · 截止 ${time(row.until)}`
+                  : ` – ${time(row.until)}`
+                : ""}{" "}
+              {panel === "calendar" && (row.by === "owner" ? " · 我" : " · 助手")}
+              {panel === "calendar" &&
+                row.scheduleKind === "task" &&
+                " · 拉起助手执行"}{" "}
               {row.backend && labelOf(row.backend)}{" "}
               {row.repeat &&
                 (
@@ -117,7 +139,7 @@ export function PanelRows({
                 <Values key={key} value={value} />
               ),
             )}
-            {panel === "任务" && (
+            {panel === "tasks" && (
               <Collapsible defaultOpen={work.item === row.id}>
                 <CollapsibleTrigger>
                   任务详情
@@ -134,12 +156,6 @@ export function PanelRows({
                     <p>
                       模型调用 · {row.spent.calls}
                       {row.budget?.calls ? ` / ${row.budget.calls}` : ""} 次
-                    </p>
-                  )}
-                  {row.parentTask && (
-                    <p>
-                      父任务 ·{" "}
-                      {tasks.find((t) => t.id === row.parentTask)?.title}
                     </p>
                   )}
                   {[...row.files, ...(row.artifacts || [])].map(
@@ -182,7 +198,7 @@ export function PanelRows({
               </Collapsible>
             )}
             <div className="actions">
-              {panel === "任务" && (
+              {panel === "tasks" && (
                 <>
                   {["queued", "running"].includes(row.status) &&
                     row.workspaceMode !== "temp" && (
@@ -280,8 +296,8 @@ export function PanelRows({
                   )}
                 </>
               )}
-              {panel === "日程" && <EntryControls row={row} />}
-              {panel === "已归档" && (
+              {panel === "calendar" && <EntryControls row={editRow} />}
+              {panel === "archive" && (
                 <Button
                   size="sm"
                   onClick={async () => {
@@ -292,7 +308,7 @@ export function PanelRows({
                   恢复并打开
                 </Button>
               )}
-              {panel === "文件" && (
+              {panel === "files" && (
                 <a href={download(row.id)} className="attachment">
                   <Download />
                   下载

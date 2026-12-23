@@ -6,7 +6,11 @@ import { RadioMenu, IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import {
   CARD_H,
+  CARD_TEXT_CLIP,
+  CARD_TITLE_CLIP,
   CARD_W,
+} from "./treeGeometry";
+import {
   isCardLayout,
   layouts,
   type treeLayout,
@@ -198,18 +202,18 @@ export function BehaviorCanvas({
         <defs>
           <clipPath id="bt-card-text-clip">
             <rect
-              x={-CARD_W / 2 + 52}
-              y={-CARD_H / 2}
-              width={CARD_W - 64}
-              height={CARD_H}
+              x={CARD_TEXT_CLIP.x}
+              y={CARD_TEXT_CLIP.y}
+              width={CARD_TEXT_CLIP.width}
+              height={CARD_TEXT_CLIP.height}
             />
           </clipPath>
           <clipPath id="bt-card-title-clip">
             <rect
-              x={-CARD_W / 2 + 52}
-              y={-CARD_H / 2}
-              width={CARD_W - 76}
-              height={CARD_H / 2 + 6}
+              x={CARD_TITLE_CLIP.x}
+              y={CARD_TITLE_CLIP.y}
+              width={CARD_TITLE_CLIP.width}
+              height={CARD_TITLE_CLIP.height}
             />
           </clipPath>
         </defs>

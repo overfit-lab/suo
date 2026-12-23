@@ -33,7 +33,6 @@ export function feedTools(work: Life, expose: Expose) {
     "List all subscribed feeds with status and latest item metadata.",
     {},
     () => ({ feeds: work.feeds.list() }),
-    { read: true },
   );
 
   expose(
@@ -44,7 +43,6 @@ export function feedTools(work: Life, expose: Expose) {
       limit: z.number().int().min(1).max(100).default(20),
     },
     (args) => ({ items: work.feeds.readItems(args.feedId, args.limit) }),
-    { read: true },
   );
 
   expose(
@@ -63,7 +61,6 @@ export function feedTools(work: Life, expose: Expose) {
         { maxChars: args.maxChars, offset: args.offset },
         signal,
       ),
-    { read: true },
   );
 
   expose(
@@ -76,6 +73,5 @@ export function feedTools(work: Life, expose: Expose) {
       const newItems = await work.feeds.poll(args.feedId, { force: true }, signal);
       return { newItems, count: newItems.length };
     },
-    { read: true },
   );
 }

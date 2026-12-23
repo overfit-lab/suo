@@ -12,6 +12,7 @@ import {
 import { ensure, Problem, uid } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
+import { finalizeOwnerWorkspaces } from "./runs.ts";
 
 export interface SubagentRequest {
   task: string;
@@ -35,10 +36,6 @@ function active(run: Item) {
 }
 
 type Steer = (text: string, consumed: () => void) => void;
-
-function ownsWorkspace(run: Item, workspaceId?: string) {
-  return !!workspaceId && run.workspaceId === workspaceId;
-}
 
 export function subagentReport(s: Life, run: Item) {
   const usage = s.s.get("usage_" + run.id);
@@ -113,10 +110,10 @@ export class Subagents {
     if (this.parent.role !== "primary") return false;
     const owner = this.work.s.get(String(run.parentRunId ?? ""));
     return (
-      !owner ||
-      (owner.kind === "run" &&
-        owner.role === "primary" &&
-        owner.conversationId === this.parent.conversationId)
+      !!owner &&
+      owner.kind === "run" &&
+      owner.role === "primary" &&
+      owner.conversationId === this.parent.conversationId
     );
   }
 
@@ -374,11 +371,14 @@ export class Subagents {
   cancel(id: string) {
     const { s } = this.work;
     const run = this.get(id);
-    this.work.active.get(run.id)?.abort();
+    const controller = this.work.active.get(run.id);
+    controller?.abort();
     const next = active(run)
       ? s.patch(run.id, { status: "cancelled", closed: true })
       : s.patch(run.id, { closed: true });
-    this.releaseOwnedWorkspace(next);
+    if (!controller)
+      finalizeOwnerWorkspaces(this.work, { type: "run", id: next.id });
+    this.work.scheduleDrain();
     return subagentReport(this.work, next);
   }
 
@@ -387,29 +387,19 @@ export class Subagents {
     return `${reportText(Object.values(states))}\nContinue the assigned work using these reports. Resolve outstanding issues and report the final result.`;
   }
 
-  private releaseOwnedWorkspace(run: Item) {
-    if (!run.workspaceId) return;
-    const workspace = this.work.s.get(String(run.workspaceId));
-    if (
-      workspace?.kind === "workspace" &&
-      workspace.ownerType === "run" &&
-      workspace.ownerId === run.id &&
-      ownsWorkspace(run, workspace.id)
-    )
-      this.work.workspaces.release(workspace.id);
-  }
-
   async close() {
     const { s } = this.work;
     for (const run of this.children()) {
-      if (active(run)) {
-        this.work.active.get(run.id)?.abort();
+      const controller = this.work.active.get(run.id);
+      if (active(run) || controller) {
+        controller?.abort();
         const next = s.patch(run.id, { status: "cancelled", closed: true });
-        this.releaseOwnedWorkspace(next);
+        if (!controller)
+          finalizeOwnerWorkspaces(this.work, { type: "run", id: next.id });
       } else if (!run.closed) {
         const next = s.patch(run.id, { closed: true });
-        this.releaseOwnedWorkspace(next);
-      } else this.releaseOwnedWorkspace(run);
+        finalizeOwnerWorkspaces(this.work, { type: "run", id: next.id });
+      } else finalizeOwnerWorkspaces(this.work, { type: "run", id: run.id });
     }
   }
 }

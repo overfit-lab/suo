@@ -3,13 +3,18 @@ import { visibleNorms } from "../policy/norms.ts";
 import { timeline, heartbeat } from "../scheduler/timeline.ts";
 import { inboxCounts } from "./inbox.ts";
 import { rememberTurn } from "../learning/state.ts";
-import { reportsFor } from "../tasks/reports.ts";
+import { settledReview } from "../learning/index.ts";
+import { claimTaskReport } from "../tasks/reports.ts";
 import { agentReply, replyScope } from "./agent.ts";
-import { primaryRunContext } from "../execution/context.ts";
+import {
+  createPrimaryRun,
+  finalizeOwnerWorkspaces,
+} from "../execution/runs.ts";
 import { runSubagent } from "../execution/subagentRun.ts";
 import { eventFacts, record } from "../events/index.ts";
 import { type Inbound } from "../behavior/execute.ts";
 import { postMessage } from "../contracts/index.ts";
+import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import { Life, err } from "./life.ts";
 import { sanitize } from "../conversations/index.ts";
 import type {
@@ -179,19 +184,24 @@ export class Suo extends Life {
     for (const message of queued) {
       if (foreground >= foregroundLimit) break;
       if (!this.live.has(message.conversationId)) {
-        if (
-          message.meta.taskReport &&
-          reportsFor(
+        let current = message;
+        if (current.meta.taskReport) {
+          const report = claimTaskReport(
             this.s,
-            message.conversationId,
-            message.meta.taskReport,
-          ).length !== message.meta.taskReport.length
-        ) {
-          this.s.updateMessage(message.id, "cancelled");
-          continue;
+            current.conversationId,
+            current.meta.taskReport,
+          );
+          if (!report?.length) {
+            this.s.updateMessage(current.id, "cancelled");
+            continue;
+          }
+          if (JSON.stringify(report) !== JSON.stringify(current.meta.taskReport)) {
+            this.s.updateMessage(current.id, "queued", { taskReport: report });
+            current = this.s.msg(current.id);
+          }
         }
         foreground++;
-        void this.turn(message).catch((error) => console.error(err(error)));
+        void this.turn(current).catch((error) => console.error(err(error)));
       }
     }
     const acquire = this.taskSlots.admission(this.s);
@@ -201,7 +211,10 @@ export class Suo extends Life {
         this.s.get(String(task.originRunId))?.status === "running"
       )
         continue;
-      if (!this.active.has(task.id) && acquire(task))
+      if (
+        !(task.runId && this.active.has(String(task.runId))) &&
+        acquire(task)
+      )
         void this.tasks
           .background(task)
           .catch((error) => console.error(err(error)));
@@ -216,50 +229,20 @@ export class Suo extends Life {
   turn(message: Message) {
     return this.runTurn(message);
   }
-  private async runTurn(message: Message) {
-    const s = this.s;
+  private async runTurn(raw: Message) {
+    const message = this.s.findMessage(raw.id) ?? raw;
     const scope = replyScope(this, message);
     const conversation = scope.conversation;
-    const controller = new AbortController();
-    const run = s.tx(() => {
-      s.updateMessage(message.id, "running");
-      return s.put("run", {
-        role: "primary",
-        conversationId: conversation.id,
-        messageId: message.id,
-        projectId: conversation.projectId,
-        workspaceId: conversation.workspaceId,
-        title: message.text.slice(0, 70),
-        status: "running",
-        backend: scope.backend,
-      });
-    });
-    const runContext = primaryRunContext(this, conversation.id, {
-      runId: run.id,
-      message,
-    });
-    s.patchQuiet(run.id, {
-      projectId: runContext.projectId,
-      workspaceId: runContext.workspace?.id,
-      authority: runContext.authority,
-      mode: runContext.mode,
-      capability: runContext.capability,
-      source: message.source,
-    });
-    const stream = {
-      id: run.id,
-      conversationId: conversation.id,
-      text: "",
-      messageId: message.id,
-    };
-    this.active.set(run.id, controller);
-    this.live.set(conversation.id, stream);
+    const { run, context: runContext, lifecycle, stream } = createPrimaryRun(
+      this,
+      { message, backend: scope.backend },
+    );
     await Promise.resolve();
     try {
       ensure(!conversation.archived, "Conversation is archived");
       const inbound: Inbound = {
         readOnly: scope.readOnly || runContext.authority === "other",
-        signal: controller.signal,
+        signal: lifecycle.signal,
         runContext,
         agent: message.source === "automation" ? message.meta.agent : undefined,
         model: message.source === "automation" ? message.meta.model : undefined,
@@ -309,54 +292,58 @@ export class Suo extends Life {
         "event",
         inbound,
       );
-      controller.signal.throwIfAborted();
-      if (s.need(run.id).status === "running") {
-        s.tx(() => {
-          s.updateMessage(message.id, "done");
-          s.patch(run.id, {
-            status: "completed",
-            response: inbound.response,
-          });
-          if (scope.interactive && !scope.readOnly && runContext.authority === "owner")
-            rememberTurn(s, s.msg(message.id), s.need(run.id));
-        });
+      lifecycle.signal.throwIfAborted();
+      if (
+        lifecycle.complete(inbound.response) &&
+        scope.interactive &&
+        !scope.readOnly &&
+        runContext.authority === "owner"
+      ) {
+        const state = rememberTurn(
+          this.s,
+          this.s.msg(message.id),
+          this.s.need(run.id),
+        );
+        if (this.timer && state && state.conversationId !== "main")
+          setImmediate(() =>
+            void settledReview(this, state).catch((error) => console.error(err(error))),
+          );
       }
     } catch (error) {
-      if (s.need(run.id).status !== "running") return;
-      const stopped =
-        controller.signal.aborted ||
-        (error instanceof Error && error.name === "AbortError");
-      const why = stopped ? "这次回复已停止。" : err(error);
-      s.tx(() => {
-        s.updateMessage(message.id, stopped ? "cancelled" : "failed");
-        const reply = s.add(
-          conversation.id,
-          "system",
-          stream.text ? stream.text + "\n\n" + why : why,
-          { replyTo: message.id, error: !stopped, runId: run.id },
-        );
-        s.patch(run.id, {
-          status: stopped ? "cancelled" : "failed",
-          response: reply.id,
-          error: why,
-        });
-      });
+      lifecycle.fail(error);
     } finally {
-      controller.abort();
-      this.steering.delete(run.id);
-      for (const row of s.queue("steering"))
-        if (row.meta.steerRun === run.id)
-          s.updateMessage(row.id, "queued", { steerRun: null });
-      this.active.delete(run.id);
-      this.live.delete(conversation.id);
-      s.emit("run.settled", conversation.id, run.id);
-      this.scheduleDrain();
+      lifecycle.cleanup();
     }
   }
   stopTurn(conversationId: string, id = this.live.get(conversationId)?.id) {
     if (id === undefined) return;
     const live = this.live.get(conversationId);
-    ensure(live?.id === id, "本次回复已经结束", 409);
+    const run = this.s.get(id);
+    const runMatches =
+      run?.kind === "run" && run.conversationId === conversationId;
+    ensure(live?.id === id || runMatches, "本次回复已经结束", 409);
+    if (runMatches) {
+      ensure(
+        !isTerminalTaskStatus(String(run.status)) || this.active.has(id),
+        "本次回复已经结束",
+        409,
+      );
+      const controller = this.active.get(id);
+      if (controller) {
+        controller.abort();
+        return;
+      }
+      ensure(run.status === "queued", "本次回复已经结束", 409);
+      this.s.tx(() => {
+        if (run.messageId)
+          this.s.updateMessage(String(run.messageId), "cancelled");
+        this.s.patch(run.id, { status: "cancelled", closed: true });
+      });
+      finalizeOwnerWorkspaces(this, { type: "run", id: run.id });
+      this.s.emit("run.settled", conversationId, run.id);
+      this.scheduleDrain();
+      return;
+    }
     this.active.get(id)?.abort();
   }
   steerQueued(conversationId: string, messageId: string, runId?: string) {
@@ -415,11 +402,14 @@ export class Suo extends Life {
         ? `${message.text}\n[Attachments]\n${JSON.stringify(files)}`
         : message.text,
       () => {
-        if (this.s.findMessage(message.id)?.status === "steering")
-          this.s.tx(() => {
-            this.s.updateMessage(message.id, "done", { runId: target });
-            record(this, conversationId, facts, "agent", []);
-          });
+        if (this.s.findMessage(message.id)?.status !== "steering") return;
+        this.s.tx(() => {
+          this.s.updateMessage(message.id, "done", { runId: target });
+          record(this, conversationId, facts, "agent", []);
+        });
+        const live = this.live.get(conversationId);
+        if (live?.id === target)
+          live.afterSeq = Math.max(live.afterSeq, message.seq);
       },
     );
     return true;

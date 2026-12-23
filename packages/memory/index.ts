@@ -1,7 +1,11 @@
 import { invalidateSessions } from "../runtimes/session.ts";
-import { z } from "zod";
 import { Store, digest, ensure, uid } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
+import {
+  memoryAddSchema,
+  memoryPageSchema,
+  memoryRecallSchema,
+} from "../contracts/memory.ts";
 import {
   Files,
   address,
@@ -12,22 +16,34 @@ import {
   type Head,
 } from "./files.ts";
 import { SearchIndex } from "./search.ts";
+import {
+  queryStatus,
+  queryVisible,
+  queryVisibleEntries,
+  selectMemoryEntries,
+} from "./query.ts";
 import { enqueue } from "../events/index.ts";
-import { retract } from "./retract.ts";
+import {
+  storeConversationProjection,
+  type MemoryConversationProjection,
+} from "./retract.ts";
 import { rememberChange } from "../learning/state.ts";
 import { hotView, type MemoryUsage } from "./context.ts";
-import { clock, memoryInput, priority, queryInput } from "./inputs.ts";
-
-export { memoryInput, queryInput } from "./inputs.ts";
+import { clock, priority } from "./constants.ts";
 
 export class Memory {
   files: Files;
   store: Store;
   index = new SearchIndex();
+  projection: MemoryConversationProjection;
 
-  constructor(store: Store) {
+  constructor(
+    store: Store,
+    projection: MemoryConversationProjection = storeConversationProjection(store),
+  ) {
     this.store = store;
     this.files = new Files(store.home);
+    this.projection = projection;
   }
 
   private conversation(conversationId: string) {
@@ -52,37 +68,26 @@ export class Memory {
     };
   }
 
-  private visible(
-    conversationId: string,
-    entry: Entry,
-    current = this.conversation(conversationId),
+  private visibleEntries(conversationId?: string) {
+    return queryVisibleEntries(
+      this.files,
+      conversationId,
+      conversationId ? this.conversation(conversationId) : undefined,
+    );
+  }
+
+  private select(
+    shared: boolean,
+    entries: Entry[],
+    options: Parameters<typeof selectMemoryEntries>[4],
   ) {
-    if (current.visibility === "shared" && !entry.outline && entry.visibility === "private")
-      return false;
-    return entry.scope === "project"
-      ? entry.project === current.projectId
-      : entry.scope !== "conversation" ||
-          entry.conversation === conversationId;
-  }
-
-  private rows(conversationId?: string, includeArchive = false, owner = false) {
-    this.files.refresh();
-    const current = conversationId
-      ? this.conversation(conversationId)
-      : undefined;
-    return [...this.files.entries.values()]
-      .filter(
-        (entry) =>
-          (includeArchive || !entry.archived) &&
-          (owner || entry.status === "confirmed") &&
-          (!conversationId ||
-            this.visible(conversationId, entry, current)),
-      )
-      .sort((left, right) => right.updated - left.updated);
-  }
-
-  private status(row: Entry) {
-    return row.archived ? "archived" : row.status;
+    return selectMemoryEntries(
+      this.files,
+      this.index,
+      shared,
+      entries,
+      options,
+    );
   }
 
   private view(row: Entry, includeBody = true, shared = false, hotIds?: ReadonlySet<string>): Item {
@@ -106,7 +111,7 @@ export class Memory {
       scope: row.scope,
       project: row.project,
       conversation: row.conversation || "",
-      status: this.status(row),
+      status: queryStatus(row),
       pinned: !!row.pinned,
       tier,
       recallCount: use?.recallCount ?? 0,
@@ -124,60 +129,41 @@ export class Memory {
   }
 
   owner(conversationId?: string, includeArchive = true) {
-    const shared = !!(conversationId && this.isShared(conversationId));
-    return this.rows(conversationId, includeArchive, true).map((row) =>
-      this.view(row, true, shared),
-    );
+    const { shared, entries } = this.visibleEntries(conversationId);
+    return this.select(shared, entries, {
+      includeArchive,
+      includeProposed: true,
+    }).matched.map((row) => this.view(row, true, shared));
   }
 
   page(conversationId: string, query: unknown) {
-    const {
-      offset,
-      limit,
-      query: term,
-      status,
-    } = z
-      .object({
-        ...queryInput,
-        status: z.enum(["confirmed", "proposed", "archived"]).optional(),
-      })
-      .parse(query);
-    const shared = this.isShared(conversationId);
-    const allVisible = this.rows(conversationId, true, true);
-    const confirmed = allVisible.filter(
-      (row) => row.status === "confirmed",
-    );
+    const parsed = memoryPageSchema.parse(query);
+    const { shared, entries } = this.visibleEntries(conversationId);
+    const confirmed = entries.filter((row) => row.status === "confirmed");
     const hotIds = new Set(
       hotView(this.files, confirmed, shared, this.usageMap(confirmed)).kept.keys(),
     );
-    const rows = allVisible
-      .filter((row) => !status || this.status(row) === status)
-      .sort(
-        (left, right) =>
-          Number(!!right.pinned) - Number(!!left.pinned) ||
-          right.updated - left.updated,
-      );
-    const result = term
-      ? rows.filter((row) =>
-          [row.key, this.files.text(row, shared)].some((text) =>
-            text.toLowerCase().includes(term.toLowerCase()),
-          ),
-        )
-      : rows;
+    const result = this.select(shared, entries, {
+      query: parsed.query,
+      includeArchive: parsed.includeArchive,
+      includeProposed: true,
+      status: parsed.status,
+    }).matched;
     return {
       total: result.length,
       items: result
-        .slice(offset, offset + limit)
+        .slice(parsed.offset, parsed.offset + parsed.limit)
         .map((row) => this.view(row, true, shared, hotIds)),
       invalidFiles: this.files.errors.length,
     };
   }
 
   catalog(conversationId: string) {
-    const shared = this.isShared(conversationId);
-    return this.rows(conversationId, true, true).map((row) =>
-      this.view(row, false, shared),
-    );
+    const { shared, entries } = this.visibleEntries(conversationId);
+    return this.select(shared, entries, {
+      includeArchive: true,
+      includeProposed: true,
+    }).matched.map((row) => this.view(row, false, shared));
   }
 
   private usage(row: Entry, via: "hot" | "recall" | "inject") {
@@ -225,14 +211,14 @@ export class Memory {
   }
 
   recall(conversationId: string, args: unknown) {
-    const { query, offset, limit, includeArchive } = z
-      .object(queryInput)
-      .parse(args);
-    const all = this.rows(conversationId, includeArchive);
-    const shared = this.isShared(conversationId);
-    const found = query
-      ? this.index.search(this.files, all, query, shared)
-      : all;
+    const { query, offset, limit, includeArchive } =
+      memoryRecallSchema.parse(args);
+    const { shared, entries } = this.visibleEntries(conversationId);
+    const found = this.select(shared, entries, {
+      query,
+      includeArchive,
+      includeProposed: false,
+    }).matched;
     return {
       total: found.length,
       items: found.slice(offset, offset + limit).map((row) => {
@@ -258,11 +244,12 @@ export class Memory {
       : [...this.files.entries.values()]
           .filter((row) => row.key === ref)
           .sort((left, right) => priority[right.scope] - priority[left.scope]);
+    const current = this.conversation(conversationId);
     return candidates.find(
       (row) =>
         row.status === "confirmed" &&
         (includeArchive || !row.archived) &&
-        this.visible(conversationId, row),
+        queryVisible(conversationId, row, current),
     );
   }
 
@@ -283,7 +270,7 @@ export class Memory {
       !this.isShared(conversationId),
       "Manage memories in a private conversation",
     );
-    const args = z.object(memoryInput).parse(input);
+    const args = memoryAddSchema.parse(input);
     const now = clock();
     const key = args.key || digest(args.title).slice(0, 16);
     const target = {
@@ -294,7 +281,7 @@ export class Memory {
     const old = this.files.byAddress.get(address(target));
     if (old) {
       ensure(
-        this.visible(conversationId, old) &&
+        queryVisible(conversationId, old, this.conversation(conversationId)) &&
           !old.archived &&
           this.files.read(old).body === args.title,
         "Memory already exists; check it before updating",
@@ -356,7 +343,7 @@ export class Memory {
     const entryId = String(args.id ?? "");
     const row = this.files.entries.get(entryId);
     ensure(
-      row && this.visible(conversationId, row),
+      row && queryVisible(conversationId, row, this.conversation(conversationId)),
       "Select a memory in the current scope",
     );
     ensure(
@@ -378,7 +365,7 @@ export class Memory {
           this.store.findMessage(head.source_message_id)?.conversationId ===
             head.source
         )
-          retract(this.store, head.source_message_id);
+          this.projection.retract(head.source_message_id);
         if (this.store.get("use_" + row.id))
           this.store.del("use_" + row.id);
         this.store.emit("memory.forgotten", conversationId, row.id);
@@ -437,24 +424,29 @@ export class Memory {
   }
 
   pressure(conversationId: string, changes: string[]) {
-    const rows = this.rows(conversationId);
+    const { shared, entries } = this.visibleEntries(conversationId);
+    const rows = this.select(shared, entries, {
+      includeArchive: false,
+      includeProposed: false,
+    }).matched;
     const changed = new Set(changes);
-    const current = this.conversation(conversationId);
     return {
       count: rows.filter((row) => changed.has(row.id)).length,
       pressure: hotView(
         this.files,
         rows,
-        current.visibility === "shared",
+        shared,
         this.usageMap(rows),
       ).pressure,
     };
   }
 
   hot(conversationId: string, refs: string[] = []) {
-    const rows = this.rows(conversationId, true);
-    const current = this.conversation(conversationId);
-    const shared = current.visibility === "shared";
+    const { shared, entries } = this.visibleEntries(conversationId);
+    const rows = this.select(shared, entries, {
+      includeArchive: true,
+      includeProposed: false,
+    }).matched;
     const { kept, memoryIndex } = hotView(
       this.files,
       rows,
@@ -482,7 +474,8 @@ export class Memory {
   }
 
   removeConversation(conversationId: string) {
-    for (const row of this.rows(undefined, true, true))
+    this.files.refresh();
+    for (const row of [...this.files.entries.values()])
       if (
         row.scope === "conversation" &&
         row.conversation === conversationId

@@ -3,6 +3,12 @@ import { z } from "zod";
 export const feedSourceTypes = ["rss", "atom", "json", "html"] as const;
 export type FeedSourceType = (typeof feedSourceTypes)[number];
 
+export interface FeedEnclosure {
+  url: string;
+  type?: string;
+  length?: number;
+}
+
 export interface FeedItem {
   id: string;
   title: string;
@@ -10,6 +16,7 @@ export interface FeedItem {
   summary: string;
   published: string;
   seenAt: number;
+  enclosure?: FeedEnclosure;
 }
 
 export interface FeedSubscription {
@@ -24,6 +31,13 @@ export interface FeedSubscription {
   discoveredFrom?: string;
   itemCount: number;
   latest: FeedItem | null;
+}
+
+export interface FeedSubscribeResult {
+  subscribed: FeedSubscription;
+  already?: boolean;
+  discoveredFrom?: string;
+  warning?: string;
 }
 
 export interface FeedArticleResult {

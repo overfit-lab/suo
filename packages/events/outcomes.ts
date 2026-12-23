@@ -1,6 +1,7 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
 import { enqueue } from "./index.ts";
+import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import {
   taskChatMessage,
   taskNotice,
@@ -62,7 +63,7 @@ export function finishTask(
     const report = taskReport(s, task);
     if (
       task.notify === "on_all_done" &&
-      ["completed", "failed", "cancelled"].includes(status) &&
+      isTerminalTaskStatus(status) &&
       !report
     )
       return task;

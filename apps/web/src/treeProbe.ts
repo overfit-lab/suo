@@ -1,15 +1,31 @@
 import {
+  approvalTypeIds,
+  contextKindIds,
   defaultOnForPhase,
-  defaultParent,
+  eventIds,
   isPhaseId,
+  operationIds,
   type ContextKind,
-  type Parent,
   type Phase,
 } from "../../../packages/contracts/behavior.ts";
-import type { Limits, Threshold } from "../../../packages/contracts/learning.ts";
+import {
+  repeats,
+  scheduleKinds,
+} from "../../../packages/contracts/calendar.ts";
+import {
+  conversationKinds,
+  conversationVisibility,
+  workspaceModes,
+} from "../../../packages/contracts/conversation.ts";
+import { permissions } from "../../../packages/contracts/permissions.ts";
+import { proactiveIds } from "../../../packages/contracts/settings.ts";
+import { comparisonIds } from "../../../packages/contracts/tree.ts";
+import { factKind, factSpec } from "../../../packages/contracts/facts.ts";
+import { thresholdIds, type Limits } from "../../../packages/contracts/learning.ts";
 import type { Guard } from "../../../packages/contracts/tree.ts";
 import { at } from "./treeEdits.ts";
 import { triggerOf } from "./treeConditions.ts";
+import { triggerDefaults } from "./treeTriggers.ts";
 import type { Model, TreeItem } from "./treeModel.ts";
 
 export type SimulationProbe = {
@@ -22,9 +38,11 @@ export type SimulationProbe = {
   facts: Record<string, unknown>;
 };
 
-function setPath(target: Record<string, any>, path: string, value: unknown) {
+type Facts = Record<string, any>;
+
+function setPath(target: Facts, path: string, value: unknown) {
   const parts = path.split(".");
-  let cur = target;
+  let cur: Record<string, any> = target;
   for (let i = 0; i < parts.length - 1; i++) {
     const key = parts[i];
     if (!cur[key] || typeof cur[key] !== "object" || Array.isArray(cur[key]))
@@ -37,37 +55,89 @@ function setPath(target: Record<string, any>, path: string, value: unknown) {
 function resolveRef(ref: string, limits: Limits, now: number): unknown {
   if (ref === "now") return now;
   if (ref.startsWith("limits.")) {
-    const key = ref.slice(7) as Threshold;
-    if (Object.hasOwn(limits, key)) return limits[key];
+    const key = ref.slice(7);
+    const threshold = thresholdIds.find((id) => id === key);
+    if (threshold) return limits[threshold];
   }
   return 1;
 }
 
-function sampleExists(path: string): unknown {
-  switch (path) {
-    case "event.notice":
-      return { title: "示例提醒", body: "示例内容" };
-    case "event.chatMessage":
-      return "示例消息";
-    case "event.taskReport":
-      return [{ id: "task_sample", attempt: 1, status: "completed" }];
+function sampleChoice(path: string): string {
+  switch (factSpec(path)?.optionSource) {
+    case "scheduleKind":
+      return scheduleKinds[0];
+    case "repeat":
+      return repeats[0];
+    case "eventKind":
+      return eventIds[0];
+    case "conversationKind":
+      return conversationKinds[0];
+    case "workspaceMode":
+      return workspaceModes[0];
+    case "visibility":
+      return conversationVisibility[0];
+    case "contextKind":
+      return contextKindIds[0];
+    case "permission":
+      return permissions[0].value;
+    case "proactive":
+      return proactiveIds[0];
+    case "operation":
+      return operationIds[0];
+    case "approvalType":
+      return approvalTypeIds[0];
+    case "comparison":
+      return comparisonIds[0];
     default:
-      return true;
+      return "示例";
   }
 }
 
-function applyGuard(
+function sampleValue(path: string): unknown {
+  switch (factKind(path)) {
+    case "boolean":
+      return true;
+    case "number":
+      return 0;
+    case "choice":
+      return sampleChoice(path);
+    case "string":
+      return "示例内容";
+  }
+}
+
+function setDifferent(target: Facts, path: string, right: unknown) {
+  if (path === "event.kind") return;
+  switch (factKind(path)) {
+    case "boolean":
+      setPath(target, path, typeof right === "boolean" ? !right : true);
+      break;
+    case "number":
+      setPath(target, path, (typeof right === "number" ? right : 0) + 1);
+      break;
+    default:
+      setPath(
+        target,
+        path,
+        typeof right === "string" && right !== "" && right !== "示例内容"
+          ? "示例内容"
+          : "其他",
+      );
+  }
+}
+
+function sampleGuardFacts(
   guard: Guard,
-  facts: Record<string, any>,
+  facts: Facts,
   limits: Limits,
   now: number,
 ) {
   if ("all" in guard) {
-    for (const child of guard.all) applyGuard(child, facts, limits, now);
+    for (const child of guard.all) sampleGuardFacts(child, facts, limits, now);
     return;
   }
   if ("any" in guard) {
-    if (guard.any.length) applyGuard(guard.any[0], facts, limits, now);
+    if (guard.any.length) sampleGuardFacts(guard.any[0], facts, limits, now);
     return;
   }
   if ("not" in guard) {
@@ -81,24 +151,13 @@ function applyGuard(
   const right = ref ? resolveRef(ref, limits, now) : value;
   switch (op) {
     case "exists":
-      setPath(facts, path, sampleExists(path));
+      setPath(facts, path, sampleValue(path));
       break;
     case "eq":
       setPath(facts, path, right);
       break;
     case "ne":
-      if (path === "event.kind") break;
-      setPath(
-        facts,
-        path,
-        typeof right === "boolean"
-          ? !right
-          : typeof right === "number"
-            ? right + 1
-            : right === ""
-              ? "示例内容"
-              : "other",
-      );
+      setDifferent(facts, path, right);
       break;
     case "in":
       if (Array.isArray(right) && right.length) setPath(facts, path, right[0]);
@@ -121,37 +180,15 @@ function applyGuard(
   }
 }
 
-function inferEventName(facts: Record<string, any>) {
-  if (facts.event?.taskReport) return "task.completed";
-  if (
-    facts.event?.scheduleId ||
-    facts.event?.repeat ||
-    facts.event?.note ||
-    facts.event?.notice ||
-    facts.event?.chatMessage
-  )
-    return "schedule.due";
-  return "message.received";
-}
-
-function defaultPhaseFor(parent: Parent): Phase {
-  return (
-    (Object.keys(defaultParent) as Phase[]).find(
-      (key) => defaultParent[key] === parent,
-    ) ?? "event"
-  );
-}
-
 export function deriveProbeForItem(
   model: Pick<Model, "byId">,
   item: TreeItem | undefined,
   limits: Limits,
   now = Date.now(),
 ): SimulationProbe {
-  const defaultPhase =
-    item?.draft?.spec.phase ?? defaultPhaseFor(item?.group ?? "root");
-  const defaultOn =
-    item?.draft?.spec.on ?? defaultOnForPhase[defaultPhase];
+  const defaults = triggerDefaults(item?.group ?? "root");
+  const defaultPhase = item?.draft?.spec.phase ?? defaults.phase;
+  const defaultOn = item?.draft?.spec.on ?? defaults.on;
   const trail: TreeItem[] = [];
   for (let id = item?.id; id; id = model.byId.get(id)?.parent) {
     const node = model.byId.get(id);
@@ -164,16 +201,16 @@ export function deriveProbeForItem(
       : inheritedPhase && isPhaseId(inheritedPhase)
         ? inheritedPhase
         : defaultPhase;
-  const facts: Record<string, any> = {};
+  const facts: Facts = {};
   for (let i = trail.length - 1; i >= 0; i--) {
     const current = trail[i];
     const raw = current.draft
       ? at(current.draft.spec.root, current.path!)
       : current.entry;
-    if (current.requires) applyGuard(current.requires, facts, limits, now);
-    if (raw?.when) applyGuard(raw.when, facts, limits, now);
+    if (current.requires) sampleGuardFacts(current.requires, facts, limits, now);
+    if (raw?.when) sampleGuardFacts(raw.when, facts, limits, now);
     if (raw?.type === "condition" && raw.path && raw.op)
-      applyGuard(
+      sampleGuardFacts(
         { path: raw.path, op: raw.op, value: raw.value, ref: raw.ref },
         facts,
         limits,
@@ -188,7 +225,7 @@ export function deriveProbeForItem(
           ? at(sibling.draft.spec.root, sibling.path!)
           : sibling.entry;
         if (sNode?.type === "condition" && sNode.path && sNode.op)
-          applyGuard(
+          sampleGuardFacts(
             {
               path: sNode.path,
               op: sNode.op,
@@ -206,14 +243,14 @@ export function deriveProbeForItem(
     inheritedOn ??
     (phase === "approval"
       ? "native"
-      : phase === "event"
-        ? inferEventName(facts)
-        : phase === defaultPhase
-          ? defaultOn
-          : defaultOnForPhase[phase]);
+      : phase === defaultPhase
+        ? defaultOn
+        : defaultOnForPhase[phase]);
   const text = typeof facts.event?.text === "string" ? facts.event.text : "";
   if (facts.event?.text !== undefined) delete facts.event.text;
-  const contextKind = (facts.context?.kind ?? "conversation") as ContextKind;
+  const contextKind =
+    contextKindIds.find((kind) => kind === facts.context?.kind) ??
+    "conversation";
   if (facts.context && Object.keys(facts.context).length <= 1)
     delete facts.context;
   const permission =

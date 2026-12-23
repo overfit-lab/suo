@@ -7,13 +7,14 @@ const send = (data) =>
 const methods = [];
 let sessionId;
 let pendingPrompt;
-function chunk(text) {
+function chunk(text, messageId) {
   send({
     method: "session/update",
     params: {
       sessionId,
       update: {
         sessionUpdate: "agent_message_chunk",
+        messageId,
         content: { type: "text", text },
       },
     },
@@ -57,6 +58,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
   } else if (method === "session/prompt") {
     const prompt = params.prompt[0].text;
+    if (prompt.includes("分段汇报")) {
+      chunk("先查", "first");
+      chunk("资料。\n\n保留段落。", "first");
+      chunk("完成。", "second");
+      send({ id, result: { stopReason: "end_turn" } });
+      continue;
+    }
     if (prompt.includes("等待插话")) {
       chunk("前半段");
       pendingPrompt = id;

@@ -113,7 +113,7 @@ test("subjectOf formats bash commands cleanly and preserves search privacy", asy
   );
 });
 
-test("shell analysis avoids common read, credential, and inline script false positives", async (t) => {
+test("shell analysis keeps safe readers readable and treats opaque interpreter code conservatively", async (t) => {
   const { core, directory, other } = await setup(t);
   writeFileSync(join(directory, "file.txt"), "hello\n");
 
@@ -137,26 +137,36 @@ test("shell analysis avoids common read, credential, and inline script false pos
   for (const command of [
     "sed -i 's/a/b/' file.txt",
     "yq -i '.a = 1' config.yaml",
-    "python3 -c 'xs = [1, 2]; xs.remove(1)'",
-    "node -e 'queue.put(1)'",
   ]) {
     const effect = commandEffect(core.s, directory, command);
     assert.equal(effect, "change", command);
     assert.equal(verdict("auto", effect), "allow", command);
   }
 
+  for (const command of [
+    "python3 -c 'xs = [1, 2]; xs.remove(1)'",
+    "node -e 'queue.put(1)'",
+    "python3 script.py",
+    "bash script.sh",
+  ]) {
+    const effect = commandEffect(core.s, directory, command);
+    assert.equal(effect, "irreversible", command);
+    assert.equal(verdict("auto", effect), "ask", command);
+  }
+  assert.equal(commandEffect(core.s, directory, "python3 --version"), "read");
+
   for (const [command, expected] of [
     ["cat .env", "credentials"],
     ["cat credentials.json", "credentials"],
     ["cat secrets.yaml", "credentials"],
     ["python3 -c 'open(\".env\").read()'", "credentials"],
-    ['python3 -c \'import os; os.remove("a.txt")\'', "delete"],
-    ['node -e \'fs.rmSync("a.txt")\'', "delete"],
+    ['python3 -c \'import os; os.remove("a.txt")\'', "irreversible"],
+    ['node -e \'fs.rmSync("a.txt")\'', "irreversible"],
     [
       'python3 -c \'import requests; requests.post("https://example.invalid")\'',
-      "send",
+      "irreversible",
     ],
-    ["node -e 'fetch(url, { method: \"POST\" })'", "send"],
+    ["node -e 'fetch(url, { method: \"POST\" })'", "irreversible"],
   ] as const) {
     assert.equal(commandEffect(core.s, directory, command), expected, command);
   }

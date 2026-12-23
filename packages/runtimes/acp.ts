@@ -6,6 +6,13 @@ import { join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { Request, Runtimes, Reflection } from "./index.ts";
 import { AcpSession, type AcpOpenOptions } from "./acpSession.ts";
+import {
+  adapterDescriptor,
+  adapterDisabledTools,
+  adapterEnvironment,
+  adapterMeta,
+  adapterPermission,
+} from "./adapters.ts";
 
 type Probe = Pick<Request, "runId" | "backend" | "signal" | "selection"> & {
   probe: true;
@@ -28,6 +35,7 @@ export async function runAcp(
     Array.isArray(adapter) && adapter.length,
     "This device cannot find the selected assistant; choose another.",
   );
+  const descriptor = adapterDescriptor(req.backend);
   const binding = conversation ? req.session : undefined;
   const workspace = conversation ? req.context.workspace : undefined;
   const remote = !!workspace?.ssh;
@@ -36,30 +44,18 @@ export async function runAcp(
   if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
   const cwd =
     workspace && !remote ? resolve(workspace.directory) : stateDirectory;
-  const env: NodeJS.ProcessEnv = { ...process.env };
   const web = webPolicy(
     runtime.store?.prefs() ?? {},
     req.backend,
     reflection ? false : probe ? undefined : req.allowWeb,
   );
-  if (req.backend === "codex" && web.search !== "native")
-    env.CODEX_CONFIG = JSON.stringify({ web_search: "disabled" });
-  const nativeFileTools = [
-    "Bash",
-    "Edit",
-    "Write",
-    "MultiEdit",
-    "NotebookEdit",
-    "Read",
-    "Glob",
-    "Grep",
-    "LS",
-  ];
-  const disabled = [
-    ...(web.search === "native" ? [] : ["WebSearch"]),
-    ...(web.browser === "native" ? [] : ["WebFetch"]),
-    ...(remote ? nativeFileTools : []),
-  ];
+  const setup = { web, remote };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...adapterEnvironment(descriptor, setup),
+  };
+  const disabled = adapterDisabledTools(descriptor, setup);
+  const meta = adapterMeta(descriptor, { ...setup, disabled });
   const system = reflection
     ? req.instruction
     : probe
@@ -75,6 +71,20 @@ export async function runAcp(
           : "");
   const persistentKey = binding?.directory;
   const selection = req.selection;
+  const resumeKey = digest([
+    req.backend,
+    adapter,
+    cwd,
+    remote,
+    disabled,
+    runtime.url,
+    system,
+  ]);
+  const fingerprint = digest([resumeKey, selection]);
+  const resumeCompatible =
+    !!binding?.previous &&
+    (!binding.previousFingerprint ||
+      binding.previousFingerprint === resumeKey);
   const openOpts: AcpOpenOptions = {
     adapter,
     backend: req.backend,
@@ -82,23 +92,19 @@ export async function runAcp(
     env,
     remote,
     disabled,
+    meta,
     system,
-    previous: binding?.previous,
+    previous:
+      descriptor.resume === false || !resumeCompatible
+        ? undefined
+        : binding?.previous,
     selection,
+    permission: adapterPermission(descriptor),
     conversation,
     cleanupCwd: !binding,
     persistentKey,
     signal: req.signal,
   };
-  const fingerprint = digest([
-    req.backend,
-    adapter,
-    cwd,
-    remote,
-    disabled,
-    selection,
-    runtime.url,
-  ]);
   if (probe) {
     const session = await AcpSession.open(
       runtime,
@@ -150,7 +156,7 @@ export async function runAcp(
       permission: conversation ? req.permission : undefined,
       onSteer: conversation ? req.onSteer : undefined,
     });
-    binding?.opened(session.id);
+    binding?.opened(session.id, resumeKey);
     return output;
   } finally {
     if (!persistentKey) session.close();

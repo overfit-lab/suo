@@ -1,3 +1,4 @@
+import { nodeDefaults } from "../contracts/nodes.ts";
 import {
   condition,
   matches,
@@ -323,7 +324,7 @@ export class BehaviorRun {
           frame.expired = true;
           this.wake();
         },
-        (node.seconds ?? 60) * 1000,
+        Number(node.seconds ?? nodeDefaults("timeout").seconds) * 1000,
       );
     }
     const result = child(0);
@@ -334,7 +335,10 @@ export class BehaviorRun {
     if (node.type === "inverter")
       return result.status === "success" ? "failure" : "success";
     if (result.status === "failure") {
-      if (node.type === "retry" && frame.attempts <= (node.count ?? 1)) {
+      if (
+        node.type === "retry" &&
+        frame.attempts <= Number(node.count ?? nodeDefaults("retry").count)
+      ) {
         frame.attempts++;
         this.halt(result.path, true);
         if (!start) return this.advance(frame);
@@ -344,7 +348,8 @@ export class BehaviorRun {
       return fail(result);
     }
     if (node.type === "cooldown")
-      this.touched[path] = clock() + (node.seconds ?? 60) * 1000;
+      this.touched[path] =
+        clock() + Number(node.seconds ?? nodeDefaults("cooldown").seconds) * 1000;
     return "success";
   }
   preview(path: string) {

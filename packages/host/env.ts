@@ -1,5 +1,6 @@
+import { lstatSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { posix } from "node:path";
+import { isAbsolute, posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import {
   ExecutionError,
@@ -17,10 +18,18 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { defaultProjectId } from "../contracts/project.ts";
 import { checkWorkspaceGrowth } from "../projects/index.ts";
-import type { Store } from "../storage/index.ts";
+import { ensure, type Store } from "../storage/index.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
+import { canonical, containsPath } from "../workspaces/paths.ts";
+import {
+  checkRelative,
+  credentialPath,
+  pathHasSensitiveSegment,
+  resolveLocalPath,
+} from "../policy/paths.ts";
 import type { GitView } from "./sandbox.ts";
-import { checkRelative, joined, locate } from "./paths.ts";
+import { HOST_LIMITS } from "./limits.ts";
+import { joined, locate } from "./paths.ts";
 import type { Host } from "./types.ts";
 
 const quotaLocks = new Map<string, Promise<void>>();
@@ -61,6 +70,60 @@ async function runHostExec(
   return ok({ exitCode: job.state.exitCode ?? 1 });
 }
 
+function assertHidden(path: string) {
+  ensure(
+    !credentialPath(path) && !pathHasSensitiveSegment(path),
+    "Hidden paths and credentials are not accessible",
+    403,
+  );
+}
+
+function checkLocalInput(root: string, path: string) {
+  const relativeInput =
+    path !== "~" && !path.startsWith("~/") && !isAbsolute(path);
+  if (relativeInput) checkRelative(path);
+  const target = resolveLocalPath(root, path);
+  assertHidden(target);
+  return target;
+}
+
+function localReadPath(root: string, path: string, limitSize = true) {
+  const target = checkLocalInput(root, path);
+  const info = lstatSync(target, { throwIfNoEntry: false });
+  ensure(
+    !info ||
+      (!info.isSymbolicLink() &&
+        (info.isDirectory() ||
+          (info.isFile() &&
+            info.nlink === 1 &&
+            (!limitSize || info.size <= HOST_LIMITS.fileBytes)))),
+    "Path does not exist or its type is not allowed",
+    403,
+  );
+  return target;
+}
+
+function localWritePath(root: string, path: string) {
+  const target = checkLocalInput(root, path);
+  ensure(
+    containsPath(root, target),
+    "Only files inside the active workspace may be modified",
+    403,
+  );
+  ensure(
+    containsPath(canonical(root), canonical(target)),
+    "Only files inside the active workspace may be modified",
+    403,
+  );
+  const info = lstatSync(target, { throwIfNoEntry: false });
+  ensure(
+    !info || (!info.isSymbolicLink() && info.nlink === 1),
+    "Path does not exist or its type is not allowed",
+    403,
+  );
+  return target;
+}
+
 function createLocalWorkspaceEnv(
   store: Store,
   workspace: WorkspaceRef,
@@ -72,25 +135,78 @@ function createLocalWorkspaceEnv(
   const enforcedQuota =
     workspace.projectId === defaultProjectId && !workspace.isolated;
   const overrides: Partial<ExecutionEnv> = {
+    async exists(path, context) {
+      try {
+        checkLocalInput(root, path);
+      } catch (error) {
+        return err(
+          new FileError(
+            "invalid",
+            error instanceof Error ? error.message : String(error),
+            path,
+          ),
+        );
+      }
+      return base.exists(path, context);
+    },
+    async readTextFile(path, context) {
+      localReadPath(root, path);
+      return base.readTextFile(path, context);
+    },
+    async openBinaryReader(path, options, context) {
+      localReadPath(root, path, false);
+      return base.openBinaryReader(path, options, context);
+    },
+    async readBinaryFile(path, context) {
+      localReadPath(root, path);
+      return base.readBinaryFile(path, context);
+    },
+    async openTextLineReader(path, context) {
+      localReadPath(root, path, false);
+      return base.openTextLineReader(path, context);
+    },
+    async readTextLines(path, options, context) {
+      localReadPath(root, path, false);
+      return base.readTextLines(path, options, context);
+    },
+    async fileInfo(path, context) {
+      localReadPath(root, path, false);
+      return base.fileInfo(path, context);
+    },
+    async appendFile(path, content, context) {
+      localWritePath(root, path);
+      return base.appendFile(path, content, context);
+    },
+    async truncateFile(path, size, context) {
+      localWritePath(root, path);
+      return base.truncateFile(path, size, context);
+    },
     async writeFile(
       path: string,
       content: string | Uint8Array,
       ctx: Context,
     ): Promise<Result<void, FileError>> {
-      if (!enforcedQuota) return base.writeFile(path, content, ctx);
+      const target = localWritePath(root, path);
       const newBytes =
         typeof content === "string"
           ? Buffer.byteLength(content)
           : content.byteLength;
+      ensure(
+        newBytes <= HOST_LIMITS.fileBytes &&
+          (typeof content !== "string" || !content.includes("\0")),
+        "File is too large or contains binary data",
+      );
+      const write = () => base.writeFile(path, content, ctx);
+      if (!enforcedQuota) return write();
       return withQuotaLock(workspace.root, async () => {
         let previousBytes = 0;
         try {
-          previousBytes = (await stat(path)).size;
+          previousBytes = (await stat(target)).size;
         } catch {
           previousBytes = 0;
         }
         checkWorkspaceGrowth(store, workspace, newBytes - previousBytes);
-        return base.writeFile(path, content, ctx);
+        return write();
       });
     },
     async exec(
@@ -143,11 +259,18 @@ function createRemoteWorkspaceEnv(
       return ok(posix.join(...parts));
     },
     async exists(absPath) {
+      const rel = toRel(absPath);
       try {
-        const info = await host.lstat(root, toRel(absPath));
+        const info = await host.lstat(root, rel);
         return ok(info.exists);
-      } catch {
-        return ok(false);
+      } catch (error) {
+        return err(
+          new FileError(
+            "invalid",
+            error instanceof Error ? error.message : String(error),
+            absPath,
+          ),
+        );
       }
     },
     async fileInfo(absPath): Promise<Result<FileInfo, FileError>> {
@@ -158,8 +281,8 @@ function createRemoteWorkspaceEnv(
         name: posix.basename(absPath),
         path: absPath,
         kind: info.directory ? "directory" : "file",
-        size: 0,
-        mtimeMs: 0,
+        size: info.size,
+        mtimeMs: info.mtimeMs,
       });
     },
     async readTextFile(absPath) {
@@ -171,14 +294,14 @@ function createRemoteWorkspaceEnv(
     async openBinaryReader(absPath): Promise<Result<BinaryReader, FileError>> {
       const rel = toRel(absPath);
       await locate(host, root, rel, false);
-      const file = await host.readText(root, rel);
-      const data = Buffer.from(file.content, "utf8");
+      const file = await host.readBytes(root, rel);
+      const data = Buffer.from(file.data);
       const info: FileInfo = {
         name: posix.basename(absPath),
         path: absPath,
         kind: "file",
-        size: data.byteLength,
-        mtimeMs: 0,
+        size: file.bytes,
+        mtimeMs: file.mtimeMs,
       };
       return ok({
         info: async () => ok(info),
@@ -192,17 +315,36 @@ function createRemoteWorkspaceEnv(
         close: async () => {},
       });
     },
-    async writeFile(absPath, content) {
+    async readBinaryFile(absPath) {
       const rel = toRel(absPath);
-      const target = await locate(host, root, rel, true);
-      const text =
-        typeof content === "string"
-          ? content
-          : Buffer.from(content).toString("utf8");
-      const existing = await host.lstat(root, rel);
-      const prior = existing.exists ? await host.readText(root, rel) : undefined;
-      void target;
-      await host.writeText(root, rel, text, prior);
+      await locate(host, root, rel, false);
+      const file = await host.readBytes(root, rel);
+      return ok(Buffer.from(file.data));
+    },
+    async writeFile(absPath, content) {
+      if (typeof content !== "string")
+        return Promise.resolve(
+          err(
+            new FileError(
+              "not_supported",
+              "Binary writes are not supported on SSH workspaces",
+              absPath,
+            ),
+          ),
+        );
+      const rel = toRel(absPath);
+      const parts = checkRelative(rel);
+      const path = parts.length ? parts.join("/") : ".";
+      await locate(host, root, path, true);
+      const existing = await host.lstat(root, path);
+      if (existing.exists)
+        ensure(
+          existing.file && !existing.symlink && existing.nlink === 1,
+          "Path does not exist or its type is not allowed",
+          403,
+        );
+      const prior = existing.exists ? await host.readText(root, path) : undefined;
+      await host.writeText(root, path, content, prior);
       return ok(undefined);
     },
     exec(command, options, ctx) {
@@ -210,7 +352,6 @@ function createRemoteWorkspaceEnv(
     },
     openTextLineReader: (path) => unsupported(path),
     readTextLines: (path) => unsupported(path),
-    readBinaryFile: (path) => unsupported(path),
     appendFile: (path) => unsupported(path),
     truncateFile: (path) => unsupported(path),
     flushFile: (path) => unsupported(path),
@@ -219,7 +360,12 @@ function createRemoteWorkspaceEnv(
     listDir: (path) => unsupported(path),
     openDirReader: (path) => unsupported(path),
     watch: () => unsupported(),
-    canonicalPath: async (path) => ok(path),
+    async canonicalPath(path) {
+      const resolved = posix.isAbsolute(path) ? path : posix.resolve(root, path);
+      const rel = toRel(resolved);
+      const parts = checkRelative(rel);
+      return ok(joined(root, parts.length ? parts.join("/") : "."));
+    },
     createDir: (path) => unsupported(path),
     remove: (path) => unsupported(path),
     createTempDir: () => unsupported(),

@@ -5,19 +5,27 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
-import type { TreeEdit } from "../../../packages/contracts/tree";
+import type { TreeEdit } from "../../../packages/contracts/tree.ts";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { nodeKinds } from "./treeKinds";
 import type { TreeItem } from "./treeModel";
 import type { TreeEditor } from "./useTreeEditor";
-
-export { TriggerConditions } from "./TreeConditionEditor";
+import { nodeLimits } from "./treeNodeModel.ts";
 
 type Wrap = Extract<TreeEdit, { op: "wrap" }>;
 
-const wrapTypes: Wrap["type"][] = ["selector", "sequence", "parallel", "cooldown"];
+const wrapTypes: readonly Wrap["type"][] = [
+  "selector",
+  "sequence",
+  "parallel",
+  "cooldown",
+];
+
+function isWrapType(value: string): value is Wrap["type"] {
+  return wrapTypes.some((type) => type === value);
+}
 
 export function TreePolicy({
   editor,
@@ -48,6 +56,12 @@ export function TreePolicy({
     !siblings[position + 1]?.entry?.lockedPosition;
   const move = (target: TreeItem, index: number) =>
     editor.policy({ op: "move", parent: target.id, index });
+  const cooldownSeconds = Number(seconds);
+  const validSeconds =
+    type !== "cooldown" ||
+    (Number.isInteger(cooldownSeconds) &&
+      cooldownSeconds >= nodeLimits.secondsMin &&
+      cooldownSeconds <= nodeLimits.secondsMax);
 
   return (
     <div className="bt-policy-stack" data-suo-slot="tree-policy">
@@ -122,7 +136,7 @@ export function TreePolicy({
           aria-label="组合类型"
           value={type}
           onValueChange={(next) => {
-            if (next) choose(next as Wrap["type"]);
+            if (next && isWrapType(next)) choose(next);
           }}
         >
           <SegmentedControlIndicator className="bt-segmented-indicator" />
@@ -146,15 +160,16 @@ export function TreePolicy({
           />
           <Button
             size="sm"
-            disabled={!title.trim()}
-            onClick={() =>
-              editor.policy({
+            disabled={!title.trim() || !validSeconds}
+            onClick={() => {
+              if (!validSeconds) return;
+              void editor.policy({
                 op: "wrap",
                 type,
                 title,
-                seconds: type === "cooldown" ? Number(seconds) : undefined,
-              })
-            }
+                seconds: type === "cooldown" ? cooldownSeconds : undefined,
+              });
+            }}
           >
             包裹
           </Button>
@@ -164,8 +179,8 @@ export function TreePolicy({
             冷却秒数
             <Input
               type="number"
-              min={1}
-              max={2147483}
+              min={nodeLimits.secondsMin}
+              max={nodeLimits.secondsMax}
               value={seconds}
               onValueChange={time}
             />

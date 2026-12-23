@@ -1,5 +1,10 @@
 import type { ProgressUpdate } from "./progress.ts";
-import { capabilities, transport } from "./capabilities.ts";
+import { capabilities } from "./capabilities.ts";
+import {
+  parseBackend,
+  transportOf,
+  type Transport,
+} from "../contracts/models.ts";
 import type { SessionBinding } from "./session.ts";
 import { webPolicy } from "../tools/web.ts";
 import { permissionControl } from "../contracts/permissions.ts";
@@ -47,7 +52,7 @@ export interface Request {
   input: string;
   context: TurnContext;
   signal: AbortSignal;
-  delta: (text: string) => void;
+  delta: (text: string, startsReply?: boolean) => void;
   progress?: (event: ProgressUpdate) => void;
   tools: Tools;
   permission: (req: PermissionRequest) => Promise<boolean>;
@@ -84,9 +89,10 @@ export class Runtimes extends Providers {
     const connected = new Set(this.configured());
     return [
       ...(background ? this.workerBackends() : this.installed()),
-      ...this.availableModels().filter((name) =>
-        connected.has(name.split("/")[1]),
-      ),
+      ...this.availableModels().filter((name) => {
+        const provider = parseBackend(name).provider;
+        return !!provider && connected.has(provider);
+      }),
     ];
   }
   requireAgent(name: string, background = false) {
@@ -98,18 +104,18 @@ export class Runtimes extends Providers {
   }
   window(backend: string) {
     return backend
-      ? this.drivers[transport(backend)].window?.(backend)
+      ? this.drivers[transportOf(backend)].window?.(backend)
       : undefined;
   }
   scope(backend: string) {
     return [
-      transport(backend),
-      backend && this.drivers[transport(backend)].scope(backend),
+      transportOf(backend),
+      backend && this.drivers[transportOf(backend)].scope(backend),
       webPolicy(this.store?.prefs() ?? {}, backend),
     ];
   }
   async options(backend: string, model?: string): Promise<Controls> {
-    const controls = await this.drivers[transport(backend)].options(
+    const controls = await this.drivers[transportOf(backend)].options(
       backend,
       model,
     );
@@ -118,13 +124,13 @@ export class Runtimes extends Providers {
   async run(req: Request) {
     req.signal.throwIfAborted();
     ensure(req.backend, "Connect a model service or select an external assistant in settings first.");
-    return this.drivers[transport(req.backend)].run(req);
+    return this.drivers[transportOf(req.backend)].run(req);
   }
   async reflect(req: Reflection) {
     req.signal.throwIfAborted();
     this.requireAgent(req.backend, true);
     req.budget.request();
-    if (transport(req.backend) === "acp") return runAcp(this, req);
+    if (transportOf(req.backend) === "acp") return runAcp(this, req);
     const { models, model, name } = this.piModel(req.backend);
     const apiKey = this.key(name);
     ensure(apiKey, "Configure the model API key");
@@ -140,12 +146,13 @@ export class Runtimes extends Providers {
         maxTokens: Math.min(model.maxTokens, 8192),
       },
     );
+    req.signal.throwIfAborted();
     req.budget.record(reply.usage);
     ensure(reply.stopReason === "stop", "Review did not complete");
     return contentText(reply.content);
   }
 
-  private drivers: Record<ReturnType<typeof transport>, HarnessAdapter> = {
+  private drivers: Record<Transport, HarnessAdapter> = {
     pi: {
       window: (backend) => this.piModel(backend).model.contextWindow,
       scope: (backend) => {

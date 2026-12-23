@@ -293,7 +293,7 @@ test("A subdirectory follows its parent until it is bound separately", async (co
 });
 
 test("background tasks keep their creation permission while new tasks follow later changes", async (t) => {
-  const { core, set, tools } = await setup(t);
+  const { core, set, tools, decide } = await setup(t);
   const create = (origin = tools()) =>
     origin.create_task.call({
       title: "测试",
@@ -307,7 +307,9 @@ test("background tasks keep their creation permission while new tasks follow lat
   assert.equal(core.s.need(early.id).mode, "auto");
   assert.equal(core.s.need(full.id).mode, "full");
   set("ask");
-  const asked = await create();
+  const askedCall = create();
+  await decide(true);
+  const asked = await askedCall;
   assert.equal(core.s.need(asked.id).mode, "ask");
 });
 

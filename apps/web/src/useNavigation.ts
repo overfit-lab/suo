@@ -1,14 +1,8 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { confirmChoice } from "./components/Decision";
-import {
-  buildUrl,
-  parseLocation,
-  viewIdForTitle,
-  viewTitleForId,
-  type ParsedRoute,
-} from "./routes";
-
-const LAST_CHAT_KEY = "suo:lastChat";
+import { viewTitle, type ViewId } from "./destinations";
+import { buildUrl, parseLocation, type ParsedRoute } from "./routes";
+import { getLastChat, setLastChat } from "./storage";
 
 type Entry = {
   index: number;
@@ -23,26 +17,9 @@ function readEntry(): Entry {
     : { index: 0 };
 }
 
-function readLastChat() {
-  try {
-    return sessionStorage.getItem(LAST_CHAT_KEY) || "main";
-  } catch {
-    return "main";
-  }
-}
-
-function saveLastChat(chatId: string) {
-  if (!chatId || chatId === "new") return;
-  try {
-    sessionStorage.setItem(LAST_CHAT_KEY, chatId);
-  } catch {
-    // Ignore storage errors in restricted contexts.
-  }
-}
-
 function readLocation(): ParsedRoute {
   const parsed = parseLocation(location.pathname, location.search);
-  if (parsed.chatId) saveLastChat(parsed.chatId);
+  if (parsed.chatId) setLastChat(parsed.chatId);
   return parsed;
 }
 
@@ -57,10 +34,11 @@ export function useNavigation(reset: () => void) {
   }));
   const unsaved = useRef(false);
   const index = useRef(entry.index);
-  const panel = viewTitleForId(route.view);
-  const chatId = route.chatId ?? readLastChat();
+  const panel = route.view;
+  const title = viewTitle(panel);
+  const chatId = route.chatId ?? getLastChat();
   const service =
-    panel === "设置" && route.section === "models" && !!route.provider;
+    panel === "settings" && route.section === "models" && !!route.provider;
   const backLabel = service
     ? "返回模型服务"
     : "返回" + (entry.parent || "聊天");
@@ -120,15 +98,12 @@ export function useNavigation(reset: () => void) {
     replace(target, { index: index.current });
   }
 
-  async function show(name: string, section?: string, provider?: string) {
+  async function show(view: ViewId, section?: string, provider?: string) {
     if (service && section === "models" && !provider) {
       await back();
       return;
     }
-    const view = viewIdForTitle(name);
-    const nextUrl = view
-      ? buildUrl({ view, section, provider })
-      : buildUrl({ chatId });
+    const nextUrl = buildUrl({ view, section, provider });
     if (nextUrl === currentUrl()) {
       reset();
       return;
@@ -142,21 +117,20 @@ export function useNavigation(reset: () => void) {
     if (unsaved.current && !(await allowDeparture())) return;
     replace(nextUrl, {
       index: index.current,
-      returnTo: view ? entry.returnTo : undefined,
+      returnTo: entry.returnTo,
     });
   }
 
-  function openChild(name: string, item?: string) {
-    const view = viewIdForTitle(name);
+  function openChild(view: ViewId, item?: string) {
     const nextUrl = buildUrl({ view, item });
     return push(nextUrl, {
-      parent: panel || undefined,
+      parent: title || undefined,
       returnTo: panel ? entry.returnTo : currentUrl(),
     });
   }
 
   function go(targetChat: string, message = "") {
-    saveLastChat(targetChat);
+    setLastChat(targetChat);
     const nextUrl = buildUrl({ chatId: targetChat, message });
     if (nextUrl === currentUrl()) {
       reset();
@@ -199,11 +173,13 @@ export function useNavigation(reset: () => void) {
     initialSearch: entry.initialSearch ?? "",
     searchHistory: (term: string) =>
       push(buildUrl({ view: "search" }), {
-        parent: panel || undefined,
+        parent: title || undefined,
         returnTo: panel ? entry.returnTo : currentUrl(),
         initialSearch: term,
       }),
+    view: route.view,
     panel,
+    title,
     show,
     go,
     back,
@@ -211,11 +187,11 @@ export function useNavigation(reset: () => void) {
     openChild,
     openProjects: (item?: string) =>
       push(buildUrl({ view: "settings", section: "projects", item }), {
-        parent: panel || undefined,
+        parent: title || undefined,
         returnTo: panel ? entry.returnTo : currentUrl(),
       }),
     finishDraft: (id: string) => {
-      saveLastChat(id);
+      setLastChat(id);
       replace(buildUrl({ chatId: id }), { index: index.current });
     },
     item: route.item,

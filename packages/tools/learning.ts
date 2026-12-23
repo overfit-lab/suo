@@ -48,7 +48,6 @@ export function learningTools(
       approvalTypes: modelApprovalTypeNames,
       guide: ruleGuide,
     }),
-    { read: true },
   );
   expose(
     "rule_simulate",
@@ -70,7 +69,6 @@ export function learningTools(
         { event: a.event, action: a.event.action },
         a.id,
       ),
-    { read: true },
   );
   if (!run.capability.writeIdentity || run.authority === "other") return;
   const learning = learningCapabilities(s.prefs()["learning.mode"]);
@@ -97,7 +95,7 @@ export function learningTools(
           );
           return { revision: result.version, nodeId: result.nodeId };
         },
-        { effect: "send", approval: "更改全局行为树分支或触发条件" },
+        { approval: "更改全局行为树分支或触发条件" },
       );
     if (conversationId === "main")
       expose(
@@ -112,7 +110,7 @@ export function learningTools(
         const result = work.tree.setLimits(a.limits, a.revision);
         return { revision: result.version, limits: result.limits };
       },
-      { effect: "send", approval: "更改全局经验整理和规则提炼条件" },
+      { approval: "更改全局经验整理和规则提炼条件" },
     );
     if (learning.execute && conversationId === "main")
       expose(
@@ -134,7 +132,6 @@ export function learningTools(
           return { revision: result.version };
         },
         {
-          effect: "send",
           approval: (args) => {
             const input = z
               .object({ agent: z.string().nullable() })
@@ -192,7 +189,6 @@ export function learningTools(
       },
       (a) => work.tree.remove(conversationId, a.id, a.revision, false),
       {
-        effect: "delete",
         approval: (args) => {
           const input = z
             .object({ id: z.string(), revision: z.number() })
@@ -219,7 +215,6 @@ export function learningTools(
         return work.skills.remove(a.id);
       },
       {
-        effect: "delete",
         approval: (args) => {
           const input = z.object({ id: z.string() }).parse(args);
           return `删除技能「${s.need(input.id, "skill").title}」`;

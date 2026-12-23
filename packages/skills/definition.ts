@@ -102,6 +102,10 @@ export function parseSkillDraft(input: unknown): SkillDraft {
   };
 }
 
+export function skillTitleKey(title: string) {
+  return title.trim().toLowerCase();
+}
+
 export function skillKind(draft: Pick<SkillDraft, "program">) {
   return draft.program ? ("program" as const) : ("instructions" as const);
 }
@@ -175,6 +179,70 @@ export function createVersion(
   };
 }
 
+export type SkillReadiness = {
+  active?: SkillVersion;
+  version?: SkillVersion;
+  kindName: "program" | "instructions";
+  status: SkillStatus;
+  enabled: boolean;
+  archived: boolean;
+  pendingReview: boolean;
+  tested: boolean;
+  listed: boolean;
+  executable: boolean;
+};
+
+/** Single readiness decision for discovery, approval, tree binding and execution. */
+export function skillReadiness(skill: Item): SkillReadiness {
+  const active = activeVersion(skill);
+  const current = active ?? currentVersion(skill);
+  const kindName: "program" | "instructions" =
+    (current?.kindName ?? skill.kindName) === "program"
+      ? "program"
+      : "instructions";
+  const enabled = !!skill.enabled;
+  const archived = !!skill.archived;
+  const status = (active?.status ?? skill.status) as SkillStatus;
+  const approved =
+    enabled &&
+    !archived &&
+    !!active &&
+    (active.status === "provisional" || active.status === "effective");
+  const tested = !!active?.tested?.ok;
+  const listed =
+    approved &&
+    (kindName !== "program" || (!!active?.program && tested));
+  return {
+    active,
+    version: current,
+    kindName,
+    status,
+    enabled,
+    archived,
+    pendingReview: skill.pendingVersion != null,
+    tested,
+    listed,
+    executable: listed && kindName === "program" && !!active?.program && tested,
+  };
+}
+
+export function skillView(skill: Item) {
+  const readiness = skillReadiness(skill);
+  const tested = readiness.version?.tested ?? skill.tested;
+  return {
+    id: skill.id,
+    title: skill.title,
+    description: skill.description,
+    kindName: readiness.kindName,
+    status: readiness.status,
+    enabled: readiness.enabled,
+    ...(readiness.pendingReview ? { pendingReview: true } : {}),
+    tested: tested
+      ? { ok: !!tested.ok, reason: tested.reason ?? "" }
+      : undefined,
+  };
+}
+
 export function mirrorVersion(version: SkillVersion, skill: Item) {
   return {
     ...skillContent(version),
@@ -191,13 +259,5 @@ export function mirrorVersion(version: SkillVersion, skill: Item) {
 }
 
 export function readyProgram(skill: Item) {
-  const version = activeVersion(skill);
-  return (
-    version?.kindName === "program" &&
-    !!version.program &&
-    !!version.tested?.ok &&
-    skill.enabled &&
-    !skill.archived &&
-    (skill.status === "provisional" || skill.status === "effective")
-  );
+  return skillReadiness(skill).executable;
 }

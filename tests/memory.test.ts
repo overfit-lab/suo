@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, input, idle } from "./fixture.ts";
@@ -327,4 +335,68 @@ project: "workspace"
   assert.match(edited, /project: "workspace"/);
   assert.match(edited, /source_message_id: "example:1"/);
   assert.match(edited, /第一行\n第二行\n第三行\n$/);
+});
+
+test("memory page and recall share query ranking, filters and pinned ordering", (ctx) => {
+  const { core } = fixture(ctx);
+  const { memory } = core;
+  for (const [key, title] of [
+    ["alpha", "共同检索 甲"],
+    ["beta", "共同检索 乙"],
+    ["gamma", "无关条目"],
+  ] as const)
+    memory.add("main", { scope: "private", key, title });
+  memory.change("main", "pin", memory.get("main", "beta"));
+  const recalled = memory.recall("main", { query: "共同检索" });
+  const page = memory.page("main", { query: "共同检索" });
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    recalled.items.map((item) => item.id),
+  );
+  assert.equal(page.total, 2);
+  assert.equal(page.items[0].key, "beta");
+});
+
+test("the memory search index rebuilds corruption and incompatible schemas", (ctx) => {
+  const { core, home } = fixture(ctx);
+  const { memory } = core;
+  memory.add("main", { scope: "private", key: "rebuild", title: "索引重建测试" });
+  assert.equal(memory.recall("main", { query: "索引重建" }).total, 1);
+  const path = join(home, "memory", ".fts.sqlite");
+  memory.index.close();
+  writeFileSync(path, "not a sqlite database");
+  assert.equal(memory.recall("main", { query: "索引重建" }).total, 1);
+  assert.ok(existsSync(path) && statSync(path).size > 0);
+  memory.index.close();
+  rmSync(path, { force: true });
+  const legacy = new DatabaseSync(path);
+  legacy.exec("CREATE TABLE entries(id TEXT, stamp TEXT)");
+  legacy.close();
+  memory.add("main", { scope: "private", key: "legacy", title: "旧结构兼容测试" });
+  assert.equal(memory.recall("main", { query: "旧结构兼容" }).total, 1);
+  assert.equal(memory.recall("main", { query: "索引重建" }).total, 1);
+});
+
+test("a transient index lock falls back to scanning without deleting the index", (ctx) => {
+  const { core, home } = fixture(ctx);
+  const { memory } = core;
+  memory.add("main", { scope: "private", key: "busy", title: "繁忙索引测试" });
+  assert.equal(memory.recall("main", { query: "繁忙索引" }).total, 1);
+  const path = join(home, "memory", ".fts.sqlite");
+  const before = readFileSync(path);
+  const lock = new DatabaseSync(path);
+  lock.exec("BEGIN EXCLUSIVE");
+  try {
+    memory.add("main", {
+      scope: "private",
+      key: "busy-two",
+      title: "繁忙索引回退测试",
+    });
+    assert.equal(memory.recall("main", { query: "回退" }).total, 1);
+    assert.ok(existsSync(path));
+    assert.deepEqual(readFileSync(path), before);
+  } finally {
+    lock.exec("ROLLBACK");
+    lock.close();
+  }
 });

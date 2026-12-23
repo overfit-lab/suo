@@ -1,4 +1,6 @@
 import { createInterface } from "node:readline";
+import { existsSync, writeFileSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 function send(message) {
@@ -98,6 +100,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (process.argv.includes("--review")) {
       if (connection || config.access !== "read-only")
         throw new Error("Expected isolated read-only review");
+      const gate = process.argv.indexOf("--review-gate");
+      if (gate >= 0) {
+        const path = process.argv[gate + 1];
+        writeFileSync(path, "ready");
+        while (existsSync(path)) await wait(10);
+      }
       const text = JSON.stringify({
         skills: [
           { title: "整理测试结果", description: "区分通过、失败和跳过的用例" },

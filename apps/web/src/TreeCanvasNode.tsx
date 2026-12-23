@@ -2,7 +2,8 @@ import { memo, type KeyboardEvent, type RefObject } from "react";
 import { LockKeyhole, Plus } from "lucide-react";
 import { activityText } from "./treeActivity";
 import { nodeKinds } from "./treeKinds";
-import { CARD_H, CARD_W, type Direction } from "./treeLayout";
+import { ATOM_HIT, CARD_H, CARD_TEXT_X, CARD_W } from "./treeGeometry";
+import type { Direction } from "./treeLayout";
 import { acceptsChildren, isHardNode, type TreeItem } from "./treeModel";
 import { TreeNodeIcon, TreeNodeShape } from "./TreeSymbols";
 
@@ -116,7 +117,13 @@ export const CanvasNode = memo(function CanvasNode({
           onDoubleClick={foldable ? toggle : undefined}
         >
           <title>{tooltip}</title>
-          <rect x="-55" y="-46" width="110" height="94" fill="transparent" />
+          <rect
+            x={ATOM_HIT.x}
+            y={ATOM_HIT.y}
+            width={ATOM_HIT.width}
+            height={ATOM_HIT.height}
+            fill="transparent"
+          />
           {(hard || item.folded) && <circle className="bt-ring" r={radius + 4} />}
           <TreeNodeShape category={category} radius={radius} />
           <TreeNodeIcon type={item.type} size={22} centered />
@@ -201,7 +208,7 @@ export const CanvasNode = memo(function CanvasNode({
         </g>
         <text
           className="bt-card-title"
-          x={-halfW + 52}
+          x={CARD_TEXT_X}
           y="-5"
           dominantBaseline="central"
           clipPath={
@@ -214,7 +221,7 @@ export const CanvasNode = memo(function CanvasNode({
         </text>
         <text
           className="bt-card-sub"
-          x={-halfW + 52}
+          x={CARD_TEXT_X}
           y="12"
           dominantBaseline="central"
           clipPath="url(#bt-card-text-clip)"

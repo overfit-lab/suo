@@ -3,9 +3,9 @@ import { z } from "zod";
 import { ensure, type Store } from "../storage/index.ts";
 import { allowance, canQueueWake } from "../core/budget.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
+import { quietPattern } from "../contracts/settings.ts";
 
-export const quietPattern =
-  /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+export { quietPattern };
 
 export function quiet(s: Store, now: number) {
   const prefs = s.prefs();

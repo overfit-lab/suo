@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { fixture, idle, input } from "./fixture.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
 import type { Suo } from "../packages/core/index.ts";
+import { chatTimeline } from "../apps/web/src/chatTimeline.ts";
 
 function connect(core: Suo, mode = "resume") {
   for (const name of ["codex", "claude"])
@@ -111,6 +112,16 @@ for (const mode of ["load", "expired"])
     assert.ok(!after.labels.includes("标签乙"));
   });
 
+test("ACP groups chunks by message and preserves paragraphs within each reply", async (context) => {
+  const { core } = fixture(context);
+  connect(core);
+  await turn(core, "codex", "分段汇报");
+  assert.deepEqual(
+    chatTimeline(core.s.messages("main")).map((row) => row.text),
+    ["分段汇报", "先查资料。\n\n保留段落。", "完成。"],
+  );
+});
+
 test("ACP keeps a persistent process across turns and supports mid-turn steer via session/cancel", async (context) => {
   const { core } = fixture(context);
   connect(core);
@@ -141,6 +152,12 @@ test("ACP keeps a persistent process across turns and supports mid-turn steer vi
   const answer = core.s.messages("main").at(-1)!.text;
   assert.ok(answer.startsWith("前半段\n\n"));
   const payload = JSON.parse(answer.slice("前半段\n\n".length));
+  assert.deepEqual(
+    chatTimeline(core.s.messages("main"))
+      .slice(-4)
+      .map((row) => row.text),
+    ["等待插话", "前半段", "改用表格", JSON.stringify(payload)],
+  );
   assert.equal(payload.pid, first.pid);
   assert.equal(payload.sessionId, first.sessionId);
   assert.equal(payload.prompt, "改用表格");

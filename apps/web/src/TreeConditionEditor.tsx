@@ -157,11 +157,7 @@ export function TriggerConditions({
   const path = Array.from(ancestors(editor.model, editor.active), (id) =>
     editor.model.byId.get(id)!,
   );
-  const resources: ConditionResources = {
-    schedules: editor.schedules,
-    projects: editor.data.projects,
-    conversations: editor.data.conversations,
-  };
+  const resources = editor.resources;
   const lines = conditionLines(path, editor.limits, value, resources);
   const visible = children ? lines.slice(1) : lines;
 

@@ -37,8 +37,9 @@ export function CalendarWeek({
             (r) =>
               r.at < +next &&
               (r.at >= +day ||
-                (r.until ?? (r.status === "running" ? Date.now() : r.at)) >
-                  +day),
+                (r.kind !== "schedule" &&
+                  (r.until ?? (r.status === "running" ? Date.now() : r.at)) >
+                    +day)),
           )
           .sort((a, b) => a.at - b.at);
         return (
@@ -69,7 +70,8 @@ export function CalendarWeek({
                 >
                   <time>
                     {local(Math.max(+day, r.at))}
-                    {r.until &&
+                    {r.kind !== "schedule" &&
+                      r.until &&
                       ` – ${r.until >= +next ? "24:00" : local(r.until)}`}
                   </time>
                   <span>

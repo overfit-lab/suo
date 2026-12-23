@@ -12,10 +12,11 @@ import {
   readyProgram,
   skillContent,
   skillKind,
+  skillTitleKey,
   versionHash,
   type SkillVersion,
 } from "./definition.ts";
-import { recentEvidence } from "./evidence.ts";
+import { nextSkillStatus, recentEvidence } from "./evidence.ts";
 import { selfTest, runVersion } from "./execution.ts";
 import type { Entry } from "./program.ts";
 import type { Life } from "../core/life.ts";
@@ -50,15 +51,34 @@ export class Skills {
     source?: string,
     signal?: AbortSignal,
   ) {
-    const draft = parseSkillDraft(input);
-    const mode = this.store.prefs()["learning.mode"];
-    ensure(learningCapabilities(mode).author, "Learning is paused");
-    const initial = this.store.all("skill");
-    let existing = existingId ? this.store.need(existingId, "skill") : undefined;
-    const byTitle = initial.find(
-      (row) =>
-        row.title.trim().toLowerCase() === draft.title.trim().toLowerCase(),
+    const commit = await this.prepare(
+      conversationId,
+      input,
+      existingId,
+      source,
+      signal,
     );
+    return commit();
+  }
+
+  async prepare(
+    conversationId: string,
+    input: unknown,
+    existingId?: string,
+    source?: string,
+    signal?: AbortSignal,
+  ) {
+    const draft = parseSkillDraft(input);
+    const capabilities = learningCapabilities(
+      this.store.prefs()["learning.mode"],
+    );
+    ensure(capabilities.author, "Learning is paused");
+    const initial = this.store.all("skill");
+    let existing = existingId
+      ? this.store.need(existingId, "skill")
+      : undefined;
+    const title = skillTitleKey(draft.title);
+    const byTitle = initial.find((row) => skillTitleKey(row.title) === title);
     if (!existing && byTitle) existing = byTitle;
     if (existing)
       ensure(
@@ -66,16 +86,18 @@ export class Skills {
         "A skill with this name already exists",
         409,
       );
-    const nextBefore = Math.max(
-      0,
-      ...((existing?.versions ?? []) as SkillVersion[]).map(
-        (row) => row.version,
-      ),
-    ) + 1;
+    const nextBefore =
+      Math.max(
+        0,
+        ...((existing?.versions ?? []) as SkillVersion[]).map(
+          (row) => row.version,
+        ),
+      ) + 1;
     const tested =
       skillKind(draft) === "program"
         ? await selfTest(this.work, conversationId, draft, signal)
         : undefined;
+    signal?.throwIfAborted();
     if (tested && !tested.ok) {
       if (existing)
         this.store.put("skillTest", {
@@ -85,83 +107,94 @@ export class Skills {
           conversationId,
           ...tested,
         });
-      throw new Problem(`自测未通过：${tested.reason || "请检查测试用例"}`, 400);
-    }
-    const admitted = mode !== "review_first";
-    return this.store.tx(() => {
-      const current = existingId
-        ? this.store.need(existingId, "skill")
-        : byTitle
-          ? this.store.need(byTitle.id, "skill")
-          : undefined;
-      ensure(
-        !existingId || current,
-        "Skill not found or deleted",
-        404,
+      throw new Problem(
+        `自测未通过：${tested.reason || "请检查测试用例"}`,
+        400,
       );
-      if (current) {
-        const versions: SkillVersion[] = [...(current.versions ?? [])];
-        const next = Math.max(0, ...versions.map((row) => row.version)) + 1;
+    }
+    return () =>
+      this.store.tx(() => {
+        signal?.throwIfAborted();
+        const policy = learningCapabilities(
+          this.store.prefs()["learning.mode"],
+        );
+        ensure(policy.author, "Learning is paused");
+        const admitted = policy.admitSkills;
+        const current = existing && this.store.need(existing.id, "skill");
+        ensure(
+          current?.revision === existing?.revision &&
+            !this.store
+              .all("skill")
+              .some(
+                (row) =>
+                  row.id !== current?.id && skillTitleKey(row.title) === title,
+              ),
+          "技能已更新，请重新检查",
+          409,
+        );
+        if (current) {
+          const versions: SkillVersion[] = [...(current.versions ?? [])];
+          const next = Math.max(0, ...versions.map((row) => row.version)) + 1;
+          const version = createVersion(
+            draft,
+            conversationId,
+            source,
+            next,
+            admitted ? "provisional" : "proposed",
+            tested,
+          );
+          versions.push(version);
+          const changes: Record<string, unknown> = {
+            versions,
+            version: next,
+            ...(admitted
+              ? mirrorVersion(version, { ...current, versions })
+              : current.activeVersion == null
+                ? {
+                    ...mirrorVersion(version, { ...current, versions }),
+                    activeVersion: null,
+                    pendingVersion: next,
+                    enabled: false,
+                    status: "proposed",
+                  }
+                : { pendingVersion: next }),
+          };
+          if (admitted) {
+            changes.pendingVersion = null;
+            changes.enabled = true;
+            changes.originConversationId =
+              current.originConversationId ?? conversationId;
+            changes.source = source;
+          }
+          const updated = this.store.patch(current.id, changes);
+          this.recordTest(updated.id, version, conversationId);
+          return updated;
+        }
         const version = createVersion(
           draft,
           conversationId,
           source,
-          next,
+          1,
           admitted ? "provisional" : "proposed",
           tested,
         );
-        versions.push(version);
-        const changes: Record<string, unknown> = {
-          versions,
-          version: next,
-          ...(admitted
-            ? mirrorVersion(version, { ...current, versions })
-            : current.activeVersion == null
-              ? {
-                  ...mirrorVersion(version, { ...current, versions }),
-                  activeVersion: null,
-                  pendingVersion: next,
-                  enabled: false,
-                  status: "proposed",
-                }
-              : { pendingVersion: next }),
-        };
-        if (admitted) {
-          changes.pendingVersion = null;
-          changes.enabled = true;
-          changes.originConversationId =
-            current.originConversationId ?? conversationId;
-          changes.source = source;
-        }
-        const updated = this.store.patch(current.id, changes);
-        this.recordTest(updated.id, version, conversationId);
-        return updated;
-      }
-      const version = createVersion(
-        draft,
-        conversationId,
-        source,
-        1,
-        admitted ? "provisional" : "proposed",
-        tested,
-      );
-      const created = this.store.put("skill", {
-        ...skillContent(draft),
-        hash: version.hash,
-        tested: version.tested,
-        version: 1,
-        versions: [version],
-        activeVersion: admitted ? 1 : null,
-        pendingVersion: admitted ? null : 1,
-        enabled: admitted,
-        status: version.status,
-        history: [],
-        ...(source ? { source } : {}),
-        originConversationId: conversationId,
+        const created = this.store.put("skill", {
+          ...skillContent(draft),
+          hash: version.hash,
+          tested: version.tested,
+          version: 1,
+          versions: [version],
+          activeVersion: admitted ? 1 : null,
+          pendingVersion: admitted ? null : 1,
+          enabled: admitted,
+          status: version.status,
+          history: [],
+          ...(source ? { source } : {}),
+          originConversationId: conversationId,
+        });
+        this.recordTest(created.id, version, conversationId);
+        return created;
       });
-      this.recordTest(created.id, version, conversationId);
-      return created;
-    });
   }
 
   async approve(conversationId: string, id: string, signal?: AbortSignal) {
@@ -200,7 +233,10 @@ export class Skills {
           ...(skill.activeVersion == null ? { tested } : {}),
         });
         this.recordTest(id, target, conversationId);
-        throw new Problem(`自测未通过：${tested.reason || "请检查测试用例"}`, 400);
+        throw new Problem(
+          `自测未通过：${tested.reason || "请检查测试用例"}`,
+          400,
+        );
       }
     }
     return this.store.tx(() => {
@@ -211,9 +247,7 @@ export class Skills {
             ? { ...row, status: "provisional", tested }
             : row,
       );
-      const approved = versions.find(
-        (row) => row.version === target.version,
-      )!;
+      const approved = versions.find((row) => row.version === target.version)!;
       const updated = this.store.patch(id, {
         ...mirrorVersion(approved, latest),
         versions,
@@ -258,18 +292,14 @@ export class Skills {
     );
     const version = versions.find((row) => row.version === versionNumber);
     if (!version) return;
-    const { history, demote } = recentEvidence(version.history ?? [], {
+    const { history } = recentEvidence(version.history ?? [], {
       passed,
       proof,
       at: Date.now(),
     });
     version.history = history;
-    if (version.status === "provisional") {
-      const ratio =
-        history.filter((entry) => entry.passed).length / history.length;
-      if (demote) version.status = "proposed";
-      else if (history.length > 0 && ratio >= 0.8) version.status = "effective";
-    }
+    if (version.status === "provisional")
+      version.status = nextSkillStatus(version.status, history);
     const active = skill.activeVersion === versionNumber;
     this.store.patch(skillId, {
       versions,
@@ -298,7 +328,10 @@ export class Skills {
     const skill = this.store.need(id, "skill");
     const version = trial ? currentVersion(skill) : activeVersion(skill);
     ensure(version, "This skill has no active version");
-    ensure(version.kindName === "program" && version.program, "Select a program skill");
+    ensure(
+      version.kindName === "program" && version.program,
+      "Select a program skill",
+    );
     ensure(
       learningCapabilities(this.store.prefs()["learning.mode"]).execute &&
         (trial ? !!version.tested?.ok : readyProgram(skill)),
@@ -314,7 +347,8 @@ export class Skills {
       signal,
     );
     ensure(
-      result && ["ok", "escalate", "needs_input", "failed"].includes(result.status),
+      result &&
+        ["ok", "escalate", "needs_input", "failed"].includes(result.status),
       "Skill output does not match the contract",
     );
     const completed = result.status === "ok";

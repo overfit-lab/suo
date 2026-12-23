@@ -5,7 +5,9 @@ import {
   contextKindIds,
   type ContextKind,
   type Phase,
-} from "../../../packages/contracts/behavior";
+} from "../../../packages/contracts/behavior.ts";
+import { conversationVisibility } from "../../../packages/contracts/conversation.ts";
+import { permissionValues } from "../../../packages/contracts/permissions.ts";
 import type { Limits } from "../../../packages/contracts/learning";
 import { api, ApiError, flash, type Item } from "./api";
 import { TriggerField } from "./BranchFields";
@@ -20,9 +22,12 @@ import { Textarea } from "./components/ui/textarea";
 import {
   approvalNames,
   contextKindNames,
+  permissionNames,
+  visibilityNames,
 } from "./treeNames";
 import { options, states } from "./TreeNodes";
-import { LIFE_CONVERSATION, triggerDefaults } from "./treeDraft";
+import { LIFE_CONVERSATION } from "./treeDraft";
+import { triggerDefaults } from "./treeTriggers";
 import { ancestors, type Model, type TreeItem } from "./treeModel";
 import { deriveProbeForItem } from "./treeProbe";
 
@@ -170,9 +175,12 @@ export function TreeSimulation({
               执行场景
               <NativeSelect
                 value={contextKind}
-                onChange={(event) =>
-                  setContextKind(event.target.value as ContextKind)
-                }
+                    onChange={(event) => {
+                      const next = contextKindIds.find(
+                        (kind) => kind === event.target.value,
+                      );
+                      if (next) setContextKind(next);
+                    }}
               >
                 {options(contextKindNames, contextKindIds)}
               </NativeSelect>
@@ -184,7 +192,7 @@ export function TreeSimulation({
                 onChange={(event) => setPermission(event.target.value)}
               >
                 <NativeSelectOption value="">跟随聊天设置</NativeSelectOption>
-                <NativeSelectOption value="plan">规划模式</NativeSelectOption>
+                {options(permissionNames, permissionValues)}
               </NativeSelect>
             </Label>
             <Label>
@@ -193,8 +201,7 @@ export function TreeSimulation({
                 value={shared ? "shared" : "private"}
                 onChange={(event) => setShared(event.target.value === "shared")}
               >
-                <NativeSelectOption value="private">私聊</NativeSelectOption>
-                <NativeSelectOption value="shared">共享聊天</NativeSelectOption>
+                {options(visibilityNames, conversationVisibility)}
               </NativeSelect>
             </Label>
           </>

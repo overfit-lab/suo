@@ -4,7 +4,12 @@ import { DateTime } from "luxon";
 import { action } from "../packages/core/commands.ts";
 import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
-import { entriesBetween, occurrences } from "../packages/contracts/calendar.ts";
+import {
+  entriesBetween,
+  latestOccurrence,
+  nextOccurrence,
+  occurrences,
+} from "../packages/contracts/calendar.ts";
 import { heartbeat } from "../packages/scheduler/timeline.ts";
 import { fixture } from "./fixture.ts";
 
@@ -35,7 +40,7 @@ test("after downtime only the latest missed occurrence fires, delivery and separ
   const row = await action(core, "main", "remind", {
     title: "brief",
     at: "2030-03-09T09:00",
-    until: "2030-03-09T10:30",
+    until: "2030-03-20T10:30",
     zone,
     repeat: "daily",
     note: "bring notes",
@@ -64,10 +69,12 @@ test("after downtime only the latest missed occurrence fires, delivery and separ
     now,
     next.s.all("occurrence"),
   );
+  assert.equal(entries.length, 5);
   assert.equal(entries[0].outcome, "one");
   assert.equal(entries.at(-1)?.outcome, "two");
   assert.equal(entries[1].outcome, undefined);
-  assert.equal(entries[2].until - entries[2].at, 90 * 60000);
+  assert.equal(entries[2].until, undefined);
+  assert.ok(entries.every((entry) => entry.at < at("2030-03-20T10:30")));
   const detail = await registry(
     next,
     "main",
@@ -173,4 +180,35 @@ test("scheduleKind routes reminder to inbox/chat and task to agent through the b
       (m) => m.source === "automation" && m.text.includes("订外卖"),
     ),
   );
+});
+
+test("until is the exclusive end boundary for recurring occurrences", () => {
+  const start = Date.UTC(2030, 2, 9, 9, 0);
+  const until = Date.UTC(2030, 2, 11, 9, 0);
+  const row = {
+    id: "scope",
+    kind: "schedule",
+    conversationId: "main",
+    title: "scope",
+    created: start,
+    updated: start,
+    revision: 1,
+    start,
+    until,
+    repeat: "daily",
+    zone: "UTC",
+    status: "active",
+  };
+  assert.deepEqual(
+    [...occurrences(row, start, start + 10 * 86400000)],
+    [start, start + 86400000],
+  );
+  assert.equal(nextOccurrence(row, start + 86400000), undefined);
+  assert.equal(latestOccurrence(row, until + 86400000), start + 86400000);
+  const entries = entriesBetween([row], start, until);
+  assert.deepEqual(
+    entries.map((entry) => entry.at),
+    [start, start + 86400000],
+  );
+  assert.ok(entries.every((entry) => entry.until === undefined));
 });

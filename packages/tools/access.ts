@@ -62,7 +62,6 @@ export function createTaskTool(
       work.scheduleDrain();
       return taskView(task, work.s.prefs().timezone);
     },
-    { effect: "read" },
   );
 }
 

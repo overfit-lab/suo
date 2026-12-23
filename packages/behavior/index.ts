@@ -189,15 +189,27 @@ export class Tree {
     assignLeafIds(spec.root as Node, old?.spec.root);
     const ruleId = old?.id || uid("rule");
     const version = (old?.version || 0) + 1;
+    const nextOrigin = byOwner ? "owner" : (old?.origin ?? "agent");
     const enabled =
       old && byOwner
         ? old.enabled
-        : byOwner || (mode === "on" && (old?.enabled ?? true));
+        : byOwner ||
+          (learningCapabilities(mode).autoEnableRules &&
+            (old?.enabled ?? true));
+    const metadata = {
+      origin: nextOrigin,
+      ...(old?.source !== undefined ? { source: old.source } : {}),
+      skillOutcomes: {},
+      disabledReason: null,
+      hits: 0,
+      lastHit: null,
+    };
     const commit = recordRule(this.store, ruleId, {
       title,
       version,
       enabled,
       spec,
+      ...metadata,
     });
     this.store.put("ruleVersion", {
       ruleId,
@@ -214,11 +226,7 @@ export class Tree {
         version,
         commit,
         enabled,
-        origin: byOwner ? "owner" : (old?.origin ?? "agent"),
-        skillOutcomes: {},
-        disabledReason: null,
-        hits: 0,
-        lastHit: null,
+        ...metadata,
       },
       ruleId,
     );

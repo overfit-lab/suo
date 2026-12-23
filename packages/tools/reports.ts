@@ -60,7 +60,6 @@ export function reportTools(
       s.patch(target.id, { progress: a.progress, checkpoint });
       return { checkpoint: checkpointForAgent(checkpoint) };
     },
-    { read: true },
   );
   expose(
     "result_submit",
@@ -81,7 +80,6 @@ export function reportTools(
       else s.patch(target.id, { submission: a, question: null });
       return { submitted: true, files: a.files };
     },
-    { read: true },
   );
   expose(
     "input_request",
@@ -94,6 +92,5 @@ export function reportTools(
       else s.patch(target.id, { question: a.question, submission: null });
       return { requested: true };
     },
-    { read: true },
   );
 }

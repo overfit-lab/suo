@@ -33,8 +33,10 @@ import { confirmChoice } from "./components/Decision";
 import { api, assistantSetup } from "./api";
 import { resolveConversationModel } from "../../../packages/context/modelSettings.ts";
 import { effortLabels, labelOf } from "../../../packages/contracts/labels.ts";
+import { parseBackend } from "../../../packages/contracts/models.ts";
 import type { Controls } from "../../../packages/runtimes/options.ts";
 import type { Workspace } from "./main";
+import { queryKeys } from "./queryKeys";
 
 export function ComposerOptions({
   chat,
@@ -46,12 +48,16 @@ export function ComposerOptions({
   const [modelFilter, setModelFilter] = useState("");
   const resolved = resolveConversationModel(data.preferences, chat);
   const backend = resolved.backend;
-  const builtin = backend.startsWith("pi/");
-  const activeProviderId = builtin ? backend.split("/")[1] : backend;
+  const parsedBackend = parseBackend(backend);
+  const builtin =
+    parsedBackend.transport === "pi" && !!parsedBackend.provider;
+  const activeProviderId = builtin
+    ? (parsedBackend.provider ?? "")
+    : backend;
   const queryModel = resolved.model || "";
 
   const options = useQuery({
-    queryKey: ["options", chat.id, backend, queryModel],
+    queryKey: queryKeys.options(chat.id, backend, queryModel),
     queryFn: () =>
       api<Controls>(
         `conversations/${chat.id}/options` +
@@ -66,7 +72,7 @@ export function ComposerOptions({
   });
 
   const allModels = useQuery({
-    queryKey: ["models"],
+    queryKey: queryKeys.models(),
     queryFn: () => api<string[]>("models"),
     enabled: !!data.keys.length && !panel,
     staleTime: 300000,
@@ -79,7 +85,8 @@ export function ComposerOptions({
   const apiProviders = useMemo(() => {
     const modelsByProvider = new Map<string, string[]>();
     for (const fullId of allModels.data || []) {
-      const pid = fullId.split("/")[1];
+      const parsed = parseBackend(fullId);
+      const pid = parsed.transport === "pi" ? parsed.provider : undefined;
       if (!pid || !data.keys.includes(pid)) continue;
       const list = modelsByProvider.get(pid) ?? [];
       list.push(fullId);
@@ -109,7 +116,13 @@ export function ComposerOptions({
   const modelList = useMemo(() => {
     if (builtin) {
       return (allModels.data || [])
-        .filter((id) => id.split("/")[1] === activeProviderId)
+        .filter((id) => {
+          const parsed = parseBackend(id);
+          return (
+            parsed.transport === "pi" &&
+            parsed.provider === activeProviderId
+          );
+        })
         .map((value) => ({ value, label: labelOf(value) }));
     }
     return (controls.model?.options || []).map(({ value, name }) => ({
@@ -169,7 +182,7 @@ export function ComposerOptions({
     const providerEntry = apiProviders.find((entry) => entry.id === targetId);
     const nextBackend = providerEntry?.models[0];
     if (!nextBackend) {
-      show("设置", "models", targetId);
+      show("settings", "models", targetId);
       return;
     }
     await edit({ backend: nextBackend, model: null, effort: null });
@@ -253,7 +266,7 @@ export function ComposerOptions({
       title={triggerTitle}
       onClick={
         !backend && !hasAnyProvider
-          ? () => show("设置", assistantSetup(data).section)
+          ? () => show("settings", assistantSetup(data).section)
           : undefined
       }
     >
@@ -346,7 +359,7 @@ export function ComposerOptions({
                     </>
                   )}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => show("设置", "models")}>
+                  <DropdownMenuItem onSelect={() => show("settings", "models")}>
                     <Settings2 />
                     <span>管理模型服务</span>
                   </DropdownMenuItem>

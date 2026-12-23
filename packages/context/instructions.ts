@@ -2,11 +2,12 @@ import { posix } from "node:path";
 import { userInstructionFiles } from "../contracts/workspace.ts";
 import { checkRelative, locate } from "../host/paths.ts";
 import type { Host } from "../host/types.ts";
+import { contextLimits } from "./limits.ts";
 
 const projectFiles = [...userInstructionFiles, "CLAUDE.md"];
-export const instructionBytes = 65536;
-const maxImports = 32;
-const maxDepth = 4;
+export const instructionBytes: number = contextLimits.instructionBytes;
+const maxImports = contextLimits.instructionImports;
+const maxDepth = contextLimits.instructionDepth;
 
 export function boundedInstructions(text: string, limit: number, note: string) {
   const bytes = Buffer.from(text);

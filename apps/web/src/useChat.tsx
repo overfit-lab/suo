@@ -1,18 +1,25 @@
 import { useChatFiles } from "./useChatFiles";
-import { slashPages, slashSuggestions } from "./messaging";
+import { commandTarget, pendingRow, slashSuggestions } from "./messaging";
 import { rewindNotice } from "../../../packages/contracts/workspace";
 import { assistantName } from "../../../packages/contracts/profile";
+import {
+  rewindPayload,
+  type CommandResult,
+  type DeliveryMode,
+  type Feed,
+  type MessageDetail,
+  type MessageDraft,
+  type RewindResult,
+} from "../../../packages/contracts/http.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, flash, query, refresh, type Item, type Message } from "./api";
 import { confirmChoice } from "./components/Decision";
-import {
-  pendingRow,
-  type DeliveryMode,
-  type Feed,
-  type MessageDraft,
-} from "./messaging";
+import { chatTimeline } from "./chatTimeline";
+import { queryKeys } from "./queryKeys";
 import { useLibrary } from "./queries";
+import { getDraft, setDraft } from "./storage";
+import { isViewId } from "./destinations";
 import { usePendingMessages } from "./usePendingMessages";
 import type { Workspace } from "./main";
 
@@ -32,9 +39,8 @@ export function useChat({
 }: Workspace) {
   const starting = chat.id === "new";
   const base = `conversations/${chat.id}`;
-  const key = "draft:" + chat.id;
   const { data: feed, error } = useQuery({
-    queryKey: ["messages", chat.id],
+    queryKey: queryKeys.messages(chat.id),
     queryFn: () => api<Feed>(base + "/messages"),
     enabled: !starting,
   });
@@ -46,7 +52,7 @@ export function useChat({
     tail: string;
   }>();
   const [away, setAway] = useState(false);
-  const [text, write] = useState<string>(localStorage.getItem(key) || "");
+  const [text, write] = useState<string>(() => getDraft(chat.id));
   const [uploaded, setUploaded] = useState<Item[]>([]);
   const [files, attach] = starting
     ? ([chatDraft.uploads, chatDraft.attach] as const)
@@ -82,10 +88,10 @@ export function useChat({
     historyRevision: feed?.historyRevision,
   });
   const pending = pendingApi.pending;
-  const timeline = [
-    ...messages,
-    ...pending.map((item) => pendingRow(item, chat.id)),
-  ];
+  const timeline = chatTimeline(
+    [...messages, ...pending.map((item) => pendingRow(item, chat.id))],
+    feed?.live,
+  );
   const empty =
     starting ||
     (feed &&
@@ -96,8 +102,9 @@ export function useChat({
   const suggestions =
     !panel && hint && text.startsWith("/")
       ? slashSuggestions.filter(
-          ([cmd, title]) =>
-            cmd.startsWith(text) || title.includes(text.slice(1)),
+          (item) =>
+            item.command.startsWith(text) ||
+            item.label.includes(text.slice(1)),
         )
       : [];
   const running = feed?.live;
@@ -125,7 +132,7 @@ export function useChat({
     !pending.some((item) => item.state === "sending") &&
     !messages.some((msg) => ["running", "queued"].includes(msg.status));
   const { data: branch } = useQuery({
-    queryKey: ["branch", chat.id],
+    queryKey: queryKeys.branch(chat.id),
     queryFn: () => api<Item>(base),
     enabled: !!chat.forkFrom,
   });
@@ -165,7 +172,7 @@ export function useChat({
 
   async function load() {
     if (!messages[0] || messages[0].seq <= 1) return;
-    const rows = await api(base + "/messages?beforeSeq=" + messages[0].seq);
+    const rows = await api<Feed>(base + "/messages?beforeSeq=" + messages[0].seq);
     if (log.current)
       position.current = log.current.scrollHeight - log.current.scrollTop;
     if (rows.historyRevision !== feed?.historyRevision) {
@@ -234,35 +241,23 @@ export function useChat({
   function change(value: string) {
     highlightCommand("");
     write(value);
-    if (value) localStorage.setItem(key, value);
-    else localStorage.removeItem(key);
+    setDraft(chat.id, value);
     suggest(value.startsWith("/"));
   }
 
   async function runCommand() {
     if (files.length) return flash("命令不能携带附件");
-    const trimmed = text.trim();
-    const page = slashPages.get(trimmed);
-    if (page === "项目" || trimmed === "/project") {
+    const next = commandTarget(text.trim());
+    if (next) {
       change("");
-      show("设置", "projects");
-      return;
-    }
-    if (page) {
-      change("");
-      show(page);
-      return;
-    }
-    if (trimmed === "/advanced") {
-      change("");
-      show("高级配置");
+      show(next.view, next.section);
       return;
     }
     if (starting) return flash("请先发送首条消息，再运行聊天命令");
     lock(true);
     try {
       const command = (confirmation?: { hash: string; revision: number }) =>
-        api("commands", {
+        api<CommandResult>("commands", {
           conversationId: chat.id,
           text,
           confirmed: !!confirmation,
@@ -270,11 +265,21 @@ export function useChat({
         });
       let row = await command();
       if (row.confirm) {
-        if (!(await confirmChoice(row.text, { title: "核对命令" }))) return;
+        if (!(await confirmChoice(row.text || "确认执行此命令？", { title: "核对命令" })))
+          return;
+        if (!row.hash || row.revision === undefined) return;
         row = await command({ hash: row.hash, revision: row.revision });
       }
+      if (row.page && isViewId(row.page)) {
+        change("");
+        attach([]);
+        quote(undefined);
+        refresh();
+        show(row.page, row.section);
+        return;
+      }
       if (row.open) {
-        await query.refetchQueries({ queryKey: ["shell"] });
+        await query.refetchQueries({ queryKey: queryKeys.shell() });
         go(row.open);
       } else output(row.text || "操作成功");
       change("");
@@ -372,15 +377,19 @@ export function useChat({
       const original =
         restore && row.meta.replyTo
           ? messages.find((m) => m.id === row.meta.replyTo) ||
-            (await api("messages/" + row.meta.replyTo)).msg
+            (await api<MessageDetail>("messages/" + row.meta.replyTo)).msg
           : undefined;
-      const { through } = await api<{ through: number }>(base + "/rewind", {
+      const rewind = rewindPayload(
         mode,
-        messageId: row.id,
-        clientMessageId: crypto.randomUUID(),
-        lastMessageId: mode === "edit" ? editing?.tail : tail.id,
-        text: mode === "edit" ? editing?.text : undefined,
-      });
+        {
+          messageId: row.id,
+          clientMessageId: crypto.randomUUID(),
+          lastMessageId:
+            mode === "edit" ? (editing?.tail ?? tail.id) : tail.id,
+        },
+        editing?.text ?? row.text,
+      );
+      const { through } = await api<RewindResult>(base + "/rewind", rewind);
       pendingApi.clear();
       if (restore) {
         change(row.text);
@@ -401,7 +410,7 @@ export function useChat({
       setAway(false);
       if (target) go(chat.id);
       refresh();
-      await query.refetchQueries({ queryKey: ["messages", chat.id] });
+      await query.refetchQueries({ queryKey: queryKeys.messages(chat.id) });
       if (mode === "rewind")
         flash(restore ? "已回退，可以修改后重发" : "已回退到这条回复");
       requestAnimationFrame(() => textarea.current?.focus());
@@ -433,7 +442,6 @@ export function useChat({
     edit,
     create,
     target,
-    key,
     error,
     history,
     editing,

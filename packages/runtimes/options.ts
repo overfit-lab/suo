@@ -1,5 +1,9 @@
 import { ensure } from "../storage/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
+import {
+  defaultPermissionMapping,
+  type AdapterPermissionMapping,
+} from "./adapters.ts";
 
 export type Selection = {
   model?: string | null;
@@ -35,10 +39,13 @@ export type Session = {
 const categories = {
   model: ["model"],
   effort: ["thought_level", "reasoning_effort", "effort", "reasoning"],
-  permission: ["mode", "permission_mode"],
 };
-function nativeMode(session: Session, permission?: string | null) {
-  const group = resolve(session, "permission")?.group;
+function nativeMode(
+  session: Session,
+  permission: string | null | undefined,
+  mapping: AdapterPermissionMapping,
+) {
+  const group = resolve(session, "permission", mapping)?.group;
   if (!group) {
     ensure(
       !isReadOnly(permission),
@@ -48,21 +55,25 @@ function nativeMode(session: Session, permission?: string | null) {
     return undefined;
   }
   const choices = isReadOnly(permission)
-    ? ["read-only", "plan"]
-    : ["default", "ask", "read-only", "plan"];
+    ? mapping.readOnlyModes
+    : mapping.defaultModes;
   const mode = choices.find((value) =>
     group.options.some((option) => option.value === value),
   );
   ensure(mode, "The current assistant lacks a matching permission mode; switch assistants or adjust permissions.", 403);
   return mode;
 }
-function resolve(session: Session, key: keyof Selection) {
+function resolve(
+  session: Session,
+  key: keyof Selection,
+  mapping: AdapterPermissionMapping,
+) {
+  const names =
+    key === "permission" ? mapping.categories : categories[key];
   const config = session.configOptions?.find(
     (option) =>
       option.type === "select" &&
-      categories[key].includes(
-        (option.category || option.id).replaceAll("-", "_"),
-      ),
+      names.includes((option.category || option.id).replaceAll("-", "_")),
   );
   if (config)
     return {
@@ -110,15 +121,16 @@ export async function configure(
     params: Record<string, string>,
   ) => Promise<{ configOptions?: Config[] }>,
   applyPermission: boolean,
+  mapping: AdapterPermissionMapping = defaultPermissionMapping,
 ) {
   const { sessionId } = session;
   const keys = ["model", "effort", "permission"] as const;
   for (const key of keys) {
     if (key === "permission" && applyPermission)
-      selection.permission = nativeMode(session, selection.permission);
+      selection.permission = nativeMode(session, selection.permission, mapping);
     const value = selection[key];
     if (!value) continue;
-    const control = resolve(session, key);
+    const control = resolve(session, key, mapping);
     ensure(
       control && control.group.options.some((item) => item.value === value),
       "The selected configuration is unavailable; choose the model, reasoning effort or permission mode again.",
@@ -141,7 +153,7 @@ export async function configure(
   }
   const controls: Controls = {};
   for (const key of keys) {
-    const group = resolve(session, key)?.group;
+    const group = resolve(session, key, mapping)?.group;
     ensure(
       !selection[key] || group?.currentValue === selection[key],
       "The assistant did not apply the selected configuration; choose again.",

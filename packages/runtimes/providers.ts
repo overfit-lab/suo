@@ -23,20 +23,27 @@ import { zaiProvider } from "@earendil-works/pi-ai/providers/zai";
 import { ensure, uid, type Store } from "../storage/index.ts";
 import { apiKey, Credentials } from "../storage/credentials.ts";
 import { inferContextWindow } from "../context/usage.ts";
-const presets = [
-  [openaiProvider, "OPENAI_API_KEY"],
-  [anthropicProvider, "ANTHROPIC_API_KEY"],
-  [googleProvider, "GEMINI_API_KEY"],
-  [deepseekProvider, "DEEPSEEK_API_KEY"],
-  [opencodeGoProvider, "OPENCODE_API_KEY"],
-  [openrouterProvider, "OPENROUTER_API_KEY"],
-  [xaiProvider, "XAI_API_KEY"],
-  [moonshotaiCnProvider, "MOONSHOT_API_KEY"],
-  [minimaxCnProvider, "MINIMAX_CN_API_KEY"],
-  [zaiProvider, "ZAI_API_KEY"],
-  [mistralProvider, "MISTRAL_API_KEY"],
-  [groqProvider, "GROQ_API_KEY"],
-] as const;
+import {
+  formatPiBackend,
+  parseBackend,
+  providerPresets,
+  type ProviderPresetId,
+} from "../contracts/models.ts";
+
+const presetFactories = {
+  openai: openaiProvider,
+  anthropic: anthropicProvider,
+  google: googleProvider,
+  deepseek: deepseekProvider,
+  "opencode-go": opencodeGoProvider,
+  openrouter: openrouterProvider,
+  xai: xaiProvider,
+  "moonshotai-cn": moonshotaiCnProvider,
+  "minimax-cn": minimaxCnProvider,
+  zai: zaiProvider,
+  mistral: mistralProvider,
+  groq: groqProvider,
+} satisfies Record<ProviderPresetId, unknown>;
 const customSchema = z
   .object({
     name: z.string().trim().min(1).max(60),
@@ -79,25 +86,33 @@ const customSchema = z
     contextWindow: z.number().int().min(1024).max(10_000_000).default(128_000),
   })
   .strict();
+type CustomDefinition = z.infer<typeof customSchema>;
+
 export class Providers {
   catalog = createModels();
   readonly credentials: Credentials;
   env = new Map<string, string>();
-  custom = new Map<string, z.infer<typeof customSchema>>();
+  custom = new Map<string, CustomDefinition>();
+  private disabled = new Map<string, CustomDefinition>();
   store?: Store;
   constructor(home: string, store?: Store) {
     this.store = store;
     this.credentials = new Credentials(home);
-    for (const [create, env] of presets) {
-      const provider = create();
+    for (const { id, env } of providerPresets) {
+      const provider = presetFactories[id]();
       this.catalog.setProvider(provider);
-      this.env.set(provider.id, env);
+      this.env.set(id, env);
     }
-    for (const row of store?.all("modelProvider") || [])
-      if (row.enabled)
+    for (const row of store?.all("modelProvider") || []) {
+      if (row.enabled) {
         this.register(row.id, customSchema.parse(row.definition));
+        continue;
+      }
+      const parsed = customSchema.safeParse(row.definition);
+      if (parsed.success) this.disabled.set(row.id, parsed.data);
+    }
   }
-  private register(id: string, definition: z.infer<typeof customSchema>) {
+  private register(id: string, definition: CustomDefinition) {
     const { name, api, baseUrl, models, reasoning, contextWindow } = definition;
     this.catalog.setProvider(
       createProvider({
@@ -126,6 +141,7 @@ export class Providers {
       }),
     );
     this.custom.set(id, definition);
+    this.disabled.delete(id);
   }
   save(input: unknown) {
     const { id, definition, key, remove } = z
@@ -138,20 +154,26 @@ export class Providers {
       .strict()
       .parse(input);
     const provider = id || uid("custom");
-    if (id) ensure(this.custom.has(id), "Custom provider not found");
+    if (id)
+      ensure(
+        this.custom.has(id) || this.disabled.has(id),
+        "Custom provider not found",
+      );
     if (remove) {
       ensure(id && this.store, "No provider specified");
       const store = this.store;
+      const previous = this.custom.get(id) ?? this.disabled.get(id);
       store.tx(() => {
         store.patch(id, { enabled: false });
         this.credentials.set(id, "");
       });
       this.custom.delete(id);
+      if (previous) this.disabled.set(id, previous);
       this.catalog.deleteProvider(id);
       return { id };
     }
     ensure(definition && this.store, "Fill in the provider configuration");
-    const previous = this.custom.get(provider);
+    const previous = this.custom.get(provider) ?? this.disabled.get(provider);
     ensure(
       !this.catalog
         .getProviders()
@@ -194,31 +216,56 @@ export class Providers {
       .map((provider) => provider.id);
   }
   providers() {
-    return this.catalog.getProviders().map(({ id, name }) => ({
+    const enabled = this.catalog.getProviders().map(({ id, name }) => {
+      const local = this.localKey(id);
+      const environment = this.envKey(id);
+      return {
+        id,
+        name,
+        env: this.env.get(id),
+        connected: !!(local || environment),
+        keySource: local
+          ? "local"
+          : environment
+            ? "environment"
+            : "none",
+        hasEnvironmentKey: !!environment,
+        definition: this.custom.get(id),
+        models: this.catalog.getModels(id).map((model) => model.id),
+      };
+    });
+    const disabled = [...this.disabled].map(([id, definition]) => ({
       id,
-      name,
-      env: this.env.get(id),
-      connected: !!this.key(id),
-      keySource: this.localKey(id)
-        ? "local"
-        : this.envKey(id)
-          ? "environment"
-          : "none",
-      hasEnvironmentKey: !!this.envKey(id),
-      definition: this.custom.get(id),
-      models: this.catalog.getModels(id).map((model) => model.id),
+      name: definition.name,
+      env: undefined,
+      connected: false,
+      keySource: "none",
+      hasEnvironmentKey: false,
+      definition,
+      models: definition.models,
     }));
+    return [...enabled, ...disabled];
   }
   availableModels() {
     return this.catalog
       .getProviders()
       .flatMap(({ id }) =>
-        this.catalog.getModels(id).map((model) => `pi/${id}/${model.id}`),
+        this.catalog
+          .getModels(id)
+          .map((model) => formatPiBackend(id, model.id)),
       );
   }
   piModel(backend: string) {
-    const [, name, ...path] = backend.split("/");
-    const model = this.catalog.getModel(name, path.join("/"));
+    const parsed = parseBackend(backend);
+    const name = parsed.provider;
+    const modelId = parsed.model;
+    ensure(
+      parsed.transport === "pi" &&
+        name &&
+        modelId,
+      "Model is not registered; choose it again in settings",
+    );
+    const model = this.catalog.getModel(name, modelId);
     ensure(model, "Model is not registered; choose it again in settings");
     return {
       name,

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Suo } from "../../packages/core/index.ts";
 import type { ChannelStatus } from "../../packages/contracts/index.ts";
+import type { ConfigurableChannelRuntime } from "../../packages/contracts/channels.ts";
 import type { QqUnauthorizedOpenid } from "../../packages/contracts/qq.ts";
 import {
   QQ_CONVERSATION,
@@ -12,8 +13,14 @@ import {
 } from "./qq-messages.ts";
 import { pendingApproval } from "./qq-approvals.ts";
 import { readQqConfig, saveQqConfig } from "./qq-config.ts";
-import { QQ_TEXT_LIMIT } from "./qq-chunk.ts";
-import { planQqMessage } from "./qq-markdown.ts";
+import {
+  QQ_DELIVERY_KIND,
+  completeQqDelivery,
+  ensureQqDelivery,
+  loadQqDeliveryPlan,
+  markQqDeliveryError,
+  markQqDeliveryProgress,
+} from "./qq-outbox.ts";
 import { QqRateLimiter, type QqLimits } from "./qq-limiter.ts";
 import { createSdkTransport } from "./qq-sdk.ts";
 import type {
@@ -40,11 +47,16 @@ interface QqChannelOptions {
   sendAttempts?: number;
 }
 
+type ChunkSend =
+  | { ok: true; refMsgIdx?: string }
+  | { ok: false; kind: "stopped" | "skipped" | "failed"; reason: string };
+
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 const MAX_UNAUTHORIZED = 20;
 
-export class QqChannel {
+export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unknown> {
+  readonly id = "qq";
   private core: Suo;
   private s: Suo["s"];
   private transportFactory: QqTransportFactory;
@@ -62,6 +74,7 @@ export class QqChannel {
   private retryDelay = 1000;
   private listener?: (event: any) => void;
   private outbound: Promise<void> = Promise.resolve();
+  private queued = new Set<string>();
   private unauthorized = new Map<string, number>();
 
   constructor(core: Suo, options: QqChannelOptions = {}) {
@@ -78,6 +91,7 @@ export class QqChannel {
     this.limiter = new QqRateLimiter({
       now: this.now,
       limits: options.limits,
+      store: this.s,
     });
     this.sendAttempts = Math.max(1, options.sendAttempts ?? 2);
   }
@@ -166,6 +180,7 @@ export class QqChannel {
       });
       this.retryDelay = 1000;
       this.lastError = undefined;
+      this.recoverOutbox();
     } catch (error) {
       if (this.transport === transport) {
         this.transport = undefined;
@@ -227,7 +242,7 @@ export class QqChannel {
   }
 
   private clearRetry() {
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
   }
 
@@ -271,13 +286,18 @@ export class QqChannel {
     const text = message.text.trim();
     if (!message.msgId || !text) return;
     try {
-      const query = await acceptQqMessage(this.core, config, {
-        openid,
-        text,
-        msgId: message.msgId,
-        refMsgIdx: message.refMsgIdx,
-        receivedAt: message.receivedAt || this.now(),
-      });
+      const query = await acceptQqMessage(
+        this.core,
+        config,
+        {
+          openid,
+          text,
+          msgId: message.msgId,
+          refMsgIdx: message.refMsgIdx,
+          receivedAt: message.receivedAt || this.now(),
+        },
+        this.now(),
+      );
       if (query) this.enqueue(query);
     } catch (error) {
       this.log.error("[qq] 消息接入失败：" + errorText(error));
@@ -301,52 +321,71 @@ export class QqChannel {
       this.enqueue({ type, ref });
   }
 
-  private enqueue(delivery: QqDelivery) {
-    this.outbound = this.outbound
-      .then(() => this.deliver(delivery))
-      .catch((error) =>
-        this.log.error("[qq] 回复发送失败：" + errorText(error)),
-      );
+  private recoverOutbox() {
+    if (!this.running || this.stopping) return;
+    const rows = this.s.all(QQ_DELIVERY_KIND).sort(
+      (left, right) => left.created - right.created,
+    );
+    for (const row of rows) {
+      if (row.status !== "pending" && row.status !== "failed") continue;
+      const delivery = row.delivery as QqDelivery | undefined;
+      if (!delivery?.type || !delivery.ref) continue;
+      if (this.s.get("qq_sent_" + delivery.ref)) continue;
+      this.enqueue(delivery);
+    }
   }
 
-  private async deliver(delivery: QqDelivery) {
-    const key = "qq_sent_" + delivery.ref;
-    if (!this.transport || this.s.get(key)) return;
+  private enqueue(delivery: QqDelivery) {
+    if (!this.running || this.stopping) return;
+    if (this.s.get("qq_sent_" + delivery.ref)) return;
+    if (!prepareQqReply(this.s, delivery, this.config(), this.now())) return;
+    const id = ensureQqDelivery(this.s, delivery);
+    if (this.s.get(id)?.status === "sent") return;
+    if (this.queued.has(id)) return;
+    this.queued.add(id);
+    this.outbound = this.outbound
+      .then(() => this.deliver(id))
+      .catch((error) => {
+        this.lastError = errorText(error);
+        this.log.error("[qq] 回复发送失败：" + this.lastError);
+        const row = this.s.get(id);
+        if (row?.kind === QQ_DELIVERY_KIND && row.status !== "sent")
+          this.s.patch(id, { status: "failed", error: this.lastError });
+      })
+      .finally(() => this.queued.delete(id));
+  }
+
+  private async deliver(id: string) {
+    const row = this.s.get(id);
+    if (!row || row.kind !== QQ_DELIVERY_KIND) return;
+    const delivery = row.delivery as QqDelivery;
+    if (row.status === "sent" || this.s.get("qq_sent_" + delivery.ref)) return;
+    if (this.stopping || !this.transport) return;
     const reply = prepareQqReply(this.s, delivery, this.config(), this.now());
-    if (!reply) return;
-    const plan = planQqMessage(reply.text, {
-      format: delivery.type === "message.done" ? "markdown" : "text",
-      limit: QQ_TEXT_LIMIT,
-    });
-    const approval =
-      delivery.type === "approval.created"
-        ? this.s.get(delivery.ref)
-        : undefined;
-    let refMsgIdx: string | undefined;
-    let sent = 0;
-    for (const chunk of plan.chunks) {
-      const receipt = await this.sendChunk(reply, delivery, chunk, plan.format);
-      if (!receipt) break;
-      refMsgIdx = receipt.refMsgIdx;
-      sent++;
+    if (!reply) {
+      this.s.patch(id, { status: "skipped", error: "回复已失效或账号已移除" });
+      return;
     }
-    if (!sent) return;
-      this.s.put(
-        "qqSent",
-        {
-          conversationId: QQ_CONVERSATION,
-        delivery,
-        replyTo: reply.messageId,
-        chunks: sent,
-        ...(approval && {
-          refMsgIdx,
-          approvalHash: approval.hash,
-          approvalRevision: approval.revision,
-        }),
-        partial: sent < plan.chunks.length,
-      },
-      key,
-    );
+    const plan = loadQqDeliveryPlan(this.s, id, row, reply, delivery);
+    if (!plan) return;
+    const { chunks, format } = plan;
+    let nextChunk = Number(row.nextChunk || 0);
+    for (let index = nextChunk; index < chunks.length; index++) {
+      const receipt = await this.sendChunk(reply, delivery, chunks[index], format);
+      if (!receipt.ok) {
+        if (receipt.kind === "stopped") return;
+        if (receipt.kind === "failed") {
+          this.lastError = receipt.reason;
+          this.log.error(`[qq] 消息未送达 · ${delivery.ref}：${receipt.reason}`);
+        }
+        markQqDeliveryError(this.s, id, receipt.kind, index, receipt.reason);
+        return;
+      }
+      nextChunk = index + 1;
+      markQqDeliveryProgress(this.s, id, nextChunk, receipt.refMsgIdx);
+    }
+    if (nextChunk < chunks.length) return;
+    completeQqDelivery(this.s, id, delivery, reply, nextChunk);
   }
 
   private async sendChunk(
@@ -354,10 +393,11 @@ export class QqChannel {
     delivery: QqDelivery,
     text: string,
     format: QqFormat,
-  ) {
+  ): Promise<ChunkSend> {
     for (let guard = 0; guard < 120; guard++) {
       const transport = this.transport;
-      if (this.stopping || !transport) return false;
+      if (this.stopping || !transport)
+        return { ok: false, kind: "stopped", reason: "连接已停止" };
       const now = this.now();
       const plan = this.limiter.plan(
         reply.openid,
@@ -369,18 +409,17 @@ export class QqChannel {
         },
         now,
       );
-      if (!plan.allowed) {
-        this.log.error(
-          `[qq] 跳过发送：${plan.reason || "超出频控"} · ${delivery.ref}`,
-        );
-        return false;
-      }
+      if (!plan.allowed)
+        return {
+          ok: false,
+          kind: "failed",
+          reason: plan.reason || "超出频控",
+        };
       if (plan.waitMs > 0) {
         await this.sleep(Math.min(plan.waitMs, 1000));
         continue;
       }
       const seq = nextQqSequence(this.s, reply);
-      this.limiter.commit(plan, reply.openid, now);
       const outgoing: QqOutgoing = {
         openid: reply.openid,
         text,
@@ -391,17 +430,23 @@ export class QqChannel {
       };
       let lastError: unknown;
       for (let attempt = 0; attempt < this.sendAttempts; attempt++) {
+        if (this.stopping || this.transport !== transport)
+          return { ok: false, kind: "stopped", reason: "连接已停止" };
+        if (!this.config().allowedUsers.includes(reply.openid))
+          return { ok: false, kind: "skipped", reason: "账号已移除" };
         if (
-          this.stopping ||
-          this.transport !== transport ||
-          !this.config().allowedUsers.includes(reply.openid) ||
-          (delivery.type === "approval.created" &&
-            !pendingApproval(this.s.get(delivery.ref), this.now()))
+          delivery.type === "approval.created" &&
+          !pendingApproval(this.s.get(delivery.ref), this.now())
         )
-          return false;
+          return { ok: false, kind: "skipped", reason: "申请已失效" };
         try {
           const index = await transport.send(outgoing);
-          return { refMsgIdx: index || undefined };
+          try {
+            this.limiter.commit(plan, reply.openid, this.now());
+          } catch (error) {
+            this.log.error("[qq] 频控状态保存失败：" + errorText(error));
+          }
+          return { ok: true, refMsgIdx: index || undefined };
         } catch (error) {
           lastError = error;
           this.log.error(
@@ -411,11 +456,8 @@ export class QqChannel {
             await this.sleep(250 * 2 ** attempt);
         }
       }
-      this.log.error(
-        `[qq] 消息未送达 · ${delivery.ref}：${errorText(lastError)}`,
-      );
-      return false;
+      return { ok: false, kind: "failed", reason: errorText(lastError) };
     }
-    return false;
+    return { ok: false, kind: "failed", reason: "等待发送额度超时" };
   }
 }

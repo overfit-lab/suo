@@ -20,11 +20,8 @@ export class AcpPool {
       const pending = this.opening.get(key);
       if (pending) await pending.catch(() => {});
       const existing = this.sessions.get(key);
-      if (existing) {
-        if (existing.alive && existing.fingerprint === fingerprint)
-          return existing;
-        existing.close();
-      }
+      if (existing?.alive && existing.fingerprint === fingerprint)
+        return existing;
     }
     const openPromise = AcpSession.open(
       this.runtime,
@@ -47,8 +44,8 @@ export class AcpPool {
     }
     if (key && session.alive) {
       const stale = this.sessions.get(key);
-      if (stale && stale !== session) stale.close();
       this.sessions.set(key, session);
+      if (stale && stale !== session) stale.close();
     }
     return session;
   }

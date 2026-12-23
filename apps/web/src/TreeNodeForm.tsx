@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { actionsFor, parentsFor } from "../../../packages/contracts/behavior";
+import { parentsFor, phaseActions } from "../../../packages/contracts/behavior.ts";
+import {
+  isNodeCategory,
+  isNodeType,
+  nodeSpecs,
+} from "../../../packages/contracts/nodes.ts";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
@@ -12,20 +17,14 @@ import {
 import { confirmChoice } from "./components/Decision";
 import { TriggerField } from "./BranchFields";
 import { TreeInjectFields } from "./TreeInjectFields";
-import {
-  branches,
-  createNode,
-  modifiers,
-  nodeTypes,
-  NodeFields,
-  options,
-} from "./TreeNodes";
-import { TriggerConditions } from "./TreePolicy";
+import { createNode, draftIssues } from "./treeNodeModel.ts";
+import { nodeTypes, NodeFields, options } from "./TreeNodes";
+import { TriggerConditions } from "./TreeConditionEditor";
 import {
   LIFE_CONVERSATION,
-  triggerDefaults,
   type Draft,
 } from "./treeDraft";
+import { triggerDefaults } from "./treeTriggers";
 import { nodeKinds } from "./treeKinds";
 import { ancestors } from "./treeModel";
 import type { TreeEditor } from "./useTreeEditor";
@@ -42,7 +41,6 @@ export function TreeNodeForm({
     node,
     update,
     replace,
-    data,
     edit,
     parents,
     reparent,
@@ -60,14 +58,7 @@ export function TreeNodeForm({
     replace({ ...value, ...fields });
   const top = !path.length;
   const name = top ? draft.title : (value.label ?? "");
-  const ready =
-    draft.title.trim() &&
-    on.trim() &&
-    (value.type !== "skill" || value.skillId) &&
-    (!["inject", "remind", "message"].includes(value.type) ||
-      value.providers?.length ||
-      value.memory?.length ||
-      value.template?.trim());
+  const ready = draftIssues(draft, { requireTitle: true }).length === 0;
 
   const identityFields = (
     <section className="bt-section bt-section-first">
@@ -93,11 +84,11 @@ export function TreeNodeForm({
           value={value.type}
           onChange={async (event) => {
             const next = event.target.value;
+            const nextSpec = isNodeType(next) ? nodeSpecs[next] : undefined;
             if (
-              value.children &&
+              value.children?.length &&
               !creating &&
-              !branches.includes(next) &&
-              !modifiers.includes(next) &&
+              nextSpec?.childKind === "none" &&
               !(await confirmChoice("替换后将移除全部子节点。", {
                 accept: "替换",
               }))
@@ -137,7 +128,7 @@ export function TreeNodeForm({
               if (event !== undefined) config.on = event;
               if (phase.includes("action") && next.includes("action"))
                 config.on = on;
-              if (actionsFor[phase] !== actionsFor[next]) {
+              if (phaseActions(phase).join("|") !== phaseActions(next).join("|")) {
                 if (
                   !creating &&
                   !(await confirmChoice(
@@ -148,7 +139,7 @@ export function TreeNodeForm({
                   return;
                 setSpec({
                   ...config,
-                  root: createNode(actionsFor[next][0], next),
+                  root: createNode(phaseActions(next)[0], next),
                 });
               } else setSpec(config);
             }}
@@ -181,7 +172,7 @@ export function TreeNodeForm({
         phase={phase}
         trigger={on}
         skills={editor.skills}
-        resources={{ schedules: editor.schedules, projects: data.projects }}
+        resources={editor.resources}
         patch={patch}
       />
     </section>
@@ -270,13 +261,16 @@ export function TreeNodeForm({
             <div className="bt-tab-stack">
               {identityFields}
               {positionSection}
-              {modifiers.includes(value.type) && (
+              {isNodeCategory(value.type, "modifier") && (
                 <section className="bt-section">
                   <h3>修饰层级</h3>
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => replace(value.children![0])}
+                    onClick={() => {
+                      const child = value.children?.[0];
+                      if (child) replace(child);
+                    }}
                   >
                     移除此层，保留子节点
                   </Button>

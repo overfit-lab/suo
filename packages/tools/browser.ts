@@ -1,10 +1,10 @@
-import { namedEffect, strongest } from "../policy/effects.ts";
+import { namedEffect, strongestEffect } from "../policy/effects.ts";
 import type { Browser, Page, ElementHandle } from "playwright";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
 import { publicUrl, requestPage } from "./web.ts";
 import type { Expose } from "./index.ts";
-import { readOffset } from "./fields.ts";
+import { readOffset } from "../contracts/memory.ts";
 
 // The function runs inside Chromium. Its result is also checked after consent.
 function describe(el: Element) {
@@ -299,12 +299,11 @@ export function browserTool(
       }
     },
     {
-      read: true,
       effect: (a) => {
         const action = typeof a.action === "string" ? a.action : "";
-        if (action !== "click" && action !== "fill") return "change";
+        if (action !== "click" && action !== "fill") return "read";
         const ref = typeof a.ref === "number" ? a.ref : 0;
-        return strongest([
+        return strongestEffect([
           namedEffect(controls.get(ref)?.info.name || ""),
           "send",
         ]);

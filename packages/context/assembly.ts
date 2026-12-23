@@ -10,10 +10,12 @@ import {
   type AgentCheckpoint,
 } from "./agentView.ts";
 import { formatTime, resolveTimezone } from "./time.ts";
+import { contextLimits } from "./limits.ts";
 import type { Conversations } from "../conversations/index.ts";
 import type { Item, Message } from "../contracts/index.ts";
 
-export const short = (text: string) => text.slice(0, 900);
+export const short = (text: string) =>
+  text.slice(0, contextLimits.shortText);
 
 export function reference(this: Conversations, row: Message) {
   if (!row.meta.reference) return;
@@ -81,8 +83,10 @@ export function context(
   const historyRow = (row: Message) => ({
     ...info(row),
     runId:
-      row.role !== "user" && !row.meta.suppressed
-        ? (row.meta.runId as string | undefined)
+      row.role !== "user" &&
+      !row.meta.suppressed &&
+      typeof row.meta.runId === "string"
+        ? row.meta.runId
         : undefined,
   });
   const prior = historyFor(
@@ -92,15 +96,23 @@ export function context(
     historyRow,
     window,
   );
-  const files = ((message.meta.files || []) as string[]).map((id) => {
+  const attachments = Array.isArray(message.meta.files)
+    ? message.meta.files.filter(
+        (id: unknown): id is string => typeof id === "string",
+      )
+    : [];
+  const files = attachments.map((id) => {
     const file = this.s.need(id, "file");
     return {
       id,
       title: file.title,
       text:
-        file.size <= 2e6 &&
+        file.size <= contextLimits.attachmentPreviewBytes &&
         /\.(md|csv|txt|json|ts|js|html|log)$/i.test(file.title)
-          ? this.readFile(id, conversation.id).slice(0, 7000)
+          ? this.readFile(id, conversation.id).slice(
+              0,
+              contextLimits.attachmentPreviewChars,
+            )
           : undefined,
     };
   });
@@ -118,20 +130,34 @@ export function context(
       ? actionsFor(this.s, conversation.id, prior.history)
       : undefined,
     seed: seed?.summary,
-    compact: (conversation.compact as Message[] | undefined)?.map(info),
+    compact: Array.isArray(conversation.compact)
+      ? conversation.compact
+          .filter(
+            (row: unknown): row is Message =>
+              !!row &&
+              typeof row === "object" &&
+              "id" in row &&
+              typeof row.id === "string",
+          )
+          .map(info)
+      : undefined,
     commitments: !include("commitments")
       ? undefined
       : this.s
           .byStatus("commitment", "active", conversation.id)
-          .slice(-12)
+          .slice(-contextLimits.commitments)
           .map(({ id, title, next }) => ({ id, title, next })),
     schedules: !include("schedules")
       ? undefined
       : this.s
-          .all("schedule", conversation.id, 20)
-          .filter((row) => row.status === "active" && row.at >= now - 3600000)
+          .all("schedule", conversation.id, contextLimits.scheduleScan)
+          .filter(
+            (row) =>
+              row.status === "active" &&
+              row.at >= now - contextLimits.scheduleGraceMs,
+          )
           .sort((left, right) => left.at - right.at)
-          .slice(0, 8)
+          .slice(0, contextLimits.schedules)
           .map((row) => ({
             id: row.id,
             title: row.title,
@@ -144,7 +170,7 @@ export function context(
           ...this.s.byStatus("intention", "due", conversation.id),
           ...this.s.byStatus("intention", "active", conversation.id),
         ]
-          .slice(0, 8)
+          .slice(0, contextLimits.intentions)
           .map(({ id, title, at, on }) => ({
             id,
             title,
@@ -166,8 +192,8 @@ export function context(
     tasks: !include("tasks")
       ? undefined
       : this.s
-          .all("task", conversation.id, 25)
-          .slice(0, 8)
+          .all("task", conversation.id, contextLimits.taskScan)
+          .slice(0, contextLimits.tasks)
           .map((task) => {
             const { id, title, status, progress, question, artifacts } = task;
             const run = task.runId ? this.s.get(String(task.runId)) : undefined;
@@ -215,3 +241,9 @@ export type TurnContext = Partial<
 };
 export type HistoryRow = NonNullable<TurnContext["history"]>[number];
 export type { Item };
+export {
+  contextBudget,
+  contextSections,
+  renderContext,
+  type ContextSection,
+} from "./sections.ts";

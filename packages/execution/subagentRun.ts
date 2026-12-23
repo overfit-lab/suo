@@ -16,6 +16,12 @@ import { beginBudget, TaskLimit } from "../tasks/limits.ts";
 import { ensure } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
 import { Subagents } from "./subagents.ts";
+import {
+  RunLifecycle,
+  finalizeOwnerWorkspaces,
+  requestModelTurn,
+  sessionSurvivesTurn,
+} from "./runs.ts";
 
 export async function runSubagent(work: Life, initial: Item) {
   const { s } = work;
@@ -24,12 +30,21 @@ export async function runSubagent(work: Life, initial: Item) {
   if (current.role !== "subagent") return;
   const parentRun = s.get(String(current.parentRunId ?? ""));
   if (!parentRun || parentRun.status !== "running") {
-    s.patch(current.id, { status: "cancelled", closed: true, error: "Parent run ended" });
+    s.patch(current.id, {
+      status: "cancelled",
+      closed: true,
+      error: "Parent run ended",
+    });
+    work.s.emit("run.updated", current.conversationId, current.id);
+    finalizeOwnerWorkspaces(work, { type: "run", id: current.id });
     return;
   }
   if (current.closed) return;
-  const ctrl = new AbortController();
-  work.active.set(current.id, ctrl);
+  const lifecycle = RunLifecycle.register(work, {
+    runId: current.id,
+    conversationId: current.conversationId,
+  });
+  const ctrl = lifecycle.controller;
   let run = s.patch(current.id, {
     status: "running",
     receivedLength: String(current.goal).length,
@@ -121,7 +136,7 @@ export async function runSubagent(work: Life, initial: Item) {
     let limit: TaskLimit | undefined;
     const runItem = s.need(run.id, "run");
     while (true) {
-      if (!capabilities(backend).audited) budget.request();
+      requestModelTurn(budget, backend);
       const session = subagentSession(
         s,
         run,
@@ -161,9 +176,11 @@ export async function runSubagent(work: Life, initial: Item) {
         children.listen();
         work.steering.delete(run.id);
         session.dispose(
-          ctrl.signal.reason instanceof TaskLimit ||
-            (!ctrl.signal.aborted &&
-              (!!limit || !!children.outstanding.length)),
+          sessionSurvivesTurn(
+            ctrl.signal,
+            limit,
+            !!children.outstanding.length,
+          ),
         );
       }
       ctrl.signal.throwIfAborted();
@@ -239,9 +256,8 @@ export async function runSubagent(work: Life, initial: Item) {
     }
   } finally {
     clearBudget?.();
-    work.active.delete(run.id);
-    work.steering.delete(run.id);
     work.s.emit("run.updated", run.conversationId, run.id);
-    work.scheduleDrain();
+    lifecycle.cleanup();
+    finalizeOwnerWorkspaces(work, { type: "run", id: run.id });
   }
 }

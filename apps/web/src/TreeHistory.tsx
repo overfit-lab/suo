@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { treeCommits } from "../../../packages/behavior/versions.ts";
-import { action, api, flash } from "./api";
-import { invalidate } from "./queries";
+import { action, api, flash, refresh } from "./api";
+import { queryKeys } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import { confirmChoice } from "./components/Decision";
 import { LIFE_CONVERSATION } from "./treeDraft";
@@ -53,7 +53,7 @@ export function TreeHistory({
   const [sha, select] = useState("");
   const [busy, setBusy] = useState(false);
   const history = useInfiniteQuery({
-    queryKey: ["tree-commits"],
+    queryKey: queryKeys.treeCommits(),
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       api<ReturnType<typeof treeCommits>>(`tree/commits?offset=${pageParam}`),
@@ -62,7 +62,7 @@ export function TreeHistory({
   const rows = history.data?.pages.flatMap((page) => page.commits) ?? [];
   const current = sha || rows[0]?.sha;
   const detail = useQuery({
-    queryKey: ["tree-diff", current],
+    queryKey: queryKeys.treeDiff(current),
     enabled: !!current,
     queryFn: () => api<{ diff: string }>(`tree/commits/${current}`),
   });
@@ -78,7 +78,7 @@ export function TreeHistory({
     try {
       await action(LIFE_CONVERSATION, op, { ...args, expectedRevision: revision });
       select("");
-      invalidate(["tree-commits"], ["tree-diff"]);
+      refresh([queryKeys.treeCommits(), queryKeys.treeDiff()]);
       await onRestored();
       flash("已恢复");
     } catch {

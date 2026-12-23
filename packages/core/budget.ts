@@ -5,26 +5,17 @@ import {
   quotaFields,
   type QuotaKey,
 } from "../contracts/policies.ts";
+import { quotaError } from "../contracts/settings.ts";
 import { Store, Problem } from "../storage/index.ts";
 
 type Lane = "interactive" | "background" | "autonomous";
 
 export function validateQuota(key: QuotaKey, value: unknown) {
-  if (value === "") return;
-  const cost = key === "cost";
-  const valid =
-    typeof value === "string" &&
-    (cost ? /^\d+(\.\d+)?$/.test(value) : /^\d+$/.test(value)) &&
-    (cost
-      ? Number.isFinite(Number(value))
-      : Number.isSafeInteger(Number(value)));
-  if (!valid)
-    throw new Problem(
-      `请为「${quotaFields[key].title}」填写有效${cost ? "金额" : "整数"}，或留空。`,
-    );
+  const error = quotaError(key, value);
+  if (error) throw new Problem(error);
 }
 
-function quota(prefs: Record<string, string>, key: QuotaKey) {
+export function quotaLimit(prefs: Record<string, string>, key: QuotaKey) {
   const raw = prefs[key];
   if (raw == null || raw === "") return Infinity;
   const value = Number(raw);
@@ -39,7 +30,7 @@ const dailyKey = {
 export function allowance(s: Store, lane: Lane, now = Date.now()) {
   if (lane === "interactive") return Infinity;
   const prefs = s.prefs();
-  const limit = quota(prefs, dailyKey[lane]);
+  const limit = quotaLimit(prefs, dailyKey[lane]);
   if (!Number.isFinite(limit) || limit === 0) return limit;
   const start = DateTime.fromMillis(now, { zone: prefs.timezone }).startOf("day");
   const row = s.db
@@ -96,22 +87,27 @@ export class Budget {
     this.conversationId = conversationId;
     this.lane = lane;
     this.id = "usage_" + runId;
-    const existing = s.get(this.id);
-    if (existing?.kind === "usage") {
-      const current = this.usage as unknown as Record<string, number | boolean>;
-      for (const key of Object.keys(current))
-        current[key] = existing[key] ?? current[key];
-    }
-    if (lane !== "interactive" && allowance(s, lane) === 0) {
-      const key = dailyKey[lane];
-      throw new Problem(quotaMessage(key, quota(s.prefs(), key)), 429);
-    }
-    s.put("usage", {
-      conversationId,
-      runId,
-      lane,
-      ...this.usage,
-    }, this.id);
+    s.tx(() => {
+      const existing = s.get(this.id);
+      if (existing?.kind === "usage") {
+        const current = this.usage as unknown as Record<string, number | boolean>;
+        for (const key of Object.keys(current))
+          current[key] = existing[key] ?? current[key];
+      } else if (lane !== "interactive" && allowance(s, lane) === 0) {
+        const key = dailyKey[lane];
+        throw new Problem(quotaMessage(key, quotaLimit(s.prefs(), key)), 429);
+      }
+      s.put(
+        "usage",
+        {
+          conversationId,
+          runId,
+          lane,
+          ...this.usage,
+        },
+        this.id,
+      );
+    });
   }
 
   tool() {
@@ -127,8 +123,8 @@ export class Budget {
   request(kind: "reply" | "summary" = "reply") {
     const usage = this.usage;
     const prefs = this.store.prefs();
-    const tokens = quota(prefs, "tokens");
-    const cost = quota(prefs, "cost");
+    const tokens = quotaLimit(prefs, "tokens");
+    const cost = quotaLimit(prefs, "cost");
     if (newInputTokens(usage) + usage.output >= tokens) {
       const message = quotaMessage("tokens", tokens);
       throw this.taskId

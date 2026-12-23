@@ -3,7 +3,14 @@ import { invocation } from "./sandbox.ts";
 import type { ChildProcess } from "node:child_process";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import { sshConnectionError } from "./errors.ts";
-import type { Host, HostEntry, HostFile, HostJob, HostStat } from "./types.ts";
+import {
+  hostCapabilities,
+  type Host,
+  type HostEntry,
+  type HostFile,
+  type HostJob,
+  type HostStat,
+} from "./types.ts";
 
 type Pending = {
   resolve: (value: any) => void;
@@ -128,6 +135,7 @@ export class RemoteConnection {
 
 export class RemoteHost implements Host {
   readonly kind = "ssh" as const;
+  readonly capabilities = hostCapabilities(true);
   connection: RemoteConnection;
   fingerprint: string;
 
@@ -150,6 +158,15 @@ export class RemoteHost implements Host {
 
   async readText(root: string, rel: string): Promise<HostFile> {
     return this.connection.request("read", { root, rel });
+  }
+
+  async readBytes(root: string, rel: string) {
+    const value = await this.connection.request("read_bytes", { root, rel });
+    return {
+      data: new Uint8Array(Buffer.from(String(value.data), "base64")),
+      bytes: Number(value.bytes),
+      mtimeMs: Number(value.mtimeMs),
+    };
   }
 
   async skillFolders(root: string): Promise<string[]> {

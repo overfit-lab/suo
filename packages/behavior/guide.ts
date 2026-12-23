@@ -1,8 +1,10 @@
 import { providerIds } from "../contracts/tree.ts";
+import { defaultParent } from "../contracts/behavior.ts";
 import {
-  actionsFor,
-  defaultParent,
-} from "../contracts/behavior.ts";
+  phaseActions,
+  triggerPhaseIds,
+  type TriggerPhase,
+} from "../contracts/nodes.ts";
 import { conditionOperators } from "./evaluator.ts";
 import {
   modelApprovalTypeNames,
@@ -26,7 +28,9 @@ export const ruleGuide = {
     dedupeBy: ["Fact paths used for deduplication."],
     root: "Node tree. All rules are Life-level; use when conditions (such as conversation.id, conversation.projectId or event.projectId) to narrow matching.",
   },
-  phases: actionsFor,
+  phases: Object.fromEntries(
+    triggerPhaseIds.map((phase) => [phase, [...phaseActions(phase)]]),
+  ) as Record<TriggerPhase, string[]>,
   phaseNames: modelPhaseNames,
   providers: providerIds,
   providerNames: modelProviderNames,

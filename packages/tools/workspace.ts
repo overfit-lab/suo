@@ -14,19 +14,13 @@ import type { Life } from "../core/life.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
 import type { Expose } from "./index.ts";
-import { filePath, readOffset } from "./fields.ts";
+import { readOffset } from "../contracts/memory.ts";
+import { filePath } from "./fields.ts";
 import { runPiEdit, runPiRead, runPiWrite } from "./piCoding.ts";
 import { WorkspaceGuidance } from "./workspaceGuidance.ts";
 
 const file = filePath;
 const folder = file.default(".");
-
-function resolved(root: string, path: string, remote = false) {
-  if (!remote) return resolveLocalPath(root, path);
-  if (path === ".") return root;
-  if (path.startsWith("/")) return path;
-  return root.replace(/\/+$/, "") + "/" + path;
-}
 
 async function* entries(
   host: Host,
@@ -179,7 +173,7 @@ export function workspaceTools(
         };
         return guidance.attach(result, String(a.path ?? "."), "dir", active);
       },
-      { read: true, targets: targetPaths },
+      { targets: targetPaths },
     );
   }
   expose(
@@ -231,11 +225,7 @@ export function workspaceTools(
       const result = await runPiRead(a, env, active);
       return guidance.attach(result, a.path, "file", active);
     },
-    {
-      read: true,
-      targets: (args) => [String(args.path ?? "")],
-      effect: "read",
-    },
+    { targets: (args) => [String(args.path ?? "")] },
   );
   const canWrite =
     (run.capability.workspace === "write" ||
@@ -270,7 +260,7 @@ export function workspaceTools(
       offset: readOffset(),
     },
     (a, active) => guidance.guide(a.path, a.offset, active),
-    { read: true, targets: targetPaths },
+    { targets: targetPaths },
   );
   expose(
     "workspace_skill",
@@ -286,7 +276,6 @@ export function workspaceTools(
       offset: readOffset(),
     },
     (a, active) => guidance.skill(a.name, a.file, a.offset, active),
-    { read: true },
   );
   if (!canWrite) return;
   async function withWritableEnv<T>(
@@ -315,11 +304,6 @@ export function workspaceTools(
   }
   const writeApproval = {
     targets: (args: Record<string, unknown>) => [String(args.path ?? "")],
-    effect: (args: Record<string, unknown>) => {
-      const path = typeof args.path === "string" ? args.path : "";
-      const target = resolved(workspace.root, path, !!workspace.ssh);
-      return credentialPath(target) ? ("credentials" as const) : ("change" as const);
-    },
     approval: "修改文件",
   };
   expose(

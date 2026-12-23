@@ -1,7 +1,8 @@
 import type { ActionIntent, PolicyDecision, RunContext } from "../contracts/run.ts";
 import type { Item } from "../contracts/index.ts";
 import { containsPath, canonical } from "../workspaces/paths.ts";
-import { credentialPath, effectTitles, strongest, type Effect } from "./effects.ts";
+import { credentialPath, effectTitles, strongestEffect, type Effect } from "./effects.ts";
+import { operationRequires } from "../contracts/operations.ts";
 import type { Store } from "../storage/index.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
 
@@ -12,32 +13,6 @@ const mutating: Record<string, true> = {
   publish: true,
   pay: true,
   irreversible: true,
-};
-
-const workspaceTools: Record<string, true> = {
-  read: true,
-  write: true,
-  edit: true,
-  ls: true,
-  find: true,
-  grep: true,
-  bash: true,
-  process: true,
-  workspace_guide: true,
-  workspace_skill: true,
-};
-
-const identityTools: Record<string, true> = {
-  memory_propose: true,
-  memory_add: true,
-  skill_learn: true,
-  tree_evolve: true,
-  rule_save: true,
-  commitment_set: true,
-  intention_create: true,
-  schedule_create: true,
-  schedule_update: true,
-  schedule_cancel: true,
 };
 
 export function projectAt(store: Store, namespace: string | undefined, path: string): Item | undefined {
@@ -73,7 +48,10 @@ export function inWorkspace(run: RunContext, path: string, namespace?: string): 
 }
 
 function capabilityDenied(run: RunContext, intent: ActionIntent): PolicyDecision | undefined {
-  if (run.capability.workspace === "none" && (workspaceTools[intent.tool] || intent.command))
+  if (
+    run.capability.workspace === "none" &&
+    (operationRequires(intent.tool, "workspace") || intent.command)
+  )
     return {
       verdict: "deny",
       code: "workspace_capability",
@@ -95,13 +73,25 @@ function capabilityDenied(run: RunContext, intent: ActionIntent): PolicyDecision
       code: "read_only_workspace",
       message: "The current workspace is read-only",
     };
-  if (intent.tool === "open_conversation" && !run.capability.openConversations)
+  if (
+    operationRequires(intent.tool, "conversations") &&
+    !run.capability.openConversations
+  )
     return { verdict: "deny", code: "conversation_capability", message: "This execution cannot open conversations" };
-  if (intent.tool === "create_task" && !run.capability.createTasks)
+  if (
+    operationRequires(intent.tool, "tasks") &&
+    !run.capability.createTasks
+  )
     return { verdict: "deny", code: "task_capability", message: "This execution cannot create tasks" };
-  if ((intent.tool === "delegate" || intent.tool === "review") && !run.capability.spawnSubagents)
+  if (
+    operationRequires(intent.tool, "subagents") &&
+    !run.capability.spawnSubagents
+  )
     return { verdict: "deny", code: "subagent_capability", message: "This execution cannot create subagents" };
-  if (identityTools[intent.tool] && !run.capability.writeIdentity)
+  if (
+    operationRequires(intent.tool, "identity") &&
+    !run.capability.writeIdentity
+  )
     return { verdict: "deny", code: "identity_capability", message: "This execution cannot change assistant state" };
   if (run.authority === "other" && intent.effect !== "read")
     return { verdict: "deny", code: "shared_authority", message: "Only the owner can perform this operation" };
@@ -242,7 +232,7 @@ export function shellIntent(
     value: namespace ? target.path : canonical(target.path),
     effect: target.effect,
   }));
-  return { effect: strongest(raw.map((target) => target.effect)), targets };
+  return { effect: strongestEffect(raw.map((target) => target.effect)), targets };
 }
 
 import { shellTargets } from "./shell.ts";

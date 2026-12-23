@@ -1,13 +1,10 @@
 import { useEffect, useRef } from "react";
 import { query, refresh, type ShellSnapshot } from "./api";
 import { invalidationKeys, type ServerEvent } from "./eventRouting";
-import { applyDelta, type Feed } from "./messaging";
-
-interface DeltaEvent {
-  conversationId: string;
-  id: string;
-  delta: string;
-}
+import { applyDelta } from "./messaging";
+import { queryKeys } from "./queryKeys";
+import type { Feed } from "../../../packages/contracts/http.ts";
+import type { DeltaEvent } from "../../../packages/contracts/events.ts";
 
 export function useEvents(
   data: ShellSnapshot | undefined,
@@ -31,7 +28,7 @@ export function useEvents(
       flush = undefined;
       if (!pending.length) return;
       const batch = pending.splice(0, pending.length);
-      refresh(invalidationKeys(batch));
+      void refresh(invalidationKeys(batch));
     };
 
     const enqueue = (event: ServerEvent) => {
@@ -48,7 +45,7 @@ export function useEvents(
       connect(true);
       if (disconnectedRef.current) {
         disconnectedRef.current = false;
-        refresh(invalidationKeys([{ type: "refresh" }]));
+        void refresh(invalidationKeys([{ type: "refresh" }]));
       }
     };
     stream.onerror = () => {
@@ -63,10 +60,20 @@ export function useEvents(
       }
     });
     stream.addEventListener("delta", (event) => {
-      const row = JSON.parse((event as MessageEvent).data) as DeltaEvent;
-      query.setQueryData<Feed>(["messages", row.conversationId], (feed) =>
-        applyDelta(feed, row),
-      );
+      try {
+        const row = JSON.parse((event as MessageEvent).data) as DeltaEvent;
+        const queryKey = queryKeys.messages(row.conversationId);
+        const feed = query.getQueryData<Feed>(queryKey);
+        if (!feed) return;
+        const next = applyDelta(feed, row);
+        if (!next) {
+          void query.invalidateQueries({ queryKey }, { cancelRefetch: false });
+          return;
+        }
+        if (next !== feed) query.setQueryData(queryKey, next);
+      } catch {
+        // Ignore malformed deltas; the next message event reconciles the feed.
+      }
     });
     return () => {
       clearTimeout(flush);

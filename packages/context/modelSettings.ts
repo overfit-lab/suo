@@ -1,17 +1,10 @@
-export const effortValues = [
-  "",
-  "off",
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "auto",
-] as const;
+import {
+  effortValues,
+  type EffortLevel,
+} from "../contracts/settings.ts";
 
-export type EffortLevel = (typeof effortValues)[number];
+export { effortValues };
+export type { EffortLevel };
 
 export interface ModelCarrier {
   backend?: string | null;

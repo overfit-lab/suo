@@ -6,9 +6,11 @@ import {
 } from "@ui-sdk/react/segmented-control";
 import {
   comparisonIds,
+  isComparisonId,
   type Comparison,
   type Guard,
 } from "../../../packages/contracts/tree";
+import { factKind } from "../../../packages/contracts/facts";
 import { IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -22,7 +24,6 @@ import {
   defaultFieldValue,
   defaultOpForField,
   fieldGroups,
-  fieldKind,
   fieldOptions,
   fields,
   formatOptionValue,
@@ -54,7 +55,7 @@ function FieldSelectOptions({ includeCustom }: { includeCustom?: boolean }) {
 function emptyResourceHint(path: string) {
   if (path === "event.scheduleId")
     return "暂无可选日程，请先在「日程」页面创建。";
-  if (path === "event.projectId" || path === "chat.projectId")
+  if (path === "event.projectId" || path === "conversation.projectId")
     return "暂无可选项目，请先在「项目」页面创建。";
   return "暂无可选项";
 }
@@ -70,7 +71,7 @@ function ConditionValueInput({
   patch: (updates: Partial<AtomicGuard>) => void;
   size?: "sm" | "default";
 }) {
-  const kind = fieldKind(value.path);
+  const kind = factKind(value.path);
   const choiceOptions = fieldOptions(value.path, resources);
   const canPickChoice =
     choiceOptions !== undefined &&
@@ -348,7 +349,10 @@ export function ConditionLeafEditor({
           判断方式
           <NativeSelect
             value={value.op}
-            onChange={(event) => changeOp(event.target.value as Comparison)}
+            onChange={(event) => {
+              if (isComparisonId(event.target.value))
+                changeOp(event.target.value);
+            }}
           >
             {comparisonIds.map((id) => (
               <NativeSelectOption key={id} value={id}>
@@ -393,7 +397,10 @@ export function ConditionLeafEditor({
           size="sm"
           aria-label="判断方式"
           value={value.op}
-          onChange={(event) => changeOp(event.target.value as Comparison)}
+          onChange={(event) => {
+            if (isComparisonId(event.target.value))
+              changeOp(event.target.value);
+          }}
         >
           {comparisonIds.map((id) => (
             <NativeSelectOption key={id} value={id}>

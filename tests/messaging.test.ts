@@ -1,15 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Message } from "../packages/contracts/index.ts";
-import {
-  ALL_QUERY_KEYS,
-  invalidationKeys,
-} from "../apps/web/src/eventRouting.ts";
+import type { Feed } from "../packages/contracts/http.ts";
+import { invalidationKeys } from "../apps/web/src/eventRouting.ts";
+import { ALL_QUERY_KEYS } from "../apps/web/src/queryKeys.ts";
 import {
   applyDelta,
   mergeMessage,
   pendingMessages,
-  type Feed,
   type PendingMessage,
 } from "../apps/web/src/messaging.ts";
 
@@ -84,10 +82,12 @@ test("stream deltas accumulate for the active reply and preserve its activity", 
     live: { id: "r1", text: "你", activity: { steps: [] } as any },
     historyRevision: 0,
   };
-  const next = applyDelta(feed, { id: "r1", delta: "好" })!;
+  const next = applyDelta(feed, { id: "r1", delta: "好", offset: 1 })!;
   assert.equal(next.live?.text, "你好");
   assert.deepEqual(next.live?.activity, { steps: [] });
-  const switched = applyDelta(next, { id: "r2", delta: "新" })!;
+  assert.equal(applyDelta(next, { id: "r1", delta: "好", offset: 1 }), next);
+  assert.equal(applyDelta(next, { id: "r1", delta: "？", offset: 4 }), undefined);
+  const switched = applyDelta(next, { id: "r2", delta: "新", offset: 0 })!;
   assert.deepEqual(switched.live, { id: "r2", text: "新" });
 });
 
@@ -106,7 +106,13 @@ test("invalidationKeys routes SSE events to domain queries without unnecessary s
   assert.deepEqual(invalidationKeys([{ type: "skill.created" }]), [
     ["automation"],
     ["learning"],
+    ["skill"],
+    ["skillEvidence"],
   ]);
+  assert.deepEqual(invalidationKeys([
+    { type: "learningState.updated" },
+    { type: "learningReport.updated" },
+  ]), [["learning"]]);
   assert.deepEqual(invalidationKeys([{ type: "schedule.updated" }]), [
     ["calendar"],
   ]);

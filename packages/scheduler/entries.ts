@@ -41,8 +41,6 @@ export function saveEntry(
     "Enter a valid start time",
   );
   const start = calendarTime(rawStart, zone);
-  const moved =
-    old?.start !== start || old.zone !== zone || old.repeat !== repeat;
   ensure(Number.isFinite(start), "Enter a valid start time");
   const until =
     args.until === undefined
@@ -66,6 +64,11 @@ export function saveEntry(
     typeof note === "string" && note.length <= 8192,
     "Note must be at most 8192 characters",
   );
+  const moved =
+    old?.start !== start ||
+    old.zone !== zone ||
+    old.repeat !== repeat ||
+    old.until !== until;
   const row = {
     conversationId,
     title,

@@ -1,4 +1,12 @@
-import { forceBounds, treeSimulation } from "./treeForces.ts";
+import {
+  ATOM_H,
+  ATOM_W,
+  CARD_H,
+  CARD_W,
+  forceBounds,
+} from "./treeGeometry.ts";
+import { treeSimulation } from "./treeForces.ts";
+
 
 type Limb = { id: string; type?: string; children?: Limb[] };
 export type Point = { x: number; y: number };
@@ -19,10 +27,6 @@ export const layouts = {
 export type Direction = keyof typeof layouts;
 export const defaultLayout: Direction = "right";
 
-export const CARD_W = 196;
-export const CARD_H = 58;
-const atomWidth = 112;
-const atomHeight = 82;
 
 export function isCardLayout(direction: Direction) {
   return direction === "right";
@@ -34,9 +38,9 @@ function radial(root: Limb) {
   let step = 0;
   function breadth(angle?: number) {
     return angle === undefined
-      ? Math.hypot(atomWidth, atomHeight) / Math.SQRT2
-      : atomWidth * Math.abs(Math.sin(angle)) +
-          atomHeight * Math.abs(Math.cos(angle));
+      ? Math.hypot(ATOM_W, ATOM_H) / Math.SQRT2
+      : ATOM_W * Math.abs(Math.sin(angle)) +
+          ATOM_H * Math.abs(Math.cos(angle));
   }
   function measure(node: Limb, depth: number): number {
     const sum = (node.children ?? []).reduce(
@@ -156,8 +160,8 @@ function pack(row: Subtree[], pad: number) {
 
 function directional(root: Limb, direction: Direction) {
   const horizontal = direction === "right";
-  const gap = horizontal ? CARD_H + 18 : atomWidth + 16;
-  const step = horizontal ? CARD_W + 76 : atomHeight + 48;
+  const gap = horizontal ? CARD_H + 18 : ATOM_W + 16;
+  const step = horizontal ? CARD_W + 76 : ATOM_H + 48;
   const pad = horizontal ? 10 : 12;
   function build(node: Limb): Subtree {
     const items: Offset[] = [{ node, across: 0, forward: 0 }];
@@ -219,7 +223,7 @@ export function treeLayout(root: Limb, direction: Direction = defaultLayout) {
       ? forceBounds
       : isCardLayout(direction)
         ? { width: CARD_W, height: CARD_H }
-        : { width: atomWidth, height: atomHeight };
+        : { width: ATOM_W, height: ATOM_H };
   const nodes = new Map<string, Placement>();
   function visit(node: Limb, parent?: string) {
     nodes.set(node.id, {

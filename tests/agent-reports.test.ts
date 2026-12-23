@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
 import { fixture, input } from "./fixture.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
+import { chatTimeline } from "../apps/web/src/chatTimeline.ts";
 
 for (const lane of ["background", "chat"]) {
   test(
@@ -90,7 +91,12 @@ for (const lane of ["background", "chat"]) {
       } else {
         const { messageId } = core.conversations.send("main", input(goal));
         await core.turn(core.s.msg(messageId));
-        response = core.s.messages("main").at(-1)?.text;
+        const messages = core.s.messages("main");
+        response = messages.at(-1)?.text;
+        assert.deepEqual(
+          chatTimeline(messages).map((row) => row.text),
+          [goal, "正在等待审查结果", "审查结论是空数组会越界"],
+        );
       }
       assert.equal(
         response,

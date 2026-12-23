@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import type { NoticeLink } from "../../../packages/events/index.ts";
 import { action, api, timestamp, type Item } from "./api";
+import { isViewId, viewTitle, type ViewId } from "./destinations";
+import { queryKeys } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import { Empty, EmptyDescription } from "./components/ui/empty";
 import { Skeleton } from "./components/ui/skeleton";
@@ -65,18 +67,23 @@ function collectLinks(
   }
 
   if (row.task && tasks.some((t) => t.id === row.task)) {
-    add({ kind: "page", page: "任务", item: row.task, label: "查看任务" });
+    add({ kind: "page", page: "tasks", item: row.task, label: "查看任务" });
   }
   if (row.schedule && schedules.some((t) => t.id === row.schedule)) {
-    add({ kind: "page", page: "日程", item: row.schedule, label: "查看日程" });
+    add({ kind: "page", page: "calendar", item: row.schedule, label: "查看日程" });
   }
   return result;
+}
+
+function noticeView(page: string, section?: string): ViewId | undefined {
+  if (isViewId(page)) return page;
+  return section ? "settings" : undefined;
 }
 
 export function InboxDetail(work: Workspace) {
   const { data, chat, item, go, show, openChild } = work;
   const notice = useQuery({
-    queryKey: ["inbox", item],
+    queryKey: queryKeys.inbox(item),
     queryFn: () => api<Item>("inbox/" + item),
     enabled: !!item,
   });
@@ -127,9 +134,9 @@ export function InboxDetail(work: Workspace) {
   const statusText = row.archived ? "已归档" : row.read ? "已读" : "未读";
   const body = String(row.body ?? "").trim();
 
-  function pageIcon(page: string) {
-    if (page === "任务") return <CircleCheckBig />;
-    if (page === "日程") return <CalendarDays />;
+  function pageIcon(view: ViewId | undefined) {
+    if (view === "tasks") return <CircleCheckBig />;
+    if (view === "calendar") return <CalendarDays />;
     return <ArrowUpRight />;
   }
 
@@ -206,19 +213,21 @@ export function InboxDetail(work: Workspace) {
                 </Button>
               );
             }
+            const view = noticeView(link.page, link.section);
+            if (!view) return null;
             return (
               <Button
-                key={`page-${link.page}-${link.section ?? ""}-${link.item ?? ""}`}
+                key={`page-${view}-${link.section ?? ""}-${link.item ?? ""}`}
                 size="sm"
                 variant="ghost"
                 onClick={() =>
                   link.section
-                    ? void show(link.page, link.section)
-                    : openChild(link.page, link.item)
+                    ? void show(view, link.section)
+                    : openChild(view, link.item)
                 }
               >
-                {pageIcon(link.page)}
-                {link.label || `查看${link.page}`}
+                {pageIcon(view)}
+                {link.label || `查看${viewTitle(view)}`}
               </Button>
             );
           })}

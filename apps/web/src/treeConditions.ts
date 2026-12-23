@@ -1,10 +1,17 @@
 import type { Comparison, Guard } from "../../../packages/contracts/tree.ts";
-import type { Limits, Threshold } from "../../../packages/contracts/learning.ts";
+import { comparisonIds } from "../../../packages/contracts/tree.ts";
 import {
+  thresholdIds,
+  type Limits,
+} from "../../../packages/contracts/learning.ts";
+import {
+  approvalTypeIds,
   contextKindIds,
   eventIds,
+  isApprovalTypeId,
   isEventId,
   isOperationId,
+  isPhaseId,
   operationIds,
   type Phase,
 } from "../../../packages/contracts/behavior.ts";
@@ -14,21 +21,40 @@ import {
   type Repeat,
 } from "../../../packages/contracts/calendar.ts";
 import {
+  conversationKinds,
+  conversationVisibility,
+  workspaceModes,
+} from "../../../packages/contracts/conversation.ts";
+import { permissions } from "../../../packages/contracts/permissions.ts";
+import {
+  proactiveIds,
+  proactiveLabels,
+} from "../../../packages/contracts/settings.ts";
+import {
+  factGroups,
+  factKind,
+  factPaths,
+  factSpec,
+  factSpecs,
+  factsInGroup,
+  type FactOptionSource,
+} from "../../../packages/contracts/facts.ts";
+import {
   approvalNames,
   comparisonNames,
   contextKindNames,
+  conversationKindNames,
   eventNames,
   operationNames,
   permissionNames,
   phaseNames,
   repeatNames,
   scheduleKindNames,
+  visibilityNames,
+  workspaceModeNames,
 } from "./treeNames.ts";
 import { at } from "./treeEdits.ts";
 import type { TreeItem } from "./treeModel.ts";
-import { fields, fieldGroups } from "./treeConditionFields.ts";
-
-export { fieldGroups, fields };
 
 export type ConditionOption = { value: string; label: string };
 export type ConditionResources = {
@@ -42,71 +68,36 @@ export type ConditionResources = {
   conversations?: readonly { id: string; title: string }[];
 };
 
+export const fields: Readonly<Record<string, string>> = Object.fromEntries(
+  factPaths.map((path) => [path, factSpecs[path].label]),
+);
+
+export const fieldGroups: readonly {
+  label: string;
+  keys: readonly string[];
+}[] = factGroups.map((group) => ({
+  label: group.label,
+  keys: factsInGroup(group.id),
+}));
+
+function isRepeatId(value: string): value is Repeat {
+  return Object.hasOwn(repeatNames, value);
+}
+
 export function triggerTitle({ phase, on }: { phase?: string; on?: string }) {
   if (!phase) return "每次运行行为树时";
   if (!on && phase === "event") return "收到事件时";
   if (!on || phase === "context")
-    return phaseNames[phase as Phase] ?? "权限请求";
+    return isPhaseId(phase)
+      ? phaseNames[phase]
+      : phase === "approval"
+        ? "权限请求"
+        : phase;
   if (phase === "event") return isEventId(on) ? eventNames[on] : on;
   if (phase === "approval")
-    return approvalNames[on as keyof typeof approvalNames] ?? on;
+    return isApprovalTypeId(on) ? approvalNames[on] : on;
   const operation = isOperationId(on) ? operationNames[on] : on;
   return `${phase === "before_action" ? "操作前" : "操作后"} · ${operation}`;
-}
-
-const falseLabels: Record<string, string> = {
-  quiet: "处于跟进时段",
-  busy: "助手空闲",
-  pendingWork: "待处理工作为 0 项",
-  "conversation.archived": "对话处于活跃状态",
-};
-
-const booleanPaths = new Set([
-  ...Object.keys(falseLabels),
-  "canWake",
-  "projectCanFollow",
-  "context.hasTaskReport",
-  "learning.allowed",
-  "learning.pendingReview",
-  "learning.reviewAvailable",
-]);
-
-const numberPaths = new Set([
-  "hour",
-  "minute",
-  "weekday",
-  "learning.turns",
-  "learning.memories",
-  "learning.pressure",
-  "pendingTasks",
-  "remaining",
-  "activeIntentions",
-]);
-
-const choicePaths = new Set([
-  "event.scheduleId",
-  "event.scheduleKind",
-  "event.repeat",
-  "event.kind",
-  "event.projectId",
-  "conversation.id",
-  "conversation.kind",
-  "conversation.projectId",
-  "conversation.workspaceMode",
-  "conversation.visibility",
-  "context.kind",
-  "conversation.permission",
-  "proactive",
-  "action.name",
-]);
-
-export type FieldKind = "boolean" | "number" | "choice" | "string";
-
-export function fieldKind(path: string): FieldKind {
-  if (booleanPaths.has(path)) return "boolean";
-  if (numberPaths.has(path) || path.startsWith("limits.")) return "number";
-  if (choicePaths.has(path)) return "choice";
-  return "string";
 }
 
 function scheduleOptionLabel(row: {
@@ -114,100 +105,112 @@ function scheduleOptionLabel(row: {
   repeat?: string;
   status?: string;
 }) {
-  const repeat =
-    row.repeat && Object.hasOwn(repeatNames, row.repeat)
-      ? repeatNames[row.repeat as Repeat]
-      : undefined;
+  const repeat = row.repeat && isRepeatId(row.repeat)
+    ? repeatNames[row.repeat]
+    : undefined;
   return [row.title, repeat, row.status === "done" ? "已结束" : undefined]
     .filter(Boolean)
     .join(" · ");
 }
 
-export function fieldOptions(
-  path: string,
+function optionsForSource(
+  source: FactOptionSource,
   resources?: ConditionResources,
-): ConditionOption[] | undefined {
-  switch (path) {
-    case "event.scheduleId": {
-      const list = (resources?.schedules ?? [])
+): ConditionOption[] {
+  switch (source) {
+    case "schedule":
+      return (resources?.schedules ?? [])
         .filter((row) => row.status !== "deleted")
         .slice()
         .sort(
           (a, b) =>
             Number(a.status === "done") - Number(b.status === "done") ||
             a.title.localeCompare(b.title, "zh-CN"),
-        );
-      return list.map((row) => ({
-        value: row.id,
-        label: scheduleOptionLabel(row),
-      }));
-    }
-    case "event.scheduleKind":
+        )
+        .map((row) => ({ value: row.id, label: scheduleOptionLabel(row) }));
+    case "scheduleKind":
       return scheduleKinds.map((id) => ({
         value: id,
         label: scheduleKindNames[id],
       }));
-    case "event.repeat":
+    case "repeat":
       return repeats.map((id) => ({ value: id, label: repeatNames[id] }));
-    case "conversation.id":
+    case "eventKind":
+      return eventIds
+        .filter((id) => id !== "message")
+        .map((id) => ({ value: id, label: eventNames[id] }));
+    case "conversation":
       return (resources?.conversations ?? []).map((row) => ({
         value: row.id,
         label: row.title,
       }));
-    case "conversation.kind":
-      return [
-        { value: "main", label: "主对话" },
-        { value: "work", label: "工作对话" },
-      ];
-    case "conversation.workspaceMode":
-      return [
-        { value: "shared", label: "共享工作区" },
-        { value: "isolated", label: "隔离副本" },
-      ];
-    case "conversation.visibility":
-      return [
-        { value: "private", label: "私人对话" },
-        { value: "shared", label: "共享对话" },
-      ];
-    case "event.projectId":
-    case "conversation.projectId":
+    case "conversationKind":
+      return conversationKinds.map((id) => ({
+        value: id,
+        label: conversationKindNames[id],
+      }));
+    case "workspaceMode":
+      return workspaceModes.map((id) => ({
+        value: id,
+        label: workspaceModeNames[id],
+      }));
+    case "visibility":
+      return conversationVisibility.map((id) => ({
+        value: id,
+        label: visibilityNames[id],
+      }));
+    case "project":
       return (resources?.projects ?? []).map((row) => ({
         value: row.id,
         label: row.title,
       }));
-    case "event.kind":
-      return eventIds
-        .filter((id) => id !== "message")
-        .map((id) => ({ value: id, label: eventNames[id] }));
-    case "context.kind":
+    case "contextKind":
       return contextKindIds.map((id) => ({
         value: id,
         label: contextKindNames[id],
       }));
-    case "conversation.permission":
-      return (
-        Object.keys(permissionNames) as (keyof typeof permissionNames)[]
-      ).map((id) => ({ value: id, label: permissionNames[id] }));
+    case "permission":
+      return permissions.map(({ value }) => ({
+        value,
+        label: permissionNames[value],
+      }));
     case "proactive":
-      return [
-        { value: "on", label: "开启" },
-        { value: "off", label: "关闭" },
-      ];
-    case "action.name":
+      return proactiveIds.map((id) => ({
+        value: id,
+        label: proactiveLabels[id],
+      }));
+    case "operation":
       return operationIds.map((id) => ({
         value: id,
         label: operationNames[id],
       }));
-    default:
-      return undefined;
+    case "approvalType":
+      return approvalTypeIds.map((id) => ({
+        value: id,
+        label: approvalNames[id],
+      }));
+    case "comparison":
+      return comparisonIds.map((id) => ({
+        value: id,
+        label: comparisonNames[id],
+      }));
   }
+}
+
+export function fieldOptions(
+  path: string,
+  resources?: ConditionResources,
+): ConditionOption[] | undefined {
+  const source = factSpec(path)?.optionSource;
+  if (!source) return undefined;
+  return optionsForSource(source, resources);
 }
 
 export function defaultFieldValue(
   path: string,
   resources?: ConditionResources,
 ) {
-  const kind = fieldKind(path);
+  const kind = factKind(path);
   if (kind === "boolean") return true;
   if (kind === "number") return 0;
   if (kind === "choice") return fieldOptions(path, resources)?.[0]?.value ?? "";
@@ -218,7 +221,7 @@ export function defaultOpForField(
   path: string,
   current: Comparison,
 ): Comparison {
-  const kind = fieldKind(path);
+  const kind = factKind(path);
   if (kind === "boolean")
     return current === "eq" || current === "ne" || current === "exists"
       ? current
@@ -242,11 +245,8 @@ export function formatOptionValue(
 ): string {
   if (path === "event.scheduleId") {
     const row = resources?.schedules?.find((item) => item.id === value);
-    if (row) return row.status === "deleted" ? `${row.title}（已删除）` : row.title;
-  }
-  if (path === "event.projectId" || path === "chat.projectId") {
-    const row = resources?.projects?.find((item) => item.id === value);
-    if (row) return row.title;
+    if (row)
+      return row.status === "deleted" ? `${row.title}（已删除）` : row.title;
   }
   const match = fieldOptions(path, resources)?.find(
     (item) => item.value === value,
@@ -290,7 +290,7 @@ export function describeGuard(
   if (op === "ne" && !ref && value === "") return `${label}非空`;
   if (op === "eq" && !ref) {
     if (typeof value === "boolean")
-      return value ? label : (falseLabels[path] ?? `${label}为否`);
+      return value ? label : (factSpec(path)?.falseLabel ?? `${label}为否`);
     if (path === "proactive" && value === "on") return "已开启主动跟进";
   }
   if (path === "hour" && op === "gte" && Number.isInteger(value) && !ref)
@@ -298,7 +298,7 @@ export function describeGuard(
   if (path === "learning.memories" && op === "gt" && value === 0)
     return "记忆有变更";
   const key = ref?.startsWith("limits.")
-    ? (ref.slice(7) as Threshold)
+    ? thresholdIds.find((id) => id === ref.slice(7))
     : undefined;
   const right =
     key && limits && Object.hasOwn(limits, key)

@@ -1,11 +1,8 @@
+import { memoryHotLimits } from "../contracts/memory.ts";
 import type { Entry, Files } from "./files.ts";
 
-const budget = 2000;
-const pinnedCap = budget;
-const indexBudget = 1000;
-const noticeLimit = 8;
-const recallBoostMs = 6 * 3600_000;
-const maxRecallBoost = 20;
+const { budget, pinnedCap, indexBudget, noticeLimit, recallBoostMs, maxRecallBoost } =
+  memoryHotLimits;
 
 export type MemoryUsage = {
   count?: number;

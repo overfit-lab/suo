@@ -1,5 +1,17 @@
 import { useState } from "react";
 import { labelOf } from "../../../packages/contracts/labels.ts";
+import {
+  prefValue,
+  searchProviderSettingIds,
+  searchProviderSettingLabels,
+  webRoute,
+} from "../../../packages/contracts/settings.ts";
+import {
+  searchProviders,
+  webRouteIds,
+  webRouteLabels,
+  type SearchProviderId,
+} from "../../../packages/contracts/web.ts";
 import { api, flash, refresh, type ShellSnapshot, type WebSettingsSnapshot } from "./api";
 import { useWebSettings } from "./queries";
 import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
@@ -7,24 +19,14 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Switch } from "./components/ui/switch";
 import { confirmChoice } from "./components/Decision";
-
-const providers: Record<string, string> = {
-  tavily: "Tavily",
-  brave: "Brave Search",
-  exa: "Exa",
-};
-const routes = [
-  { value: "native", label: "助手自带" },
-  { value: "suo", label: "使用梭" },
-  { value: "off", label: "关闭" },
-];
 function SearchKey({
   service,
 }: {
   service: WebSettingsSnapshot["searchServices"][number];
 }) {
   const [pending, busy] = useState(false);
-  const name = providers[service.id];
+  const provider = searchProviders[service.id as SearchProviderId];
+  const name = provider?.label ?? service.id;
   async function save(value: string) {
     busy(true);
     try {
@@ -44,9 +46,7 @@ function SearchKey({
           ? "已保存在本机"
           : service.environment
             ? "正在使用环境变量"
-            : service.id === "exa"
-              ? "未填写密钥时使用 Exa 公共服务"
-              : "未设置"
+            : (provider?.note ?? "未设置")
       }
     >
       <form
@@ -112,7 +112,7 @@ export function WebSettings({
     ? selected
     : data.backends[0];
   const current = searchServices.find((p) => p.local || p.environment);
-  const provider = prefs["search.provider"];
+  const provider = prefValue(prefs, "search.provider");
   return (
     <>
       <SettingsGroup title="搜索与浏览">
@@ -120,7 +120,7 @@ export function WebSettings({
           title="搜索服务"
           note={
             provider === "auto"
-              ? `当前使用 ${current ? providers[current.id] : "Exa 公共服务"}。搜索词会发送给该服务。`
+              ? `当前使用 ${current ? searchProviderSettingLabels[current.id] ?? current.id : searchProviderSettingLabels.exa + " 公共服务"}。搜索词会发送给该服务。`
               : provider === "off"
                 ? "关闭梭的搜索，并要求外部助手停用搜索。"
                 : "只使用选定的服务。搜索词会发送给该服务。"
@@ -129,14 +129,10 @@ export function WebSettings({
           <Choice
             label="搜索服务"
             value={provider}
-            options={[
-              { value: "auto", label: "自动选择" },
-              ...Object.entries(providers).map(([value, label]) => ({
-                value,
-                label,
-              })),
-              { value: "off", label: "关闭搜索" },
-            ]}
+            options={searchProviderSettingIds.map((value) => ({
+              value,
+              label: searchProviderSettingLabels[value],
+            }))}
             change={(v) => save("search.provider", v)}
           />
         </SettingRow>
@@ -146,7 +142,7 @@ export function WebSettings({
         >
           <Switch
             aria-label="读取网页"
-            checked={prefs["web.fetch"] === "on"}
+            checked={prefValue(prefs, "web.fetch") === "on"}
             onCheckedChange={(v) => save("web.fetch", v ? "on" : "off")}
           />
         </SettingRow>
@@ -156,7 +152,7 @@ export function WebSettings({
         >
           <Switch
             aria-label="使用浏览器"
-            checked={prefs["web.browser"] === "on"}
+            checked={prefValue(prefs, "web.browser") === "on"}
             onCheckedChange={(v) => save("web.browser", v ? "on" : "off")}
           />
         </SettingRow>
@@ -182,7 +178,7 @@ export function WebSettings({
               change={select}
             />
           </SettingRow>
-          {["search", "browser"].map((kind) => {
+          {(["search", "browser"] as const).map((kind) => {
             const key = `web.${backend}.${kind}`;
             const title = kind === "search" ? "网络搜索" : "网页浏览";
             const off = kind === "search" && provider === "off";
@@ -201,8 +197,11 @@ export function WebSettings({
                 <Choice
                   label={labelOf(backend) + " " + title}
                   disabled={off}
-                  value={off ? "off" : prefs[key] || "native"}
-                  options={routes}
+                  value={off ? "off" : webRoute(prefs, backend, kind)}
+                  options={webRouteIds.map((value) => ({
+                    value,
+                    label: webRouteLabels[value],
+                  }))}
                   change={(v) => save(key, v)}
                 />
               </SettingRow>

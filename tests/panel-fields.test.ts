@@ -13,7 +13,7 @@ const row = {
 };
 
 test("task panel renders execution fields as Markdown and keeps other fields plain", () => {
-  const fields = panelFields("任务", row);
+  const fields = panelFields("tasks", row);
   assert.deepEqual(
     fields.map(({ key, markdown }) => [key, markdown]),
     [
@@ -30,12 +30,12 @@ test("task panel renders execution fields as Markdown and keeps other fields pla
 });
 
 test("other panels keep every field as plain text", () => {
-  for (const panel of ["项目", "日程", "已归档", "文件"]) {
-    const fields = panelFields(panel, row);
+  for (const view of ["calendar", "archive", "files", "inbox"]) {
+    const fields = panelFields(view, row);
     assert.equal(
       fields.some(({ markdown }) => markdown),
       false,
-      panel,
+      view,
     );
     assert.deepEqual(
       fields.map(({ key }) => key),
@@ -51,7 +51,7 @@ test("other panels keep every field as plain text", () => {
     );
   }
   assert.deepEqual(
-    panelFields("任务", { directory: "/tmp", progress: "", error: null }),
+    panelFields("tasks", { directory: "/tmp", progress: "", error: null }),
     [{ key: "directory", value: "/tmp", markdown: false }],
   );
 });

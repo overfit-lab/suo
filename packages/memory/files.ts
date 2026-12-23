@@ -11,26 +11,14 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { digest, ensure, uid } from "../storage/index.ts";
+import {
+  memoryBodySchema as bodySchema,
+  memoryKeySchema as keySchema,
+  memoryScopes as scopes,
+} from "../contracts/memory.ts";
 
 // Adapted from The Harness, harness_agent/memory/state.py. See LICENSE.
-const entryChars = 2000;
-export const scopes = z
-  .enum(["private", "project", "conversation", "scoped"])
-  .describe("conversation, project, private or scoped");
-export const keySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(160)
-  .regex(/^[^\p{C}:]+$/u);
-export const bodySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine(
-    (text) => Array.from(text).length <= entryChars,
-    `Memory must be at most ${entryChars} characters`,
-  );
+export { bodySchema, keySchema, scopes };
 const header = z
   .object({
     key: keySchema,

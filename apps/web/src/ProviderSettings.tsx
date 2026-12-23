@@ -14,8 +14,13 @@ import zai from "@lobehub/icons-static-svg/icons/zai.svg";
 import mistral from "@lobehub/icons-static-svg/icons/mistral-color.svg";
 import groq from "@lobehub/icons-static-svg/icons/groq.svg";
 import type { Providers } from "../../../packages/runtimes/providers.ts";
-import { action, api, flash, refresh, query } from "./api";
+import {
+  formatPiBackend,
+  parseBackend,
+} from "../../../packages/contracts/models.ts";
+import { action, api, flash, refresh } from "./api";
 import type { Workspace } from "./main";
+import { providerQueryKeys, queryKeys } from "./queryKeys";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -70,7 +75,7 @@ function Logo({ id }: { id: string }) {
 }
 export function useProviders() {
   return useQuery({
-    queryKey: ["providers"],
+    queryKey: queryKeys.providers(),
     queryFn: () => api<Provider[]>("providers"),
   });
 }
@@ -78,8 +83,10 @@ export function ProviderSettings(work: Workspace) {
   const { chat, data, provider, show } = work;
   const { data: rows, error, refetch } = useProviders();
   const agent = chat.backend || data.preferences["agent.default"];
-  const current = agent.startsWith("pi/") ? agent.split("/")[1] : "";
-  const open = (id?: string) => show("设置", "models", id);
+  const parsedAgent = parseBackend(agent);
+  const current =
+    parsedAgent.transport === "pi" ? (parsedAgent.provider ?? "") : "";
+  const open = (id?: string) => show("settings", "models", id);
   if (error) return <Button onClick={() => refetch()}>重新加载模型服务</Button>;
   if (!rows)
     return (
@@ -172,11 +179,12 @@ function ProviderForm({
   const [protocol, setProtocol] = useState<string>(
     definition?.api || protocols[0].value,
   );
-  const [chosen, choose] = useState(
-    agent.startsWith(`pi/${provider}/`)
-      ? agent.split("/").slice(2).join("/")
-      : "",
-  );
+  const [chosen, choose] = useState(() => {
+    const parsed = parseBackend(agent);
+    return parsed.transport === "pi" && parsed.provider === provider
+      ? (parsed.model ?? "")
+      : "";
+  });
   const models = custom
     ? [...new Set(modelText.split(/[\s,，]+/).filter(Boolean))]
     : entry.models;
@@ -196,11 +204,7 @@ function ProviderForm({
     [work.unsaved],
   );
   async function sync() {
-    await Promise.all(
-      ["providers", "models", "agents", "options", "snapshot", "messages"].map(
-        (key) => query.invalidateQueries({ queryKey: [key] }),
-      ),
-    );
+    await refresh(providerQueryKeys);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -234,7 +238,7 @@ function ProviderForm({
           flash("请填写 1024 至 10000000 之间的上下文窗口大小");
           return;
         }
-        const result = await api("providers", {
+        const result = await api<{ id: string }>("providers", {
           id: entry?.id,
           key,
           definition: {
@@ -251,7 +255,7 @@ function ProviderForm({
       (form.elements.namedItem("key") as HTMLInputElement).value = "";
       await sync();
       if (use) {
-        const backend = `pi/${id}/${model}`;
+        const backend = formatPiBackend(id, model);
         await edit({ backend });
         if (makeDefault)
           await action(chat.id, "config", {
@@ -282,7 +286,6 @@ function ProviderForm({
     if (service) await api("providers", { id: provider, remove: true });
     else await api("keys", { provider, key: "" });
     await sync();
-    refresh();
     work.unsaved.current = false;
     work.back();
     flash(service ? "服务已删除" : "已移除本机密钥");

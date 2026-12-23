@@ -1,40 +1,13 @@
-const severity = [
-  "read",
-  "change",
-  "irreversible",
-  "delete",
-  "send",
-  "publish",
-  "pay",
-  "credentials",
-  "login",
-] as const;
-export type Effect = (typeof severity)[number];
-export function strongest(effects: Effect[]): Effect {
-  return effects.reduce<Effect>(
-    (result, next) =>
-      severity.indexOf(next) > severity.indexOf(result) ? next : result,
-    "read",
-  );
-}
-export const effectTitles: Record<Effect, string> = {
-  read: "查看文件或信息",
-  change: "修改文件或运行命令",
-  delete: "删除文件或数据",
-  send: "对外发送或推送",
-  publish: "发布内容",
-  pay: "付款",
-  credentials: "访问凭据",
-  irreversible: "执行需要确认的操作",
-  login: "登录账户",
-};
-export function credentialPath(path: string) {
-  if (/(?:^|[\\/])\.(?:ssh|aws|gnupg|kube|azure)(?:[\\/]|$)/i.test(path))
-    return true;
-  return /(?:^|[\\/=:])(?:\.(?:env(?:\.[\w-]+)?|netrc|git-credentials|harness_env|pypirc|npmrc|credentials\.json)|id_(?:rsa|dsa|ed25519|ecdsa)|(?:credentials|secrets?)\.(?:json|ya?ml|toml|ini|cfg|conf|env|txt|xml|plist|properties)|[^\\/]+\.(?:key|pem|pfx|p12|kdbx|env)|\.codex[\\/]auth\.json|gh[\\/]hosts\.yml|\.docker[\\/]config\.json)(?:$|[\s"'`),;])/i.test(
-    path,
-  );
-}
+export {
+  effectIds,
+  effectTitles,
+  strongestEffect,
+  type Effect,
+} from "../contracts/effects.ts";
+import { strongestEffect, type Effect } from "../contracts/effects.ts";
+import { credentialPath } from "./paths.ts";
+
+export { credentialPath } from "./paths.ts";
 export function namedEffect(name: string): Effect {
   const verb = name
     .replace(/([a-z])([A-Z])/g, "$1 $2")
@@ -75,7 +48,7 @@ export function applicationEffect(
     )
   )
     effects.push("credentials");
-  const effect = strongest(effects);
+  const effect = strongestEffect(effects);
   return tool.annotations?.readOnlyHint && effect === "change"
     ? "read"
     : effect;

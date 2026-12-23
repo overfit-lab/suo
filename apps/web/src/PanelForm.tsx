@@ -16,6 +16,10 @@ import { DateTime } from "luxon";
 import { Button } from "./components/ui/button";
 import { action, flash } from "./api";
 import { useLibrary } from "./queries";
+import {
+  workspaceModeLabels,
+  workspaceModes,
+} from "../../../packages/contracts/conversation.ts";
 import { labelOf } from "../../../packages/contracts/labels.ts";
 import { workspaceLevels } from "../../../packages/contracts/workspace.ts";
 import { useBackendControls } from "./useBackendControls";
@@ -26,6 +30,7 @@ export function PanelForm({
   chat,
   data,
   panel,
+  title,
   value,
   set,
   archive,
@@ -46,11 +51,11 @@ export function PanelForm({
   const [workerModel, setWorkerModel] = useState("");
   const [workerEffort, setWorkerEffort] = useState("");
   const workerControls = useBackendControls(
-    panel === "任务" ? workerBackend : "",
+    panel === "tasks" ? workerBackend : "",
     workerModel,
     workerEffort,
   );
-  const library = useLibrary(panel === "任务");
+  const library = useLibrary(panel === "tasks");
   const project = data.projects.find((row) => row.id === chat.projectId);
   const hasDirectory = !!project?.binding && !!project?.directory;
   const workspace =
@@ -66,7 +71,7 @@ export function PanelForm({
         const fields = new FormData(form);
         const args = Object.fromEntries(fields);
         const files = fields.getAll("file") as string[];
-        if (panel === "任务") {
+        if (panel === "tasks") {
           const budget = Object.fromEntries(
             ["calls", "cost", "seconds"]
               .filter((key) => args[key])
@@ -111,25 +116,25 @@ export function PanelForm({
         onSaved?.();
       }}
     >
-      {split && !onSaved && <h2>添加{panel}</h2>}
+      {split && !onSaved && <h2>添加{title}</h2>}
       <small>
         当前聊天 · {chat.title}
-        {panel === "日程" ? " · " + preferences.timezone : ""}
+        {panel === "calendar" ? " · " + preferences.timezone : ""}
       </small>
       <div className="row">
         <Input
           autoFocus={!!onSaved}
           required
           name="title"
-          aria-label={panel + "名称"}
-          placeholder={"添加" + panel}
+          aria-label={title + "名称"}
+          placeholder={"添加" + title}
           value={value}
           onValueChange={set}
           maxLength={4000}
         />
         {!onSaved && <Button type="submit">添加</Button>}
       </div>
-      {panel === "日程" && (
+      {panel === "calendar" && (
         <>
           <div className="row">
             <Input
@@ -169,7 +174,7 @@ export function PanelForm({
           </Collapsible>
         </>
       )}
-      {panel === "任务" && (
+      {panel === "tasks" && (
         <Label>
           任务目标
           <Textarea
@@ -180,7 +185,7 @@ export function PanelForm({
           />
         </Label>
       )}
-      {panel === "任务" && (
+      {panel === "tasks" && (
         <Collapsible>
           <CollapsibleTrigger>交给助手处理</CollapsibleTrigger>
           <CollapsibleContent keepMounted>
@@ -270,14 +275,16 @@ export function PanelForm({
                   }
                   aria-label="工作方式"
                 >
-                  {project?.projectKind !== "ssh" && (
-                    <NativeSelectOption value="isolated">
-                      隔离副本
-                    </NativeSelectOption>
-                  )}
-                  <NativeSelectOption value="shared">
-                    共享工作区
-                  </NativeSelectOption>
+                  {workspaceModes
+                    .filter(
+                      (mode) =>
+                        mode !== "isolated" || project?.projectKind !== "ssh",
+                    )
+                    .map((mode) => (
+                      <NativeSelectOption key={mode} value={mode}>
+                        {workspaceModeLabels[mode]}
+                      </NativeSelectOption>
+                    ))}
                 </NativeSelect>
               </Label>
             )}

@@ -11,10 +11,10 @@ import {
   sep,
 } from "node:path";
 import { ensure, Problem, type Store } from "../storage/index.ts";
-import { workspaceDirectory } from "../contracts/workspace.ts";
 import {
   invalidPathCharacters,
   sensitivePath,
+  workspaceDirectory,
 } from "../contracts/workspace.ts";
 import type { Directory } from "./types.ts";
 

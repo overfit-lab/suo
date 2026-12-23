@@ -1,4 +1,7 @@
 import type { Placement, Point } from "./treeLayout.ts";
+import { forceBounds } from "./treeGeometry.ts";
+
+export { forceBounds };
 
 type Particle = Placement & {
   vx: number;
@@ -6,9 +9,6 @@ type Particle = Placement & {
   mass: number;
 };
 type Pin = Point & { id: string };
-
-// Include the caption and the whole pointer target when keeping nodes apart.
-export const forceBounds = { width: 122, height: 94 };
 const spacingX = forceBounds.width + 8;
 const spacingY = forceBounds.height + 5;
 const range = 560;

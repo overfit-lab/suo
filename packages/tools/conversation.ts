@@ -15,8 +15,11 @@ import {
 import type { Item } from "../contracts/index.ts";
 import { type Expose, text, id } from "./index.ts";
 import { intend, intentionInput, cancelIntention } from "../autonomy/index.ts";
-import { memoryInput, queryInput } from "../memory/index.ts";
-import { includeArchive } from "./fields.ts";
+import {
+  includeArchive,
+  memoryInput,
+  queryInput,
+} from "../contracts/memory.ts";
 import { taskView } from "../tasks/index.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 
@@ -39,7 +42,6 @@ export function conversationTools(
       s
         .search(a.query, conversationId, 10, "assistant")
         .map(messageForAgent),
-    { read: true },
   );
   expose(
     "message_get",
@@ -56,7 +58,6 @@ export function conversationTools(
         reference: conversations.reference(message),
       };
     },
-    { read: true },
   );
 
   const listTitles = {
@@ -98,7 +99,6 @@ export function conversationTools(
               ? skillSummaryForAgent(row)
               : sanitize(row),
         ),
-      { read: true },
     );
     expose(
       kind + "_get",
@@ -131,7 +131,6 @@ export function conversationTools(
             ? skillForAgent(row)
             : row;
       },
-      { read: true },
     );
   }
 
@@ -143,7 +142,6 @@ export function conversationTools(
       const page = work.memory.recall(conversationId, a);
       return { total: page.total, items: page.items.map(memoryForAgent) };
     },
-    { read: true },
   );
   expose(
     "memory_get",
@@ -153,7 +151,6 @@ export function conversationTools(
       memoryForAgent(
         work.memory.get(conversationId, a.id, a.includeArchive),
       ),
-    { read: true },
   );
   expose(
     "notify_owner",
@@ -169,7 +166,6 @@ export function conversationTools(
           },
         ],
       }),
-    { read: true },
   );
 
   if (writable) {
@@ -196,7 +192,6 @@ export function conversationTools(
       "List follow-up intentions.",
       {},
       () => s.all("intention", conversationId, 40),
-      { read: true },
     );
     expose(
       "intention_cancel",
@@ -282,9 +277,7 @@ export function conversationTools(
       linked: run.projectId === project.id,
       current: !!project.binding && run.projectId === project.id,
     }));
-  expose("project_list", "List available projects.", {}, projects, {
-    read: true,
-  });
+  expose("project_list", "List available projects.", {}, projects);
   expose(
     "project_get",
     "Get a project by ID.",
@@ -294,7 +287,6 @@ export function conversationTools(
       ensure(project, "Select an available project");
       return project;
     },
-    { read: true },
   );
 
   if (run.capability.createTasks) {
@@ -340,7 +332,6 @@ export function conversationTools(
             s.prefs().timezone,
           );
         },
-        { effect: "read" },
       );
     }
   }
@@ -350,7 +341,6 @@ export function conversationTools(
     "List assistant IDs for agent nodes; background=true limits to background-capable assistants.",
     { background: z.boolean().optional().describe("Background-capable only") },
     (args) => work.runtime.agents(args.background),
-    { read: true },
   );
 
   if (run.capability.openConversations) {
@@ -372,7 +362,6 @@ export function conversationTools(
           title: row.title,
           kind: row.kind,
         })),
-      { read: true },
     );
     expose(
       "conversation_get",
@@ -390,7 +379,6 @@ export function conversationTools(
           workspaceMode: row.workspaceMode,
         };
       },
-      { read: true },
     );
     expose(
       "open_conversation",
@@ -446,7 +434,6 @@ export function conversationTools(
           workspaceMode: created.workspaceMode,
         };
       },
-      { effect: "read" },
     );
     for (const [name, description] of [
       ["conversation_note", "Leave a system note in a conversation you created."],
@@ -472,7 +459,6 @@ export function conversationTools(
                 "delegate",
               );
         },
-        { effect: "read" },
       );
   }
 

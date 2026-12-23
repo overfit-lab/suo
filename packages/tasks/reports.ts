@@ -1,6 +1,12 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
 import { z } from "zod";
+import { quotaLimit } from "../core/budget.ts";
+import {
+  isActiveTaskStatus,
+  isAttentionTaskStatus,
+  isLimitTaskStatus,
+} from "../contracts/tasks.ts";
 
 export function generatedFiles(store: Store, task: Item, runId?: string) {
   return store
@@ -14,15 +20,24 @@ export function generatedFiles(store: Store, task: Item, runId?: string) {
     .map((file) => file.id);
 }
 
-export const reportSchema = z.array(
-  z.object({ id: z.string(), attempt: z.number(), status: z.string() }),
-);
-export type TaskReport = z.infer<typeof reportSchema>;
+const reportEntrySchema = z.object({
+  id: z.string(),
+  attempt: z.number(),
+  status: z.string(),
+  conversationId: z.string().optional(),
+  title: z.string().optional(),
+  progress: z.string().optional(),
+  next: z.string().optional(),
+  question: z.string().nullable().optional(),
+  result: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+  artifacts: z.array(z.string()).optional(),
+});
+export const reportSchema = z.array(reportEntrySchema);
+export type TaskReportEntry = z.infer<typeof reportEntrySchema>;
+export type TaskReport = TaskReportEntry[];
 
 export function taskNotification(task: Item) {
-  if (task.parentTask) {
-    return ["queued", "running"].includes(task.status) ? "none" : "on_done";
-  }
   return task.notify ?? "on_done";
 }
 
@@ -30,16 +45,12 @@ export function taskNotice(store: Store, task: Item) {
   if (!task.runId) return;
   const notify = taskNotification(task);
   if (!["on_done", "on_all_done"].includes(notify)) return;
-  if (["completed", "waiting_input", "needs_review"].includes(task.status)) {
+  if (isAttentionTaskStatus(task.status)) {
     const body = String(task.question || task.result || "").trim();
     if (!body) return;
     return { title: task.title, body: body.slice(0, 500), task: task.id };
   }
-  if (
-    ["budget_exhausted", "wall_time_exhausted", "cost_exhausted"].includes(
-      task.status,
-    )
-  )
+  if (isLimitTaskStatus(task.status))
     return {
       title: "Task paused · " + task.title,
       body: String(task.progress || task.error || task.title).slice(0, 500),
@@ -55,10 +66,25 @@ export function taskNotice(store: Store, task: Item) {
 
 export function taskChatMessage(task: Item) {
   if (!task.runId || taskNotification(task) !== "note") return;
-  if (!["completed", "waiting_input", "needs_review"].includes(task.status))
-    return;
+  if (!isAttentionTaskStatus(task.status)) return;
   const body = String(task.question || task.result || "").trim();
   return body ? `${task.title}\n${body}` : undefined;
+}
+
+function snapshot(task: Item): TaskReportEntry {
+  return {
+    id: task.id,
+    attempt: task.attempt ?? 0,
+    status: task.status,
+    conversationId: task.conversationId,
+    title: task.title,
+    ...(task.progress ? { progress: task.progress } : {}),
+    ...(task.checkpoint?.next ? { next: task.checkpoint.next } : {}),
+    question: task.question ?? null,
+    result: task.result?.slice(0, 8000) ?? null,
+    error: task.error ?? null,
+    artifacts: task.artifacts ?? [],
+  };
 }
 
 export function taskReport(store: Store, task: Item): TaskReport | undefined {
@@ -79,53 +105,88 @@ export function taskReport(store: Store, task: Item): TaskReport | undefined {
           other.status !== "pending_dispatch",
       );
     if (
-      items.some((other) =>
-        ["queued", "running", "waiting_input"].includes(other.status),
+      items.some(
+        (other) =>
+          isActiveTaskStatus(other.status) ||
+          other.status === "waiting_input",
       )
     )
       return;
   }
   if (!items.some((other) => other.runId && other.status !== "cancelled"))
     return;
-  return items.map(({ id, attempt, status }) => ({ id, attempt, status }));
+  return items.map(snapshot);
 }
 
-export function reportsFor(store: Store, conversationId: string, report: TaskReport) {
-  return report.flatMap((ref) => {
-    const task = store.get(ref.id);
-    if (
-      task?.kind !== "task" ||
-      task.conversationId !== conversationId ||
-      task.attempt !== ref.attempt ||
-      task.reportedAttempt === ref.attempt ||
-      task.status !== ref.status
-    )
-      return [];
-    const {
-      id,
-      title,
-      status,
-      progress,
-      checkpoint,
-      question,
-      result,
-      error,
-      artifacts,
-    } = task;
-    return [
-      {
-        id,
-        title,
-        status,
-        progress: progress || undefined,
-        next: checkpoint?.next || undefined,
-        question,
-        result: result?.slice(0, 8000),
-        error,
-        artifacts,
-      },
-    ];
+function currentTaskForRef(
+  store: Store,
+  conversationId: string,
+  ref: TaskReportEntry,
+) {
+  const task = store.get(ref.id);
+  if (task?.kind !== "task" || task.conversationId !== conversationId)
+    return;
+  if (task.attempt !== ref.attempt || task.status !== ref.status) return;
+  if (task.reportedAttempt === ref.attempt) return;
+  return task;
+}
+
+function reportRow(entry: TaskReportEntry) {
+  return {
+    id: entry.id,
+    title: entry.title ?? "",
+    status: entry.status,
+    progress: entry.progress || undefined,
+    next: entry.next || undefined,
+    question: entry.question ?? undefined,
+    result: entry.result?.slice(0, 8000) ?? "",
+    error: entry.error ?? undefined,
+    artifacts: entry.artifacts,
+  };
+}
+
+export function reportsFor(
+  store: Store,
+  conversationId: string,
+  report: TaskReport,
+) {
+  return report.flatMap((entry) => {
+    if (entry.title !== undefined) {
+      const task = store.get(entry.id);
+      if ((entry.conversationId ?? task?.conversationId) !== conversationId)
+        return [];
+      return [reportRow(entry)];
+    }
+    const task = currentTaskForRef(store, conversationId, entry);
+    return task ? [reportRow(snapshot(task))] : [];
   });
+}
+
+/** Filter report refs to tasks still at the same attempt and status. */
+export function deliverableReport(
+  store: Store,
+  conversationId: string,
+  report: TaskReport,
+) {
+  return report.flatMap((ref) => {
+    const task = currentTaskForRef(store, conversationId, ref);
+    return task ? [snapshot(task)] : [];
+  });
+}
+
+/** Claim valid report entries once when their message starts, persisting dedupe. */
+export function claimTaskReport(
+  store: Store,
+  conversationId: string,
+  report: TaskReport,
+) {
+  const entries = deliverableReport(store, conversationId, report);
+  if (!entries.length) return;
+  store.tx(() => {
+    for (const entry of entries)
+      store.patch(entry.id, { reportedAttempt: entry.attempt });
+  });
+  return entries;
 }
 
 export function queueReport(
@@ -138,19 +199,27 @@ export function queueReport(
   model?: string,
   effort?: string,
 ) {
-  const results = reportsFor(store, conversationId, report);
-  if (!results.length || results.length !== report.length) return;
-  if (store.queue().length > 0 && store.prefs().dailyBackground === "0") return;
+  const results = deliverableReport(store, conversationId, report);
+  if (!results.length) return;
+  if (store.queue().length > 0 && quotaLimit(store.prefs(), "dailyBackground") === 0)
+    return;
   store.once(
     key,
-    { conversationId, report },
+    {
+      conversationId,
+      report: results.map(({ id, attempt, status }) => ({
+        id,
+        attempt,
+        status,
+      })),
+    },
     () =>
       store.add(
         conversationId,
         "system",
         text,
         {
-          taskReport: report,
+          taskReport: results,
           agent,
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),

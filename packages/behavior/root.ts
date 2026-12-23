@@ -13,7 +13,7 @@ import type { Store } from "../storage/index.ts";
 import type { Node } from "./evaluator.ts";
 import { seed } from "./seed.ts";
 import { modelEntryTitle } from "./modelNames.ts";
-import { recordTree } from "./versions.ts";
+import { recordTree, treeFormat } from "./versions.ts";
 import { syncSeedTree } from "./sync.ts";
 
 export interface Entry extends Node {
@@ -122,6 +122,7 @@ export function initializeTree(s: Store) {
       root,
       limits,
       tombstones: [],
+      format: treeFormat,
       version: settings?.revision ?? 0,
       commit,
     },

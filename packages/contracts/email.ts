@@ -1,4 +1,15 @@
 import { z } from "zod";
+import type { ChannelStatusBase } from "./channels.ts";
+
+export type EmailTlsMode = "implicit" | "starttls";
+
+export const EMAIL_DEFAULT_PORTS: Record<
+  EmailTlsMode,
+  { imap: number; smtp: number }
+> = {
+  implicit: { imap: 993, smtp: 465 },
+  starttls: { imap: 143, smtp: 587 },
+};
 
 export const EMAIL_SERVERS: Record<string, { imap: string; smtp: string }> = {
   "gmail.com": { imap: "imap.gmail.com", smtp: "smtp.gmail.com" },
@@ -32,18 +43,18 @@ export function inferEmailHosts(username: string) {
   );
 }
 
-export interface EmailStatus {
-  enabled: boolean;
-  configured: boolean;
-  connected: boolean;
+export interface EmailStatus extends ChannelStatusBase {
   username: string;
   imapHost: string;
   smtpHost: string;
+  imapPort: number;
+  smtpPort: number;
+  imapTls: EmailTlsMode;
+  smtpTls: EmailTlsMode;
   folders: string[];
   drafts: string;
   passwordSource: "local" | "environment" | "none";
   lastChecked: number | null;
-  lastError?: string;
 }
 
 export const emailConfigureInput = z
@@ -52,6 +63,10 @@ export const emailConfigureInput = z
     username: z.string().trim().max(254).optional(),
     imapHost: z.string().trim().max(255).optional(),
     smtpHost: z.string().trim().max(255).optional(),
+    imapPort: z.number().int().min(1).max(65535).optional(),
+    smtpPort: z.number().int().min(1).max(65535).optional(),
+    imapTls: z.enum(["implicit", "starttls"]).optional(),
+    smtpTls: z.enum(["implicit", "starttls"]).optional(),
     password: z.string().max(512).optional(),
     folders: z.array(z.string().trim().min(1).max(200)).min(1).max(20).optional(),
     drafts: z.string().trim().min(1).max(200).optional(),

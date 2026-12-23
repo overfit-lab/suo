@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Guard } from "../contracts/tree.ts";
 import type { Store } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 import { retiredSeedNodeIds, seed } from "./seed.ts";
-import { recordTree } from "./versions.ts";
+import { recordTree, treeFormat } from "./versions.ts";
 
 function* walk(entry: Entry): Generator<Entry> {
   yield entry;
@@ -40,7 +41,9 @@ function addMissing(root: Entry, fresh: Entry, tombstones: Set<string>) {
       const children = group.children!;
       const next = builtin
         .slice(position + 1)
-        .map((sibling) => children.findIndex((child) => child.id === sibling.id))
+        .map((sibling) =>
+          children.findIndex((child) => child.id === sibling.id),
+        )
         .find((index) => index >= 0);
       const index = next ?? children.length;
       const tail = group.customStart === children.length;
@@ -57,31 +60,102 @@ function addMissing(root: Entry, fresh: Entry, tombstones: Set<string>) {
   return changed;
 }
 
-function refreshDefaults(root: Entry, fresh: Entry) {
-  const current = [...walk(root)].find((entry) => entry.id === "default_notice");
-  const latest = [...walk(fresh)].find((entry) => entry.id === "default_notice");
-  const legacy = ["approval.created", "feed.new_item", "email.message"];
-  if (
-    !current ||
-    !latest ||
-    !legacy.some((kind) => JSON.stringify(current.when).includes(kind))
-  )
-    return false;
+const retiredNoticeKinds = new Set([
+  "approval.created",
+  "feed.new_item",
+  "email.message",
+]);
+
+function oldNoticeGuard(guard: Guard | undefined): boolean {
+  if (!guard || typeof guard !== "object") return false;
+  if ("path" in guard)
+    return (
+      guard.path === "event.kind" &&
+      (guard.op === "eq" || guard.op === "ne") &&
+      retiredNoticeKinds.has(String(guard.value))
+    );
+  if ("not" in guard) return oldNoticeGuard(guard.not);
+  const children = "all" in guard ? guard.all : guard.any;
+  return Array.isArray(children) && children.some(oldNoticeGuard);
+}
+
+// Earlier seeds suppressed individual event kinds in default_notice.when.
+function migrateNoticeGuard(root: Entry, fresh: Entry) {
+  const current = [...walk(root)].find(
+    (entry) => entry.id === "default_notice",
+  );
+  const latest = [...walk(fresh)].find(
+    (entry) => entry.id === "default_notice",
+  );
+  if (!current || !latest || !oldNoticeGuard(current.when)) return false;
   current.when = structuredClone(latest.when) as Guard;
   return true;
 }
 
-// Bring a stored tree up to the built-in nodes of the running release.
+export function migrateLearning(root: Entry, fresh: Entry) {
+  const defaults = new Map([...walk(fresh)].map((entry) => [entry.id, entry]));
+  const current = new Map([...walk(root)].map((entry) => [entry.id, entry]));
+  const branch = current.get("learning_evolution");
+  const previous = {
+    all: [
+      {
+        all: [
+          { path: "busy", op: "eq", value: false },
+          { path: "pendingWork", op: "eq", value: false },
+        ],
+      },
+      { path: "quiet", op: "eq", value: false },
+    ],
+  };
+  let changed = false;
+  if (branch && isDeepStrictEqual(branch.when, previous)) {
+    branch.when = defaults.get(branch.id)?.when;
+    changed = true;
+  }
+  const consolidation = current.get("consolidation");
+  if (consolidation && !consolidation.requires) {
+    consolidation.requires = defaults.get(consolidation.id)?.requires;
+    consolidation.when ??= defaults.get(consolidation.id)?.when;
+    changed = true;
+  }
+  const review = current.get("quiet_review");
+  const guard = review?.when;
+  if (
+    !review ||
+    !guard ||
+    !("path" in guard) ||
+    guard.path !== "learning.turns" ||
+    guard.op !== "gt" ||
+    guard.value !== 0
+  )
+    return changed;
+  review.when = defaults.get(review.id)?.when;
+  return true;
+}
+
 export function syncSeedTree(s: Store, settings: Record<string, any>) {
   const root = structuredClone(settings.root) as Entry;
   const fresh = seed();
   const tombstones = new Set<string>(settings.tombstones ?? []);
+  const format = Number(settings.format ?? 0);
+  const upgrading = format < treeFormat;
   const changes = [
     dropRetired(root),
     addMissing(root, fresh, tombstones),
-    refreshDefaults(root, fresh),
+    migrateNoticeGuard(root, fresh),
+    upgrading && migrateLearning(root, fresh),
   ];
-  if (!changes.some(Boolean)) return;
+  const changed = changes.some(Boolean);
+  if (!changed && !upgrading) return;
+  if (!changed) {
+    s.put(
+      "treeSettings",
+      { ...settings, format: treeFormat },
+      "bot_tree",
+      settings.revision,
+    );
+    return;
+  }
   const { limits } = settings;
   const version = (settings.version ?? 0) + 1;
   const commit = recordTree(
@@ -95,7 +169,7 @@ export function syncSeedTree(s: Store, settings: Record<string, any>) {
     {
       root,
       limits,
-      format: 2,
+      format: treeFormat,
       tombstones: [...tombstones],
       version,
       commit,

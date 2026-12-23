@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { labelOf } from "../../../packages/contracts/labels.ts";
+import { parseBackend } from "../../../packages/contracts/models.ts";
 import { api } from "./api";
+import { queryKeys } from "./queryKeys";
 import { useBackendControls } from "./useBackendControls";
 import { Label } from "./components/ui/label";
 import {
@@ -9,8 +11,9 @@ import {
 } from "./components/ui/native-select";
 
 export function agentTitle(value: string) {
-  return value.startsWith("pi/")
-    ? `${value.split("/")[1]} · ${labelOf(value)}`
+  const parsed = parseBackend(value);
+  return parsed.transport === "pi" && parsed.provider
+    ? `${parsed.provider} · ${labelOf(value)}`
     : labelOf(value);
 }
 
@@ -37,7 +40,7 @@ export function AgentField({
 }) {
   const background = trigger !== "message.received";
   const { data = [], isLoading } = useQuery({
-    queryKey: ["agents", background],
+    queryKey: queryKeys.agents(background),
     queryFn: () => api<string[]>(`agents?background=${background}`),
   });
   const controls = useBackendControls(value || "", model || "", effort || "");

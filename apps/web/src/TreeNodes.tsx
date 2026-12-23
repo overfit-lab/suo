@@ -5,14 +5,8 @@ import {
   describeGuard,
   type ConditionResources,
 } from "./treeConditions";
-import {
-  branches,
-  modifiers,
-  actionsFor,
-  stopTargetIds,
-  type Phase,
-} from "../../../packages/contracts/behavior";
-export { branches, modifiers };
+import { stopTargetIds, type TriggerPhase } from "../../../packages/contracts/behavior";
+import { allowedNodeTypes, isNodeFieldAllowed } from "../../../packages/contracts/nodes";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -26,19 +20,31 @@ import { type Item } from "./api";
 import { describeSkillBinding, formatSkillSummary } from "./treeSkillBinding";
 import { AgentField, agentTitle } from "./AgentField";
 import { ConditionLeafEditor } from "./TreeConditionLeaf";
-export function nodeTypes(phase: Phase) {
+import {
+  nodeLimits,
+  parallelPolicies,
+  type ParallelPolicy,
+} from "./treeNodeModel";
+
+const parallelPolicyNames: Record<ParallelPolicy, string> = {
+  all: "全部通过",
+  any: "至少一个通过",
+  collect: "等待全部结束",
+};
+
+export function nodeTypes(phase: TriggerPhase) {
   return Object.fromEntries(
-    [...branches, ...modifiers, "condition", ...actionsFor[phase]].map(
-      (type) => [type, nodeKinds[type].name],
-    ),
+    allowedNodeTypes(phase).map((type) => [type, nodeKinds[type].name]),
   );
 }
+
 export const states: Record<string, string> = {
   cancelled: "已停止",
   success: "通过",
   failure: "未通过",
   unknown: "缺少信息",
 };
+
 export const options = (
   names: Record<string, string>,
   ids: readonly string[] = Object.keys(names),
@@ -48,6 +54,7 @@ export const options = (
       {names[value] ?? value}
     </NativeSelectOption>
   ));
+
 export function summary(
   node: Node,
   skills: Item[],
@@ -72,12 +79,11 @@ export function summary(
         limits,
         resources,
       );
-    case "parallel":
-      return node.policy === "any"
-        ? "至少一个通过"
-        : node.policy === "collect"
-          ? "等待全部结束"
-          : "全部通过";
+    case "parallel": {
+      const policy =
+        parallelPolicies.find((item) => item === node.policy) ?? "all";
+      return parallelPolicyNames[policy];
+    }
     case "retry":
       return `最多 ${node.count ?? 1} 次`;
     case "timeout":
@@ -94,40 +100,7 @@ export function summary(
       );
   }
 }
-export function createNode(
-  type: string,
-  phase: string,
-  previous?: Node,
-  trigger?: string,
-): Node {
-  const conditionDefault =
-    trigger === "schedule.due"
-      ? { path: "event.scheduleId", op: "eq", value: "" }
-      : trigger === "clock.tick"
-        ? { path: "busy", op: "eq", value: false }
-        : phase.includes("action")
-          ? { path: "action.name", op: "eq", value: "" }
-          : { path: "event.text", op: "contains", value: "" };
-  const defaults: Record<string, object> = {
-    condition: conditionDefault,
-    remind: { template: "" },
-    message: { template: "" },
-    inject: { template: "" },
-    agent: { reason: "" },
-    parallel: { policy: "all" },
-    cooldown: { seconds: 60 },
-    timeout: { seconds: 60 },
-    retry: { count: 1 },
-  };
-  const node: Node = { type, ...defaults[type] };
-  if (branches.includes(type) || modifiers.includes(type))
-    node.children = previous
-      ? branches.includes(type) && branches.includes(previous.type)
-        ? previous.children
-        : [previous]
-      : [createNode("condition", phase, undefined, trigger)];
-  return node;
-}
+
 export function NodeFields({
   node,
   phase,
@@ -214,19 +187,18 @@ export function NodeFields({
             value={node.policy || "all"}
             onChange={(event) => patch({ policy: event.target.value })}
           >
-            <NativeSelectOption value="any">至少一个通过</NativeSelectOption>
-            <NativeSelectOption value="all">全部通过</NativeSelectOption>
-            <NativeSelectOption value="collect">
-              等待全部结束
-            </NativeSelectOption>
+            {options(parallelPolicyNames, parallelPolicies)}
           </NativeSelect>
         </Label>
       );
     case "retry":
     case "timeout":
     case "cooldown": {
-      const retry = node.type === "retry",
-        key = retry ? "count" : "seconds";
+      const retry = node.type === "retry";
+      const key = retry ? "count" : "seconds";
+      const min = retry ? nodeLimits.retryMin : nodeLimits.secondsMin;
+      const max = retry ? nodeLimits.retryMax : nodeLimits.secondsMax;
+      const fallback = retry ? 1 : 60;
       return (
         <Label>
           {retry
@@ -236,17 +208,16 @@ export function NodeFields({
               : "冷却秒数"}
           <Input
             type="number"
-            min={1}
-            max={retry ? 3 : undefined}
-            value={String(node[key] ?? (retry ? 1 : 60))}
-            onValueChange={(nextValue) =>
+            min={min}
+            max={max}
+            value={String(node[key] ?? fallback)}
+            onValueChange={(nextValue) => {
+              const parsed = Number(nextValue);
+              if (!Number.isFinite(parsed)) return;
               patch({
-                [key]: Math.max(
-                  1,
-                  Math.min(retry ? 3 : Infinity, Math.floor(Number(nextValue))),
-                ),
-              })
-            }
+                [key]: Math.max(min, Math.min(max, Math.floor(parsed))),
+              });
+            }}
           />
         </Label>
       );
@@ -315,7 +286,7 @@ export function NodeFields({
               />
             </Label>
           )}
-          {node.type === "remind" && (
+          {isNodeFieldAllowed(node.type, "titleTemplate") && (
             <Label>
               提醒标题（选填）
               <Input

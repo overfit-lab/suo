@@ -9,13 +9,13 @@ import { htmlToMarkdown } from "./webMarkdown.ts";
 import { z } from "zod";
 import { ensure, Problem } from "../storage/index.ts";
 import type { Credentials } from "../storage/credentials.ts";
+import {
+  searchProviderIds,
+  searchProviders,
+} from "../contracts/web.ts";
+import { prefValue, webRoute } from "../contracts/settings.ts";
 
-const searchKeys = {
-  tavily: "TAVILY_API_KEY",
-  brave: "BRAVE_API_KEY",
-  exa: "EXA_API_KEY",
-} as const;
-export const searchService = z.enum(["tavily", "brave", "exa"]);
+export const searchService = z.enum(searchProviderIds);
 type Service = z.infer<typeof searchService>;
 export class Search {
   readonly credentials: Credentials;
@@ -25,14 +25,14 @@ export class Search {
   key(service: Service) {
     return (
       this.credentials.get("search." + service) ||
-      process.env[searchKeys[service]]
+      process.env[searchProviders[service].env]
     );
   }
   services() {
-    return searchService.options.map((id) => ({
+    return searchProviderIds.map((id) => ({
       id,
       local: !!this.credentials.get("search." + id),
-      environment: !!process.env[searchKeys[id]],
+      environment: !!process.env[searchProviders[id].env],
     }));
   }
   provider(setting: string) {
@@ -295,19 +295,22 @@ export function webPolicy(
   allowWeb?: boolean,
 ) {
   const pi = capabilities(backend).localTools;
-  const search = pi ? "suo" : (prefs[`web.${backend}.search`] ?? "native");
-  const browser = pi ? "suo" : (prefs[`web.${backend}.browser`] ?? "native");
+  const search = pi ? "suo" : webRoute(prefs, backend, "search");
+  const browser = pi ? "suo" : webRoute(prefs, backend, "browser");
   return {
     search:
-      allowWeb === false || prefs["search.provider"] === "off" ? "off" : search,
+      allowWeb === false ||
+      prefValue(prefs, "search.provider") === "off"
+        ? "off"
+        : search,
     browser:
       allowWeb === false ||
-      (browser === "suo" && prefs["web.browser"] === "off")
+      (browser === "suo" && prefValue(prefs, "web.browser") === "off")
         ? "off"
         : browser,
     fetch:
       allowWeb !== false &&
-      prefs["web.fetch"] === "on" &&
+      prefValue(prefs, "web.fetch") === "on" &&
       (pi || browser === "suo"),
   };
 }

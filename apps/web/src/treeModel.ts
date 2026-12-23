@@ -55,6 +55,24 @@ export function nodeId(draft: Draft, path: number[]) {
   return [draft.id ?? "preview", ...path].join(".");
 }
 
+function ruleDraft(rule: Item): Draft {
+  return {
+    id: rule.id,
+    revision: rule.revision,
+    version: rule.version,
+    enabled: rule.enabled,
+    disabledReason: rule.disabledReason,
+    title: rule.title,
+    spec: rule.spec,
+  };
+}
+
+const builtinNames: Record<string, string> = builtinNodeNames;
+
+function builtinEntryName(id: string) {
+  return Object.hasOwn(builtinNames, id) ? builtinNames[id] : undefined;
+}
+
 export function buildTree(
   definition: Definition,
   skills: Item[],
@@ -90,15 +108,11 @@ export function buildTree(
   }
   function entryItem(entry: Entry): TreeItem {
     if (entry.rule)
-      return custom(
-        entry.rule as unknown as Draft,
-        entry.enabled,
-        entry.requires,
-      );
+      return custom(ruleDraft(entry.rule), entry.enabled, entry.requires);
     const { type, description } = entry;
     return {
       id: entry.id,
-      title: entry.title ?? builtinNodeNames[entry.id as keyof typeof builtinNodeNames] ?? nodeKinds[type].name,
+      title: entry.title ?? builtinEntryName(entry.id) ?? nodeKinds[type].name,
       detail:
         description ||
         (entry.mount ? descriptions[entry.mount] : nodeKinds[type].description),
@@ -154,7 +168,9 @@ export function buildTree(
   }
   index(root);
   const totals = summarizeTree(root);
-  const customCount = [...byId.values()].filter((node) => node.draft).length;
+  const customCount = [...byId.values()].filter(
+    (node) => node.draft && !node.path?.length,
+  ).length;
   return { root, byId, ...totals, customCount };
 }
 export type Model = ReturnType<typeof buildTree>;
@@ -190,12 +206,24 @@ export function projectTree(
       `${item.title} ${nodeKinds[item.type].name} ${item.detail} ${item.draft?.spec.on ?? ""}`
         .toLowerCase()
         .includes(query);
-    const children = item.children?.map(project).filter((child) => !!child);
-    const keep = reveal.has(item.id) || item.preview || children?.length;
+    const children = item.children
+      ?.map(project)
+      .filter((child): child is TreeItem => !!child);
+    const keep = reveal.has(item.id) || item.preview || !!children?.length;
     if (query && !match && !keep) return;
     if (custom && !query && !item.draft && !keep) return;
-    if (!reveal.has(item.id) && children?.length && folds.has(item.id))
-      return { ...item, folded: item.subtree!.total - 1, children: undefined };
+    if (
+      !query &&
+      !reveal.has(item.id) &&
+      children?.length &&
+      folds.has(item.id)
+    )
+      return {
+        ...item,
+        match,
+        folded: (item.subtree?.total ?? item.children?.length ?? 1) - 1,
+        children: undefined,
+      };
     return { ...item, match, children };
   }
   return project(model.root);

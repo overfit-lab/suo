@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fixture } from "./fixture.ts";
 import { QqRateLimiter } from "../apps/server/qq-limiter.ts";
 import { chunkText, QQ_TEXT_LIMIT } from "../apps/server/qq-chunk.ts";
 import {
@@ -377,4 +378,44 @@ test("QQ rejects C2C messages whose reply target belongs to another account or r
       null,
     );
   }
+});
+
+
+test("QQ rate limiter persists passive counts and enforces active per-recipient and daily limits", (ctx) => {
+  const { core } = fixture(ctx);
+  const start = 1_800_000_000_000;
+  let clock = start;
+  const limits = { activePerMinutePerUser: 2, activePerDayPerUser: 3 };
+  const send = (
+    limiter: QqRateLimiter,
+    openid: string,
+    input: { msgId?: string; receivedAt?: number; allowActive?: boolean },
+  ) => {
+    const plan = limiter.plan(openid, input, clock);
+    if (plan.allowed) limiter.commit(plan, openid, clock);
+    return plan;
+  };
+  const first = new QqRateLimiter({ store: core.s, now: () => clock, limits });
+  assert.equal(send(first, "u", { msgId: "m1", receivedAt: start }).passive, true);
+  assert.equal(send(first, "u", { msgId: "m1", receivedAt: start }).passive, true);
+
+  const second = new QqRateLimiter({ store: core.s, now: () => clock, limits });
+  assert.equal(send(second, "u", { msgId: "m1", receivedAt: start }).passive, true);
+  assert.equal(send(second, "u", { msgId: "m1", receivedAt: start }).passive, true);
+  const exhausted = second.plan("u", { msgId: "m1", receivedAt: start }, clock);
+  assert.equal(exhausted.allowed, false);
+  assert.match(exhausted.reason || "", /上限/);
+
+  assert.equal(send(second, "u", { allowActive: true }).passive, false);
+  assert.equal(send(second, "u", { allowActive: true }).passive, false);
+  const perMinute = second.plan("u", { allowActive: true }, clock);
+  assert.equal(perMinute.allowed, false);
+  assert.match(perMinute.reason || "", /每分钟/);
+  clock += 60_000;
+  assert.equal(send(second, "u", { allowActive: true }).passive, false);
+  const perDay = second.plan("u", { allowActive: true }, clock);
+  assert.equal(perDay.allowed, false);
+  assert.match(perDay.reason || "", /每日/);
+  clock += 86_400_000;
+  assert.equal(send(second, "u", { allowActive: true }).allowed, true);
 });

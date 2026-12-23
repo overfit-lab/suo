@@ -3,21 +3,11 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { z } from "zod";
+import {
+  adapterDescriptors,
+  adapterIdForExecutable,
+} from "./adapters.ts";
 
-const nativeCommands: Record<string, string[]> = {
-  gemini: ["gemini", "--acp"],
-  opencode: ["opencode", "acp"],
-  cursor: ["cursor-agent", "acp"],
-  antigravity: ["agy", "acp"],
-  copilot: ["copilot", "--acp"],
-  qwen: ["qwen", "--acp"],
-  kiro: ["kiro-cli", "acp"],
-  kimi: ["kimi", "acp"],
-  grok: ["grok", "agent", "stdio"],
-  goose: ["goose", "acp"],
-  cline: ["cline", "--acp"],
-  kilo: ["kilo", "acp"],
-};
 const overrides = z.record(
   z
     .string()
@@ -46,12 +36,13 @@ export function discoverAdapters(
 ) {
   const paths = new Map<string, string>();
   const configured = overrides.parse(JSON.parse(custom));
-  const names = new Set(
-    [...Object.values(nativeCommands), ...Object.values(configured)].map(
-      (command) => command[0],
-    ),
-  );
-  names.add("antigravity");
+  const names = new Set<string>(["antigravity"]);
+  for (const entry of adapterDescriptors) {
+    names.add(entry.executable);
+    for (const alias of entry.aliases ?? []) names.add(alias);
+    if (entry.fallback) names.add(entry.fallback.executable);
+  }
+  for (const command of Object.values(configured)) names.add(command[0]);
   const adapters: Record<string, string[]> = Object.create(null);
   for (const directory of new Set(directories.filter(isAbsolute))) {
     let entries: string[];
@@ -72,24 +63,17 @@ export function discoverAdapters(
       if (executable(path)) paths.set(name, path);
     }
   }
-  for (const [id, [name, ...args]] of Object.entries(nativeCommands)) {
-    const path = paths.get(name);
-    if (path) adapters[id] = [path, ...args];
+  for (const entry of adapterDescriptors) {
+    const path = paths.get(entry.executable);
+    if (path) adapters[entry.id] = [path, ...entry.args];
+    else if (entry.fallback) {
+      const fallback = paths.get(entry.fallback.executable);
+      if (fallback) adapters[entry.id] = [fallback, ...entry.fallback.args];
+    }
   }
-  if (!adapters.antigravity && paths.has("antigravity"))
-    adapters.antigravity = [
-      paths.get("antigravity")!,
-      "acp",
-      "--process-per-session",
-    ];
   for (const [name, path] of paths) {
     if (!name.endsWith("-acp")) continue;
-    const id =
-      name === "codex-acp"
-        ? "codex"
-        : ["claude-agent-acp", "claude-acp"].includes(name)
-          ? "claude"
-          : name;
+    const id = adapterIdForExecutable(name) ?? name;
     adapters[id] ??= [path];
   }
   for (const [id, [name, ...args]] of Object.entries(configured)) {

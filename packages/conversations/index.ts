@@ -9,6 +9,8 @@ import {
 } from "../contracts/index.ts";
 import { defaultPermission, permissionValues } from "../contracts/permissions.ts";
 import { defaultProjectId } from "../contracts/project.ts";
+import { isTerminalTaskStatus } from "../contracts/tasks.ts";
+import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import type { Memory } from "../memory/index.ts";
 import type { Workspaces } from "../workspaces/index.ts";
@@ -253,15 +255,6 @@ export class Conversations {
     return updated;
   }
 
-  createIsolatedForTask(project: Item, taskId: string): WorkspaceRef {
-    const shared = this.workspaces.ensureShared(project);
-    return this.workspaces.createIsolated(
-      project,
-      { type: "task", id: taskId },
-      shared,
-    );
-  }
-
   remove(id: string, rev?: number) {
     const conversation = this.s.need(id, "conversation");
     ensure(id !== "main", "This conversation cannot be deleted", 409);
@@ -269,10 +262,10 @@ export class Conversations {
     ensure(
       !this.s
         .all("task", id)
-        .some(
-          (task) =>
-            !["completed", "failed", "cancelled"].includes(task.status),
-        ) &&
+        .some((task) => !isTerminalTaskStatus(String(task.status))) &&
+        !this.s
+          .all("run", id)
+          .some((run) => ["queued", "running"].includes(String(run.status))) &&
         !this.s
           .all("approval", id)
           .some((approval) => approval.status === "pending") &&
@@ -286,6 +279,8 @@ export class Conversations {
       409,
     );
     const files = this.s.all("file", id);
+    const taskIds = this.s.all("task", id).map((task) => task.id);
+    const runIds = this.s.all("run", id).map((run) => run.id);
     this.s.tx(() => {
       for (const row of this.s.all("conversation")) {
         if (row.parentId === id) this.s.patch(row.id, { parentId: null });
@@ -295,8 +290,13 @@ export class Conversations {
       invalidateSessions(this.s, id);
       this.s.db.prepare("DELETE FROM messages WHERE conversation=?").run(id);
       this.s.db.prepare("DELETE FROM items WHERE conversation=?").run(id);
+      this.s.emit("conversation.deleted", id, id);
     });
     this.memory.removeConversation(id);
+    for (const taskId of taskIds)
+      finalizeOwnerWorkspaces(this, { type: "task", id: taskId });
+    for (const runId of runIds)
+      finalizeOwnerWorkspaces(this, { type: "run", id: runId });
     for (const file of files) rmSync(this.path(file.id), { force: true });
   }
 

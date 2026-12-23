@@ -1,6 +1,7 @@
 import { DateTime, IANAZone } from "luxon";
+import { defaultTimezone } from "../contracts/settings.ts";
 
-export const defaultTimezone = "Asia/Shanghai";
+export { defaultTimezone };
 
 export function resolveTimezone(timezone?: string) {
   return timezone && (timezone === "UTC" || IANAZone.isValidZone(timezone))

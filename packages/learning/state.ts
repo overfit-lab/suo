@@ -39,17 +39,38 @@ export function writable(s: Store, conversation: Item) {
   );
 }
 
-export function watchLearningSettings(s: Store) {
-  s.events.on("event", ({ type, ref }: { type: string; ref: string }) => {
-    if (
-      ref !== "bot_tree" &&
-      ref !== "preferences" &&
-      type !== "provider.updated"
-    )
-      return;
-    for (const state of s.byStatus("learningState", "waiting"))
-      s.patch(state.id, { status: "pending", at: 0, attempts: 0 });
-  });
+export function mergeIds(
+  older: string[],
+  newer: string[],
+  kind: "turns" | "memories",
+) {
+  return [...new Set([...older, ...newer].reverse())]
+    .reverse()
+    .slice(-thresholdFields[kind].max);
+}
+
+export function saveState(
+  s: Store,
+  conversation: { id: string; projectId?: string },
+  changes: Record<string, unknown>,
+) {
+  const id = learningStateId(conversation.id, conversation.projectId);
+  const state = {
+    runs: [] as string[],
+    reviewRuns: [] as string[],
+    changes: [] as string[],
+    ...s.get(id),
+    ...changes,
+    conversationId: conversation.id,
+    project: conversation.projectId,
+  };
+  const pending =
+    state.runs.length || state.reviewRuns.length || state.changes.length;
+  return s.put(
+    "learningState",
+    { ...state, status: pending ? "pending" : "waiting" },
+    id,
+  );
 }
 
 export function rememberTurn(s: Store, message: Message, run: Item) {
@@ -78,26 +99,16 @@ export function rememberTurn(s: Store, message: Message, run: Item) {
       .get(conversation.id, run.id)
   )
     return;
-  const scope = "all";
-  const id = learningStateId(conversation.id, conversation.projectId, scope);
-  const old = s.get(id);
-  const runs = [...(old?.runs ?? []), run.id].slice(
-    -thresholdFields.turns.max,
-  );
-  s.put(
-    "learningState",
-    {
-      conversationId: conversation.id,
-      project: conversation.projectId,
-      scope,
-      runs,
-      reviewPending: true,
-      status: "pending",
-      attempts: 0,
-      at: 0,
-    },
-    id,
-  );
+  const old = s.get(learningStateId(conversation.id, conversation.projectId));
+  if (old?.latestRun === run.id) return;
+  return saveState(s, conversation, {
+    latestRun: run.id,
+    settledAt: Date.now(),
+    runs: mergeIds(old?.runs ?? [], [run.id], "turns"),
+    reviewRuns: mergeIds(old?.reviewRuns ?? [], [run.id], "turns"),
+    quiet_review: undefined,
+    dreaming: undefined,
+  });
 }
 
 export function rememberChange(
@@ -111,27 +122,11 @@ export function rememberChange(
     !sources(s, conversationId).includes("memory")
   )
     return;
-  const scope = ["conversation"];
-  const id = learningStateId(
-    conversation.id,
-    conversation.projectId,
-    scope,
-  );
-  const changes = new Set<string>(s.get(id)?.changes);
-  changes.add(memory);
-  s.put(
-    "learningState",
-    {
-      conversationId: conversation.id,
-      project: conversation.projectId,
-      scope,
-      changes: [...changes].slice(-thresholdFields.memories.max),
-      status: "pending",
-      at: 0,
-      attempts: 0,
-    },
-    id,
-  );
+  const old = s.get(learningStateId(conversation.id, conversation.projectId));
+  saveState(s, conversation, {
+    changes: mergeIds(old?.changes ?? [], [memory], "memories"),
+    dreaming: undefined,
+  });
 }
 
 export function visibleTurns(

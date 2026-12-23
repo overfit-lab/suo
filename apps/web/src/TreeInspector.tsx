@@ -7,7 +7,7 @@ import {
   type Limits,
   type Threshold,
 } from "../../../packages/contracts/learning";
-import type { BuiltinSkill } from "../../../packages/contracts/tree";
+import { isBuiltinSkillId } from "../../../packages/contracts/tree.ts";
 import {
   builtinSkillNames,
   providerNames,
@@ -19,7 +19,7 @@ import { Label } from "./components/ui/label";
 import { Switch } from "./components/ui/switch";
 import { TreeAddEntryForm, TreeEntryForm } from "./TreeEntryForm";
 import { TreeNodeForm } from "./TreeNodeForm";
-import { TriggerConditions } from "./TreePolicy";
+import { TriggerConditions } from "./TreeConditionEditor";
 import { nodeKinds } from "./treeKinds";
 import { TreeNodeIcon } from "./TreeSymbols";
 import { activityText } from "./treeActivity";
@@ -234,8 +234,9 @@ export function TreeInspector({
               {entry.builtin && (
                 <p>
                   内置能力：
-                  {builtinSkillNames[entry.builtin as BuiltinSkill] ??
-                    entry.builtin}
+                  {isBuiltinSkillId(entry.builtin)
+                    ? builtinSkillNames[entry.builtin]
+                    : entry.builtin}
                 </p>
               )}
             </section>

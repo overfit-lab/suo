@@ -21,6 +21,7 @@ import {
   createRegistry,
   defineExtension,
   defineTool,
+  type Storage,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -29,6 +30,12 @@ import { resultLimit } from "../tools/pages.ts";
 import { webPolicy } from "../tools/web.ts";
 import { renderTurn, systemPrompt } from "./prompt.ts";
 import { replay, assistantText } from "./transcript.ts";
+import { waitForPiInputs } from "./piSteering.ts";
+import { replyOutput } from "./replyOutput.ts";
+import {
+  classifySessionResumeError,
+  SessionIncompatibleError,
+} from "./session.ts";
 import type { Request, Runtimes } from "./index.ts";
 
 function isImageOutput(value: unknown): value is {
@@ -48,7 +55,7 @@ function provider(
   models: Models,
   apiKey: string,
   req: Request,
-  delta: (text: string) => void,
+  delta: Request["delta"],
   guard: ReturnType<typeof requestGuard>,
 ) {
   const wrapped: Models = Object.create(models);
@@ -80,9 +87,9 @@ function provider(
         let streamed = false;
         overflow = false;
         for await (const event of events) {
-          if (event.type === "text_delta") {
+          if (event.type === "text_delta" && event.delta) {
+            delta(event.delta, !streamed);
             streamed = true;
-            delta(event.delta);
           }
           if (
             event.type === "error" &&
@@ -247,11 +254,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
   ensure(!req.selection?.effort || thinkingLevel, "The current model does not support this reasoning effort");
   const key = runtime.key(name);
   ensure(key, "Configure the model API key in settings");
-  let output = "";
-  const delta = (text: string) => {
-    output += text;
-    req.delta(text);
-  };
+  const output = replyOutput(req.delta);
   const tools = toolsFor(req);
   const binding = req.session;
   const path = binding && join(binding.directory, "pi.sqlite");
@@ -271,46 +274,50 @@ export async function runPi(runtime: Runtimes, req: Request) {
     );
     const current = renderTurn(data, req.input, model.contextWindow);
     const guard = requestGuard(req, current, model.contextWindow, write);
-    const client = provider(models, key, req, delta, guard);
-    const storage = path
-      ? await openNodeSqliteStorage(path)
-      : new MemoryStorage();
+    const client = provider(models, key, req, output.append, guard);
+    let storage: Storage | undefined;
     let harness: Harness | undefined;
     try {
+      storage = path
+        ? await openNodeSqliteStorage(path)
+        : new MemoryStorage();
       harness = await Harness.open(
         storage,
         {
           models: client.models,
           registry: tools.registry,
-          settings: { toolExecution: "sequential" },
+          settings: { toolExecution: "sequential", afterFailedRun: "withdraw" },
         },
         context,
       );
       const root = await harness.root(context);
-      if (resume)
-        ensure(
-          binding?.previous === String(root.id) &&
-            (await root.context(context)).entries.length,
-          "Chat history must be reloaded",
-        );
+      if (resume) {
+        const entries = (await root.context(context)).entries;
+        if (binding?.previous !== String(root.id) || !entries.length)
+          throw new SessionIncompatibleError();
+      }
       return { root, harness, guard, client, current, data };
     } catch (error) {
       guard.dispose();
       if (harness) await harness.close(context);
-      else await storage.close(context);
+      else if (storage) await storage.close(context);
       throw error;
     }
   };
-  const { root, harness, guard, client, current, data } =
-    path && binding?.previous && existsSync(path)
-      ? await open(true).catch(() => {
-          req.signal.throwIfAborted();
-          for (const suffix of ["", "-shm", "-wal", "-journal"])
-            rmSync(path + suffix, { force: true });
-          return open(false);
-        })
-      : await open(false);
-  const pending = new Set<Promise<void>>();
+  const opened = await (async () => {
+    if (!(path && binding?.previous && existsSync(path))) return open(false);
+    try {
+      return await open(true);
+    } catch (error) {
+      const failure = classifySessionResumeError(error, req.signal);
+      if (failure === "aborted") throw req.signal.reason ?? error;
+      if (failure === "transient") throw error;
+      for (const suffix of ["", "-shm", "-wal", "-journal"])
+        rmSync(path + suffix, { force: true });
+      return open(false);
+    }
+  })();
+  const { root, harness, guard, client, current, data } = opened;
   try {
     await root.configure(
       {
@@ -337,27 +344,13 @@ export async function runPi(runtime: Runtimes, req: Request) {
     };
     req.signal.addEventListener("abort", stop, { once: true });
     if (req.signal.aborted) stop();
-    req.onSteer?.((text, consumed) => {
-      const admitted = root
-        .submit(
-          {
-            type: "input",
-            content: text,
-            whenBusy: "steer",
-            whenIdle: "reject",
-          },
-          context,
-        )
-        .then(async (steer) => {
-          const status = await steer.wait(context);
-          if (status.status === "done") consumed();
-        })
-        .catch(() => {});
-      pending.add(admitted);
-    });
     try {
-      const result = await submission.wait(context);
-      await Promise.all(pending);
+      const result = await waitForPiInputs(
+        harness,
+        root,
+        submission,
+        req.onSteer,
+      );
       req.signal.throwIfAborted();
       if (result.status !== "done") {
         const error = client.error() ?? new Error(result.reason);
@@ -365,7 +358,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
           binding.opened(String(root.id));
         throw error;
       }
-      ensure(output, "Model returned no text");
+      ensure(output.text, "Model returned no text");
       if (binding && req.context.source === "worker")
         binding.opened(String(root.id));
       else if (binding && result.type === "input") {
@@ -393,7 +386,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
         }
         binding.opened(String(root.id));
       }
-      return output;
+      return output.text;
     } finally {
       req.signal.removeEventListener("abort", stop);
     }

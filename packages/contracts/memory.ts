@@ -1,0 +1,76 @@
+import { z } from "zod";
+
+export const memoryEntryChars = 2000;
+
+export const memoryScopes = z
+  .enum(["private", "project", "conversation", "scoped"])
+  .describe("conversation, project, private or scoped");
+
+export const memoryKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[^\p{C}:]+$/u);
+
+export const memoryBodySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (text) => Array.from(text).length <= memoryEntryChars,
+    `Memory must be at most ${memoryEntryChars} characters`,
+  );
+
+export const readOffset = (max?: number) => {
+  const base = z.number().int().nonnegative();
+  const field = (max === undefined ? base : base.max(max))
+    .default(0)
+    .describe("Read offset");
+  return field;
+};
+
+export const includeArchive = z
+  .boolean()
+  .default(true)
+  .describe("Include archived");
+
+export const memoryInput = {
+  title: memoryBodySchema,
+  key: memoryKeySchema.optional(),
+  scope: memoryScopes.optional(),
+};
+
+export const queryInput = {
+  query: z
+    .string()
+    .trim()
+    .max(500)
+    .default("")
+    .describe("Keywords; empty lists index"),
+  includeArchive,
+  offset: readOffset(),
+  limit: z.number().int().min(1).max(100).default(20),
+};
+
+export const memoryStatus = z.enum(["confirmed", "proposed", "archived"]);
+export type MemoryStatus = z.infer<typeof memoryStatus>;
+
+export const memoryQueryInput = {
+  ...queryInput,
+  status: memoryStatus.optional(),
+};
+
+export const memoryPageSchema = z.object(memoryQueryInput);
+export const memoryRecallSchema = z.object(queryInput);
+export const memoryAddSchema = z.object(memoryInput);
+
+const hotBudget = 2000;
+export const memoryHotLimits = {
+  budget: hotBudget,
+  pinnedCap: hotBudget,
+  indexBudget: 1000,
+  noticeLimit: 8,
+  recallBoostMs: 6 * 3600_000,
+  maxRecallBoost: 20,
+} as const;

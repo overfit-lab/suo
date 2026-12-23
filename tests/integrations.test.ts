@@ -164,7 +164,7 @@ test("a long conversation delivers the final answer after repeated tool calls an
   assert.equal(core.s.byStatus("operation", "completed").length, 36);
 });
 
-test("Pi appends steering to the running conversation and accounts for both requests", async (ctx) => {
+test("Pi handles further steering while answering a previous steer in the same turn", async (ctx) => {
   const { core } = await setup(ctx);
   core.runtime.setKey("openai", "fixture");
   core.s.patch("main", { backend: "pi/openai/gpt-4.1" });
@@ -173,27 +173,99 @@ test("Pi appends steering to the running conversation and accounts for both requ
     globalThis.fetch = original;
   });
   const inputs: string[] = [];
-  let delivery = "";
+  const deliveries: string[] = [];
+  const notes = ["请改用表格", "请标注单位"];
   globalThis.fetch = async (_, init) => {
+    const text = notes[inputs.length];
     inputs.push(JSON.stringify(JSON.parse(String(init?.body)).input));
-    if (inputs.length === 1)
-      delivery = core.submit(
-        "main",
-        { text: "请改用表格", clientMessageId: uid(), mode: "steer" },
-        "web",
-      ).delivery;
+    if (text)
+      deliveries.push(
+        core.submit(
+          "main",
+          { text, clientMessageId: uid(), mode: "steer" },
+          "web",
+        ).delivery,
+      );
     return sse(completed);
   };
   core.submit("main", { text: "整理资料", clientMessageId: uid() }, "web");
   await idle(core);
-  assert.equal(delivery, "steering");
-  assert.equal(inputs.length, 2);
+  assert.deepEqual(deliveries, ["steering", "steering"]);
+  assert.equal(inputs.length, 3);
   assert.match(inputs[1], /请改用表格/);
+  assert.match(inputs[2], /请标注单位/);
   assert.equal(core.s.all("run").length, 1);
   const usage = core.s.all("usage")[0];
-  assert.equal(usage.requests, 2);
-  assert.equal(usage.output, 6);
+  assert.equal(usage.requests, 3);
+  assert.equal(usage.output, 9);
 });
+
+for (const outcome of ["completed", "failed", "cancelled"]) {
+  test(`Pi consumes only placed steering when the turn is ${outcome}`, async (ctx) => {
+    const { core } = await setup(ctx);
+    core.runtime.setKey("openai", "fixture");
+    core.s.patch("main", { backend: "pi/openai/gpt-4.1" });
+    const steer = (text: string) =>
+      core.submit(
+        "main",
+        { text, clientMessageId: uid(), mode: "steer" },
+        "web",
+      ).messageId;
+    const inputs: string[] = [];
+    let placed = "";
+    let queued = "";
+    let statuses: string[] = [];
+    ctx.mock.method(
+      globalThis,
+      "fetch",
+      async (_url: string, init: RequestInit) => {
+        inputs.push(JSON.stringify(JSON.parse(String(init.body)).input));
+        if (inputs.length === 1) {
+          placed = steer("请改用表格");
+          queued = steer("请补充日期");
+          return toolCall(1, "time_get", "{}");
+        }
+        if (inputs.length === 2) {
+          statuses = [placed, queued].map((id) => core.s.msg(id).status);
+          if (outcome === "cancelled")
+            core.s.events.once("delta", () => core.stopTurn("main"));
+          if (outcome === "failed")
+            return sse([
+              ...completed.slice(0, 4),
+              {
+                type: "error",
+                code: "invalid_request_error",
+                message: "stream failed",
+              },
+            ]);
+        }
+        return sse(completed);
+      },
+    );
+    const initial = core.submit(
+      "main",
+      { text: "整理资料", clientMessageId: uid() },
+      "web",
+    );
+    await idle(core);
+    assert.match(inputs[1], /请改用表格/);
+    assert.doesNotMatch(inputs[1], /请补充日期/);
+    assert.deepEqual(statuses, ["done", "steering"]);
+    assert.equal(core.s.need(initial.runId!).status, outcome);
+    assert.equal(core.s.msg(placed).meta.runId, initial.runId);
+    assert.equal(core.s.msg(queued).status, "done");
+    assert.deepEqual(
+      core.s
+        .all("run")
+        .filter((run) => run.id !== initial.runId)
+        .map((run) => run.messageId),
+      outcome === "completed" ? [] : [queued],
+    );
+    assert.equal(inputs.length, 3);
+    assert.match(inputs[2], /请补充日期/);
+  });
+}
+
 test("Pi discovers tools, executes code and edits a rule through streamed tool calls", async (ctx) => {
   const { core } = await setup(ctx);
   const original = globalThis.fetch;

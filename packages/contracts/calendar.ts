@@ -22,10 +22,12 @@ export function* occurrences(
   low: number,
   high: number,
 ) {
+  const until = Number.isFinite(row.until) ? row.until : Infinity;
+  const end = Math.min(high, until);
   if (
     row.status === "deleted" ||
     !Number.isFinite(row.start) ||
-    row.start >= high
+    row.start >= end
   )
     return;
   const start = DateTime.fromMillis(row.start, { zone: row.zone });
@@ -38,14 +40,18 @@ export function* occurrences(
   for (; ; n++) {
     const date = start.plus({ days: n * step });
     const at = n ? firstOffset(date) : row.start;
-    if (!Number.isFinite(at) || at >= high) return;
+    if (!Number.isFinite(at) || at >= end) return;
     if (at >= low && (row.repeat !== "weekdays" || date.weekday <= 5)) yield at;
   }
 }
 export function latestOccurrence(row: Record<string, any>, now: number) {
-  if (row.repeat === "once") return row.start <= now ? row.start : undefined;
+  const until = Number.isFinite(row.until) ? row.until : Infinity;
+  if (row.repeat === "once")
+    return row.start <= now && row.start < until ? row.start : undefined;
+  const bound = Math.min(now + 1, until);
   // The longest interval is a calendar week, including an offset transition.
-  return [...occurrences(row, now - 8 * 86400000, now + 1)].at(-1);
+  const low = Math.max(row.start, bound - 8 * 86400000);
+  return [...occurrences(row, low, bound)].at(-1);
 }
 export function nextOccurrence(row: Record<string, any>, after: number) {
   return occurrences(row, Math.max(after + 1, row.start), Infinity).next()
@@ -59,19 +65,16 @@ export function entriesBetween(
 ) {
   const results = new Map(history.map((r) => [`${r.scheduleId}/${r.at}`, r]));
   return rows
-    .flatMap((row) => {
-      const span = row.until ? row.until - row.start : 0;
-      return [...occurrences(row, low - span, high)]
-        .filter((at) => at >= low || at + span > low)
-        .map(
-          (at) =>
-            ({
-              ...row,
-              at,
-              until: span ? at + span : undefined,
-              outcome: results.get(`${row.id}/${at}`)?.outcome,
-            }) as Item,
-        );
-    })
+    .flatMap((row) =>
+      [...occurrences(row, low, high)].map(
+        (at) =>
+          ({
+            ...row,
+            at,
+            until: undefined,
+            outcome: results.get(`${row.id}/${at}`)?.outcome,
+          }) as Item,
+      ),
+    )
     .sort((a, b) => a.at - b.at);
 }

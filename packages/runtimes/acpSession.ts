@@ -1,5 +1,7 @@
 import { ensure, uid, Problem } from "../storage/index.ts";
 import { configure, type Controls, type Selection, type Session } from "./options.ts";
+import type { AdapterPermissionMapping } from "./adapters.ts";
+import { tryResumeSession, type AgentResumeCapabilities } from "./acpResume.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -10,6 +12,7 @@ import {
   PROTOCOL_VERSION,
 } from "@agentclientprotocol/sdk";
 import type { Request, Runtimes } from "./index.ts";
+import { replyOutput } from "./replyOutput.ts";
 import type { ProgressUpdate } from "./progress.ts";
 import type { Budget } from "../core/budget.ts";
 
@@ -24,9 +27,11 @@ export interface AcpOpenOptions {
   env: NodeJS.ProcessEnv;
   remote: boolean;
   disabled: string[];
+  meta?: Record<string, unknown>;
   system: string;
   previous?: string;
   selection?: Selection;
+  permission?: AdapterPermissionMapping;
   conversation: boolean;
   cleanupCwd: boolean;
   persistentKey?: string;
@@ -36,9 +41,10 @@ export interface AcpOpenOptions {
 interface TurnHooks {
   conversation: boolean;
   remote: boolean;
-  output: string;
+  output: ReturnType<typeof replyOutput>;
+  messageId?: string;
+  startsReply: boolean;
   suoTools: Set<string>;
-  delta?: (text: string) => void;
   progress?: (event: ProgressUpdate) => void;
   budget?: Budget;
   permission?: Request["permission"];
@@ -98,6 +104,7 @@ export class AcpSession {
         if (!turn || !this.sessionId || params.sessionId !== this.sessionId)
           return;
         const data = params.update;
+        if (data.sessionUpdate === "tool_call") turn.startsReply = true;
         if (
           turn.conversation &&
           (data.sessionUpdate === "tool_call" ||
@@ -111,10 +118,16 @@ export class AcpSession {
         }
         if (
           data.sessionUpdate === "agent_message_chunk" &&
-          data.content.type === "text"
+          data.content.type === "text" &&
+          data.content.text
         ) {
-          turn.output += data.content.text;
-          turn.delta?.(data.content.text);
+          const startsReply =
+            data.messageId && turn.messageId
+              ? data.messageId !== turn.messageId
+              : turn.startsReply;
+          turn.output.append(data.content.text, startsReply);
+          turn.messageId = data.messageId ?? turn.messageId;
+          turn.startsReply = false;
         }
       })
       .onRequest("session/request_permission", async ({ params }) => {
@@ -225,34 +238,18 @@ export class AcpSession {
           : {}),
         cwd: opts.cwd,
         mcpServers,
-        ...(opts.backend === "claude" && opts.disabled.length
-          ? {
-              _meta: {
-                claudeCode: { options: { disallowedTools: opts.disabled } },
-              },
-            }
-          : {}),
+        ...(opts.meta && Object.keys(opts.meta).length ? { _meta: opts.meta } : {}),
       };
-      let resumed: Session | undefined;
-      if (opts.previous) {
-        const features = init.agentCapabilities;
-        const methods = [
-          ...(features?.sessionCapabilities?.resume ? ["session/resume"] : []),
-          ...(features?.loadSession ? ["session/load"] : []),
-        ];
-        for (const method of methods) {
-          try {
-            const state = await instance.conn.agent.request<Session>(method, {
-              ...payload,
-              sessionId: opts.previous,
-            });
-            resumed = { ...state, sessionId: opts.previous };
-            break;
-          } catch {
-            opts.signal.throwIfAborted();
-          }
-        }
-      }
+      const resumed = opts.previous
+        ? await tryResumeSession(
+            (method, params) =>
+              instance.conn.agent.request<Session>(method, params),
+            init.agentCapabilities as AgentResumeCapabilities | undefined,
+            opts.previous,
+            payload,
+            opts.signal,
+          )
+        : undefined;
       const session =
         resumed ??
         (await instance.conn.agent.request<Session>("session/new", payload));
@@ -263,6 +260,7 @@ export class AcpSession {
         { ...opts.selection },
         (method, params) => instance.conn.agent.request(method, params),
         !probe,
+        opts.permission,
       );
       return instance;
     } catch (error) {
@@ -301,7 +299,7 @@ export class AcpSession {
       remote: boolean;
       signal: AbortSignal;
       tools?: Request["tools"];
-      delta?: (chunk: string) => void;
+      delta?: Request["delta"];
       progress?: (event: ProgressUpdate) => void;
       budget?: Budget;
       permission?: Request["permission"];
@@ -337,9 +335,9 @@ export class AcpSession {
     const turn: TurnHooks = {
       conversation: opts.conversation,
       remote: opts.remote,
-      output: "",
+      output: replyOutput(opts.delta),
+      startsReply: true,
       suoTools: new Set(Object.keys(opts.tools ?? {})),
-      delta: opts.delta,
       progress: opts.progress,
       budget: opts.budget,
       permission: opts.permission,
@@ -394,18 +392,16 @@ export class AcpSession {
         if (!steers.length) break;
         const batch = steers.splice(0);
         for (const item of batch) item.consumed();
-        if (turn.output) {
-          turn.output += "\n\n";
-          turn.delta?.("\n\n");
-        }
+        turn.startsReply = true;
+        turn.messageId = undefined;
         currentPrompt = batch.map((item) => item.text).join("\n\n");
       }
       ensure(
-        turn.output,
+        turn.output.text,
         "Agent returned no reply; check authentication and the runtime environment",
       );
       if (this.key) this.armIdle();
-      return turn.output;
+      return turn.output.text;
     } catch (error) {
       if (opts.signal.aborted || !this.alive) this.close();
       throw this.wrapError(error, opts.signal);

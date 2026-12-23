@@ -25,6 +25,7 @@ export async function slash(
   raw: string,
   confirmed = false,
   confirmation?: { hash: string; revision: number },
+  audience: "cli" | "web" = "web",
 ) {
   const s = core.s;
   const conversation = s.need(conversationId, "conversation");
@@ -47,7 +48,12 @@ export async function slash(
         )
         .join("\n") || "暂无记录",
     );
-  if (name === "/help") return result(slashHelp("web"));
+  if (name === "/help") return result(slashHelp(audience));
+  ensure(
+    audience === "web" || !name.startsWith("/chat"),
+    "对话管理请使用 Web",
+    403,
+  );
   const assistant = conversation.backend || s.prefs()["agent.default"];
   if (name === "/permissions" && verb) {
     const selected = permissions.find(
@@ -57,7 +63,6 @@ export async function slash(
     const text = permissionNotice(selected.value);
     if (text && !confirmed) return { confirm: true, text };
     core.conversations.change(conversationId, {
-      backend: assistant,
       permission: selected.value,
     });
     return result(`下一轮将使用${selected.name}。`);
@@ -211,9 +216,7 @@ export async function slash(
         {
           title: value || undefined,
           projectId:
-            verb === "sub"
-              ? conversation.projectId
-              : conversation.projectId,
+            verb === "sub" ? conversation.projectId : undefined,
           workspaceMode: "shared",
           parentId: verb === "sub" ? conversationId : undefined,
         },
@@ -289,7 +292,8 @@ export async function slash(
   if (cmd === "/mcp add")
     return {
       text: "请在 Web 设置中添加并确认要启动的服务。",
-      panel: "connectors",
+      page: "settings",
+      section: "connections",
     };
   if (!commands.includes(cmd))
     throw new Problem("未知命令，请使用 /help 查看");

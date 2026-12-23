@@ -1,22 +1,35 @@
 import { useRef, useState } from "react";
 import { defaultProjectId } from "../../../packages/contracts/project";
-import type { CreateConversationInput, WorkspaceMode } from "../../../packages/contracts/conversation";
+import type {
+  CreateConversationInput,
+  WorkspaceMode,
+} from "../../../packages/contracts/conversation";
+import type {
+  StartConversationBody,
+  StartConversationResult,
+} from "../../../packages/contracts/http.ts";
 import { api, query, type Item, type ShellSnapshot } from "./api";
+import { queryKeys } from "./queryKeys";
 import { isDraftLocation } from "./routes";
-
-const draftKey = "new-conversation-options";
+import {
+  getDraft,
+  getNewConversationOptions,
+  removeDraft,
+  removeNewConversationOptions,
+  setNewConversationOptions,
+} from "./storage";
 export type DraftOptions = {
   projectId: string;
   workspaceMode: WorkspaceMode;
   parentId?: string;
   forkFrom?: { conversationId: string; throughSeq: number };
-  backend?: string;
-  permission?: string;
-  effort?: string;
-  model?: string;
+  backend?: string | null;
+  permission?: string | null;
+  effort?: string | null;
+  model?: string | null;
 };
 function initial(): DraftOptions {
-  const saved = sessionStorage.getItem(draftKey);
+  const saved = getNewConversationOptions();
   if (!saved) return { projectId: defaultProjectId, workspaceMode: "shared" };
   try {
     const parsed = JSON.parse(saved) as Partial<DraftOptions>;
@@ -39,7 +52,7 @@ export function useChatDraft(
   const [options, setOptions] = useState<DraftOptions>(initial);
   const [uploads, attach] = useState<Item[]>([]);
   function save(value: DraftOptions) {
-    sessionStorage.setItem(draftKey, JSON.stringify(value));
+    setNewConversationOptions(JSON.stringify(value));
     setOptions(value);
   }
   function open(opts: Record<string, any>) {
@@ -47,7 +60,7 @@ export function useChatDraft(
       !opts.parentId &&
       !opts.projectId &&
       !opts.sourceConversationId &&
-      (localStorage.getItem("draft:new") || uploads.length)
+      (getDraft("new") || uploads.length)
     )
       return go("new");
     const parent = opts.parentId
@@ -117,7 +130,7 @@ export function useChatDraft(
     if (previous.current?.key !== key)
       previous.current = { key, id: crypto.randomUUID() };
     const clientMessageId = previous.current.id;
-    const savedOptions = sessionStorage.getItem(draftKey);
+    const savedOptions = getNewConversationOptions();
     const { projectId, workspaceMode, parentId, forkFrom, backend } = options;
     const conversation: CreateConversationInput = {
       projectId,
@@ -131,7 +144,7 @@ export function useChatDraft(
       ...(options.effort ? { effort: options.effort } : {}),
       ...(options.permission ? { permission: options.permission } : {}),
     };
-    const request = {
+    const request: StartConversationBody = {
       conversation,
       ...(Object.keys(agent).length ? { agent } : {}),
       clientMessageId,
@@ -140,21 +153,21 @@ export function useChatDraft(
     const form = new FormData();
     form.append("request", JSON.stringify(request));
     for (const row of uploads) form.append("file", row.file, row.title);
-    const receipt = await api<{ conversationId: string }>(
+    const receipt = await api<StartConversationResult>(
       "conversations/start",
       uploads.length ? form : request,
     );
-    await query.refetchQueries({ queryKey: ["shell"] });
+    await query.refetchQueries({ queryKey: queryKeys.shell() });
     previous.current = null;
     if (
-      sessionStorage.getItem(draftKey) !== savedOptions ||
-      (localStorage.getItem("draft:new") ?? "").trim() !== text
+      getNewConversationOptions() !== savedOptions ||
+      getDraft("new").trim() !== text
     )
       return;
     attach([]);
-    sessionStorage.removeItem(draftKey);
+    removeNewConversationOptions();
     setOptions(initial());
-    localStorage.removeItem("draft:new");
+    removeDraft("new");
     if (isDraftLocation()) finish(receipt.conversationId);
   }
   return { chat, options, edit, open, start, uploads, attach };

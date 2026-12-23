@@ -1,5 +1,4 @@
 import type { Suo } from "../../packages/core/index.ts";
-import type { Item } from "../../packages/contracts/index.ts";
 import { digest, type Store } from "../../packages/storage/index.ts";
 import type { QqIncoming, QqStoredConfig } from "./qq-types.ts";
 import {
@@ -21,6 +20,7 @@ export async function acceptQqMessage(
   core: Suo,
   config: QqStoredConfig,
   incoming: QqIncoming,
+  now = incoming.receivedAt,
 ): Promise<QqDelivery | undefined> {
   const { appId, sandbox } = config;
   const { openid, msgId, text, receivedAt } = incoming;
@@ -64,7 +64,7 @@ export async function acceptQqMessage(
         s,
         { type: "approval.created", ref: a.id },
         config,
-        Date.now(),
+        now,
       )?.openid === openid
     );
   });
@@ -103,22 +103,28 @@ function replyContent(
   return { messageId: String(message.meta.replyTo), text: message.text };
 }
 
-export function prepareQqReply(
-  s: Store,
-  delivery: QqDelivery,
-  config: QqStoredConfig,
-  now: number,
-) {
-  const content = replyContent(s, delivery, now);
-  if (!content?.text.trim()) return;
-  const { text } = content;
-  let { messageId } = content;
+function taskOriginMessageId(s: Store, ref: unknown) {
+  const id =
+    ref && typeof ref === "object" && "id" in ref
+      ? (ref as { id?: unknown }).id
+      : undefined;
+  const task = typeof id === "string" ? s.get(id) : undefined;
+  return task?.kind === "task" &&
+    task.conversationId === QQ_CONVERSATION &&
+    task.origin?.type === "conversation" &&
+    typeof task.origin.messageId === "string"
+    ? task.origin.messageId
+    : undefined;
+}
+
+function taskReportOrigin(s: Store, startId: string) {
+  let messageId = startId;
   let taskReport = false;
   const visited = new Set<string>();
-  while (messageId) {
+  while (true) {
     const parent = s.findMessage(messageId);
     const report = parent?.meta.taskReport;
-    if (!report) break;
+    if (!report) return { messageId, taskReport };
     if (
       parent?.conversationId !== QQ_CONVERSATION ||
       parent.role !== "system" ||
@@ -129,20 +135,31 @@ export function prepareQqReply(
     )
       return;
     visited.add(messageId);
-    const tasks = report.map((ref) => s.get(ref.id));
-    const originMessage = (task: Item | undefined) =>
-      task?.kind === "task" &&
-      task.conversationId === QQ_CONVERSATION &&
-      task.origin?.type === "conversation" &&
-      typeof task.origin.messageId === "string"
-        ? task.origin.messageId
-        : undefined;
-    const source = originMessage(tasks[0]);
-    if (!source || tasks.some((task) => originMessage(task) !== source))
+    const source = taskOriginMessageId(s, report[0]);
+    if (
+      !source ||
+      report.some((ref) => taskOriginMessageId(s, ref) !== source)
+    )
       return;
     messageId = source;
     taskReport = true;
   }
+}
+
+export function prepareQqReply(
+  s: Store,
+  delivery: QqDelivery,
+  config: QqStoredConfig,
+  now: number,
+) {
+  const content = replyContent(s, delivery, now);
+  if (!content?.text.trim()) return;
+  const { text } = content;
+  const resolved = content.messageId
+    ? taskReportOrigin(s, content.messageId)
+    : { messageId: undefined, taskReport: false };
+  if (!resolved) return;
+  const { messageId, taskReport } = resolved;
   let id = delivery.ref;
   if (messageId) {
     const request = s.findMessage(messageId);
@@ -150,6 +167,7 @@ export function prepareQqReply(
       request?.conversationId !== QQ_CONVERSATION ||
       request.source !== "qq" ||
       request.role !== "user" ||
+      typeof request.meta.clientMessageId !== "string" ||
       !request.meta.clientMessageId
     )
       return;

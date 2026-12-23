@@ -6,7 +6,7 @@ import { lazy, Suspense } from "react";
 import { Skeleton } from "./components/ui/skeleton";
 import { Empty, EmptyDescription } from "./components/ui/empty";
 import { Calendar } from "./Calendar";
-import { destinations } from "./destinations";
+import { destinationFor } from "./destinations";
 import { Button } from "./components/ui/button";
 
 import type { Workspace } from "./main";
@@ -23,8 +23,13 @@ import { PanelForm } from "./PanelForm";
 import { PanelRows } from "./PanelRows";
 import { InboxDetail } from "./InboxDetail";
 export function Panel(work: Workspace) {
-  if (work.panel !== "行为树" && work.panel !== "设置")
-    return <Page key={work.chat.id + ":" + work.panel + ":" + (work.item || "")} {...work} />;
+  if (work.panel !== "tree" && work.panel !== "settings")
+    return (
+      <Page
+        key={work.chat.id + ":" + work.panel + ":" + (work.item || "")}
+        {...work}
+      />
+    );
   return (
     <Suspense
       fallback={
@@ -33,7 +38,7 @@ export function Panel(work: Workspace) {
         </div>
       }
     >
-      {work.panel === "行为树" ? (
+      {work.panel === "tree" ? (
         <BehaviorTree {...work} />
       ) : (
         <Settings {...work} />
@@ -47,6 +52,7 @@ function Page(work: Workspace) {
   const {
     chat,
     panel,
+    title,
     done,
     archive,
     date,
@@ -64,17 +70,17 @@ function Page(work: Workspace) {
         className: "page-scroll",
         role: "region",
         tabIndex: 0,
-        "aria-label": panel,
+        "aria-label": title,
       }}
     >
-      <div className="page-content" data-page={panel}>
-        {panel === "记忆" ? (
+      <div className="page-content" data-page={title}>
+        {panel === "memory" ? (
           <Library key={panel + chat.id} {...state} />
-        ) : panel === "收件箱" ? (
+        ) : panel === "inbox" ? (
           <InboxDetail {...work} />
         ) : (
           <>
-            <h1>{panel}</h1>
+            <h1>{title}</h1>
             <div
               className={
                 calendar
@@ -108,13 +114,13 @@ function Page(work: Workspace) {
                   </Button>
                 </div>
               )}
-              {panel === "搜索" && <SearchPage {...work} />}
-              {panel === "技能" && <Configuration {...work} kind="skill" />}
+              {panel === "search" && <SearchPage {...work} />}
+              {panel === "skills" && <Configuration {...work} kind="skill" />}
               {state.submit[panel] && <PanelForm {...state} />}
 
               {group[panel] && (
                 <div className="page-list">
-                  {panel === "任务" || calendar ? (
+                  {panel === "tasks" || calendar ? (
                     <ViewTabs<string>
                       label={calendar ? "日程状态" : "任务状态"}
                       value={
@@ -141,7 +147,7 @@ function Page(work: Workspace) {
                   )}
                 </div>
               )}
-              {panel === "高级配置" && <AdvancedConfiguration {...work} />}
+              {panel === "advanced" && <AdvancedConfiguration {...work} />}
             </div>
           </>
         )}
@@ -151,8 +157,8 @@ function Page(work: Workspace) {
 }
 
 function PageRows({ state }: { state: ReturnType<typeof usePanel> }) {
-  const { panel, rows, calendar, done } = state;
-  const Icon = destinations.find((item) => item.title === panel)?.icon;
+  const { panel, rows, calendar, done, title } = state;
+  const Icon = destinationFor(panel)?.icon;
   return (
     <>
       {!rows.length && (
@@ -165,11 +171,11 @@ function PageRows({ state }: { state: ReturnType<typeof usePanel> }) {
                 : done
                   ? "这里还没有已结束的日程"
                   : "这段时间没有待提醒的日程"
-              : panel === "已归档"
+              : panel === "archive"
                 ? "归档的聊天会放在这里"
-                : panel === "文件"
+                : panel === "files"
                   ? "在聊天中上传或生成的文件会放在这里"
-                  : `暂无${done ? "已结束的" : ""}${panel}`}
+                  : `暂无${done ? "已结束的" : ""}${title}`}
           </EmptyDescription>
         </Empty>
       )}

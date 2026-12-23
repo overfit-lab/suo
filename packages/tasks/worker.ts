@@ -2,6 +2,13 @@ import { blackboard } from "../autonomy/index.ts";
 import { resolveContextDecision } from "../context/contextDecision.ts";
 import { generatedFiles } from "./reports.ts";
 import { TaskLimit, beginBudget, newTurn } from "./limits.ts";
+import {
+  RunLifecycle,
+  finalizeOwnerWorkspaces,
+  requestModelTurn,
+  sessionSurvivesTurn,
+} from "../execution/runs.ts";
+import { nextTaskStatusAfterRun } from "../contracts/tasks.ts";
 import { workerSession } from "../runtimes/session.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
@@ -43,8 +50,6 @@ interface AttemptRequest {
 
 export async function runWorker(work: Life, task: Item) {
   const { s } = work;
-  const ctrl = new AbortController();
-  work.active.set(task.id, ctrl);
   const runId = uid("run");
   const attemptId = uid("attempt");
   task = s.tx(() => {
@@ -96,8 +101,12 @@ export async function runWorker(work: Life, task: Item) {
     );
     return updated;
   });
+  const lifecycle = RunLifecycle.register(work, {
+    runId,
+    conversationId: task.conversationId,
+  });
+  const ctrl = lifecycle.controller;
   const outputs: AttemptOutput[] = [];
-  let keepSession = false;
   let clearBudget: (() => void) | undefined;
   try {
     clearBudget = beginBudget(s, task, ctrl);
@@ -106,7 +115,7 @@ export async function runWorker(work: Life, task: Item) {
       task.conversationId,
       {
         kind: "task.dispatched",
-        projectId: task.projectId,
+        ...(task.projectId ? { projectId: task.projectId } : {}),
         source: "task",
         id: runId,
         taskId: task.id,
@@ -204,8 +213,6 @@ export async function runWorker(work: Life, task: Item) {
         result: delivery,
         artifacts: files,
       });
-      if (status === "completed" || status === "needs_review" || status === "waiting_input")
-        keepSession = false;
     } else if (s.need(task.id).status === "running")
       finishTask(s, task.id, "needs_review", {
         progress: "Handled by a rule; check the result",
@@ -226,7 +233,6 @@ export async function runWorker(work: Life, task: Item) {
           progress: current.checkpoint?.completed || "",
           artifacts: files,
         });
-        keepSession = true;
       } else if (problem instanceof Error && problem.name === "AbortError") {
         finishTask(s, task.id, "cancelled");
       } else if (ctrl.signal.aborted) {
@@ -237,8 +243,6 @@ export async function runWorker(work: Life, task: Item) {
     }
   } finally {
     clearBudget?.();
-    if (ctrl.signal.aborted) keepSession = false;
-    work.active.delete(task.id);
     const finalTask = s.get(task.id);
     const runRow = s.get(runId);
     if (
@@ -246,22 +250,8 @@ export async function runWorker(work: Life, task: Item) {
       runRow?.kind === "run" &&
       ["queued", "running"].includes(String(runRow.status))
     ) {
-      const status =
-        finalTask.status === "completed"
-          ? "completed"
-          : finalTask.status === "cancelled"
-            ? "cancelled"
-            : finalTask.status === "waiting_input"
-              ? "waiting_input"
-              : ["budget_exhausted", "cost_exhausted", "wall_time_exhausted"].includes(
-                    String(finalTask.status),
-                  )
-                ? finalTask.status
-                : finalTask.status === "failed"
-                  ? "failed"
-                  : "needs_review";
       s.patch(runId, {
-        status,
+        status: nextTaskStatusAfterRun(String(finalTask.status)),
         error: finalTask.error ?? null,
         result: finalTask.result ?? null,
         artifacts: finalTask.artifacts ?? [],
@@ -269,10 +259,8 @@ export async function runWorker(work: Life, task: Item) {
       });
     }
     s.emit("task.updated", task.conversationId, task.id);
-    if (keepSession) {
-      // Runtime session disposal for quota pauses is handled inside workerTurn.
-    }
-    work.scheduleDrain();
+    lifecycle.cleanup();
+    finalizeOwnerWorkspaces(work, { type: "task", id: task.id });
   }
 }
 
@@ -364,7 +352,7 @@ async function workerTurn(
   let limit: TaskLimit | undefined;
   const runItem = s.need(runId, "run");
   while (true) {
-    if (!capabilities(backend).audited) budget.request();
+    requestModelTurn(budget, backend);
     const session = workerSession(
       s,
       task,
@@ -405,9 +393,7 @@ async function workerTurn(
       subagents.listen();
       work.steering.delete(runId);
       session.dispose(
-        signal.reason instanceof TaskLimit ||
-          (!signal.aborted &&
-            (!!limit || !!subagents.outstanding.length)),
+        sessionSurvivesTurn(signal, limit, !!subagents.outstanding.length),
       );
     }
     signal.throwIfAborted();

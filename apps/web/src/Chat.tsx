@@ -42,6 +42,7 @@ import { Button } from "./components/ui/button";
 import { ComposerOptions } from "./ComposerOptions";
 import { ContextMeter } from "./ContextMeter";
 import { Welcome } from "./Welcome";
+import type { SlashSuggestion } from "./messaging";
 import type { Workspace } from "./main";
 import { useChat } from "./useChat";
 import { Avatar } from "./Avatar";
@@ -88,6 +89,14 @@ export function Chat(work: Workspace) {
     send,
     add,
   } = state;
+  function chooseSuggestion(item: SlashSuggestion) {
+    if (item.view) {
+      change("");
+      show(item.view, item.section);
+      return;
+    }
+    change(item.command + (item.parameters ? " " : ""));
+  }
   return (
     <div
       className={"conversation " + (empty ? "welcome" : "")}
@@ -143,35 +152,45 @@ export function Chat(work: Workspace) {
                 加载更早的消息
               </Button>
             )}
-            {timeline.map((row, index) =>
-              renderMessage(state, row, timeline[index - 1]),
-            )}
-            {running && (
-              <article className="assistant live" aria-busy="true">
-                <ChatMessage>
-                  <Avatar />
-                  <MessageContent className="message-body">
-                    <Bubble variant="ghost">
-                      <BubbleContent>
-                        <Progress
-                          key={running.id}
-                          data={data}
-                          activity={running.activity}
-                          live
-                          streaming={!!running.text}
-                          pending={
-                            work.inlineApprovals.find(
-                              (item) => item.details?.runId === running.id,
-                            )?.title
-                          }
-                        />
-                        {running.text && <Reply text={running.text} />}
-                      </BubbleContent>
-                    </Bubble>
-                  </MessageContent>
-                </ChatMessage>
-              </article>
-            )}
+            {timeline.map((row, index) => {
+              const previous = timeline[index - 1];
+              if (row.message)
+                return renderMessage(state, row.message, previous, row.text);
+              const { live } = row;
+              return (
+                <article
+                  key={row.key}
+                  className={live ? "assistant live" : "assistant"}
+                  aria-label={name + "的回复"}
+                  aria-busy={live ? true : undefined}
+                >
+                  <ChatMessage>
+                    <Avatar />
+                    <MessageContent className="message-body">
+                      <Bubble variant="ghost">
+                        <BubbleContent>
+                          {live && (
+                            <Progress
+                              key={live.id}
+                              data={data}
+                              activity={live.activity}
+                              live
+                              streaming={!!row.text}
+                              pending={
+                                work.inlineApprovals.find(
+                                  (item) => item.details?.runId === live.id,
+                                )?.title
+                              }
+                            />
+                          )}
+                          {row.text && <Reply text={row.text} />}
+                        </BubbleContent>
+                      </Bubble>
+                    </MessageContent>
+                  </ChatMessage>
+                </article>
+              );
+            })}
             {!panel &&
               work.inlineApprovals.map((row) => (
                 <ApprovalCard key={row.id} row={row} data={data} />
@@ -229,22 +248,19 @@ export function Chat(work: Workspace) {
                   className="h-auto"
                   label="快捷操作"
                   shouldFilter={false}
-                  value={highlight || suggestions[0]?.[0] || ""}
+                  value={highlight || suggestions[0]?.command || ""}
                   onValueChange={highlightCommand}
                 >
                   <CommandList>
-                    {suggestions.map(([cmd, title]) => (
+                    {suggestions.map((item) => (
                       <CommandItem
-                        value={cmd}
-                        onSelect={() => {
-                          change("");
-                          show(title);
-                        }}
-                        key={cmd}
+                        value={item.command}
+                        onSelect={() => chooseSuggestion(item)}
+                        key={item.command}
                       >
-                        {title}{" "}
+                        {item.label}{" "}
                         <CommandShortcut className="tracking-normal">
-                          {cmd}
+                          {item.command}
                         </CommandShortcut>
                       </CommandItem>
                     ))}
@@ -304,25 +320,27 @@ export function Chat(work: Workspace) {
                       event.preventDefault();
                       const current = Math.max(
                         0,
-                        suggestions.findIndex(([cmd]) => cmd === highlight),
+                        suggestions.findIndex(
+                          (item) => item.command === highlight,
+                        ),
                       );
                       const delta = event.key === "ArrowDown" ? 1 : -1;
                       highlightCommand(
                         suggestions[
                           (current + delta + suggestions.length) %
                             suggestions.length
-                        ][0],
+                        ].command,
                       );
                       return;
                     }
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();
                       if (suggestions.length) {
-                        const title =
-                          suggestions.find(([cmd]) => cmd === highlight)?.[1] ||
-                          suggestions[0][1];
-                        change("");
-                        show(title);
+                        const item =
+                          suggestions.find(
+                            (entry) => entry.command === highlight,
+                          ) || suggestions[0];
+                        chooseSuggestion(item);
                         return;
                       }
                       void send();

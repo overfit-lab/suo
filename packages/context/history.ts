@@ -1,6 +1,10 @@
 import { rewindFiles } from "../policy/snapshots.ts";
 import type { Conversations } from "../conversations/index.ts";
-import { invalidateSessions } from "../runtimes/session.ts";
+import {
+  conversationHistoryPort,
+  taskMessageId,
+  trimHistory as trimConversationHistory,
+} from "../conversations/mutations.ts";
 import {
   isUserSource,
   rewindMessage,
@@ -8,15 +12,6 @@ import {
   type Message,
 } from "../contracts/index.ts";
 import { ensure, uid } from "../storage/index.ts";
-
-type TaskOrigin = Record<string, unknown>;
-
-function taskMessageId(task: Item): string | undefined {
-  const origin = task.origin;
-  if (!origin || typeof origin !== "object") return;
-  if ("messageId" in origin && typeof origin.messageId === "string")
-    return origin.messageId;
-}
 
 export function rewind(this: Conversations, id: string, input: unknown) {
   const body = rewindMessage.parse(input);
@@ -30,12 +25,7 @@ export function rewind(this: Conversations, id: string, input: unknown) {
       409,
     );
     ensure(
-      !s.db
-        .prepare(
-          "SELECT 1 FROM messages WHERE conversation=? AND status IN ('queued','running') LIMIT 1",
-        )
-        .get(id) &&
-        !s.all("approval", id).some((row) => row.status === "pending"),
+      !conversationHistoryPort(s).busy(id),
       "请先处理正在回复、排队或等待审批的消息",
       409,
     );
@@ -75,7 +65,8 @@ export function rewind(this: Conversations, id: string, input: unknown) {
       409,
     );
     const historyRevision = (conversation.historyRevision || 0) + 1;
-    const removed = this.trimHistory(
+    const removed = trimConversationHistory(
+      s,
       conversation,
       through,
       anchor,
@@ -106,37 +97,11 @@ export function trimHistory(
   anchor: Message,
   historyRevision: number,
 ) {
-  const s = this.s;
-  const id = conversation.id;
-  const suffix = s.db
-    .prepare("DELETE FROM messages WHERE conversation=? AND seq>? RETURNING id")
-    .all(id, through);
-  const removed = new Set(suffix.map((row) => String((row as { id: unknown }).id)));
-  invalidateSessions(s, id);
-  for (const task of s.all("task", id)) {
-    const messageId = taskMessageId(task);
-    if (!messageId || !removed.has(messageId)) continue;
-    const origin: TaskOrigin =
-      task.origin && typeof task.origin === "object"
-        ? { ...(task.origin as TaskOrigin) }
-        : {};
-    origin.messageId = null;
-    s.patch(task.id, { origin });
-  }
-  const last = s.messages(id, undefined, 1)[0];
-  s.patch(id, {
-    lastSeq: through,
+  return trimConversationHistory(
+    this.s,
+    conversation,
+    through,
+    anchor,
     historyRevision,
-    read: Math.min(through, conversation.read || 0),
-    preview: last?.text.slice(0, 96) || "",
-    activity: Date.now(),
-    ...(conversation.compactThrough > through
-      ? { compact: [], compactThrough: 0 }
-      : {}),
-    ...(removed.has(conversation.titleSource)
-      ? { title: "新对话", named: false, titleSource: null }
-      : {}),
-  });
-  s.emit("message.rewound", id, anchor.id);
-  return removed;
+  );
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { action, api, flash, type Item } from "./api";
+import { queryKeys } from "./queryKeys";
 import { useAutomation } from "./queries";
 import type { Workspace } from "./main";
 export const json = (value: any) => JSON.stringify(value, null, 2);
@@ -19,13 +20,13 @@ export function useConfiguration({
   panel,
   kind,
 }: Workspace & { kind: ConfigurationKind }) {
-  const advanced = panel === "高级配置";
+  const advanced = panel === "advanced";
   const [draft, edit] = useState<any>(),
-    [result, set] = useState<any>(),
+    [result, set] = useState<unknown>(),
     [busy, lock] = useState(false);
   const automation = useAutomation(kind !== "history");
   const { data: history } = useQuery({
-    queryKey: ["tree-history"],
+    queryKey: queryKeys.treeHistory(),
     queryFn: () => api<Item[]>("tree/history"),
     enabled: kind === "history",
   });
@@ -39,10 +40,14 @@ export function useConfiguration({
     kind === "history"
       ? entries.filter((row) => row.conversationId === chat.id)
       : entries;
-  async function run(op: string, row: Item, args?: any) {
+  async function run<T = Item>(
+    op: string,
+    row: Item,
+    args?: Record<string, unknown>,
+  ): Promise<T | undefined> {
     lock(true);
     try {
-      const response = await action(chat.id, kind + "." + op, {
+      const response = await action<T>(chat.id, kind + "." + op, {
         id: row.id,
         expectedRevision: row.revision,
         ...args,
@@ -60,7 +65,7 @@ export function useConfiguration({
     if (kind === "history" || kind === "mcp") return;
     let source = row?.spec || defaults[kind];
     if (row && kind === "skill") {
-      const { description, program, test, check, examples } = await api(
+      const { description, program, test, check, examples } = await api<Record<string, unknown>>(
         "skills/" + row.id,
       );
       source = { description, program, test, check, examples };

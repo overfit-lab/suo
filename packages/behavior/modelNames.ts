@@ -29,6 +29,8 @@ import {
   type LearningNode,
   type Threshold,
 } from "../contracts/learning.ts";
+import { nodeTypeIds, type NodeType } from "../contracts/nodes.ts";
+import { seedNodeIds } from "./seed.ts";
 
 export const modelBranchNames = {
   root: "Root",
@@ -112,6 +114,7 @@ export const modelOperationNames = {
   wait_agents: "Wait for subagents",
   send_agent: "Message subagent",
   cancel_agent: "Cancel subagent",
+  note_parent: "Report progress",
   schedule_update: "Update schedule",
   task_update: "Update task",
   task_cancel: "Cancel task",
@@ -125,6 +128,8 @@ export const modelOperationNames = {
   commitment_set: "Add commitment",
   commitment_close: "Complete commitment",
   tree_get: "View behavior tree",
+  workspace_guide: "Read workspace guide",
+  workspace_skill: "Read workspace skill",
   rule_simulate: "Simulate rule",
   skill_remove: "Delete skill",
   skill_learn: "Learn skill",
@@ -217,7 +222,7 @@ export const modelApprovalTypeNames = {
   mcp: "External tool call",
 } satisfies Record<ApprovalType, string>;
 
-export const modelNodeTypeNames = {
+const nodeTypeTitles = {
   selector: "Selector",
   sequence: "Sequence",
   parallel: "Parallel",
@@ -235,9 +240,13 @@ export const modelNodeTypeNames = {
   ask: "Request approval",
   stop: "Stop execution",
   nothing: "No action",
-} as const;
+} satisfies Record<NodeType, string>;
 
-export const modelBuiltinNodeNames = {
+export const modelNodeTypeNames = Object.fromEntries(
+  nodeTypeIds.map((type) => [type, nodeTypeTitles[type]]),
+) as Record<NodeType, string>;
+
+const builtinNodeTitles = {
   root: "Suo",
   safety: "Safety and approvals",
   native: "Assistant permission request",
@@ -263,7 +272,15 @@ export const modelBuiltinNodeNames = {
   event_reminder: "Send reminder",
   event_message: "Send message",
   self_maintenance: "Self maintenance",
-} as const;
+} satisfies Record<string, string>;
+
+export const modelBuiltinNodeNames = Object.fromEntries(
+  [...seedNodeIds].map((id) => {
+    const title = (builtinNodeTitles as Record<string, string>)[id];
+    if (!title) throw new Error(`Missing built-in node title: ${id}`);
+    return [id, title] as const;
+  }),
+) as Record<keyof typeof builtinNodeTitles, string>;
 
 export type EntryIdentity = {
   id: string;

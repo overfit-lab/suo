@@ -16,7 +16,8 @@ import {
   Workspaces,
   type WorkspaceRef,
 } from "../workspaces/index.ts";
-import { credentialPath } from "./effects.ts";
+import { credentialPath } from "./paths.ts";
+import { SNAPSHOT_LIMITS } from "../host/limits.ts";
 import type { Item } from "../contracts/index.ts";
 
 type Version = { hash: string; mode: number; data: string };
@@ -29,7 +30,7 @@ function excluded(path: string) {
   return path.split(/[\\/]/).some((part) => ignored[part]);
 }
 
-function readFile(root: string, path: string) {
+function snapshotPath(root: string, path: string) {
   const file = join(root, path);
   ensure(
     path &&
@@ -39,10 +40,19 @@ function readFile(root: string, path: string) {
     "Check the file path",
     409,
   );
+  return file;
+}
+
+// Ignored folders and credential paths are excluded from capture and restore.
+// File type, link and size failures propagate to the caller.
+function readFile(root: string, path: string) {
+  const file = snapshotPath(root, path);
   const info = lstatSync(file, { throwIfNoEntry: false });
   if (!info) return;
   ensure(
-    info.isFile() && info.nlink === 1 && info.size <= 8 * 1024 * 1024,
+    info.isFile() &&
+      info.nlink === 1 &&
+      info.size <= SNAPSHOT_LIMITS.fileBytes,
     "Check the file size and type",
     409,
   );
@@ -82,7 +92,8 @@ function capture(
     if (!version) return;
     size += version.data.length;
     ensure(
-      size <= 90_000_000 && versions.size < 20000,
+      size <= SNAPSHOT_LIMITS.totalBase64Bytes &&
+        versions.size < SNAPSHOT_LIMITS.files,
       "Directory exceeds the snapshot limit; narrow the project scope",
       413,
     );
@@ -114,7 +125,7 @@ function diff(before: Map<string, Version>, after: Map<string, Version>) {
 }
 
 function writeFileVersion(root: string, path: string, value?: Version) {
-  const file = join(root, path);
+  const file = snapshotPath(root, path);
   if (!value) {
     rmSync(file, { force: true });
     return;
@@ -140,7 +151,7 @@ function apply(s: Store, rows: Item[]) {
   const workspaces = new Workspaces(s);
   for (const row of rows) {
     const changes = (row.changes as Change[]).filter(
-      ({ path }) => !excluded(path),
+      ({ path }) => !excluded(path) && !credentialPath(path),
     );
     if (!changes.length) continue;
     const grant = row.grant as WorkspaceRef;
@@ -224,6 +235,7 @@ export function restore(s: Store, row: Item) {
     403,
   );
   const workspace = new Workspaces(s).require(String(row.workspaceId ?? row.grant?.id));
+  ensure(!workspace.ssh, "Select a connected local directory");
   new Workspaces(s).verify(workspace);
   const current = capture(s, workspace);
   const changes = diff(new Map(row.files), current);
@@ -278,37 +290,30 @@ export function fileTracker(
   ]);
   const running = active.get(s) ?? new Set<Observation>();
   active.set(s, running);
+  if (!source || grant.ssh) return () => undefined;
   return (path) => {
-    if (!source || grant.ssh || (path && excluded(path))) return;
+    if (path && (excluded(path) || credentialPath(path))) return;
     const observation: Observation = { scope, path, files: new Map() };
-    try {
-      const covered = [...running].some(
-        (other) =>
-          other.scope === scope && (!other.path || other.path === path),
-      );
-      if (!covered) observation.files = capture(s, grant, path);
-      for (const other of running) synchronize(observation, other);
-      running.add(observation);
-    } catch {
-      return;
-    }
+    const covered = [...running].some(
+      (other) =>
+        other.scope === scope && (!other.path || other.path === path),
+    );
+    if (!covered) observation.files = capture(s, grant, path);
+    for (const other of running) synchronize(observation, other);
+    running.add(observation);
     return (completed = true) => {
       if (!running.delete(observation) || !completed) return;
-      try {
-        const files = capture(s, grant, path);
-        const changes = diff(observation.files, files);
-        if (changes.length)
-          s.put("fileChange", {
-            conversationId,
-            source,
-            grant,
-            changes,
-            order: s.cursor() + 1,
-          });
-        for (const other of running) synchronize(other, { scope, path, files });
-      } catch {
-        // Ignore changes outside the snapshot range.
-      }
+      const files = capture(s, grant, path);
+      const changes = diff(observation.files, files);
+      if (changes.length)
+        s.put("fileChange", {
+          conversationId,
+          source,
+          grant,
+          changes,
+          order: s.cursor() + 1,
+        });
+      for (const other of running) synchronize(other, { scope, path, files });
     };
   };
 }

@@ -8,11 +8,12 @@ import { Input } from "./components/ui/input";
 import { Empty, EmptyDescription } from "./components/ui/empty";
 import { MemoryEditor } from "./MemoryEditor";
 import { MemoryCard } from "./MemoryDetail";
+import { queryKeys } from "./queryKeys";
 import type { PanelState } from "./usePanel";
 import "./library.css";
 
 export function Library(state: PanelState) {
-  const { panel, chat, work } = state;
+  const { title, chat, work } = state;
   const { data } = work;
   const [term, setTerm] = useState("");
   const search = useDeferredValue(term.trim());
@@ -22,7 +23,7 @@ export function Library(state: PanelState) {
 
   const size = 20;
   const { data: result, isError } = useQuery({
-    queryKey: ["memory", chat.id, search, status, page],
+    queryKey: queryKeys.memory(chat.id, search, status, page),
     queryFn: () =>
       api<{ total: number; items: Item[]; invalidFiles: number }>(
         `memory/${chat.id}?q=${encodeURIComponent(search)}${status ? "&status=" + status : ""}&offset=${page * size}&limit=${size}`,
@@ -48,7 +49,7 @@ export function Library(state: PanelState) {
     <div className="library" data-suo-slot="library">
       <header className="library-header">
         <div className="library-heading">
-          <h1>{panel}</h1>
+          <h1>{title}</h1>
           <small>当前聊天 · {chat.title}</small>
         </div>
         <Button
@@ -64,7 +65,7 @@ export function Library(state: PanelState) {
           ) : (
             <>
               <Plus />
-              添加{panel}
+              添加{title}
             </>
           )}
         </Button>
@@ -90,7 +91,7 @@ export function Library(state: PanelState) {
           <Input
             type="search"
             maxLength={500}
-            aria-label={"查找" + panel}
+            aria-label={"查找" + title}
             placeholder="查找名称或内容"
             value={term}
             onValueChange={setTerm}
@@ -99,7 +100,7 @@ export function Library(state: PanelState) {
         <div
           className="library-filter-group"
           role="group"
-          aria-label={panel + "状态"}
+          aria-label={title + "状态"}
         >
           {[["", "全部"], ...options].map(([key, label]) => (
             <Button

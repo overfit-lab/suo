@@ -11,7 +11,9 @@ import { ensure, Problem, digest, type Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import type { ActionIntent, PolicyDecision, RunContext } from "../contracts/run.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
-import type { Effect } from "./effects.ts";
+import { effectTitles, type Effect } from "./effects.ts";
+import { operationSpec } from "../contracts/operations.ts";
+import { approvalExpiresAt } from "../contracts/approvals.ts";
 import type { PermissionMode } from "../contracts/permissions.ts";
 
 export type ActionGrant = {
@@ -27,6 +29,7 @@ export type ActionPolicy = {
   effect?: Effect | ((args: Record<string, unknown>) => Effect);
   shell?: boolean | "read";
   read?: boolean;
+  confirm?: boolean;
   targets?: (
     args: Record<string, unknown>,
     workspace: WorkspaceRef | undefined,
@@ -34,6 +37,21 @@ export type ActionPolicy = {
   directory?: string;
   namespace?: string;
 };
+
+export function normalizeActionPolicy(
+  name: string,
+  policy: ActionPolicy = {},
+): ActionPolicy {
+  const spec = operationSpec(name);
+  if (!spec || policy.external) return policy;
+  return {
+    ...policy,
+    read: spec.readOnly,
+    effect: spec.dynamicEffect ? (policy.effect ?? spec.effect) : spec.effect,
+    shell: spec.shell ?? policy.shell,
+    confirm: spec.confirm ?? policy.confirm,
+  };
+}
 
 function checkApproval(work: Life, conversationId: string, type: string, details: unknown) {
   ensure(
@@ -59,7 +77,7 @@ export function approval(
     details,
     status: "pending",
     hash: digest(details),
-    expires: Date.now() + (type === "native" ? 120000 : 86400000),
+    expires: approvalExpiresAt(type, details),
   });
   enqueue(this.s, conversationId, {
     kind: "approval.created",
@@ -124,6 +142,7 @@ function buildIntent(
         namespace: workspace.namespace,
         command,
         external: policy.external,
+        confirm: policy.confirm,
       },
       effect,
       shell: true,
@@ -154,6 +173,7 @@ function buildIntent(
       namespace: workspace?.namespace ?? policy.namespace,
       external: policy.external,
       approval,
+      confirm: policy.confirm,
     },
     effect,
     shell: false,
@@ -181,14 +201,22 @@ function policyDecision(
   program: string | undefined,
   normAllowed: boolean,
   trusted: boolean,
-  authority: string,
+  confirm: boolean,
+  mode: string | undefined,
+  title: string,
 ): PolicyDecision {
   if (decision.verdict === "deny") return decision;
   if (required || program === "ask")
     return { verdict: "ask", title: decision.verdict === "ask" ? decision.title : "Confirm this operation" };
-  if (decision.verdict === "ask" && normAllowed && trusted)
-    return { verdict: "allow" };
-  return decision;
+  let result: PolicyDecision = decision;
+  if (result.verdict === "ask" && normAllowed && trusted)
+    result = { verdict: "allow" };
+  if (result.verdict === "allow" && confirm && mode !== "full")
+    return {
+      verdict: "ask",
+      title: decision.verdict === "ask" ? decision.title : title,
+    };
+  return result;
 }
 
 export async function checkAction(
@@ -199,6 +227,7 @@ export async function checkAction(
   signal: AbortSignal,
   policy: ActionPolicy = {},
 ): Promise<ActionGrant> {
+  policy = normalizeActionPolicy(name, policy);
   const workspace = run.workspace;
   const built = buildIntent(run, name, details, policy);
   const { intent, effect, shell } = built;
@@ -228,6 +257,7 @@ export async function checkAction(
     effect,
     targets: intent.targets,
     name,
+    ...(intent.confirm ? { confirm: true } : {}),
   };
   const required = this.tree
     .evaluate("before_action", name, run.conversationId ?? "", { action })
@@ -248,7 +278,9 @@ export async function checkAction(
     typeof scope.program === "string" ? scope.program : undefined,
     normAllowed,
     trusted,
-    run.authority,
+    !!intent.confirm,
+    run.mode,
+    intent.approval || `请求${effectTitles[effect]}`,
   );
   if (decision.verdict === "deny") throw new Problem(decision.message, 403);
 

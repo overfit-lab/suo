@@ -1,41 +1,13 @@
 import type { Item, Message } from "./api";
-import type { ContextUsage } from "../../../packages/context/usage";
+import type { DeltaEvent } from "../../../packages/contracts/events.ts";
+import type {
+  Feed,
+  MessageDraft,
+  MessageRequest,
+} from "../../../packages/contracts/http.ts";
+import type { ViewId } from "./destinations.ts";
+import { viewTitle } from "./destinations.ts";
 import { slashEntries } from "../../../packages/contracts/commands.ts";
-
-export type DeliveryMode = "queue" | "steer";
-
-interface LiveReply {
-  id: string;
-  text: string;
-  activity?: Message["activity"];
-}
-
-export interface Feed {
-  messages: Message[];
-  live: LiveReply | null;
-  context?: ContextUsage;
-  historyRevision: number;
-  revision?: number;
-}
-
-interface MessageRequest {
-  mode: DeliveryMode;
-  text: string;
-  attachmentIds: string[];
-  replyTo?: string;
-  historyRevision?: number;
-  clientMessageId: string;
-}
-
-export interface MessageReceipt {
-  messageId: string;
-  seq: number;
-  conversationId: string;
-  eventCursor: number;
-  delivery: "running" | "queued" | "steering";
-  runId?: string;
-  message: Message;
-}
 
 export interface PendingFailure {
   reason: string;
@@ -47,18 +19,11 @@ export interface PendingMessage {
   text: string;
   attachments: Item[];
   replyTo?: Message;
-  mode: DeliveryMode;
+  mode: MessageRequest["mode"];
   createdAt: number;
   state: "sending" | "failed";
   request: MessageRequest;
   failure?: PendingFailure;
-}
-
-export interface MessageDraft {
-  text: string;
-  attachments: Item[];
-  replyTo?: Message;
-  mode: DeliveryMode;
 }
 
 interface Revisions {
@@ -144,33 +109,84 @@ export function mergeMessage(
 
 export function applyDelta(
   feed: Feed | undefined,
-  delta: { id: string; delta: string },
+  delta: Omit<DeltaEvent, "conversationId">,
 ): Feed | undefined {
   if (!feed) return feed;
   const previous =
     feed.live?.id === delta.id ? feed.live : { id: delta.id, text: "" };
-  return {
-    ...feed,
-    live: { ...previous, text: previous.text + delta.delta },
-  };
+  if (delta.offset > previous.text.length) return;
+  if (delta.offset < previous.text.length) return feed;
+  const live = { ...previous, text: previous.text + delta.delta };
+  if (delta.part) {
+    live.parts = [...(previous.parts ?? []), delta.part];
+    live.afterSeq = delta.part.afterSeq;
+  }
+  return { ...feed, live };
 }
 
-export const slashPages = new Map([
-  ["/task list", "任务"],
-  ["/schedule list", "日程"],
-  ["/search", "搜索"],
-  ["/files", "文件"],
-  ["/memory list", "记忆"],
-  ["/rule list", "行为树"],
-  ["/project list", "项目"],
-  ["/settings", "设置"],
-]);
+export interface SlashPage {
+  view: ViewId;
+  section?: string;
+  label: string;
+}
 
-export const slashSuggestions: [string, string][] = (() => {
-  const map = new Map<string, string>(slashPages);
+export interface SlashSuggestion {
+  command: string;
+  label: string;
+  view?: ViewId;
+  section?: string;
+  parameters?: string;
+}
+
+const slashTargets: { command: string; view: ViewId; section?: string; label?: string }[] = [
+  { command: "/task list", view: "tasks" },
+  { command: "/schedule list", view: "calendar" },
+  { command: "/search", view: "search" },
+  { command: "/files", view: "files" },
+  { command: "/memory list", view: "memory" },
+  { command: "/rule list", view: "tree" },
+  { command: "/project list", view: "settings", section: "projects", label: "项目" },
+  { command: "/settings", view: "settings" },
+];
+
+export const slashPages = new Map<string, SlashPage>(
+  slashTargets.map(({ command, view, section, label }) => [
+    command,
+    { view, section, label: label || viewTitle(view) },
+  ]),
+);
+
+export function commandTarget(
+  command: string,
+): { view: ViewId; section?: string } | undefined {
+  const page = slashPages.get(command);
+  if (
+    command === "/project" ||
+    (page?.view === "settings" && page.section === "projects")
+  )
+    return { view: "settings", section: "projects" };
+  if (page) return { view: page.view, section: page.section };
+  if (command === "/advanced") return { view: "advanced" };
+}
+
+export const slashSuggestions: SlashSuggestion[] = (() => {
+  const items: SlashSuggestion[] = slashTargets.map(
+    ({ command, view, section, label }) => ({
+      command,
+      view,
+      section,
+      label: label || viewTitle(view),
+    }),
+  );
+  const seen = new Set(items.map((item) => item.command));
   for (const [name, parameters, description] of slashEntries("web")) {
-    if (!map.has(name))
-      map.set(name, parameters ? `${description}（${parameters}）` : description);
+    if (seen.has(name)) continue;
+    seen.add(name);
+    items.push({
+      command: name,
+      label: parameters ? `${description}（${parameters}）` : description,
+      parameters,
+    });
   }
-  return [...map];
+  return items;
 })();

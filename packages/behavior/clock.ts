@@ -3,20 +3,18 @@ import { eventFacts } from "../events/index.ts";
 import type { Cycle } from "./execute.ts";
 import { program } from "./program.ts";
 
-const activeTicks = new WeakMap<Life, Set<string>>();
+const activeTicks = new WeakMap<Life, Map<string, Set<string>>>();
 
-function runningFor(work: Life) {
-  let active = activeTicks.get(work);
-  if (!active) {
-    active = new Set();
-    activeTicks.set(work, active);
-  }
-  return active;
-}
-
-export async function clockTick(work: Life, now: number, cycle?: Cycle) {
-  const inFlight = runningFor(work);
-  const input = eventFacts(work, "main", {
+export async function clockTick(
+  work: Life,
+  now: number,
+  cycle?: Cycle,
+  conversationId = "main",
+) {
+  const active = activeTicks.get(work) ?? new Map<string, Set<string>>();
+  const inFlight = active.get(conversationId) ?? new Set<string>();
+  const exclude = new Set([...inFlight, ...(cycle?.exclude ?? [])]);
+  const input = eventFacts(work, conversationId, {
     kind: "clock.tick",
     id: `tick_${now}`,
     source: "clock",
@@ -27,10 +25,10 @@ export async function clockTick(work: Life, now: number, cycle?: Cycle) {
     work.tree,
     "event",
     "clock.tick",
-    "main",
+    conversationId,
     facts,
     false,
-    inFlight,
+    exclude,
   );
   plan.run.tick();
   if (!plan.run.frames.get("root")?.claimed) return false;
@@ -43,29 +41,25 @@ export async function clockTick(work: Life, now: number, cycle?: Cycle) {
     const parent = plan.entries.get(plan.run.parents.get(id) ?? "");
     if (entry.rule || parent?.mount) claimed.push(id);
   }
-  const exclude = new Set(inFlight);
+  activeTicks.set(work, active);
+  active.set(conversationId, inFlight);
   for (const id of claimed) inFlight.add(id);
 
-  let released = false;
   const release = () => {
-    if (released) return;
-    released = true;
     for (const id of claimed) inFlight.delete(id);
+    if (!inFlight.size) active.delete(conversationId);
   };
   const wrapped: Cycle = {
+    ...cycle,
     controller: cycle?.controller ?? new AbortController(),
     facts: cycle?.facts ?? {},
     exclude,
     actions: cycle?.actions ?? {},
-    finish(failure) {
-      release();
-      cycle?.finish?.(failure);
-    },
   };
   const started = Promise.withResolvers<void>();
   const finished = work
     .fire(
-      "main",
+      conversationId,
       input.event,
       "event",
       undefined,

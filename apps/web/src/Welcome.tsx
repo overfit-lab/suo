@@ -17,7 +17,7 @@ export function Welcome({
         variant="plain"
         size="plain"
         aria-label="探索行为树"
-        onClick={() => show("行为树")}
+        onClick={() => show("tree")}
       >
         <img
           src="/world-tree.webp"
@@ -37,7 +37,7 @@ export function Welcome({
           className="setup-link"
           variant="outline"
           size="sm"
-          onClick={() => show("设置", setup.section)}
+          onClick={() => show("settings", setup.section)}
         >
           {setup.title}
           <ArrowUpRight />

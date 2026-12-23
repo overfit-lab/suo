@@ -34,7 +34,6 @@ export function delegateTools(
         if (row?.kind === "run") s.patch(row.id, { progress: note });
         return { delivered: true };
       },
-      { effect: "read" },
     );
   }
   const canCreate = subagents.canCreate;
@@ -58,7 +57,6 @@ export function delegateTools(
             effort,
           }),
         ),
-      { effect: "read" },
     );
     expose(
       "review",
@@ -81,7 +79,6 @@ export function delegateTools(
             review: true,
           }),
         ),
-      { effect: "read" },
     );
   }
   if (canCreate || subagents.hasOwned()) {
@@ -94,7 +91,6 @@ export function delegateTools(
       },
       ({ ids, timeout }, signal) =>
         subagents.wait(signal, typeof ids === "string" ? [ids] : ids, timeout),
-      { effect: "read" },
     );
     expose(
       "send_agent",
@@ -104,14 +100,12 @@ export function delegateTools(
         const next = subagents.send(id, note);
         return subagentReport(work, next);
       },
-      { effect: "read" },
     );
     expose(
       "cancel_agent",
       "Cancel a direct subagent and its active descendants.",
       { agent },
       ({ agent: id }) => subagents.cancel(id),
-      { effect: "read" },
     );
   }
 }

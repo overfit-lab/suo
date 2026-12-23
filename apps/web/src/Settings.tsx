@@ -1,6 +1,6 @@
 import { ProjectSettings } from "./ProjectSettings";
 import { ProfileSettings } from "./ProfileSettings";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { Item } from "../../../packages/contracts/index";
 import { MemoryCount } from "./MemoryList";
 import { ScrollArea } from "./components/ui/scroll-area";
@@ -27,6 +27,13 @@ import {
   skillTimeoutPreferenceKeys,
   type SkillTimeoutEntry,
 } from "../../../packages/contracts/skills";
+import {
+  learningModeIds,
+  learningModeLabels,
+  prefValue,
+  themeIds,
+  themeLabels,
+} from "../../../packages/contracts/settings";
 import { AssistantSettings } from "./AssistantSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import {
@@ -62,17 +69,14 @@ const sections = [
   { value: "learning", label: "记忆与学习", icon: Brain },
   { value: "connections", label: "应用连接", icon: Cable },
 ];
-const themes = [
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-  { value: "system", label: "跟随系统" },
-];
-const learning = [
-  { value: "on", label: "允许学习，自动生效" },
-  { value: "review_first", label: "先审核，批准后生效" },
-  { value: "frozen", label: "只使用已学会的技能" },
-  { value: "off", label: "关闭学习与技能" },
-];
+const themes = themeIds.map((value) => ({
+  value,
+  label: themeLabels[value],
+}));
+const learning = learningModeIds.map((value) => ({
+  value,
+  label: learningModeLabels[value],
+}));
 const skillTimeoutFields: {
   entry: SkillTimeoutEntry;
   title: string;
@@ -97,9 +101,13 @@ const skillTimeoutFields: {
 const zones = Intl.supportedValuesOf("timeZone");
 function LearningHistory({ chat }: { chat: string }) {
   const automation = useAutomation();
-  const { data: rows, isError } = useQuery({
+  const { data: rows, isError, refetch } = useQuery({
     queryKey: ["learning", chat],
     queryFn: () => api<Item[]>(`learning/${chat}`),
+  });
+  const stop = useMutation({
+    mutationFn: (id: string) => api("maintenance/stop", { id }),
+    onSuccess: () => refetch(),
   });
   if (isError) return <p role="alert">学习记录加载失败，请刷新后重试。</p>;
   if (!rows?.length) return null;
@@ -109,6 +117,7 @@ function LearningHistory({ chat }: { chat: string }) {
     ),
   );
   function note(row: Item) {
+    if (row.status === "queued") return "排队中";
     if (!row.summary) return "进行中";
     const titles = [...(row.result?.skills ?? []), ...(row.result?.rules ?? [])]
       .map((id) => names.get(id))
@@ -119,6 +128,17 @@ function LearningHistory({ chat }: { chat: string }) {
     <SettingsGroup title="当前聊天的学习记录">
       {rows.map((row) => (
         <SettingRow key={row.id} title={row.title} note={note(row)}>
+          {(row.status === "queued" || row.status === "running") && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`停止${row.title}`}
+              disabled={stop.isPending}
+              onClick={() => stop.mutate(row.id)}
+            >
+              停止
+            </Button>
+          )}
           <time
             data-suo-slot="learning-date"
             dateTime={new Date(row.created).toISOString()}
@@ -141,7 +161,7 @@ function General({
   save: (key: string, value: string) => Promise<void>;
 }) {
   const prefs = work.data.preferences;
-  const timezone = prefs.timezone;
+  const timezone = prefValue(prefs, "timezone");
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <>
@@ -150,7 +170,7 @@ function General({
         <RadioGroup
           className="themes"
           aria-labelledby="appearance"
-          value={prefs.theme}
+          value={prefValue(prefs, "theme")}
           onValueChange={(value) => {
             if (value) return save("theme", value);
           }}
@@ -185,7 +205,7 @@ function General({
         <SettingRow title="你的称呼" note="助手在聊天中如何称呼你">
           <PreferenceInput
             label="你的称呼"
-            value={prefs.name}
+            value={prefValue(prefs, "name")}
             hint="我"
             save={(value) => save("name", value)}
           />
@@ -221,7 +241,7 @@ export function Settings(work: Workspace) {
   }, [current.value, provider, onServiceList]);
   const open = (id: string) => {
     search("");
-    return show("设置", id);
+    return show("settings", id);
   };
   const save = async (key: string, value: string) => {
     await action(chat.id, "config", { values: { [key]: value } });
@@ -322,7 +342,7 @@ export function Settings(work: Workspace) {
                 >
                   <Choice
                     label="学习新做法"
-                    value={data.preferences["learning.mode"]}
+                    value={prefValue(data.preferences, "learning.mode")}
                     options={learning}
                     change={(value) => save("learning.mode", value)}
                   />
@@ -333,10 +353,10 @@ export function Settings(work: Workspace) {
                   <SettingRow key={entry} title={title} note={note}>
                     <PreferenceInput
                       label={title}
-                      value={
-                        data.preferences[skillTimeoutPreferenceKeys[entry]] ??
-                        ""
-                      }
+                      value={prefValue(
+                        data.preferences,
+                        skillTimeoutPreferenceKeys[entry],
+                      )}
                       hint={String(skillTimeoutDefaults[entry])}
                       save={(value) =>
                         save(skillTimeoutPreferenceKeys[entry], value)
@@ -350,7 +370,7 @@ export function Settings(work: Workspace) {
                   title="管理记忆"
                   icon={<Brain />}
                   status={<MemoryCount chat={chat.id} />}
-                  onClick={() => work.openChild("记忆")}
+                  onClick={() => work.openChild("memory")}
                 />
               </SettingsGroup>
               <LearningHistory chat={chat.id} />

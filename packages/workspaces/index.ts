@@ -11,8 +11,8 @@ import { execFileSync } from "node:child_process";
 import { basename, join, relative, resolve } from "node:path";
 import type { Item } from "../contracts/index.ts";
 import { ignoredFolders, type SshTarget } from "../contracts/workspace.ts";
-import { credentialPath } from "../policy/effects.ts";
-import { digest, ensure, uid, type Store } from "../storage/index.ts";
+import { credentialPath } from "../policy/paths.ts";
+import { ensure, uid, type Store } from "../storage/index.ts";
 import {
   canonical,
   containsPath,
@@ -137,6 +137,13 @@ export class Workspaces {
     return workspaceRef(row);
   }
 
+  private managedRoot(root: string) {
+    return (
+      containsPath(join(this.s.home, "copies"), root) ||
+      containsPath(join(this.s.home, "workspaces"), root)
+    );
+  }
+
   createIsolated(
     project: Item,
     owner: Extract<WorkspaceOwner, { type: "conversation" | "task" | "run" }>,
@@ -148,6 +155,16 @@ export class Workspaces {
     mkdirSync(base, { recursive: true, mode: 0o700 });
     const folder = mkdtempSync(join(base, owner.id + "-"));
     const sourceRoot = source.root;
+    const copyFilter = (path: string) => {
+      if (path === sourceRoot) return true;
+      if (
+        ignoredFolders.includes(basename(path)) ||
+        credentialPath(relative(sourceRoot, path))
+      )
+        return false;
+      const stat = lstatSync(path);
+      return stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
+    };
     let worktree = false;
     let branch: string | undefined;
     let gitView: WorkspaceRef["git"];
@@ -177,19 +194,7 @@ export class Workspaces {
           worktree = true;
           git(folder, "read-tree", head);
           git(folder, "checkout-index", "-a", "-f");
-          cpSync(sourceRoot, folder, {
-            recursive: true,
-            filter: (path) => {
-              if (path === sourceRoot) return true;
-              if (
-                ignoredFolders.includes(basename(path)) ||
-                credentialPath(relative(sourceRoot, path))
-              )
-                return false;
-              const stat = lstatSync(path);
-              return stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
-            },
-          });
+          cpSync(sourceRoot, folder, { recursive: true, filter: copyFilter });
           const common = source.git?.common ?? join(sourceRoot, ".git");
           if (
             git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir") ===
@@ -202,19 +207,7 @@ export class Workspaces {
         }
       }
       if (!worktree)
-        cpSync(sourceRoot, folder, {
-          recursive: true,
-          filter: (path) => {
-            if (path === sourceRoot) return true;
-            if (
-              ignoredFolders.includes(basename(path)) ||
-              credentialPath(relative(sourceRoot, path))
-            )
-              return false;
-            const stat = lstatSync(path);
-            return stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
-          },
-        });
+        cpSync(sourceRoot, folder, { recursive: true, filter: copyFilter });
       const info = inspectDirectory(folder);
       const row = this.s.put("workspace", {
         title: `${project.title} 隔离副本`,
@@ -322,33 +315,44 @@ export class Workspaces {
     };
   }
 
-  release(id: string): void {
+  release(id: string, options: { keepFiles?: boolean } = {}): void {
     const row = this.s.get(id);
     if (!row || row.kind !== "workspace" || row.status !== activeStatus) return;
-    if (row.workspaceKind !== "shared") {
-      const root = String(row.root);
-      if (row.workspaceKind === "worktree" && row.sourceRoot && row.branch) {
-        try {
-          git(String(row.sourceRoot), "worktree", "remove", "--force", root);
-          git(String(row.sourceRoot), "branch", "-D", String(row.branch));
-        } catch {
-          rmSync(root, { recursive: true, force: true });
-        }
-      } else if (containsPath(join(this.s.home, "copies"), root) || containsPath(join(this.s.home, "workspaces"), root)) {
+    // Mark the grant unusable before touching the directory so no new tool call
+    // can start while teardown removes an isolated or temporary workspace.
+    this.s.patch(id, { status: "released", releasedAt: Date.now() });
+    if (row.workspaceKind === "shared" || options.keepFiles) return;
+    const root = String(row.root);
+    if (row.workspaceKind === "worktree" && row.sourceRoot && row.branch) {
+      if (!this.managedRoot(root)) return;
+      try {
+        git(String(row.sourceRoot), "worktree", "remove", "--force", root);
+        git(String(row.sourceRoot), "branch", "-D", String(row.branch));
+      } catch {
         rmSync(root, { recursive: true, force: true });
       }
+      return;
     }
-    this.s.patch(id, { status: "released", releasedAt: Date.now() });
+    if (this.managedRoot(root)) rmSync(root, { recursive: true, force: true });
   }
 
-  releasedDigest(workspace: WorkspaceRef, project: Item | undefined) {
-    return digest([
-      workspace.id,
-      workspace.root,
-      workspace.identity,
-      workspace.binding,
-      project?.revision,
-    ]);
+  releaseFor(
+    owner: WorkspaceOwner,
+    options: { keepFiles?: boolean } = {},
+  ): string[] {
+    const released: string[] = [];
+    for (const row of this.s.all("workspace")) {
+      if (
+        row.status !== activeStatus ||
+        row.workspaceKind === "shared" ||
+        row.ownerType !== owner.type ||
+        row.ownerId !== owner.id
+      )
+        continue;
+      this.release(row.id, options);
+      released.push(row.id);
+    }
+    return released;
   }
 }
 

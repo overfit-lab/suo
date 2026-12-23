@@ -7,7 +7,7 @@ type PanelField = {
 const taskMarkdownFields = new Set(["progress", "question", "error", "result"]);
 
 export function panelFields(
-  panel: string,
+  view: string,
   row: Record<string, any>,
 ): PanelField[] {
   const entries: [string, unknown][] = [
@@ -29,6 +29,6 @@ export function panelFields(
     .map(([key, value]) => ({
       key,
       value,
-      markdown: panel === "任务" && taskMarkdownFields.has(key),
+      markdown: view === "tasks" && taskMarkdownFields.has(key),
     }));
 }

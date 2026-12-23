@@ -7,6 +7,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, flash, refresh, timestamp, type Item } from "./api";
+import { queryKeys } from "./queryKeys";
 import { useAutomation } from "./queries";
 import { type ConfigurationState } from "./useConfiguration";
 import { Button } from "./components/ui/button";
@@ -18,7 +19,7 @@ import { SkillEditorDialog, skillParts } from "./SkillEditorDialog";
 
 function SkillEvidence({ skill }: { skill: Item }) {
   const records = useQuery({
-    queryKey: ["skillEvidence", skill.id, skill.revision],
+    queryKey: queryKeys.skillEvidence(skill.id, skill.revision),
     queryFn: () => api<Item[]>("skills/" + skill.id + "/evidence"),
   });
   if (!records.data)
@@ -62,15 +63,14 @@ export function SkillDetail({
   const [review, setReview] = useState(false);
   const automation = useAutomation();
   const detail = useQuery({
-    queryKey: [
-      "skill",
+    queryKey: queryKeys.skill(
       skill.id,
       skill.revision,
       skill.hash,
       skill.status,
       skill.activeVersion,
       skill.pendingVersion,
-    ],
+    ),
     queryFn: () => api<Item>("skills/" + skill.id),
   });
   const source = detail.data;

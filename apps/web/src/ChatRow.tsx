@@ -28,7 +28,8 @@ import type { ChatState } from "./useChat";
 export function renderMessage(
   state: ChatState,
   row: Message,
-  previous?: Message,
+  previous?: Pick<Message, "created">,
+  text = row.text,
 ) {
   if (row.meta.taskReport) return null;
   const {
@@ -205,7 +206,7 @@ export function renderMessage(
               ) : user ? (
                 <div className="user-text">{row.text}</div>
               ) : (
-                <Reply text={row.text} error={row.meta.error} />
+                <Reply text={text} error={row.meta.error} />
               )}
               {row.role === "user" &&
                 (row.source === "cli" || row.source === "qq") && (

@@ -28,28 +28,29 @@ import {
   selectModel,
   TaskLimit,
 } from "./limits.ts";
-import { turnLimitReached } from "../contracts/policies.ts";
+import {
+  canCancelTask,
+  canContinueTask,
+  canSendTaskFollowUp,
+  isCompletableTaskStatus,
+  isLimitTaskStatus,
+  isRetryableTaskStatus,
+} from "../contracts/tasks.ts";
+import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
 import { runWorker } from "./worker.ts";
 
-export type TaskOrigin =
-  | {
-      type: "conversation";
-      conversationId: string;
-      messageId?: string | null;
-    }
-  | { type: "task"; parentTaskId: string }
-  | { type: "schedule"; scheduleId?: string; at?: number }
-  | { type: "direct" };
+export interface TaskOrigin {
+  type: "conversation";
+  conversationId: string;
+  messageId?: string | null;
+}
 
 export interface CreateTaskOptions {
   run?: RunContext;
   messageId?: string;
   source?: string;
-  parentTask?: Item;
-  scheduleId?: string;
-  scheduleAt?: number;
   batchId?: string;
   authority?: Authority;
   mode?: PermissionMode;
@@ -103,26 +104,11 @@ export class Tasks {
     const opts = createTaskInput.parse(prefilled);
     ensure(opts.title.trim(), "Enter a task");
     const id = uid("task");
-    const parentTask = options.parentTask;
-    if (parentTask)
-      ensure(
-        parentTask.status === "running",
-        "Parent task has ended",
-        409,
-      );
-    const origin: TaskOrigin = parentTask
-      ? { type: "task", parentTaskId: parentTask.id }
-      : options.scheduleId
-        ? {
-            type: "schedule",
-            scheduleId: options.scheduleId,
-            ...(options.scheduleAt ? { at: options.scheduleAt } : {}),
-          }
-        : {
-            type: "conversation",
-            conversationId,
-            messageId: options.messageId ?? null,
-          };
+    const origin: TaskOrigin = {
+      type: "conversation",
+      conversationId,
+      messageId: options.messageId ?? null,
+    };
     const parentCapability = options.run?.capability ?? ownerCapability(this.work);
     const capability = workerCapability(parentCapability, opts.capability);
     const mode =
@@ -135,9 +121,7 @@ export class Tasks {
       options.authority ??
       (options.source
         ? sourceAuthority(s, conversationId, options.source)
-        : options.scheduleId
-          ? "own"
-          : "owner");
+        : "owner");
     if (conversation.visibility === "shared") ensure(authority === "other", "Shared conversations keep external authority");
 
     const workspaceMode = resolveWorkspaceMode(opts.workspaceMode);
@@ -192,15 +176,13 @@ export class Tasks {
       s.prefs(),
       conversation,
       { backend: opts.backend ?? undefined, model: opts.model, effort: opts.effort },
-      parentTask,
     );
     const model = resolved.model || undefined;
     const effort = resolved.effort || undefined;
     const backend = selectModel(resolved.backend, model);
-    const notify =
-      opts.notify ?? (parentTask ? "note" : "on_done");
+    const notify = opts.notify ?? "on_done";
     const status = opts.auto ? "queued" : "pending_dispatch";
-    const budget = limits(opts.budget, parentTask);
+    const budget = limits(opts.budget);
     return s.put(
       "task",
       {
@@ -233,7 +215,7 @@ export class Tasks {
         runId: null,
         attemptId: null,
         continuationAt: 0,
-        depth: parentTask ? (parentTask.depth ?? 0) + 1 : 0,
+        depth: 0,
         ...budget,
       },
       id,
@@ -263,7 +245,11 @@ export class Tasks {
 
   async background(task: Item) {
     const current = this.work.s.need(task.id, "task");
-    if (this.work.active.has(current.id) || current.status !== "queued") return;
+    if (
+      current.status !== "queued" ||
+      (current.runId && this.work.active.has(String(current.runId)))
+    )
+      return;
     await runWorker(this.work, current);
   }
 
@@ -278,7 +264,10 @@ export class Tasks {
     );
     ensure(!old.closed, "Task has ended", 409);
     const changes: Record<string, unknown> = {};
-    if (op === "retry" && turnLimitReached(old.status, old.budget))
+    if (
+      (op === "retry" || op === "start") &&
+      isLimitTaskStatus(old.status)
+    )
       op = "continue";
     if (op === "send") {
       const note = String(patch.note ?? "").trim();
@@ -286,13 +275,13 @@ export class Tasks {
         note && note.length <= 16000,
         "Enter a follow-up requirement of up to 16000 characters",
       );
-      if (["waiting_input", "budget_exhausted", "cost_exhausted", "wall_time_exhausted", "completed", "failed", "needs_review"].includes(old.status))
+      if (canContinueTask(old.status, old.budget))
         return this.control(id, "continue", {
           note,
           expectedRevision: old.revision,
         });
       ensure(
-        ["queued", "pending_dispatch", "running"].includes(old.status),
+        canSendTaskFollowUp(old.status),
         "Select a task that can continue",
         409,
       );
@@ -329,12 +318,8 @@ export class Tasks {
       workspaces.verify(workspace);
     }
     if (op === "continue") {
-      const limit = turnLimitReached(old.status, old.budget);
       ensure(
-        limit ||
-          ["waiting_input", "completed", "failed", "needs_review"].includes(
-            old.status,
-          ),
+        canContinueTask(old.status, old.budget),
         "Select a task that can continue",
       );
       checkContinuation(s, old);
@@ -357,39 +342,34 @@ export class Tasks {
         ...new Set([...old.files, ...(old.artifacts ?? [])]),
       ];
     } else if (op === "cancel") {
-      ensure(
-        !["completed", "cancelled"].includes(old.status) ||
-          old.status === "completed",
-        "Cannot cancel in the current state",
-      );
-      for (const child of s.all("task", old.conversationId))
-        if (
-          child.parentTask === id &&
-          !child.closed &&
-          !["completed", "cancelled"].includes(child.status)
-        )
-          this.control(child.id, "cancel");
-      this.work.active.get(id)?.abort();
+      ensure(canCancelTask(old.status), "Cannot cancel in the current state");
       if (old.runId) {
+        this.work.active.get(String(old.runId))?.abort();
         for (const run of s.all("run", old.conversationId))
-          if (run.parentRunId === old.runId && ["queued", "running"].includes(run.status))
+          if (
+            run.parentRunId === old.runId &&
+            ["queued", "running"].includes(run.status)
+          )
             this.work.active.get(run.id)?.abort();
       }
       invalidateSessions(s, old.conversationId, id);
       if (old.status === "completed") {
         changes.closed = true;
-        return s.patch(id, changes, patch.expectedRevision as number | undefined);
+        const updated = s.patch(
+          id,
+          changes,
+          patch.expectedRevision as number | undefined,
+        );
+        finalizeOwnerWorkspaces(this.work, { type: "task", id });
+        return updated;
       }
       changes.status = "cancelled";
       changes.closed = true;
-      return finishTask(s, id, "cancelled", changes);
+      const updated = finishTask(s, id, "cancelled", changes);
+      finalizeOwnerWorkspaces(this.work, { type: "task", id });
+      return updated;
     } else if (op === "complete") {
-      ensure(
-        ["pending_dispatch", "waiting_input", "needs_review"].includes(
-          old.status,
-        ),
-        "Review the task first",
-      );
+      ensure(isCompletableTaskStatus(old.status), "Review the task first");
       changes.status = "completed";
       changes.result = "Confirmed complete by the user";
     } else if (op === "resume") {
@@ -401,9 +381,7 @@ export class Tasks {
       changes.error = "";
     } else if (op === "retry" || op === "start") {
       ensure(
-        ["failed", "blocked", "pending_dispatch", "waiting_input", "cancelled"].includes(
-          old.status,
-        ),
+        isRetryableTaskStatus(old.status),
         "Cannot dispatch in the current state",
       );
       changes.status = "queued";
@@ -433,8 +411,11 @@ export class Tasks {
         at: Date.now(),
       };
     } else throw new Problem("Invalid task operation");
-    if (op === "complete")
-      return finishTask(s, id, String(changes.status), changes);
+    if (op === "complete") {
+      const updated = finishTask(s, id, String(changes.status), changes);
+      finalizeOwnerWorkspaces(this.work, { type: "task", id });
+      return updated;
+    }
     if (changes.status === "queued") Object.assign(changes, newTurn(old));
     return s.patch(id, changes, patch.expectedRevision as number | undefined);
   }

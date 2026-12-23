@@ -2,31 +2,33 @@ import { entriesBetween } from "../../../packages/contracts/calendar";
 import { useState } from "react";
 import { DateTime } from "luxon";
 
+import { parseBackend } from "../../../packages/contracts/models.ts";
 import { ended, timestamp, type Item } from "./api";
+import { viewTitle } from "./destinations";
 import { useCalendar, useLibrary, useWork } from "./queries";
 import type { Workspace } from "./main";
 export function usePanel(work: Workspace) {
   const { chat, data, go, panel, edit, show } = work;
-  const workData = useWork(panel === "任务").data;
-  const calendarData = useCalendar(panel === "日程").data;
-  const libraryData = useLibrary(panel === "文件" || panel === "任务").data;
+  const workData = useWork(panel === "tasks").data;
+  const calendarData = useCalendar(panel === "calendar").data;
+  const libraryData = useLibrary(panel === "files" || panel === "tasks").data;
   const allTasks = workData?.tasks ?? [];
   const allSchedules = calendarData?.schedules ?? [];
   const allOccurrences = calendarData?.occurrences ?? [];
   const allFiles = libraryData?.files ?? [];
   const [value, set] = useState("");
   const selected = (
-    panel === "任务" ? allTasks : panel === "日程" ? allSchedules : []
+    panel === "tasks" ? allTasks : panel === "calendar" ? allSchedules : []
   ).find((r) => r.id === work.item);
   const [done, archive] = useState(() => (selected ? ended(selected) : false));
   const zone = data.preferences.timezone;
   const [date, selectDate] = useState<DateTime>(() =>
-    panel === "日程" && selected
+    panel === "calendar" && selected
       ? DateTime.fromMillis(selected.at, { zone })
       : DateTime.now().setZone(zone),
   );
   const [allDays, setAllDays] = useState(false);
-  const calendar = panel === "日程";
+  const calendar = panel === "calendar";
   const [deleted, setDeleted] = useState(selected?.status === "deleted");
   const from = date.startOf("day");
   const schedules = calendar
@@ -41,7 +43,6 @@ export function usePanel(work: Workspace) {
               (r) =>
                 ({
                   ...r,
-                  until: r.until ? r.at + r.until - r.start : undefined,
                   outcome: allOccurrences.find(
                     (o) => o.at === r.at && o.scheduleId === r.id,
                   )?.outcome,
@@ -61,31 +62,36 @@ export function usePanel(work: Workspace) {
           )
     : [];
   const submit: Record<string, string> = {
-    任务: "task.add",
-    日程: "remind",
+    tasks: "task.add",
+    calendar: "remind",
   };
   const group: Record<string, Item[]> = {
-    任务: allTasks,
-    日程: allSchedules.slice().sort((left, right) => left.at - right.at),
-    文件: allFiles,
-    已归档: data.conversations.filter((row) => row.archived),
+    tasks: allTasks,
+    calendar: allSchedules
+      .slice()
+      .sort((left, right) => left.at - right.at),
+    files: allFiles,
+    archive: data.conversations.filter((row) => row.archived),
   };
   const split = !!submit[panel] && !calendar;
   const rows = (calendar ? schedules : group[panel] || [])
-    .filter((row) => panel !== "文件" || row.conversationId === chat.id)
+    .filter((row) => panel !== "files" || row.conversationId === chat.id)
     .filter(
       (row) =>
-        !["任务", "日程"].includes(panel) ||
+        !["tasks", "calendar"].includes(panel) ||
         (calendar && deleted) ||
         done === ended(row),
     );
-  const title = (id: string) =>
+  const chatTitle = (id: string) =>
     data.conversations.find((row) => row.id === id)?.title || "对话已删除";
   const time = (ms: number) => timestamp(ms, data.preferences.timezone);
   const { preferences } = data;
   const agent = chat.backend || preferences["agent.default"];
+  const parsedAgent = parseBackend(agent);
   const workers =
-    agent.startsWith("pi/") && data.keys.includes(agent.split("/")[1])
+    parsedAgent.transport === "pi" &&
+    parsedAgent.provider &&
+    data.keys.includes(parsedAgent.provider)
       ? [agent, ...data.workerBackends]
       : data.workerBackends;
   return {
@@ -94,6 +100,7 @@ export function usePanel(work: Workspace) {
     data,
     go,
     panel,
+    title: viewTitle(panel),
     edit,
     show,
     value,
@@ -112,7 +119,7 @@ export function usePanel(work: Workspace) {
     group,
     split,
     rows,
-    title,
+    chatTitle,
     time,
     preferences,
     agent,

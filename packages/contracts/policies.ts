@@ -12,13 +12,7 @@ export const delegationSettings = {
   tellBudget: "never",
 } as const;
 
-export const turnLimitReached = (
-  status: string,
-  budget?: { cost?: number },
-) =>
-  status === "budget_exhausted" ||
-  status === "wall_time_exhausted" ||
-  (status === "cost_exhausted" && budget !== undefined && budget.cost == null);
+export { turnLimitReached } from "./tasks.ts";
 
 export const quotaFields = {
   dailyAutonomous: {
@@ -46,9 +40,25 @@ export type QuotaKey = keyof typeof quotaFields;
 // Pi reports cache writes separately from ordinary input. Cache reads reuse existing input.
 export const newInputTokens = (usage: { input: number; cacheWrite: number }) =>
   usage.input + usage.cacheWrite;
-export function learningCapabilities(mode: string) {
+export interface LearningCapabilities {
+  readonly execute: boolean;
+  readonly author: boolean;
+  readonly autoApply: boolean;
+  readonly autoEnableRules: boolean;
+  readonly admitSkills: boolean;
+  readonly requireReview: boolean;
+}
+
+export function learningCapabilities(mode: string): LearningCapabilities {
+  const execute = mode !== "off";
+  const author = execute && mode !== "frozen";
+  const automatic = mode === "on";
   return {
-    execute: mode !== "off",
-    author: mode !== "off" && mode !== "frozen",
+    execute,
+    author,
+    autoApply: automatic,
+    autoEnableRules: automatic,
+    admitSkills: automatic,
+    requireReview: mode === "review_first",
   };
 }

@@ -1,10 +1,15 @@
-import sys, os, json, hashlib, stat, re, errno, signal, subprocess, threading, time, codecs
+import sys, os, json, hashlib, stat, re, errno, signal, subprocess, threading, time, codecs, base64
 
+# Mirror packages/contracts/workspace.ts (sensitivePath / invalidPathCharacters)
+# and packages/host/limits.ts. Keep both sides identical when editing rules.
 SENSITIVE = re.compile(
     r'^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$',
     re.I,
 )
 INVALID = re.compile(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]')
+MAX_FILE_BYTES = 2_000_000
+MAX_OUTPUT_BYTES = 8_000_000
+OUTPUT_TAIL_BYTES = 65_536
 LOCK = threading.Lock()
 RUNNING = {}
 
@@ -22,9 +27,9 @@ def check_rel(rel):
         fail("只接受工作区相对路径")
     if rel == ".":
         return []
-    if rel.startswith("/") or ":" in rel or INVALID.search(rel):
+    if rel.startswith("/") or "\\" in rel or ":" in rel or INVALID.search(rel):
         fail("只接受工作区相对路径")
-    parts = re.split(r'[\\/]', rel)
+    parts = rel.split("/")
     for part in parts:
         if not part or SENSITIVE.search(part) or part.endswith(".") or part.endswith(" "):
             fail("禁止访问隐藏路径或凭据", 403)
@@ -37,9 +42,20 @@ def walk(root, parts, create=False):
         try:
             st = os.lstat(current)
         except FileNotFoundError:
-            if create and index == len(parts) - 1:
+            if not create:
+                fail("路径不存在或类型不允许", 403)
+            if index == len(parts) - 1:
                 return current
-            fail("路径不存在或类型不允许", 403)
+            try:
+                os.mkdir(current, 0o700)
+                continue
+            except FileExistsError:
+                try:
+                    st = os.lstat(current)
+                except OSError:
+                    fail("路径不存在或类型不允许", 403)
+            except OSError:
+                fail("路径不存在或类型不允许", 403)
         except OSError:
             fail("路径不存在或类型不允许", 403)
         if stat.S_ISLNK(st.st_mode) or not (
@@ -73,10 +89,10 @@ def read_file(root, rel, limit=None):
         fail("路径不存在或类型不允许", 403)
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 2_000_000:
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > MAX_FILE_BYTES:
             fail("只支持 2 MB 以内的普通文本文件")
         chunks = []
-        remaining = limit if limit is not None else 2_000_001
+        remaining = limit if limit is not None else MAX_FILE_BYTES + 1
         while remaining > 0:
             chunk = os.read(fd, min(remaining, 262144))
             if not chunk:
@@ -84,7 +100,7 @@ def read_file(root, rel, limit=None):
             chunks.append(chunk)
             remaining -= len(chunk)
         data = b"".join(chunks)
-        if len(data) > 2_000_000:
+        if len(data) > MAX_FILE_BYTES:
             fail("只支持 2 MB 以内的普通文本文件")
         if b"\0" in data:
             fail("不支持二进制文件")
@@ -97,6 +113,36 @@ def read_file(root, rel, limit=None):
             "hash": hashlib.sha256(data).hexdigest(),
             "bytes": len(data),
             "mode": stat.S_IMODE(st.st_mode),
+        }
+    finally:
+        os.close(fd)
+
+def read_bytes(root, rel):
+    path = resolve(root, rel)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        fail("路径不存在或类型不允许", 403)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > MAX_FILE_BYTES:
+            fail("只支持 2 MB 以内的普通文件")
+        chunks = []
+        remaining = MAX_FILE_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 262144))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > MAX_FILE_BYTES:
+            fail("只支持 2 MB 以内的普通文件")
+        return {
+            "data": base64.b64encode(data).decode("ascii"),
+            "bytes": len(data),
+            "mtimeMs": st.st_mtime * 1000,
         }
     finally:
         os.close(fd)
@@ -130,16 +176,18 @@ def lstat_path(root, rel):
     if not parts:
         st = os.lstat(root)
         return {"exists": True, "directory": stat.S_ISDIR(st.st_mode), "file": stat.S_ISREG(st.st_mode),
-                "symlink": stat.S_ISLNK(st.st_mode), "nlink": st.st_nlink}
+                "symlink": stat.S_ISLNK(st.st_mode), "nlink": st.st_nlink,
+                "size": st.st_size, "mtimeMs": st.st_mtime * 1000}
     path = os.path.join(root, *parts)
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return {"exists": False, "directory": False, "file": False, "symlink": False, "nlink": 0}
+        return {"exists": False, "directory": False, "file": False, "symlink": False, "nlink": 0, "size": 0, "mtimeMs": 0}
     except OSError:
-        return {"exists": False, "directory": False, "file": False, "symlink": False, "nlink": 0}
+        return {"exists": False, "directory": False, "file": False, "symlink": False, "nlink": 0, "size": 0, "mtimeMs": 0}
     return {"exists": True, "directory": stat.S_ISDIR(st.st_mode), "file": stat.S_ISREG(st.st_mode),
-            "symlink": stat.S_ISLNK(st.st_mode), "nlink": st.st_nlink}
+            "symlink": stat.S_ISLNK(st.st_mode), "nlink": st.st_nlink,
+            "size": st.st_size, "mtimeMs": st.st_mtime * 1000}
 
 def readdir_path(root, rel):
     path = resolve(root, rel)
@@ -164,7 +212,7 @@ def write_file(root, rel, content, prior):
     if not isinstance(content, str):
         fail("文件内容无效")
     data = content.encode("utf-8")
-    if len(data) > 2_000_000 or b"\0" in data:
+    if len(data) > MAX_FILE_BYTES or b"\0" in data:
         fail("文件过大或包含二进制数据")
     path = resolve(root, rel, True)
     parent = os.path.dirname(path)
@@ -253,13 +301,13 @@ def exec_command(params):
             if state["status"] == "output_limit":
                 continue
             size[0] += len(chunk)
-            if size[0] > 8_000_000:
+            if size[0] > MAX_OUTPUT_BYTES:
                 state["status"] = "output_limit"
                 kill_group(proc)
                 continue
             buf.extend(chunk)
-            if len(buf) > 65536:
-                del buf[: len(buf) - 65536]
+            if len(buf) > OUTPUT_TAIL_BYTES:
+                del buf[: len(buf) - OUTPUT_TAIL_BYTES]
                 extra_truncated[0] = True
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
@@ -310,6 +358,7 @@ HANDLERS = {
     "inspect": lambda p: inspect(p.get("folder")),
     "lstat": lambda p: lstat_path(p.get("root"), p.get("rel")),
     "read": lambda p: read_file(p.get("root"), p.get("rel")),
+    "read_bytes": lambda p: read_bytes(p.get("root"), p.get("rel")),
     "skill_folders": lambda p: skill_folders(p.get("root")),
     "read_skill": lambda p: read_file(skill_root(p["root"]), p["rel"], p.get("limit"))["content"],
     "write": lambda p: write_file(p.get("root"), p.get("rel"), p.get("content"), p.get("prior")),

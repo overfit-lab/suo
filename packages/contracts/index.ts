@@ -1,6 +1,7 @@
 import type { Activity } from "./activity.ts";
 import { z } from "zod";
-import type { QqUnauthorizedOpenid } from "./qq.ts";
+import type { QqChannelStatus } from "./qq.ts";
+import type { ChannelStatusBase } from "./channels.ts";
 import type { FeedSubscription } from "./feed.ts";
 import type { EmailStatus } from "./email.ts";
 import { idSchema } from "./ids.ts";
@@ -8,6 +9,11 @@ import { capabilityRequest } from "./capability.ts";
 import { createConversation, conversationChanges } from "./conversation.ts";
 
 export type { QqUnauthorizedOpenid } from "./qq.ts";
+export type {
+  ChannelStatusBase,
+  ChannelRuntime,
+  ConfigurableChannelRuntime,
+} from "./channels.ts";
 export type {
   FeedSubscription,
   FeedItem,
@@ -56,25 +62,7 @@ export function isUserSource(source: string) {
   return source === "web" || source === "cli" || source === "qq";
 }
 
-export interface ChannelStatus {
-  enabled: boolean;
-  configured: boolean;
-  running: boolean;
-  connected: boolean;
-  appId: string;
-  sandbox: boolean;
-  allowedUsers: string[];
-  allowedUsersSource: "local" | "environment" | "none";
-  unauthorizedOpenids: QqUnauthorizedOpenid[];
-  secretSource: "local" | "environment" | "none";
-  lastError?: string;
-}
-
-export interface ChannelRuntime {
-  start(): Promise<void> | void;
-  stop(): Promise<void> | void;
-  status(): ChannelStatus;
-}
+export type ChannelStatus = QqChannelStatus;
 
 export interface Message {
   activity?: Activity;
@@ -157,7 +145,7 @@ export interface Snapshot
     LibrarySnapshot,
     AutomationSnapshot,
     WebSettingsSnapshot {
-  channels?: Record<string, ChannelStatus>;
+  channels?: Record<string, ChannelStatusBase>;
   feeds?: FeedSubscription[];
   email?: EmailStatus;
   [k: string]: any;

@@ -4,13 +4,13 @@ import { delegateTools } from "./delegate.ts";
 import { conversationTools } from "./conversation.ts";
 import { learningTools } from "./learning.ts";
 import { applicationTools } from "./applications.ts";
-import { invokeMcp } from "../policy/approvals.ts";
-import { type Effect } from "../policy/effects.ts";
+import { invokeMcp, normalizeActionPolicy } from "../policy/approvals.ts";
+import { isPrimaryOperation } from "../contracts/operations.ts";
 import { finishAction } from "../events/outcomes.ts";
 import { commandOf, subjectOf } from "../runtimes/progress.ts";
 import { toolNames } from "../contracts/toolNames.ts";
 import { textPage } from "./pages.ts";
-import { readOffset } from "./fields.ts";
+import { readOffset } from "../contracts/memory.ts";
 import { clock } from "../context/assembly.ts";
 import { actionReceipt } from "../context/actions.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
@@ -74,55 +74,6 @@ export type ToolScope = {
   readOnly?: boolean;
 };
 
-const primary = new Set([
-  "tool_search",
-  "web_search",
-  "web_fetch",
-  "browser",
-  "feed_subscribe",
-  "feed_list",
-  "feed_read",
-  "feed_read_article",
-  "email_search",
-  "email_read",
-  "email_create_draft",
-  "email_send",
-  "read",
-  "write",
-  "edit",
-  "ls",
-  "find",
-  "grep",
-  "bash",
-  "process",
-  "workspace_guide",
-  "workspace_skill",
-  "time_get",
-  "status_get",
-  "artifact_get",
-  "artifact_create",
-  "create_task",
-  "delegate",
-  "review",
-  "wait_agents",
-  "send_agent",
-  "note_parent",
-  "cancel_agent",
-  "project_list",
-  "open_conversation",
-  "history_search",
-  "memory_search",
-  "memory_propose",
-  "intention_create",
-  "intention_list",
-  "intention_cancel",
-  "task_get",
-  "tree_get",
-  "result_submit",
-  "input_request",
-  "progress_report",
-]);
-
 export function registry(
   work: Life,
   run: RunContext,
@@ -173,20 +124,21 @@ export function registry(
     fn,
     policy = {},
   ) => {
+    const action = normalizeActionPolicy(name, policy);
     if (
       (planning || authority === "other") &&
-      !policy.read &&
-      !(planning && policy.shell && run.mode === "plan")
+      !action.read &&
+      !(planning && action.shell && run.mode === "plan")
     )
       return;
     ensure(!tools[name], `Duplicate tool name ${name}`);
     const schema = z.object(shape).strict();
     let parameters: Tool["parameters"] | undefined;
     tools[name] = {
-      listed: !!policy.external || primary.has(name),
-      external: policy.external,
+      listed: !!action.external || isPrimaryOperation(name),
+      external: action.external,
       description:
-        policy.shell === "read"
+        action.shell === "read"
           ? `Read and query only. ${description}`
           : description,
       get parameters() {
@@ -213,10 +165,10 @@ export function registry(
           runId: run.runId,
           taskId: run.taskId,
           conversationId,
-          directory: policy.directory ?? run.workspace?.root,
+          directory: action.directory ?? run.workspace?.root,
           connector: policy.connector,
-          ...(policy.namespace
-            ? { namespace: policy.namespace }
+          ...(action.namespace
+            ? { namespace: action.namespace }
             : run.workspace?.namespace
               ? { namespace: run.workspace.namespace }
               : {}),
@@ -234,7 +186,7 @@ export function registry(
           status: "running",
           source,
           repeated: direct({ name, args }),
-          readOnly: !!policy.read,
+          readOnly: !!action.read,
           publish: !planning && authority !== "other",
         });
         try {
@@ -243,7 +195,7 @@ export function registry(
             name,
             details,
             active,
-            policy,
+            action,
           );
           active.throwIfAborted();
           if (scope.task) work.tasks.verify(scope.task);
@@ -334,7 +286,6 @@ export function registry(
         })),
       };
     },
-    { read: true },
   );
 
   if (conversationOnly && run.capability.createTasks)
@@ -408,7 +359,6 @@ export function registry(
             active,
           );
         },
-        { read: true },
       );
     if (web.fetch)
       expose(
@@ -419,7 +369,6 @@ export function registry(
           ensure(web.fetch, "Web fetch is disabled", 403);
           return webFetch(a.url, a.offset, active);
         },
-        { read: true },
       );
     if (web.browser === "suo")
       browserTool(
@@ -433,9 +382,7 @@ export function registry(
       );
   }
 
-  expose("time_get", "Current time and timezone", {}, () => clock(s), {
-    read: true,
-  });
+  expose("time_get", "Current time and timezone", {}, () => clock(s));
   expose(
     "status_get",
     "Check the current run context and available tools.",
@@ -447,7 +394,6 @@ export function registry(
       workspaceId: run.workspace?.id,
       tools: Object.keys(tools).map(names.exposed),
     }),
-    { read: true },
   );
   expose(
     "artifact_create",
@@ -463,7 +409,6 @@ export function registry(
       s.patch(file.id, { runId: run.runId });
       return { id: file.id, title: file.title };
     },
-    { effect: "read" },
   );
   expose(
     "artifact_get",
@@ -480,7 +425,6 @@ export function registry(
       const { text: content, nextOffset } = textPage(data, a.offset, 16000);
       return { content, nextOffset };
     },
-    { read: true },
   );
   if (run.capability.mcp.length > 0) applicationTools(work, run, expose);
   if (conversationOnly)

@@ -1,5 +1,5 @@
 import type { Item, Message } from "../contracts/index.ts";
-import { activeVersion, currentVersion } from "../skills/definition.ts";
+import { skillReadiness, skillView } from "../skills/definition.ts";
 import {
   formatAgo,
   formatRunningFor,
@@ -7,30 +7,14 @@ import {
   resolveTimezone,
 } from "./time.ts";
 
-export function testedForAgent(tested: any) {
-  if (!tested) return;
-  return { ok: !!tested.ok, reason: tested.reason ?? "" };
-}
-
 export function skillSummaryForAgent(skill: Item) {
-  const active = activeVersion(skill);
-  const version = active ?? currentVersion(skill);
-  return {
-    id: skill.id,
-    title: skill.title,
-    description: skill.description,
-    kindName: skill.kindName,
-    status: active?.status ?? skill.status,
-    enabled: !!skill.enabled,
-    ...(skill.pendingVersion != null ? { pendingReview: true } : {}),
-    tested: testedForAgent(version?.tested ?? skill.tested),
-  };
+  return skillView(skill);
 }
 
 export function skillForAgent(skill: Item) {
-  const version = activeVersion(skill) ?? currentVersion(skill);
+  const version = skillReadiness(skill).version;
   return {
-    ...skillSummaryForAgent(skill),
+    ...skillView(skill),
     ...(version?.program !== undefined ? { program: version.program } : {}),
     ...(version?.test !== undefined ? { test: version.test } : {}),
     ...(version?.check !== undefined ? { check: version.check } : {}),
@@ -38,7 +22,17 @@ export function skillForAgent(skill: Item) {
   };
 }
 
-export function memoryForAgent(row: Record<string, any>) {
+export type AgentMessage = {
+  id: string;
+  seq: number;
+  created: number;
+  role: Message["role"];
+  source: string | undefined;
+  text: string;
+  files: string[] | undefined;
+};
+
+export function memoryForAgent(row: Record<string, unknown>) {
   return {
     id: row.id,
     address: row.address,
@@ -50,8 +44,12 @@ export function memoryForAgent(row: Record<string, any>) {
   };
 }
 
-export function messageForAgent(row: Message) {
+export function messageForAgent(row: Message): AgentMessage {
   const { id, seq, created, role, source, text, meta } = row;
+  const files =
+    !meta.suppressed && Array.isArray(meta.files)
+      ? meta.files.filter((id: unknown): id is string => typeof id === "string")
+      : undefined;
   return {
     id,
     seq,
@@ -59,7 +57,7 @@ export function messageForAgent(row: Message) {
     role,
     source: role === "user" ? source : undefined,
     text: meta.suppressed ? "[withdrawn]" : text,
-    files: meta.suppressed ? undefined : (meta.files as string[] | undefined),
+    files,
   };
 }
 

@@ -1,19 +1,65 @@
-export const branchIds = [
-  "root",
-  "safety",
-  "context_assembly",
-  "dispatch",
-  "self_maintenance",
-] as const;
-export type Parent = (typeof branchIds)[number];
-
-export const phaseIds = [
-  "event",
-  "context",
-  "before_action",
-  "after_action",
-] as const;
-export type Phase = (typeof phaseIds)[number];
+import { operationIds, type Operation } from "./operations.ts";
+import {
+  actionIds,
+  actionsFor,
+  allowedNodeTypes,
+  approvalActions,
+  branchIds,
+  branches,
+  defaultChildType,
+  editableNodeFields,
+  isNodeCategory,
+  isNodeFieldAllowed,
+  isNodeType,
+  modifiers,
+  nodeAllowedInPhase,
+  nodeDefaults,
+  nodeFieldLimits,
+  nodeSpecs,
+  nodeTypeFields,
+  nodeTypeIds,
+  phaseActions,
+  phaseIds,
+  triggerPhaseIds,
+  type ActionId,
+  type NodeCategory,
+  type NodeSpec,
+  type NodeType,
+  type Parent,
+  type Phase,
+  type TriggerPhase,
+} from "./nodes.ts";
+export { operationIds, type Operation } from "./operations.ts";
+export {
+  actionIds,
+  actionsFor,
+  allowedNodeTypes,
+  approvalActions,
+  branchIds,
+  branches,
+  defaultChildType,
+  editableNodeFields,
+  isNodeCategory,
+  isNodeFieldAllowed,
+  isNodeType,
+  modifiers,
+  nodeAllowedInPhase,
+  nodeDefaults,
+  nodeFieldLimits,
+  nodeSpecs,
+  nodeTypeFields,
+  nodeTypeIds,
+  phaseActions,
+  phaseIds,
+  triggerPhaseIds,
+  type ActionId,
+  type NodeCategory,
+  type NodeSpec,
+  type NodeType,
+  type Parent,
+  type Phase,
+  type TriggerPhase,
+};
 
 export const defaultParent: Record<Phase, Exclude<Parent, "root">> = {
   event: "dispatch",
@@ -35,25 +81,8 @@ export function parentsFor(phase: Phase): Parent[] {
   ];
 }
 
-export const branches = ["selector", "sequence", "parallel"];
-export const modifiers = [
-  "retry",
-  "cooldown",
-  "timeout",
-  "inverter",
-  "force_success",
-];
-
 export const stopTargetIds = ["run", "branch"] as const;
 export type StopTarget = (typeof stopTargetIds)[number];
-
-const effects = ["remind", "message", "agent", "skill", "nothing", "stop"];
-export const actionsFor: Record<Phase, string[]> = {
-  event: effects,
-  context: ["inject"],
-  before_action: ["ask", "stop", "nothing"],
-  after_action: effects,
-};
 
 export const conversationListIds = [
   "task",
@@ -63,93 +92,6 @@ export const conversationListIds = [
   "skill",
 ] as const;
 export type ConversationList = (typeof conversationListIds)[number];
-
-const conversationOperationIds = conversationListIds.flatMap(
-  (kind) => [`${kind}_list`, `${kind}_get`] as const,
-);
-
-export const operationIds = [
-  ...conversationOperationIds,
-  "conversation_list",
-  "conversation_get",
-  "project_list",
-  "project_get",
-  "agent_list",
-  "intention_list",
-  "history_search",
-  "message_get",
-  "memory_search",
-  "memory_get",
-  "memory_propose",
-  "time_get",
-  "status_get",
-  "artifact_get",
-  "artifact_create",
-  "schedule_create",
-  "schedule_cancel",
-  "schedule_outcome",
-  "delegate",
-  "review",
-  "wait_agents",
-  "send_agent",
-  "cancel_agent",
-  "schedule_update",
-  "task_update",
-  "task_cancel",
-  "task_start",
-  "task_send",
-  "intention_create",
-  "intention_cancel",
-  "open_conversation",
-  "conversation_note",
-  "conversation_send",
-  "commitment_set",
-  "commitment_close",
-  "tree_get",
-  "rule_simulate",
-  "skill_remove",
-  "skill_learn",
-  "progress_report",
-  "input_request",
-  "result_submit",
-  "create_task",
-  "agent_run",
-  "skill_run",
-  "notify_owner",
-  "message_send",
-  "tree_evolve",
-  "tree_edit",
-  "tree_set_agent",
-  "tree_set_learning",
-  "tree_remove",
-  "read",
-  "write",
-  "edit",
-  "ls",
-  "find",
-  "grep",
-  "codemode",
-  "bash",
-  "process",
-  "tool_search",
-  "web_fetch",
-  "web_search",
-  "browser",
-  "feed_subscribe",
-  "feed_unsubscribe",
-  "feed_list",
-  "feed_read",
-  "feed_read_article",
-  "feed_poll",
-  "email_list_folders",
-  "email_search",
-  "email_read",
-  "email_mark_read",
-  "email_move_folder",
-  "email_create_draft",
-  "email_send",
-] as const;
-export type Operation = (typeof operationIds)[number];
 
 export const eventIds = [
   "clock.tick",
@@ -216,3 +158,31 @@ export const isOperationId = (id: string): id is Operation =>
 export const isEventId = (id: string): id is EventKind => idSets.event.has(id);
 export const isApprovalTypeId = (id: string): id is ApprovalType =>
   idSets.approvalType.has(id);
+
+const triggerPhases = new Set<string>([...phaseIds, "approval"]);
+export const isTriggerPhase = (id: string): id is TriggerPhase =>
+  triggerPhases.has(id);
+
+const eventNamespaces = new Set(
+  eventIds.map((id) => id.split(".")[0].toLowerCase()),
+);
+const customEventPattern = /^[A-Za-z][\w.:-]{0,99}$/;
+
+/** Built-in event namespaces stay closed so typos cannot become custom events. */
+export function isCustomEventName(id: string): boolean {
+  if (isEventId(id)) return false;
+  const namespace = id.split(".")[0].toLowerCase();
+  return customEventPattern.test(id) && !eventNamespaces.has(namespace);
+}
+
+export function isTriggerForPhase(
+  phase: TriggerPhase,
+  on: string,
+): boolean {
+  if (phase === "context") return on === "message";
+  if (phase === "event")
+    return on !== "message" && (isEventId(on) || isCustomEventName(on));
+  if (phase === "before_action" || phase === "after_action")
+    return isOperationId(on);
+  return isApprovalTypeId(on);
+}

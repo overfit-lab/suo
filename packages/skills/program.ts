@@ -1,13 +1,42 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { skillProgramLimits } from "../contracts/skills.ts";
 import { ensure, Problem } from "../storage/index.ts";
 
 export type Entry = "program" | "test" | "check";
 
-const MAX_INPUT_BYTES = 2 * 1024 * 1024;
-const MAX_LOG_BYTES = 16 * 1024;
+export type ProgramFailureKind = "timeout" | "aborted" | "failed";
+
+export class SkillProgramError extends Problem {
+  readonly kind: ProgramFailureKind;
+  readonly entry: Entry;
+
+  constructor(kind: ProgramFailureKind, message: string, entry: Entry) {
+    super(message);
+    this.kind = kind;
+    this.entry = entry;
+  }
+}
+
+export function programFailureKind(error: unknown, signal?: AbortSignal) {
+  if (error instanceof SkillProgramError) return error.kind;
+  if (
+    signal?.aborted ||
+    (error instanceof Error && error.name === "AbortError")
+  )
+    return "aborted" as const;
+  return "failed" as const;
+}
+
+const { maxInputBytes, maxResultBytes, maxLogBytes } = skillProgramLimits;
 
 const RUNNER_SOURCE = `import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -42,8 +71,14 @@ function killTree(child: ChildProcess) {
   }
 }
 
+export type ProgramSource = {
+  program?: string;
+  test?: string;
+  check?: string;
+};
+
 export async function runProgram(
-  skill: Record<string, any>,
+  skill: ProgramSource,
   entry: Entry,
   input: unknown,
   cwd: string,
@@ -55,10 +90,20 @@ export async function runProgram(
     Number.isFinite(timeout) && timeout > 0,
     "Skill timeout must be positive",
   );
-  signal.throwIfAborted();
-  const payload = JSON.stringify({ input });
+  if (signal.aborted)
+    throw new SkillProgramError("aborted", "Operation aborted", entry);
+  let payload: string;
+  try {
+    payload = JSON.stringify({ input });
+  } catch {
+    throw new SkillProgramError(
+      "failed",
+      "Skill input cannot be serialized",
+      entry,
+    );
+  }
   ensure(
-    Buffer.byteLength(payload) <= MAX_INPUT_BYTES,
+    Buffer.byteLength(payload) <= maxInputBytes,
     "Skill input exceeds 2 MiB",
   );
   const dir = mkdtempSync(join(tmpdir(), "suo-skill-"));
@@ -86,7 +131,7 @@ export async function runProgram(
 
     const append = (current: string, chunk: Buffer) => {
       const next = current + chunk.toString("utf8");
-      return next.length > MAX_LOG_BYTES ? next.slice(-MAX_LOG_BYTES) : next;
+      return next.length > maxLogBytes ? next.slice(-maxLogBytes) : next;
     };
     child.stdout.on("data", (chunk: Buffer) => {
       stdout = append(stdout, chunk);
@@ -106,21 +151,58 @@ export async function runProgram(
     signal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      const code = await new Promise<number | null>((resolve, reject) => {
-        child.once("error", reject);
-        child.once("close", (exitCode) => resolve(exitCode));
-        child.stdin.on("error", () => {});
-        child.stdin.end(payload);
-      });
-      if (timedOut) throw new Problem("Program timed out");
-      if (aborted || signal.aborted) throw new Problem("Operation aborted");
+      const exit = Promise.withResolvers<number | null>();
+      child.once("error", (error) =>
+        exit.reject(
+          new SkillProgramError(
+            "failed",
+            error.message || "Skill process failed to start",
+            entry,
+          ),
+        ),
+      );
+      child.once("close", (exitCode) => exit.resolve(exitCode));
+      child.stdin.on("error", () => {});
+      child.stdin.end(payload);
+      const code = await exit.promise;
+      if (timedOut)
+        throw new SkillProgramError("timeout", "Program timed out", entry);
+      if (aborted || signal.aborted)
+        throw new SkillProgramError("aborted", "Operation aborted", entry);
       if (code !== 0) {
-        throw new Problem(
+        throw new SkillProgramError(
+          "failed",
           stderr.trim() || stdout.trim() || "Skill execution failed",
+          entry,
         );
       }
-      const parsed = JSON.parse(readFileSync(resultFile, "utf8"));
-      return parsed.value;
+      let raw: string;
+      try {
+        ensure(
+          statSync(resultFile).size <= maxResultBytes,
+          "Skill result exceeds 2 MiB",
+        );
+        raw = readFileSync(resultFile, "utf8");
+      } catch (error) {
+        if (error instanceof Problem) throw error;
+        throw new SkillProgramError(
+          "failed",
+          "Skill produced no result",
+          entry,
+        );
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || !("value" in parsed))
+          throw new Error("Missing result value");
+        return parsed.value;
+      } catch {
+        throw new SkillProgramError(
+          "failed",
+          "Skill result is invalid",
+          entry,
+        );
+      }
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);

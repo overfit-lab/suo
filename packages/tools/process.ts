@@ -148,10 +148,7 @@ export function processTools(
       jobs.set(id, job);
       return report(id, job);
     },
-    {
-      shell: true,
-      approval: "请求运行命令",
-    },
+    { approval: "请求运行命令" },
   );
   expose(
     "process",
@@ -198,6 +195,8 @@ export function processTools(
       }
       return report(a.id, job);
     },
-    { read: true },
+    {
+      effect: (a) => (a.action === "stop" ? "change" : "read"),
+    },
   );
 }

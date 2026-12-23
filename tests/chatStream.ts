@@ -2,11 +2,12 @@ import { uid } from "../packages/storage/index.ts";
 const model = "deepseek-v4.1-flash";
 export const backend = `pi/opencode-go/${model}`;
 type Call = { name: string; args?: object };
-export function reply(content: string | Call[], tokens = 100) {
+export function reply(content: string | Call[], tokens = 100, preface?: string) {
   const delta =
     typeof content === "string"
       ? { content }
       : {
+          content: preface,
           tool_calls: content.map(({ name, args }, index) => ({
             index,
             id: uid("call"),

@@ -3,16 +3,14 @@ import { Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   actionsFor,
-  branches,
   isPhaseId,
-  modifiers,
   type Phase,
-} from "../../../packages/contracts/behavior";
+} from "../../../packages/contracts/behavior.ts";
+import { isBuiltinSkillId } from "../../../packages/contracts/tree.ts";
 import {
-  type BuiltinSkill,
-  type Guard,
-  type TreeEdit,
-} from "../../../packages/contracts/tree";
+  isNodeType,
+  nodeSpecs,
+} from "../../../packages/contracts/nodes.ts";
 import type { Node } from "../../../packages/behavior/index.ts";
 import { AgentField } from "./AgentField";
 import { confirmChoice } from "./components/Decision";
@@ -26,115 +24,28 @@ import { nodeKinds } from "./treeKinds";
 import { ancestors, type TreeItem } from "./treeModel";
 import { builtinSkillNames } from "./treeNames";
 import { TreeInjectFields } from "./TreeInjectFields";
-import { createNode, NodeFields, nodeTypes, options } from "./TreeNodes";
-import { TreePolicy, TriggerConditions } from "./TreePolicy";
+import { NodeFields, nodeTypes, options } from "./TreeNodes";
+import { TreePolicy } from "./TreePolicy";
+import { TriggerConditions } from "./TreeConditionEditor";
 import type { TreeEditor } from "./useTreeEditor";
-
-type UpdateEdit = Extract<TreeEdit, { op: "update" }>;
+import {
+  createNode,
+  nodeDraftFromEntry,
+  nodeIssues,
+  nodeUpdate,
+} from "./treeNodeModel.ts";
 
 function entryPhase(editor: TreeEditor, item: TreeItem) {
   const path = Array.from(ancestors(editor.model, item.id), (id) =>
     editor.model.byId.get(id)!,
   );
   const { phase, on } = triggerOf(path);
+  const resolvedPhase: Phase = phase && isPhaseId(phase) ? phase : "event";
   return {
     rawPhase: phase ?? "event",
-    phase: (phase && isPhaseId(phase) ? phase : "event") as Phase,
+    phase: resolvedPhase,
     on,
   };
-}
-
-function initialDraft(item: TreeItem): Node {
-  const e = item.entry!;
-  return {
-    type: e.type,
-    template: e.template,
-    titleTemplate: e.titleTemplate,
-    reason: e.reason,
-    agent: e.agent,
-    policy: e.policy,
-    seconds: e.seconds,
-    count: e.count,
-    target: e.target,
-    providers: e.providers,
-    memory: e.memory,
-    skillId: e.skillId,
-    builtin: e.builtin,
-    output: e.output,
-    path: e.path,
-    op: e.op,
-    value: e.value,
-    ref: e.ref,
-  };
-}
-
-function buildUpdate(
-  item: TreeItem,
-  title: string,
-  when: Guard | undefined,
-  draft: Node,
-): UpdateEdit {
-  const e = item.entry!;
-  const update: UpdateEdit = { op: "update" };
-  if (title.trim() !== (e.title ?? "")) update.title = title.trim() || null;
-  if (JSON.stringify(when) !== JSON.stringify(e.when))
-    update.when = when ?? null;
-  if (draft.type !== e.type) update.type = draft.type;
-  if (["remind", "message", "inject"].includes(draft.type)) {
-    if (draft.template !== undefined) update.template = draft.template;
-  }
-  if (draft.type === "remind") {
-    if ((draft.titleTemplate ?? "") !== (e.titleTemplate ?? ""))
-      update.titleTemplate = draft.titleTemplate || null;
-  }
-  if (draft.type === "agent") {
-    if ((draft.reason ?? "") !== (e.reason ?? ""))
-      update.reason = draft.reason ?? "";
-  }
-  if (draft.type === "parallel" && draft.policy) update.policy = draft.policy;
-  if (
-    (draft.type === "timeout" || draft.type === "cooldown") &&
-    draft.seconds !== undefined
-  )
-    update.seconds = draft.seconds;
-  if (draft.type === "retry" && draft.count !== undefined)
-    update.count = draft.count;
-  if (draft.type === "stop" && draft.target) update.target = draft.target;
-  if (draft.type === "inject") {
-    if (JSON.stringify(draft.providers) !== JSON.stringify(e.providers))
-      update.providers = draft.providers ?? null;
-    if (JSON.stringify(draft.memory) !== JSON.stringify(e.memory))
-      update.memory = draft.memory ?? null;
-  }
-  if (draft.type === "skill" && !draft.builtin && draft.skillId) {
-    update.skillId = draft.skillId;
-  }
-  if (["skill", "agent"].includes(draft.type)) {
-    if ((draft.output ?? "") !== (e.output ?? ""))
-      update.output = draft.output || null;
-  }
-  if (draft.type === "condition") {
-    update.path = draft.path;
-    update.comparison = draft.op;
-    if (draft.ref !== undefined) update.ref = draft.ref || null;
-    else if (draft.value !== undefined) update.value = draft.value;
-    else if (e.ref) update.ref = null;
-  }
-  return update;
-}
-
-function isNodeReady(node: Node) {
-  if (node.type === "skill" && !node.builtin && !node.skillId) return false;
-  if (["remind", "message"].includes(node.type) && !node.template?.trim())
-    return false;
-  if (
-    node.type === "inject" &&
-    !node.providers?.length &&
-    !node.memory?.length &&
-    !node.template?.trim()
-  )
-    return false;
-  return true;
 }
 
 export function TreeEntryForm({
@@ -151,9 +62,11 @@ export function TreeEntryForm({
   const entry = item.entry!;
   const { rawPhase, phase, on } = entryPhase(editor, item);
   const [title, setTitle] = useState(entry.title ?? "");
-  const [when, setWhen] = useState<Guard | undefined>(entry.when);
-  const [draft, setDraft] = useState<Node>(() => initialDraft(item));
-  const initial = initialDraft(item);
+  const [when, setWhen] = useState(entry.when);
+  const [draft, setDraft] = useState<Node>(() =>
+    nodeDraftFromEntry(entry),
+  );
+  const initial = nodeDraftFromEntry(entry);
   const dirty =
     title.trim() !== (entry.title ?? "") ||
     JSON.stringify(when) !== JSON.stringify(entry.when) ||
@@ -179,12 +92,17 @@ export function TreeEntryForm({
     draft.type !== "selector" &&
     draft.type !== "sequence";
   const hasStructureTab = canChangeType || !entry.lockedPosition || canRemove;
-  const ready = isNodeReady(draft);
+  const ready =
+    nodeIssues(draft, {
+      phase: rawPhase,
+      trigger: on,
+      requireChildren: false,
+    }).length === 0;
 
   function reset() {
     setTitle(entry.title ?? "");
     setWhen(entry.when);
-    setDraft(initialDraft(item));
+    setDraft(nodeDraftFromEntry(entry));
   }
 
   async function removeEntry() {
@@ -199,10 +117,7 @@ export function TreeEntryForm({
     await editor.policy({ op: "remove" });
   }
 
-  const resources = {
-    schedules: editor.schedules,
-    projects: editor.data.projects,
-  };
+  const resources = editor.resources;
   const configBody = (
     <div className="bt-tab-stack">
       <TriggerConditions editor={editor} value={when} change={setWhen} />
@@ -225,8 +140,9 @@ export function TreeEntryForm({
           {draft.type === "skill" && entry.builtin ? (
             <p className="bt-inline-note">
               内置能力 ·{" "}
-              {builtinSkillNames[entry.builtin as BuiltinSkill] ??
-                entry.builtin}
+              {isBuiltinSkillId(entry.builtin)
+                ? builtinSkillNames[entry.builtin]
+                : entry.builtin}
             </p>
           ) : (
             <>
@@ -273,10 +189,10 @@ export function TreeEntryForm({
               value={draft.type}
               onChange={async (event) => {
                 const next = event.target.value;
+                const nextSpec = isNodeType(next) ? nodeSpecs[next] : undefined;
                 if (
                   item.children?.length &&
-                  !branches.includes(next) &&
-                  !modifiers.includes(next) &&
+                  nextSpec?.childKind === "none" &&
                   !(await confirmChoice("替换后将移除全部子节点。", {
                     accept: "替换",
                   }))
@@ -317,7 +233,7 @@ export function TreeEntryForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (dirty && ready)
-          void editor.policy(buildUpdate(item, title, when, draft));
+          void editor.policy(nodeUpdate(entry, draft, title, when));
       }}
     >
       {hasStructureTab ? (
@@ -371,11 +287,8 @@ export function TreeAddEntryForm({
   );
   const patch = (fields: Record<string, unknown>) =>
     setNode((prev) => ({ ...prev, ...fields }));
-  const ready = isNodeReady(node);
-  const resources = {
-    schedules: editor.schedules,
-    projects: editor.data.projects,
-  };
+  const ready = nodeIssues(node, { phase, trigger: on }).length === 0;
+  const resources = editor.resources;
 
   return (
     <form

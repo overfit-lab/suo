@@ -1,12 +1,6 @@
 import type { Node } from "../../../packages/behavior/index.ts";
-import {
-  defaultOnForPhase,
-  defaultParent,
-  parentsFor,
-  type Parent,
-  type Phase,
-} from "../../../packages/contracts/behavior";
 import { action, type Item } from "./api";
+import type { Parent, Phase } from "../../../packages/contracts/behavior.ts";
 
 export const LIFE_CONVERSATION = "main";
 
@@ -34,23 +28,6 @@ export function saveBranch(draft: Draft): Promise<Draft> {
     expectedRevision: draft.revision,
     spec: draft.spec,
   });
-}
-
-export function triggerDefaults(
-  parent: Parent,
-  phase: Phase = (Object.keys(defaultParent) as Phase[]).find(
-    (key) => defaultParent[key] === parent,
-  ) ?? "event",
-) {
-  return {
-    parent: parentsFor(phase).includes(parent) ? parent : defaultParent[phase],
-    phase,
-    on:
-      phase === "event" && parent === "self_maintenance"
-        ? "clock.tick"
-        : defaultOnForPhase[phase],
-    dedupeBy: undefined,
-  };
 }
 
 export function newBranch(

@@ -4,19 +4,25 @@ import type { Request } from "../runtimes/index.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
 import { Subagents } from "../execution/subagents.ts";
-import { primaryRunContext } from "../execution/context.ts";
+import {
+  createPrimaryRun,
+  replyPart,
+  requestModelTurn,
+  type RunStream,
+  waitForConversationTurn,
+} from "../execution/runs.ts";
 import { conversationSession } from "../runtimes/session.ts";
 import { defaultPermission, isReadOnly } from "../contracts/permissions.ts";
 import { nativePermission } from "../policy/native.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Budget } from "./budget.ts";
 import { enqueue, type AgentEvent } from "../events/index.ts";
-import { err } from "./problem.ts";
 import type { Life } from "./life.ts";
 import { registry } from "../tools/index.ts";
 import { turnWorkspace } from "../tools/guidance.ts";
 import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
+import { replySeparator } from "../contracts/events.ts";
 import { ensure } from "../storage/index.ts";
 
 export function canQueueAgent(work: Life, conversationId: string, agent?: string) {
@@ -46,7 +52,7 @@ export async function agentReply(
   run: Item,
   runContext: RunContext,
   signal: AbortSignal,
-  stream: { text: string },
+  stream: RunStream,
   options: {
     backend: string;
     instructions?: string;
@@ -153,6 +159,7 @@ export async function agentReply(
         )
       : undefined;
   try {
+    let firstChunk = true;
     const request: Request = {
       session: session?.binding,
       runId: run.id,
@@ -179,21 +186,32 @@ export async function agentReply(
       signal,
       permission: nativePermission(work, runContext, signal),
       progress: externalProgress(s, run),
-      delta: (delta) => {
-        if (signal.aborted) return;
+      delta: (chunk, startsReply) => {
+        if (signal.aborted || !chunk) return;
+        const offset = stream.text.length;
+        const part = firstChunk || startsReply ? replyPart(stream) : undefined;
+        if (part) stream.parts.push(part);
+        const delta = firstChunk && offset ? replySeparator + chunk : chunk;
+        firstChunk = false;
         stream.text += delta;
         s.events.emit("delta", {
           conversationId: conversation.id,
           id: run.id,
+          offset,
           delta,
+          part,
         });
       },
     };
     let output = "";
+    let replyPrefix: string | undefined;
     while (true) {
+      requestModelTurn(budget, backend);
+      firstChunk = true;
       output = await work.runtime.run(request);
       signal.throwIfAborted();
       if (!subagents.outstanding.length) break;
+      if (stream.text) replyPrefix = stream.text + replySeparator;
       work.steering.delete(run.id);
       request.input = await subagents.followUp(signal);
       request.context = {
@@ -202,6 +220,7 @@ export async function agentReply(
         previousResult: output,
       };
     }
+    const matchesStream = (replyPrefix ?? "") + output === stream.text;
     const files = s
       .all("file", conversation.id)
       .filter((file) => file.runId === run.id)
@@ -215,6 +234,8 @@ export async function agentReply(
         {
           replyTo: message.id,
           runId: run.id,
+          parts: matchesStream ? stream.parts : undefined,
+          replyPrefix: matchesStream ? replyPrefix : undefined,
           backend,
           files,
         },
@@ -281,57 +302,47 @@ export async function automatedReply(
       ...(effort ? { effort } : {}),
     },
     "automation",
-    "running",
+    "pending",
   );
-  const run = s.put("run", {
-    role: "primary",
-    conversationId,
-    messageId: message.id,
-    title: text.slice(0, 70),
-    status: "running",
-    backend,
-    ...(model ? { model } : {}),
-    ...(effort ? { effort } : {}),
-    source: "automation",
-  });
-  const runContext = primaryRunContext(work, conversationId, {
-    runId: run.id,
-    message,
-    source: "automation",
-  });
-  await work.checkAction(
-    runContext,
-    "agent_run",
-    { source: event.source, event: event.kind, agent },
-    signal,
-    { effect: "read" },
+  const { run, context: runContext, lifecycle, stream } = createPrimaryRun(
+    work,
+    { message, backend, model, effort, status: "queued", live: false },
   );
-  signal.throwIfAborted();
-  const stop = () => s.updateMessage(message.id, "cancelled");
-  signal.addEventListener("abort", stop, { once: true });
+  const abortFromExternal = () => lifecycle.controller.abort(signal.reason);
+  if (signal.aborted) abortFromExternal();
+  else signal.addEventListener("abort", abortFromExternal, { once: true });
   try {
+    while (true) {
+      await waitForConversationTurn(work, conversationId, lifecycle.signal);
+      lifecycle.signal.throwIfAborted();
+      if (lifecycle.claim()) break;
+    }
+    await work.checkAction(
+      runContext,
+      "agent_run",
+      { source: event.source, event: event.kind, agent },
+      lifecycle.signal,
+      { effect: "read" },
+    );
+    lifecycle.signal.throwIfAborted();
     const response = await agentReply(
       work,
       message,
       run,
       runContext,
-      signal,
-      { text: "" },
+      lifecycle.signal,
+      stream,
       { backend, model, effort },
     );
-    signal.throwIfAborted();
-    s.updateMessage(message.id, "done");
-    if (s.get(run.id)?.status === "running")
-      s.patch(run.id, { status: "completed" });
+    lifecycle.signal.throwIfAborted();
+    lifecycle.complete(response?.id);
     return response?.text;
   } catch (error) {
-    if (!signal.aborted) {
-      s.updateMessage(message.id, "failed");
-      if (s.get(run.id)?.status === "running")
-        s.patch(run.id, { status: "failed", error: err(error) });
-    }
+    lifecycle.fail(error);
+    if (lifecycle.signal.aborted && !signal.aborted) return;
     throw error;
   } finally {
-    signal.removeEventListener("abort", stop);
+    signal.removeEventListener("abort", abortFromExternal);
+    lifecycle.cleanup();
   }
 }

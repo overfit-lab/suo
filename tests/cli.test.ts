@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { setup } from "./server.ts";
 import { installAssistant } from "./assistant.ts";
+import { input } from "./fixture.ts";
 
 const entry = "apps/cli/index.ts";
 async function cli(home: string, ...args: string[]) {
@@ -56,6 +57,23 @@ test("service status stays local and leaves the conversation untouched", async (
   const before = core.s.messages("main");
   assert.match(await cli(home, "status"), /服务运行中/);
   assert.deepEqual(core.s.messages("main"), before);
+});
+
+test("CLI reports and stops background learning separately from the service", async (ctx) => {
+  const { home, core } = await setup(ctx);
+  installAssistant(core);
+  core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
+  const held = Promise.withResolvers<string>();
+  core.runtime.reflect = () => held.promise;
+  const receipt = core.submit("main", input("检查构建任务的输出"), "web");
+  await ctx.waitFor(() => assert.equal(core.s.msg(receipt.messageId).status, "done"));
+  await core.poll();
+  assert.match(await cli(home, "status"), /静默复盘 · 进行中/);
+  assert.match(await cli(home, "stop", "--learning"), /停止 1 项后台学习/);
+  held.resolve("{}");
+  assert.equal(core.s.all("learningReport")[0].status, "cancelled");
+  assert.match(await cli(home, "status"), /服务运行中/);
+  assert.equal(core.s.messages("main").length, 2);
 });
 
 test(

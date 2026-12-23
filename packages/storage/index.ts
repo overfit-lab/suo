@@ -3,11 +3,10 @@ import { join } from "node:path";
 import { mkdirSync, chmodSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { Message, Item } from "../contracts/index.ts";
-import { defaultTimezone } from "../context/time.ts";
 import {
-  skillTimeoutDefaults,
-  skillTimeoutPreferenceKeys,
-} from "../contracts/skills.ts";
+  mergePreferenceDefaults,
+  preferenceDefaults,
+} from "../contracts/settings.ts";
 import { digest, ensure, Problem, uid } from "./primitives.ts";
 
 export * from "./primitives.ts";
@@ -117,32 +116,7 @@ export class Store {
     if (!this.get("preferences"))
       this.put(
         "settings",
-        {
-          values: {
-            timezone: defaultTimezone,
-            "agent.default": "",
-            "agent.model": "",
-            "agent.effort": "",
-            "agent.worker": "",
-            "agent.workerModel": "",
-            "agent.workerEffort": "",
-            "search.provider": "auto",
-            "web.fetch": "on",
-            "web.browser": "on",
-            "learning.mode": "on",
-            [skillTimeoutPreferenceKeys.program]: String(
-              skillTimeoutDefaults.program,
-            ),
-            [skillTimeoutPreferenceKeys.test]: String(
-              skillTimeoutDefaults.test,
-            ),
-            [skillTimeoutPreferenceKeys.check]: String(
-              skillTimeoutDefaults.check,
-            ),
-            theme: "system",
-            quiet: "22:00-08:00",
-          },
-        },
+        { values: preferenceDefaults() },
         "preferences",
       );
   }
@@ -303,10 +277,7 @@ export class Store {
   prefs(): Record<string, string> {
     const values = this.need("preferences").values;
     ensure(record(values), "Preferences are invalid");
-    const entries = Object.entries(values as Record<string, unknown>).map(
-      ([key, value]) => [key, typeof value === "string" ? value : String(value)],
-    );
-    return Object.fromEntries(entries);
+    return mergePreferenceDefaults(values as Record<string, unknown>);
   }
 
   emit(type: string, conversationId: string, ref: string): void {

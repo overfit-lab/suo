@@ -411,3 +411,67 @@ test("QQ group @ events produce no chats, records or replies", async (ctx) => {
   assert.equal(sent.length, 0);
   await qq.stop();
 });
+
+
+test("QQ channel resumes partially sent replies from the durable outbox after restart", async (ctx) => {
+  const { core, restart } = fixture(ctx);
+  const longReply = "段落内容。".repeat(500);
+  core.runtime.run = async () => longReply;
+  configureCore(core, ["A"]);
+  class FailingTransport extends FakeTransport {
+    private calls = 0;
+    override async send(message: QqOutgoing) {
+      if (this.calls++ > 0) throw new Error("temporary failure");
+      return super.send(message);
+    }
+  }
+  const failing = new FailingTransport();
+  const qq = new QqChannel(core, {
+    transportFactory: () => failing,
+    sleep: async () => {},
+    logger: silent,
+    limits: { c2cPassive: 20 },
+  });
+  await qq.start();
+  failing.emit({
+    openid: "A",
+    msgId: "long-partial",
+    text: "开始",
+    receivedAt: Date.now(),
+  });
+  await idle(core);
+  await until(() =>
+    core.s.all("qqDelivery").some((row) => row.status === "failed"),
+  );
+  const failed = core.s.all("qqDelivery")[0];
+  assert.equal(failed.nextChunk, 1);
+  assert.equal(failed.sentChunks, 1);
+  assert.ok(failed.error);
+  assert.equal(failing.sent.length, 1);
+  assert.equal(core.s.all("qqSent").length, 0);
+  await qq.stop();
+
+  const next = await restart();
+  const succeeding = new FakeTransport();
+  const resumed = new QqChannel(next, {
+    transportFactory: () => succeeding,
+    sleep: async () => {},
+    logger: silent,
+    limits: { c2cPassive: 20 },
+  });
+  await resumed.start();
+  await until(
+    () =>
+      succeeding.sent.length > 0 &&
+      next.s.all("qqSent").length === 1,
+  );
+  assert.equal(succeeding.sent[0].text, failed.chunks[1]);
+  assert.equal(
+    failing.sent[0].text + succeeding.sent.map((message) => message.text).join(""),
+    longReply,
+  );
+  const sent = next.s.all("qqSent")[0];
+  assert.equal(sent.partial, false);
+  assert.equal(sent.chunks, failed.chunks.length);
+  await resumed.stop();
+});

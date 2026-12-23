@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { labelOf } from "../../../packages/contracts/labels.ts";
+import {
+  formatPiBackend,
+  parseBackend,
+} from "../../../packages/contracts/models.ts";
+import { prefValue } from "../../../packages/contracts/settings.ts";
 import { api, flash, query, refresh } from "./api";
 import { Button } from "./components/ui/button";
 import { useProviders } from "./ProviderSettings";
@@ -22,13 +27,13 @@ export function AssistantSettings({
   );
   const [searching, setSearching] = useState(false);
 
-  const defaultAgent = data.preferences["agent.default"] || "";
-  const defaultModel = data.preferences["agent.model"] || "";
-  const defaultEffort = data.preferences["agent.effort"] || "";
+  const defaultAgent = prefValue(data.preferences, "agent.default");
+  const defaultModel = prefValue(data.preferences, "agent.model");
+  const defaultEffort = prefValue(data.preferences, "agent.effort");
 
-  const workerAgent = data.preferences["agent.worker"] || "";
-  const workerModel = data.preferences["agent.workerModel"] || "";
-  const workerEffort = data.preferences["agent.workerEffort"] || "";
+  const workerAgent = prefValue(data.preferences, "agent.worker");
+  const workerModel = prefValue(data.preferences, "agent.workerModel");
+  const workerEffort = prefValue(data.preferences, "agent.workerEffort");
 
   const defaultControls = useBackendControls(
     defaultAgent,
@@ -44,20 +49,23 @@ export function AssistantSettings({
   const connectedModels = providers
     .filter((provider) => provider.connected)
     .flatMap((provider) =>
-      provider.models.map((model) => `pi/${provider.id}/${model}`),
+      provider.models.map((model) => formatPiBackend(provider.id, model)),
     );
 
   const available = [...new Set([...data.backends, ...connectedModels])];
-  const formatOption = (value: string) => ({
-    value,
-    label:
-      (value.startsWith("pi/")
-        ? (names.get(value.split("/")[1]) || "内置助手") + " · "
-        : "") +
-      labelOf(value) +
-      (available.includes(value) ? "" : "（不可用）"),
-    disabled: !available.includes(value),
-  });
+  const formatOption = (value: string) => {
+    const parsed = parseBackend(value);
+    return {
+      value,
+      label:
+        (parsed.transport === "pi"
+          ? (names.get(parsed.provider ?? "") || "内置助手") + " · "
+          : "") +
+        labelOf(value) +
+        (available.includes(value) ? "" : "（不可用）"),
+      disabled: !available.includes(value),
+    };
+  };
 
   const options = [...new Set([...available, defaultAgent].filter(Boolean))].map(
     formatOption,
@@ -242,7 +250,7 @@ export function AssistantSettings({
           title="自动发现"
           note={
             data.backends
-              .filter((id) => !id.startsWith("pi/"))
+              .filter((id) => parseBackend(id).transport !== "pi")
               .map(labelOf)
               .join("、") || "暂未发现已安装的助手"
           }

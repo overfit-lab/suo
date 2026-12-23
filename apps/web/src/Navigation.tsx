@@ -25,7 +25,7 @@ import {
   MenuItem as SdkMenuItem,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
-import { destinations } from "./destinations";
+import { destinations, viewTitle } from "./destinations";
 import { RadioMenu, IconButton, type MenuItem } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -33,27 +33,21 @@ import { api, refresh, type Item } from "./api";
 import { askValue, confirmChoice } from "./components/Decision";
 import type { Workspace } from "./main";
 import { buildChatTree } from "./chatList";
-
-const collapsedStorageKey = "nav:collapsed";
-
-function loadCollapsed(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(collapsedStorageKey);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-  } catch {
-    return {};
-  }
-}
+import {
+  getCollapsedChats,
+  removeDraft,
+  setCollapsedChats,
+} from "./storage";
 
 export function navigation(work: Workspace, toggle: () => void) {
   const { chat, show, go, edit, create } = work;
   const pageMenu = destinations
     .filter((page) => page.group !== "internal")
-    .map(({ title, icon: Icon, group }) => ({
+    .map(({ title, icon: Icon, group, id }) => ({
       group,
       label: title,
       icon: <Icon />,
-      onClick: () => show(title),
+      onClick: () => show(id),
     }));
   function menu(row: Item) {
     const items: MenuItem[] = [
@@ -128,7 +122,7 @@ export function navigation(work: Workspace, toggle: () => void) {
               { confirmed: true, expectedRevision: row.revision },
               "DELETE",
             );
-            localStorage.removeItem("draft:" + row.id);
+            removeDraft(row.id);
             if (chat?.id === row.id) go("main");
             refresh();
           },
@@ -271,7 +265,8 @@ function WorkspaceNav({
   const { data, chat, go, show, create } = work;
   const [term, setTerm] = useState("");
   const [projectId, filterProject] = useState("");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(loadCollapsed);
+  const [collapsed, setCollapsed] =
+    useState<Record<string, boolean>>(getCollapsedChats);
   const [highlightIndex, setHighlightIndex] = useState(-1);
 
   const query = term.trim().toLocaleLowerCase();
@@ -292,11 +287,7 @@ function WorkspaceNav({
   function toggleCollapsed(id: string) {
     setCollapsed((prev) => {
       const next = { ...prev, [id]: !prev[id] };
-      try {
-        localStorage.setItem(collapsedStorageKey, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota or private mode errors.
-      }
+      setCollapsedChats(next);
       return next;
     });
   }
@@ -463,10 +454,10 @@ function WorkspaceNav({
       <Button
         className="archive-link"
         variant="ghost"
-        onClick={() => show("已归档")}
+        onClick={() => show("archive")}
       >
         <Archive />
-        已归档
+        {viewTitle("archive")}
       </Button>
     </aside>
   );

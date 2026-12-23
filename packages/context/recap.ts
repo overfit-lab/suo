@@ -2,6 +2,7 @@ import { textTokens } from "./tokens.ts";
 import { createHash } from "node:crypto";
 import { digest, type Store } from "../storage/index.ts";
 import type { Message } from "../contracts/index.ts";
+import { contextLimits } from "./limits.ts";
 
 export function historyFor<T extends { id: string }>(
   s: Store,
@@ -32,7 +33,8 @@ export function historyFor<T extends { id: string }>(
   }
   const history: T[] = [];
   const positions = new Map<string, number>();
-  let remaining = window && window > 0 ? window : 24000;
+  let remaining =
+    window && window > 0 ? window : contextLimits.historyWindowTokens;
   let omitted = false;
   for (const row of read(cached?.through ?? after)) {
     if (remaining <= 0) {
@@ -84,7 +86,8 @@ export function historyFor<T extends { id: string }>(
     },
     history,
     omitted,
-    earlier: cached?.text as string | undefined,
+    earlier:
+      typeof cached?.text === "string" ? cached.text : undefined,
     save,
   };
 }

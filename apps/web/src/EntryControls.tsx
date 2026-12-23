@@ -91,9 +91,7 @@ export function EntryControls({ row }: { row: Item }) {
             <Input
               name="until"
               type="datetime-local"
-              defaultValue={
-                row.until ? format(row.start + row.until - row.at) : ""
-              }
+              defaultValue={row.until ? format(row.until) : ""}
             />
           </Label>
           <Label>

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, MessageCircle, Search, X } from "lucide-react";
 import { api, timestamp, type Message } from "./api";
 import type { Workspace } from "./main";
+import { queryKeys } from "./queryKeys";
 import { Input } from "./components/ui/input";
 import { Button } from "./components/ui/button";
 import { IconButton } from "./components/Actions";
@@ -35,7 +36,7 @@ export function SearchPage({ data, go, initialSearch }: Workspace) {
       : !chat.archived,
   );
   const messages = useQuery({
-    queryKey: ["search", term],
+    queryKey: queryKeys.search(term),
     queryFn: () => api<Message[]>("search?q=" + encodeURIComponent(term)),
     enabled: !!term,
   });

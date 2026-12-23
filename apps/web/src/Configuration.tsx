@@ -29,7 +29,7 @@ const tabs: Record<ConfigurationKind, string> = {
 export function AdvancedConfiguration(work: Workspace) {
   const [kind, select] = useState<ConfigurationKind>("rule");
   return (
-    <ViewTabs label={work.panel} value={kind} options={tabs} change={select}>
+    <ViewTabs label={work.title} value={kind} options={tabs} change={select}>
       <Configuration {...work} key={kind} kind={kind} />
     </ViewTabs>
   );

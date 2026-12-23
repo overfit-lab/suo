@@ -1,8 +1,8 @@
-import { destinations } from "./destinations.ts";
+import { isViewId, type ViewId } from "./destinations.ts";
 
 export interface ParsedRoute {
   chatId: string | null;
-  view: string;
+  view: ViewId | "";
   section: string;
   provider: string;
   item: string | null;
@@ -12,22 +12,12 @@ export interface ParsedRoute {
 
 export interface RouteTarget {
   chatId?: string;
-  view?: string;
+  view?: ViewId;
   section?: string;
   provider?: string;
   item?: string | null;
   filter?: string;
   message?: string;
-}
-
-const viewIds = new Set<string>(destinations.map((item) => item.id));
-
-export function viewIdForTitle(title: string) {
-  return destinations.find((item) => item.title === title)?.id || "";
-}
-
-export function viewTitleForId(id: string) {
-  return destinations.find((item) => item.id === id)?.title || "";
 }
 
 function decodeSegment(segment: string) {
@@ -86,7 +76,7 @@ export function parseLocation(pathname: string, search: string): ParsedRoute {
     };
   }
 
-  if (viewIds.has(segments[0])) {
+  if (isViewId(segments[0])) {
     return {
       chatId: null,
       view: segments[0],

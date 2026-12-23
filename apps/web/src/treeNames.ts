@@ -14,6 +14,11 @@ import type {
 } from "../../../packages/contracts/calendar.ts";
 import type { PermissionMode } from "../../../packages/contracts/permissions.ts";
 import type {
+  ConversationKind,
+  ConversationVisibility,
+  WorkspaceMode,
+} from "../../../packages/contracts/conversation.ts";
+import type {
   BuiltinSkill,
   Comparison,
   Provider,
@@ -102,6 +107,7 @@ export const operationNames = {
   wait_agents: "等待子任务",
   send_agent: "联系子任务",
   cancel_agent: "取消子任务",
+  note_parent: "汇报进展",
   schedule_update: "更新日程",
   task_update: "更新任务",
   task_cancel: "取消任务",
@@ -115,6 +121,8 @@ export const operationNames = {
   commitment_set: "添加待跟进事项",
   commitment_close: "完成待跟进事项",
   tree_get: "查看行为树",
+  workspace_guide: "读取工作区指令",
+  workspace_skill: "读取工作区技能",
   rule_simulate: "试运行规则",
   skill_remove: "删除技能",
   skill_learn: "学习技能",
@@ -205,6 +213,21 @@ export const permissionNames = {
   auto: "自动模式",
   full: "完全访问",
 } satisfies Record<PermissionMode, string>;
+
+export const conversationKindNames = {
+  main: "主对话",
+  work: "工作对话",
+} satisfies Record<ConversationKind, string>;
+
+export const workspaceModeNames = {
+  shared: "共享工作区",
+  isolated: "隔离副本",
+} satisfies Record<WorkspaceMode, string>;
+
+export const visibilityNames = {
+  private: "私人对话",
+  shared: "共享对话",
+} satisfies Record<ConversationVisibility, string>;
 
 export const comparisonNames = {
   eq: "等于",

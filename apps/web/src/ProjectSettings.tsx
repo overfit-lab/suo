@@ -8,7 +8,8 @@ import {
   projectLabels,
 } from "../../../packages/contracts/project";
 import type { Workspace } from "./main";
-import { action, api, timestamp, type ShellSnapshot } from "./api";
+import { action, api, timestamp, type Item, type ShellSnapshot } from "./api";
+import { queryKeys } from "./queryKeys";
 import { PreferenceInput, SettingsGroup, SettingRow } from "./SettingsParts";
 import { askValue } from "./components/Decision";
 import { Button } from "./components/ui/button";
@@ -30,7 +31,7 @@ function DefaultProjectSettings({ data }: { data: ShellSnapshot }) {
       ...changes,
     });
   const usage = useQuery({
-    queryKey: ["project-usage", project.binding],
+    queryKey: queryKeys.projectUsage(project.binding),
     queryFn: () => api<{ bytes: number }>("projects/default/usage"),
     staleTime: 0,
   });
@@ -99,7 +100,7 @@ function AddProject({
         const fields = Object.fromEntries(new FormData(event.currentTarget));
         setBusy(true);
         try {
-          const row = await action(chat.id, "project.add", {
+          const row = await action<Item>(chat.id, "project.add", {
             ...fields,
             ...(connect
               ? { directory: directory.trim(), confirmed: true }

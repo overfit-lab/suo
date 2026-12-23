@@ -172,19 +172,31 @@ test("a project approval is forwarded once to the QQ account that delegated the 
   });
 
   core.conversations.change("main", { permission: "ask" });
-  core.runtime.run = async ({ context, tools }) => {
+  core.runtime.run = async (request) => {
+    const { context, tools } = request;
     if (context.source === "worker") {
       await tools.write.call({ path: "note.txt", content: "private" });
       await tools.result_submit.call({ summary: "完成" });
       return "完成";
     }
-    await tools.create_task.call({
-      title: "修改",
-      goal: "改文件",
-      projectId: id,
-      capability: { workspace: "write" },
-      notify: "none",
-    });
+    const messageId = core.s.get(request.runId)?.messageId;
+    core.tasks.create(
+      "main",
+      {
+        title: "修改",
+        goal: "改文件",
+        projectId: id,
+        capability: { workspace: "write" },
+        notify: "none",
+        auto: true,
+      },
+      {
+        mode: "ask",
+        authority: "owner",
+        ...(typeof messageId === "string" ? { messageId } : {}),
+      },
+    );
+    core.scheduleDrain();
     return "已交办";
   };
   emit("B", "delegate", "交给项目");

@@ -24,13 +24,14 @@ import {
   PopoverTrigger,
 } from "./components/ui/popover";
 import { action, ended, type Item } from "./api";
+import { viewTitle } from "./destinations";
 import type { Workspace } from "./main";
 
 const capsuleLinks = [
-  { title: "日程", icon: CalendarDays },
-  { title: "任务", icon: CircleCheckBig },
-  { title: "行为树", icon: Workflow },
-  { title: "技能", icon: Sparkles },
+  { id: "calendar", icon: CalendarDays },
+  { id: "tasks", icon: CircleCheckBig },
+  { id: "tree", icon: Workflow },
+  { id: "skills", icon: Sparkles },
 ] as const;
 
 export function TopBar({
@@ -48,7 +49,7 @@ export function TopBar({
   pageMenu: MenuItem[];
   chatMenu: (row: Item) => MenuItem[];
 }) {
-  const { data, chat, panel, go, show, back, backLabel, create } = work;
+  const { data, chat, panel, title, go, show, back, backLabel, create } = work;
   const [chatsOpen, setChatsOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const activeChats = data.conversations.filter((row) => !row.archived);
@@ -90,7 +91,7 @@ export function TopBar({
                   className="chat-title"
                   aria-label="切换页面"
                 >
-                  <span>{panel}</span>
+                  <span>{title}</span>
                   <ChevronDown />
                 </Button>
               </Dropdown>
@@ -203,16 +204,16 @@ export function TopBar({
           </Popover>
         )}
         <nav className="pill-island action-capsule" aria-label="快捷导航">
-          {capsuleLinks.map(({ title, icon: Icon }) => (
+          {capsuleLinks.map(({ id, icon: Icon }) => (
             <IconButton
-              key={title}
-              label={"打开" + title}
+              key={id}
+              label={"打开" + viewTitle(id)}
               className="capsule-nav"
-              aria-current={panel === title ? "page" : undefined}
-              onClick={() => show(title)}
+              aria-current={panel === id ? "page" : undefined}
+              onClick={() => show(id)}
             >
               <Icon />
-              {title === "任务" && activeTasks > 0 && (
+              {id === "tasks" && activeTasks > 0 && (
                 <span className="capsule-dot" aria-hidden="true" />
               )}
             </IconButton>
@@ -233,16 +234,16 @@ export function TopBar({
           <IconButton
             label="打开搜索"
             className="capsule-nav"
-            aria-current={panel === "搜索" ? "page" : undefined}
-            onClick={() => show("搜索")}
+            aria-current={panel === "search" ? "page" : undefined}
+            onClick={() => show("search")}
           >
             <Search />
           </IconButton>
           <IconButton
             label="打开设置"
             className="capsule-nav"
-            aria-current={panel === "设置" ? "page" : undefined}
-            onClick={() => show("设置")}
+            aria-current={panel === "settings" ? "page" : undefined}
+            onClick={() => show("settings")}
           >
             <Settings2 />
           </IconButton>

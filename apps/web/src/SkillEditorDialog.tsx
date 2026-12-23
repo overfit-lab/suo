@@ -54,7 +54,7 @@ function useSkillDraft(chat: string, skill: Item, source: Item) {
     if (busy || !changed) return;
     setBusy(true);
     try {
-      const target = await action(chat, "skill.add", {
+      const target = await action<Item>(chat, "skill.add", {
         id: skill.id,
         expectedRevision: source.revision,
         title: source.title,

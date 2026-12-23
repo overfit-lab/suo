@@ -1,9 +1,8 @@
 import type { Life } from "../core/life.ts";
 import { queueDue } from "./entries.ts";
 import { expireApproval } from "../policy/expire.ts";
-import { deliver, eventFacts } from "../events/index.ts";
-import { clockTick } from "../behavior/clock.ts";
-import { learningCycle } from "../learning/index.ts";
+import { deliver } from "../events/index.ts";
+import { learningTick } from "../learning/index.ts";
 
 export async function poll(this: Life, now = Date.now()) {
   if (this.busy || this.closed) return;
@@ -33,14 +32,16 @@ export async function poll(this: Life, now = Date.now()) {
         cause: intention.cause,
       };
       const conversationId = String(intention.conversationId ?? "main");
-      const probe = this.tree.decide(
-        "event",
-        "intention.due",
-        conversationId,
-        eventFacts(this, conversationId, input),
-      );
-      if (probe.route === "none") continue;
       await this.post(conversationId, input);
+      const outcome = this.s
+        .decisions(conversationId, "intention.due", "event")
+        .filter((row) => row.eventId === intention.id)
+        .at(-1);
+      if (!outcome) continue;
+      if (outcome.route === "none") {
+        this.s.del(outcome.id);
+        continue;
+      }
       if (this.s.get(intention.id)?.status !== "cancelled")
         this.s.patch(intention.id, { status: "fired" });
     }
@@ -50,6 +51,7 @@ export async function poll(this: Life, now = Date.now()) {
       const entry = this.s.get(row.scheduleId);
       const repeat = row.repeat ?? entry?.repeat;
       const scheduleKind = entry?.scheduleKind ?? "reminder";
+      const reminder = scheduleKind === "reminder";
       await this.post(String(row.conversationId ?? "main"), {
         id: row.id,
         kind: "schedule.due",
@@ -62,13 +64,14 @@ export async function poll(this: Life, now = Date.now()) {
         dueAt: row.at,
         note: row.note,
         repeat,
-        notice: {
-          title: row.title,
-          schedule: row.scheduleId,
-          body: now - row.at > 60000 ? "Missed reminder" : "Reminder due",
-        },
-        ...(scheduleKind === "reminder"
+        ...(reminder
           ? {
+              notice: {
+                title: row.title,
+                schedule: row.scheduleId,
+                body:
+                  now - row.at > 60000 ? "Missed reminder" : "Reminder due",
+              },
               chatMessage: [`Reminder · ${row.title}`, row.note]
                 .filter(Boolean)
                 .join("\n"),
@@ -81,7 +84,7 @@ export async function poll(this: Life, now = Date.now()) {
     this.watcher.sync(this, now);
     this.feeds.pollDue(now);
     this.email.pollDue(now);
-    await clockTick(this, now, learningCycle(this, now));
+    await learningTick(this, now);
   } finally {
     this.busy = false;
   }

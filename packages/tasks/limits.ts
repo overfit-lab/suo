@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { delegationSettings } from "../contracts/policies.ts";
+import type { limitTaskStatuses } from "../contracts/tasks.ts";
 import type { Item } from "../contracts/index.ts";
 import { ensure, Problem, type Store } from "../storage/index.ts";
 
@@ -15,9 +16,11 @@ export const delegationBudget = z.union([
     .strict(),
 ]);
 
+type LimitTaskStatus = (typeof limitTaskStatuses)[number];
+
 export class TaskLimit extends Problem {
-  status: "budget_exhausted" | "cost_exhausted" | "wall_time_exhausted";
-  constructor(status: TaskLimit["status"], message: string) {
+  status: LimitTaskStatus;
+  constructor(status: LimitTaskStatus, message: string) {
     super(message, 429);
     this.status = status;
   }
@@ -57,23 +60,15 @@ function check(task: Item, calls: number) {
   return left;
 }
 
-export function limits(budget: unknown, parent?: Item) {
+export function limits(budget: unknown) {
   const input = delegationBudget.parse(budget ?? {});
   const requested = typeof input === "number" ? { calls: input } : input;
-  const available = parent ? check(parent, 1) : undefined;
   const result: Record<string, number> = {};
   for (const key of ["calls", "cost", "seconds"] as const) {
-    const value = Math.min(
-      requested[key] ?? Infinity,
-      available?.[key] ?? Infinity,
-    );
+    const value = requested[key] ?? Infinity;
     if (Number.isFinite(value)) result[key] = value;
   }
-  return {
-    budget: result,
-    spent: { calls: 0, cost: 0 },
-    ...(parent ? { parentTask: parent.id } : {}),
-  };
+  return { budget: result, spent: { calls: 0, cost: 0 } };
 }
 
 export function selectModel(backend: string, model?: string) {
@@ -97,7 +92,6 @@ function* walkLineage(
   const row = s.get(id);
   if (!row) return;
   yield row;
-  if (row.parentTask) yield* walkLineage(s, String(row.parentTask), seen);
   if (row.taskId) yield* walkLineage(s, String(row.taskId), seen);
   if (row.parentRunId) yield* walkLineage(s, String(row.parentRunId), seen);
 }
@@ -151,16 +145,13 @@ export function checkContinuation(s: Store, task: Item) {
 }
 
 export function beginBudget(s: Store, task: Item, ctrl: AbortController) {
-  const parent = task.parentTask ? s.need(task.parentTask, "task") : undefined;
   const parentRun = task.parentRunId
     ? s.get(String(task.parentRunId))
     : undefined;
   const deadline = Math.min(
     task.deadline ?? Date.now() + (task.budget?.seconds ?? Infinity) * 1000,
-    parent?.deadline ?? Infinity,
     parentRun?.deadline ?? Infinity,
   );
-  ensure(!parent || parent.status !== "cancelled", "Parent task was cancelled", 409);
   if (!Number.isFinite(deadline)) return () => {};
   if (deadline <= Date.now())
     throw new TaskLimit("wall_time_exhausted", "Task time limit reached");

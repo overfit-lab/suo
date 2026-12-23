@@ -203,11 +203,12 @@ test("Commands require approval, return real exit codes and clean up process gro
     (await r.process.call({ id, action: "status" })).status,
     "running",
   );
-  await assert.rejects(tools().process.call({ id, action: "stop" }));
-  assert.equal(
-    (await r.process.call({ id, action: "stop" })).status,
-    "cancelled",
-  );
+  const foreignStop = tools().process.call({ id, action: "stop" });
+  await decide(true, "process");
+  await assert.rejects(foreignStop, /No such process/);
+  const stop = r.process.call({ id, action: "stop" });
+  await decide(true, "process");
+  assert.equal((await stop).status, "cancelled");
   const child = r.bash.call({
     command: "sleep 1; touch runaway",
     background: true,

@@ -1,16 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { effortLabels } from "../../../packages/contracts/labels.ts";
+import { transportOf } from "../../../packages/contracts/models.ts";
 import type { Controls } from "../../../packages/runtimes/options.ts";
 import { api } from "./api";
+import { queryKeys } from "./queryKeys";
 
 export function useBackendControls(
   backend: string,
   currentModel = "",
   currentEffort = "",
 ) {
-  const isExternal = !!backend && !backend.startsWith("pi/");
+  const isExternal = !!backend && transportOf(backend) !== "pi";
   const options = useQuery({
-    queryKey: ["options", "backend", backend, isExternal ? currentModel : ""],
+    queryKey: queryKeys.options(
+      "backend",
+      backend,
+      isExternal ? currentModel : "",
+    ),
     queryFn: () =>
       api<Controls>(
         "conversations/new/options?" +

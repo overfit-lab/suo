@@ -1,26 +1,28 @@
+import { operationSpec } from "../contracts/operations.ts";
 import type { Store } from "../storage/index.ts";
 
 export function actionReceipt(name: string, result: unknown) {
-  if (!result || typeof result !== "object") return {};
-  if (Array.isArray(result)) return { receipt: { count: result.length } };
-  const row = result as Record<string, unknown>;
-  switch (name) {
-    case "memory_search":
-    case "tool_search":
-      return { receipt: { count: row.total } };
-    case "ls":
-    case "find":
-    case "grep":
+  const kind = operationSpec(name)?.receipt;
+  if (!kind || !result || typeof result !== "object") return {};
+  const row = (Array.isArray(result) ? { items: result } : result) as Record<
+    string,
+    unknown
+  >;
+  switch (kind) {
+    case "count":
+      return {
+        receipt: {
+          count: Array.isArray(result) ? result.length : row.total,
+        },
+      };
+    case "items":
       return {
         receipt: {
           count: Array.isArray(row.items) ? row.items.length : undefined,
           more: row.nextOffset != null,
         },
       };
-    case "artifact_get":
-    case "read":
-    case "web_fetch":
-    case "message_get": {
+    case "content": {
       const content = row.content ?? row.text;
       return {
         receipt: {
@@ -29,19 +31,13 @@ export function actionReceipt(name: string, result: unknown) {
         },
       };
     }
-    case "bash":
     case "process":
-      return { receipt: { process: row.status, exitCode: row.exitCode } };
-    case "edit":
-    case "write":
+      return Array.isArray(result)
+        ? { receipt: { count: result.length } }
+        : { receipt: { process: row.status, exitCode: row.exitCode } };
+    case "bytes":
       return { receipt: { bytes: row.bytes } };
-    case "artifact_create":
-    case "create_task":
-    case "open_conversation":
-    case "schedule_create":
-    case "intention_create":
-    case "tree_evolve":
-    case "memory_propose":
+    case "id":
       return { receipt: { id: row.id, status: row.status } };
     default:
       return {};

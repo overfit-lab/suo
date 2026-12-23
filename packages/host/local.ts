@@ -17,10 +17,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { homedir } from "node:os";
 import { digest, ensure, Problem, uid } from "../storage/index.ts";
-import { locate, resolveLocalPath } from "./paths.ts";
-import type { Host, HostEntry, HostJob, HostStat } from "./types.ts";
+import {
+  checkLocalAbsolute,
+  checkRelative,
+  checkSshFolder,
+  resolveLocalPath,
+} from "../policy/paths.ts";
+import { HOST_LIMITS } from "./limits.ts";
+import { locate } from "./paths.ts";
+import { hostCapabilities, type Host, type HostEntry, type HostJob, type HostStat } from "./types.ts";
 
 function killTree(child: ChildProcess) {
   if (!child.pid) return;
@@ -36,6 +44,114 @@ function killTree(child: ChildProcess) {
   }
 }
 
+function within(root: string, target: string) {
+  const rel = relative(root, target);
+  return !!rel && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+type PathKind = "file" | "directory" | "write";
+
+function checkedLocalPath(
+  root: string,
+  rel: string,
+  kind: PathKind,
+  create = false,
+): string {
+  const target = resolveLocalPath(root, rel);
+  const explicit = isAbsolute(rel) || rel === "~" || rel.startsWith("~/");
+  if (explicit) {
+    checkLocalAbsolute(target);
+    if (kind === "write") {
+      ensure(
+        within(root, target),
+        "Only files inside the active workspace may be modified",
+        403,
+      );
+      const stat = lstatSync(target, { throwIfNoEntry: false });
+      if (stat)
+        ensure(
+          !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1,
+          "Path does not exist or its type is not allowed",
+          403,
+        );
+      else if (create) mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      return target;
+    }
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    ensure(
+      stat && !stat.isSymbolicLink(),
+      "Path does not exist or its type is not allowed",
+      403,
+    );
+    if (kind === "directory") ensure(stat.isDirectory(), "Path does not exist or its type is not allowed", 403);
+    else ensure(stat.isFile() && stat.nlink === 1, "Path does not exist or its type is not allowed", 403);
+    return target;
+  }
+  const parts = checkRelative(rel);
+  if (!parts.length) {
+    const stat = lstatSync(root, { throwIfNoEntry: false });
+    ensure(
+      stat && !stat.isSymbolicLink() && stat.isDirectory(),
+      "Path does not exist or its type is not allowed",
+      403,
+    );
+    ensure(kind !== "file", "Path does not exist or its type is not allowed", 403);
+    return root;
+  }
+  let current = root;
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const last = index === parts.length - 1;
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) {
+      ensure(create, "Path does not exist or its type is not allowed", 403);
+      if (last) return current;
+      mkdirSync(current, { mode: 0o700 });
+      continue;
+    }
+    ensure(
+      !stat.isSymbolicLink(),
+      "Path does not exist or its type is not allowed",
+      403,
+    );
+    if (last) {
+      if (kind === "directory")
+        ensure(stat.isDirectory(), "Path does not exist or its type is not allowed", 403);
+      else
+        ensure(
+          stat.isFile() && stat.nlink === 1,
+          "Path does not exist or its type is not allowed",
+          403,
+        );
+    } else ensure(stat.isDirectory(), "Path does not exist or its type is not allowed", 403);
+  }
+  return current;
+}
+
+function readBytes(path: string) {
+  const fd = openSync(
+    path,
+    constants.O_RDONLY |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const stat = fstatSync(fd);
+    ensure(
+      stat.isFile() && stat.nlink === 1 && stat.size <= HOST_LIMITS.fileBytes,
+      "Only regular files up to 2 MB are supported",
+    );
+    const data = readFileSync(fd);
+    return {
+      data: new Uint8Array(data),
+      bytes: data.length,
+      mtimeMs: stat.mtimeMs,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function read(path: string, limit?: number, noFollow = false) {
   const fd = openSync(
     path,
@@ -46,7 +162,7 @@ function read(path: string, limit?: number, noFollow = false) {
   try {
     const stat = fstatSync(fd);
     ensure(
-      stat.isFile() && (!noFollow || stat.nlink === 1) && stat.size <= 2_000_000,
+      stat.isFile() && (!noFollow || stat.nlink === 1) && stat.size <= HOST_LIMITS.fileBytes,
       "Only regular text files up to 2 MB are supported",
     );
     const buffer = limit && stat.size > limit ? Buffer.alloc(limit) : undefined;
@@ -99,9 +215,26 @@ export function localSkillRoot(root: string, segments: string[]) {
 
 export const localHost: Host = {
   kind: "local",
+  capabilities: hostCapabilities(false),
   async inspect(folder) {
+    ensure(
+      typeof folder === "string" &&
+        folder.startsWith("/") &&
+        !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(folder),
+      "Enter an absolute path to a dedicated directory",
+      403,
+    );
     try {
+      checkSshFolder(folder);
       const directory = realpathSync(folder);
+      checkSshFolder(directory);
+      const home = realpathSync(homedir());
+      ensure(
+        directory !== home &&
+          !home.startsWith(directory.replace(/\/+$/, "") + "/"),
+        "This directory is protected; choose an independent working directory",
+        403,
+      );
       const stat = statSync(directory, { bigint: true });
       ensure(stat.isDirectory(), "Choose a directory");
       return { directory, identity: `${stat.dev}:${stat.ino}` };
@@ -111,6 +244,7 @@ export const localHost: Host = {
     }
   },
   async lstat(root, rel): Promise<HostStat> {
+    checkRelative(rel);
     const stat = lstatSync(resolveLocalPath(root, rel), {
       throwIfNoEntry: false,
     });
@@ -121,6 +255,8 @@ export const localHost: Host = {
           file: stat.isFile(),
           symlink: stat.isSymbolicLink(),
           nlink: stat.nlink,
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
         }
       : {
           exists: false,
@@ -128,10 +264,17 @@ export const localHost: Host = {
           file: false,
           symlink: false,
           nlink: 0,
+          size: 0,
+          mtimeMs: 0,
         };
   },
   async readText(root, rel) {
-    return read(resolveLocalPath(root, rel));
+    const path = checkedLocalPath(root, rel, "file");
+    return read(path, undefined, true);
+  },
+  async readBytes(root, rel) {
+    const path = checkedLocalPath(root, rel, "file");
+    return readBytes(path);
   },
   async skillFolders(root) {
     return localSkillRoot(root, [".agents", "skills"]).skillFolders();
@@ -142,11 +285,18 @@ export const localHost: Host = {
   async writeText(root, rel, content, prior) {
     const bytes = Buffer.byteLength(content);
     ensure(
-      bytes <= 2_000_000 && !content.includes("\0"),
+      bytes <= HOST_LIMITS.fileBytes && !content.includes("\0"),
       "File is too large or contains binary data",
     );
-    const path = resolveLocalPath(root, rel);
-    mkdirSync(dirname(path), { recursive: true });
+    const path = checkedLocalPath(root, rel, "write", true);
+    const current = lstatSync(path, { throwIfNoEntry: false });
+    if (prior)
+      ensure(
+        current?.isFile() && current.nlink === 1,
+        "Path does not exist or its type is not allowed",
+        403,
+      );
+    else ensure(!current, "File already exists; read it first", 409);
     const tmp = join(dirname(path), "." + uid("suo"));
     writeFileSync(tmp, content, {
       flag: "wx",
@@ -155,7 +305,11 @@ export const localHost: Host = {
     });
     try {
       if (prior) {
-        ensure(read(path).hash === prior.hash, "File changed; read it again", 409);
+        ensure(
+          read(path, undefined, true).hash === prior.hash,
+          "File changed; read it again",
+          409,
+        );
         renameSync(tmp, path);
       } else linkSync(tmp, path);
     } finally {
@@ -164,7 +318,8 @@ export const localHost: Host = {
     return { hash: digest(content), bytes };
   },
   async readdir(root, rel): Promise<HostEntry[]> {
-    const handle = opendirSync(resolveLocalPath(root, rel));
+    const path = checkedLocalPath(root, rel, "directory");
+    const handle = opendirSync(path);
     const items: HostEntry[] = [];
     try {
       for (let item; (item = handle.readSync());)
@@ -206,14 +361,14 @@ export const localHost: Host = {
     let size = 0;
     const append = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 8_000_000) {
+      if (size > HOST_LIMITS.outputBytes) {
         if (state.status === "running") {
           state.status = "output_limit";
           killTree(child);
         }
         return;
       }
-      buffer = Buffer.concat([buffer, chunk]).subarray(-65536);
+      buffer = Buffer.concat([buffer, chunk]).subarray(-HOST_LIMITS.outputTailBytes);
       state.output = buffer.toString("utf8");
       state.truncated = size > buffer.length;
     };

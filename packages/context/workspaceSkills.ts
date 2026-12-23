@@ -1,13 +1,15 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
-import { localSkillRoot } from "../host/local.ts";
+import { localHost, localSkillRoot } from "../host/local.ts";
 import { checkRelative } from "../host/paths.ts";
-import type { InstructionSource } from "./instructions.ts";
+import type { Host } from "../host/types.ts";
+import { contextLimits } from "./limits.ts";
+import { instructions, type InstructionSource } from "./instructions.ts";
 
 const manifest = "SKILL.md";
-const maxFolders = 64;
-const headerLimit = 16384;
+const maxFolders = contextLimits.skillFolders;
+const headerLimit = contextLimits.skillHeaderBytes;
 
 export type SkillSource = {
   baseDir?: string;
@@ -20,6 +22,11 @@ export type SkillEntry = {
   description: string;
   folder: string;
   source: SkillSource;
+};
+
+export type SkillCatalog = {
+  skills: SkillEntry[];
+  index: string;
 };
 
 export function globalSkillSources(
@@ -59,7 +66,13 @@ function metadata(source: string, folder: string) {
     !desc.trim()
   )
     return;
-  return { name, description: desc.trim().replace(/\s+/g, " ").slice(0, 500) };
+  return {
+    name,
+    description: desc
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, contextLimits.skillDescriptionChars),
+  };
 }
 
 async function scanSource(
@@ -90,11 +103,11 @@ async function scanSource(
 
 const emptySignal = new AbortController().signal;
 
-export async function workspaceSkillCatalog(
+async function loadCatalog(
   { host, root }: InstructionSource,
-  signal: AbortSignal = emptySignal,
-  extras: SkillSource[] = [],
-) {
+  signal: AbortSignal,
+  extras: SkillSource[],
+): Promise<SkillCatalog> {
   const workspaceSource: SkillSource = {
     baseDir: host.kind === "local" ? join(root, ".agents", "skills") : undefined,
     skillFolders: () => host.skillFolders(root),
@@ -114,17 +127,101 @@ export async function workspaceSkillCatalog(
   const lines = entries.map((row) => `- ${row.name}: ${row.description}`);
   if (results.some((r) => r.truncated))
     lines.push(`[First ${maxFolders} folders indexed per skill directory]`);
-  return {
-    skills: entries,
-    index: lines.join("\n"),
-  };
+  return { skills: entries, index: lines.join("\n") };
+}
+
+type CatalogCacheEntry = {
+  version: string | number;
+  catalog: Promise<SkillCatalog>;
+};
+
+const catalogCache = new WeakMap<Host, Map<string, CatalogCacheEntry>>();
+
+function cacheKey(root: string, extras: SkillSource[]) {
+  return JSON.stringify([
+    root,
+    ...extras.map((source) => source.baseDir ?? ""),
+  ]);
+}
+
+export function invalidateSkillCatalog(host: Host) {
+  catalogCache.delete(host);
+}
+
+/**
+ * Cache a catalog only when the caller supplies a version that changes on
+ * workspace or skill edits. A missing version always rescans.
+ */
+export function cachedSkillCatalog(
+  source: InstructionSource,
+  signal: AbortSignal,
+  extras: SkillSource[],
+  version: string | number,
+): Promise<SkillCatalog> {
+  signal.throwIfAborted();
+  let byKey = catalogCache.get(source.host);
+  if (!byKey) {
+    byKey = new Map();
+    catalogCache.set(source.host, byKey);
+  }
+  const key = cacheKey(source.root, extras);
+  const cached = byKey.get(key);
+  if (cached?.version === version) return cached.catalog;
+  const catalog = loadCatalog(source, signal, extras);
+  const entry = { version, catalog };
+  byKey.set(key, entry);
+  void catalog.catch(() => {
+    if (byKey?.get(key) === entry) byKey.delete(key);
+  });
+  if (byKey.size > 64) {
+    const first = byKey.keys().next();
+    if (!first.done && first.value !== key) byKey.delete(first.value);
+  }
+  return catalog;
+}
+
+export async function workspaceSkillCatalog(
+  source: InstructionSource,
+  signal: AbortSignal = emptySignal,
+  extras: SkillSource[] = [],
+  version?: string | number,
+): Promise<SkillCatalog> {
+  return version === undefined
+    ? loadCatalog(source, signal, extras)
+    : cachedSkillCatalog(source, signal, extras, version);
 }
 
 export async function workspaceSkills(
   source: InstructionSource,
   signal: AbortSignal,
   extras: SkillSource[] = [],
+  version?: string | number,
 ) {
-  const { index } = await workspaceSkillCatalog(source, signal, extras);
+  const { index } = await workspaceSkillCatalog(source, signal, extras, version);
   return { index };
+}
+
+/** Single source registry for personal instructions, workspace rules and skills. */
+export async function workspaceInstructionBundle(
+  source: InstructionSource,
+  home: string,
+  signal: AbortSignal,
+  version?: string | number,
+) {
+  const [userInstructions, guide, { index }] = await Promise.all([
+    instructions({ host: localHost, root: home }, ["."], signal, true),
+    instructions(source, ["."], signal),
+    workspaceSkillCatalog(
+      source,
+      signal,
+      globalSkillSources(home),
+      version,
+    ),
+  ]);
+  signal.throwIfAborted();
+  return {
+    userInstructions: userInstructions || undefined,
+    guide: guide || undefined,
+    skills: index || undefined,
+  };
 }

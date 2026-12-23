@@ -1,6 +1,12 @@
-import tls from "node:tls";
+import net from "node:net";
 import type { Duplex } from "node:stream";
 import { Problem } from "../storage/index.ts";
+import { EMAIL_DEFAULT_PORTS, type EmailTlsMode } from "../contracts/email.ts";
+import {
+  connectMailSocket,
+  upgradeMailSocket,
+  type MailTransport,
+} from "./transport.ts";
 
 export interface ImapFolderInfo {
   name: string;
@@ -12,11 +18,7 @@ export interface ImapSelectInfo {
   uidNext: number;
 }
 
-export type ImapTransport = (
-  host: string,
-  port: number,
-  timeoutMs: number,
-) => Promise<Duplex>;
+export type ImapTransport = MailTransport;
 
 const ROLES: Record<string, string> = {
   "\\drafts": "drafts",
@@ -28,22 +30,8 @@ const ROLES: Record<string, string> = {
   "\\flagged": "flagged",
 };
 
-function defaultConnect(host: string, port: number, timeoutMs: number) {
-  return new Promise<Duplex>((resolve, reject) => {
-    const socket = tls.connect({ host, port, servername: host });
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(new Error("IMAP connection timed out"));
-    }, timeoutMs);
-    socket.once("secureConnect", () => {
-      clearTimeout(timer);
-      resolve(socket);
-    });
-    socket.once("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-  });
+function defaultConnect(host: string, port: number, timeoutMs: number, tlsMode?: EmailTlsMode) {
+  return connectMailSocket(host, port, timeoutMs, tlsMode, "IMAP");
 }
 
 export function quoteImap(value: string) {
@@ -102,6 +90,13 @@ interface ImapResponse {
 
 const MAX_IMAP_BUFFER = 16 * 1024 * 1024;
 
+function literalAtEnd(line: string) {
+  const match = /\{(\d+)(\+)?\}$/.exec(line);
+  return match
+    ? { size: Number.parseInt(match[1], 10), nonSync: Boolean(match[2]) }
+    : undefined;
+}
+
 export class ImapClient {
   #socket: Duplex;
   #timeoutMs: number;
@@ -112,22 +107,38 @@ export class ImapClient {
   #seq = 0;
   capabilities = new Set<string>();
 
+  #onData = (chunk: Buffer) => {
+    if (this.#buffer.length + chunk.length > MAX_IMAP_BUFFER) {
+      this.#fail(new Problem("IMAP response exceeded buffer limit"));
+      return;
+    }
+    this.#buffer = Buffer.concat([this.#buffer, chunk]);
+    this.#wake();
+  };
+
+  #onError = (err: Error) => this.#fail(err);
+
+  #onClose = () => {
+    this.#ended = true;
+    this.#wake();
+  };
+
   private constructor(socket: Duplex, timeoutMs: number) {
     this.#socket = socket;
     this.#timeoutMs = timeoutMs;
-    socket.on("data", (chunk: Buffer) => {
-      if (this.#buffer.length + chunk.length > MAX_IMAP_BUFFER) {
-        this.#fail(new Problem("IMAP response exceeded buffer limit"));
-        return;
-      }
-      this.#buffer = Buffer.concat([this.#buffer, chunk]);
-      this.#wake();
-    });
-    socket.on("error", (err) => this.#fail(err));
-    socket.on("close", () => {
-      this.#ended = true;
-      this.#wake();
-    });
+    this.#attachSocket();
+  }
+
+  #attachSocket() {
+    this.#socket.on("data", this.#onData);
+    this.#socket.on("error", this.#onError);
+    this.#socket.on("close", this.#onClose);
+  }
+
+  #detachSocket() {
+    this.#socket.off("data", this.#onData);
+    this.#socket.off("error", this.#onError);
+    this.#socket.off("close", this.#onClose);
   }
 
   #fail(err: Error) {
@@ -139,28 +150,43 @@ export class ImapClient {
 
   static async connect(
     host: string,
-    options: { port?: number; timeoutMs?: number; transport?: ImapTransport } = {},
+    options: {
+      port?: number;
+      timeoutMs?: number;
+      transport?: ImapTransport;
+      tls?: EmailTlsMode;
+    } = {},
   ) {
     const timeoutMs = options.timeoutMs ?? 30_000;
+    const tlsMode = options.tls ?? "implicit";
+    const port = options.port ?? EMAIL_DEFAULT_PORTS[tlsMode].imap;
+    const custom = Boolean(options.transport);
     const connect = options.transport ?? defaultConnect;
-    const socket = await connect(host, options.port ?? 993, timeoutMs);
-    const client = new ImapClient(socket, timeoutMs);
-    const greeting = await client.#readLine();
-    if (!greeting.startsWith("* OK") && !greeting.startsWith("* PREAUTH")) {
+    const socket = await connect(host, port, timeoutMs, tlsMode);
+    let client = new ImapClient(socket, timeoutMs);
+    try {
+      const greeting = await client.#readLine();
+      if (!/^\*\s+(OK|PREAUTH)\b/i.test(greeting))
+        throw new Problem("IMAP server did not accept connection");
+      client.#recordCapabilityLine(greeting);
+      if (tlsMode === "starttls") {
+        await client.#negotiateStartTls(host, !custom, timeoutMs);
+      }
+      return client;
+    } catch (error) {
       client.close();
-      throw new Problem("IMAP server did not accept connection");
+      throw error;
     }
-    return client;
   }
 
   #wake() {
-    const list = this.#waiters.splice(0);
-    for (const fn of list) fn();
+    for (const fn of this.#waiters.splice(0)) fn();
   }
 
   #waitForData() {
     if (this.#error) return Promise.reject(this.#error);
-    if (this.#ended) return Promise.reject(new Problem("IMAP connection closed"));
+    if (this.#ended)
+      return Promise.reject(new Problem("IMAP connection closed"));
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         const err = new Problem("IMAP read timed out");
@@ -189,6 +215,7 @@ export class ImapClient {
   }
 
   async #readBytes(size: number): Promise<Buffer> {
+    if (size > MAX_IMAP_BUFFER) throw new Problem("IMAP literal exceeded buffer limit");
     while (this.#buffer.length < size) {
       await this.#waitForData();
     }
@@ -203,55 +230,139 @@ export class ImapClient {
     });
   }
 
+  #recordCapabilityLine(line: string) {
+    const match =
+      /^\*\s+CAPABILITY\s+(.*)$/i.exec(line) ??
+      /\[CAPABILITY\s+([^\]]*)\]/i.exec(line);
+    if (!match) return;
+    for (const token of match[1].trim().split(/\s+/)) {
+      if (token) this.capabilities.add(token.toUpperCase());
+    }
+  }
+
+  async #ensureCapabilities() {
+    if (this.capabilities.size) return;
+    const res = await this.command("CAPABILITY");
+    for (const line of [...res.lines, res.status]) this.#recordCapabilityLine(line);
+  }
+
+  async #refreshCapabilities() {
+    this.capabilities.clear();
+    const res = await this.command("CAPABILITY");
+    for (const line of [...res.lines, res.status]) this.#recordCapabilityLine(line);
+  }
+
+  async #negotiateStartTls(host: string, upgradeSocket: boolean, timeoutMs: number) {
+    await this.#ensureCapabilities();
+    if (!this.capabilities.has("STARTTLS"))
+      throw new Problem("IMAP server does not advertise STARTTLS");
+    await this.command("STARTTLS");
+    if (upgradeSocket) {
+      if (this.#buffer.length)
+        throw new Problem("Unexpected IMAP data before TLS handshake");
+      this.#detachSocket();
+      const upgraded = await upgradeMailSocket(
+        this.#socket as net.Socket,
+        host,
+        timeoutMs,
+        "IMAP",
+      );
+      this.#socket = upgraded;
+      this.#ended = false;
+      this.#error = undefined;
+      this.#attachSocket();
+    }
+    this.capabilities.clear();
+  }
+
+  async #collectResponse(tag: string, challenges: string[] = []): Promise<ImapResponse> {
+    const lines: string[] = [];
+    const literals: { line: string; data: Buffer }[] = [];
+    let challenge = 0;
+    while (true) {
+      const line = await this.#readLine();
+      if (line.startsWith(`${tag} `)) {
+        const status = line.slice(tag.length + 1);
+        if (!/^OK\b/i.test(status))
+          throw new Problem(`IMAP command failed: ${status.slice(0, 160)}`);
+        return { lines, literals, status };
+      }
+      if (line.startsWith("+")) {
+        if (challenge >= challenges.length)
+          throw new Problem("Unexpected IMAP continuation");
+        await this.#write(challenges[challenge++] + "\r\n");
+        continue;
+      }
+      this.#recordCapabilityLine(line);
+      let meta = line;
+      let lit = literalAtEnd(meta);
+      if (lit) {
+        do {
+          const data = await this.#readBytes(lit.size);
+          const tail = await this.#readLine();
+          literals.push({ line: `${meta} ${tail}`, data });
+          meta = tail;
+          lit = literalAtEnd(meta);
+        } while (lit);
+        continue;
+      }
+      lines.push(line);
+    }
+  }
+
   async command(cmd: string, literal?: Buffer): Promise<ImapResponse> {
     const tag = `A${String(++this.#seq).padStart(4, "0")}`;
     if (literal) {
-      await this.#write(`${tag} ${cmd} {${literal.length}}\r\n`);
-      const cont = await this.#readLine();
-      if (!cont.startsWith("+")) {
-        throw new Problem("IMAP server refused literal command");
+      const nonSync = this.capabilities.has("LITERAL+");
+      await this.#write(
+        `${tag} ${cmd} {${literal.length}${nonSync ? "+" : ""}}\r\n`,
+      );
+      if (!nonSync) {
+        const cont = await this.#readLine();
+        if (!cont.startsWith("+"))
+          throw new Problem("IMAP server refused literal command");
       }
       await this.#write(Buffer.concat([literal, Buffer.from("\r\n")]));
     } else {
       await this.#write(`${tag} ${cmd}\r\n`);
     }
+    return this.#collectResponse(tag);
+  }
 
-    const lines: string[] = [];
-    const literals: { line: string; data: Buffer }[] = [];
-    while (true) {
-      const line = await this.#readLine();
-      if (line.startsWith(`${tag} `)) {
-        const status = line.slice(tag.length + 1);
-        if (!status.startsWith("OK")) {
-          throw new Problem(`IMAP command failed: ${status.slice(0, 160)}`);
-        }
-        return { lines, literals, status };
-      }
-      const litMatch = /\{(\d+)\}$/.exec(line);
-      if (litMatch) {
-        const size = Number.parseInt(litMatch[1], 10);
-        const data = await this.#readBytes(size);
-        const tail = await this.#readLine();
-        literals.push({ line: `${line} ${tail}`, data });
-      } else {
-        lines.push(line);
-      }
-    }
+  async #challengeCommand(cmd: string, challenges: string[]) {
+    const tag = `A${String(++this.#seq).padStart(4, "0")}`;
+    await this.#write(`${tag} ${cmd}\r\n`);
+    return this.#collectResponse(tag, challenges);
+  }
+
+  async #authPlain(username: string, password: string) {
+    const token = Buffer.from(`\0${username}\0${password}`, "utf8").toString("base64");
+    if (this.capabilities.has("SASL-IR"))
+      await this.#challengeCommand(`AUTHENTICATE PLAIN ${token}`, []);
+    else await this.#challengeCommand("AUTHENTICATE PLAIN", [token]);
+  }
+
+  async #authLogin(username: string, password: string) {
+    const user = Buffer.from(username, "utf8").toString("base64");
+    const pass = Buffer.from(password, "utf8").toString("base64");
+    await this.#challengeCommand("AUTHENTICATE LOGIN", [user, pass]);
   }
 
   async login(username: string, password: string) {
-    await this.command(`LOGIN ${quoteImap(username)} ${quoteImap(password)}`);
+    await this.#ensureCapabilities();
+    const auth = [...this.capabilities]
+      .filter((token) => token.startsWith("AUTH="))
+      .map((token) => token.slice(5));
+    if (auth.includes("PLAIN")) await this.#authPlain(username, password);
+    else if (auth.includes("LOGIN")) await this.#authLogin(username, password);
+    else
+      await this.command(
+        `LOGIN ${quoteImap(username)} ${quoteImap(password)}`,
+      );
     try {
-      const cap = await this.command("CAPABILITY");
-      for (const line of cap.lines) {
-        if (line.startsWith("* CAPABILITY ")) {
-          for (const token of line.slice(13).split(/\s+/)) {
-            if (token) this.capabilities.add(token.toUpperCase());
-          }
-        }
-      }
+      await this.#refreshCapabilities();
     } catch {
-      // Optional capability refresh.
+      // Capabilities are advisory after authentication.
     }
     if (this.capabilities.has("ID")) {
       try {
@@ -266,15 +377,20 @@ export class ImapClient {
     const res = await this.command('LIST "" "*"');
     const found: ImapFolderInfo[] = [];
     const parseLine = (line: string, literalName?: string) => {
-      const match = /^\*\s+LIST\s+\(([^)]*)\)\s+(?:"(?:[^"\\]|\\.)*"|NIL)\s*(.*)$/i.exec(
-        line,
-      );
+      const match =
+        /^\*\s+LIST\s+\(([^)]*)\)\s+(?:"(?:[^"\\]|\\.)*"|NIL)\s*(.*)$/i.exec(
+          line,
+        );
       if (!match) return;
       const flags = match[1].toLowerCase().split(/\s+/).filter(Boolean);
       if (flags.includes("\\noselect") || flags.includes("\\nonexistent"))
         return;
       let rawName = literalName ?? match[2].trim();
-      if (rawName.startsWith('"') && rawName.endsWith('"') && rawName.length > 1)
+      if (
+        rawName.startsWith('"') &&
+        rawName.endsWith('"') &&
+        rawName.length > 1
+      )
         rawName = rawName.slice(1, -1).replace(/\\(.)/g, "$1");
       const name = decodeImapFolder(rawName);
       const role =
@@ -302,7 +418,8 @@ export class ImapClient {
       const n = /\[UIDNEXT\s+(\d+)\]/i.exec(line);
       if (n) uidNext = Number.parseInt(n[1], 10);
     }
-    if (uidValidity < 1) throw new Problem("Missing UIDVALIDITY in IMAP response");
+    if (uidValidity < 1)
+      throw new Problem("Missing UIDVALIDITY in IMAP response");
     return { uidValidity, uidNext: Math.max(1, uidNext) };
   }
 
@@ -341,8 +458,15 @@ export class ImapClient {
   }
 
   async uidMove(uid: number, destination: string) {
+    const dest = quoteImap(encodeImapFolder(destination));
+    if (this.capabilities.has("MOVE")) {
+      await this.command(`UID MOVE ${uid} ${dest}`);
+      return;
+    }
+    await this.command(`UID COPY ${uid} ${dest}`);
+    await this.command(`UID STORE ${uid} +FLAGS (\\Deleted)`);
     await this.command(
-      `UID MOVE ${uid} ${quoteImap(encodeImapFolder(destination))}`,
+      this.capabilities.has("UIDPLUS") ? `UID EXPUNGE ${uid}` : "EXPUNGE",
     );
   }
 
@@ -365,6 +489,7 @@ export class ImapClient {
 
   close() {
     this.#ended = true;
+    this.#detachSocket();
     this.#socket.destroy();
   }
 }

@@ -166,7 +166,7 @@ test("verified independent invocations become a narrow rule and manual removal s
   assert.ok(rule?.enabled);
   assert.ok(
     rule.spec.root.children.some(
-        (c: any) => c.path === "conversation.id" && c.value === "main",
+      (c: any) => c.path === "conversation.id" && c.value === "main",
     ),
   );
   await turn(core, draft.title);
@@ -329,27 +329,45 @@ test("review reuses confirmed facts in scoped rules, respects review-first and d
   );
 });
 
-test("a stalled review yields to a new turn, and the same batch can be reviewed only once", async (t) => {
+test("a running review keeps its snapshot while foreground messages form a new batch", async (t) => {
   const { core } = setup(t);
   await turn(core, "从源文件检查具体内容");
   const wait = Promise.withResolvers<string>();
-  let count = 0;
-  core.runtime.reflect = async ({ signal }) => {
-    count++;
-    signal.addEventListener("abort", () =>
-      wait.resolve(JSON.stringify({ skills: [draft] })),
+  const batches: string[][] = [];
+  core.runtime.reflect = async (request) => {
+    batches.push(
+      JSON.parse(request.input).turns.map(
+        (row: { request: string }) => row.request,
+      ),
     );
-    return wait.promise;
+    return batches.length === 1 ? wait.promise : "{}";
   };
-  await core.poll();
-  await core.poll();
-  assert.equal(count, 1);
-  await turn(core, "更新一下刚才的要求");
+  try {
+    await core.poll();
+    for (const text of ["更新一下刚才的要求", "再补充一项新的要求"]) {
+      const receipt = core.submit("main", input(text), "web");
+      assert.equal(receipt.delivery, "running");
+      await t.waitFor(() =>
+        assert.equal(core.s.msg(receipt.messageId).status, "done"),
+      );
+      await core.poll();
+      assert.equal(core.s.all("learningReport").length, 1);
+      assert.equal(core.s.all("learningReport")[0].status, "running");
+    }
+  } finally {
+    wait.resolve(JSON.stringify({ skills: [draft] }));
+  }
   await idle(core);
-  assert.equal(core.s.all("skill").length, 0);
-  assert.equal(core.s.all("learningReport")[0].status, "cancelled");
-  core.runtime.reflect = async () => "{}";
+  const first = core.s.all("learningReport")[0];
+  assert.equal(first.status, "completed");
+  assert.equal(first.sources.length, 1);
+  assert.equal(core.s.all("inbox").length, 1);
   await tick(core);
+  await tick(core);
+  assert.deepEqual(batches, [
+    ["从源文件检查具体内容"],
+    ["更新一下刚才的要求", "再补充一项新的要求"],
+  ]);
   assert.equal(core.s.all("learningReport")[0].sources.length, 2);
 });
 
@@ -405,4 +423,60 @@ test("Dreaming uses twelve turns in one conversation and proposes pending versio
     assert.equal(updated.pendingVersion, 2);
     assert.equal(updated.enabled, true);
   }
+});
+
+test("read receipts and metadata updates preserve one review and one notification", async (t) => {
+  const { core } = setup(t);
+  await turn(core, "从源文件检查具体内容");
+  const hold = Promise.withResolvers<string>();
+  core.runtime.reflect = async () => hold.promise;
+  await core.poll();
+  assert.equal(core.s.all("learningReport").length, 1);
+  assert.equal(core.s.all("learningReport")[0].status, "running");
+  core.s.patch("main", { read: core.s.need("main").lastSeq });
+  core.s.patch("main", { title: "更改标题", pinned: true });
+  await core.poll();
+  assert.equal(core.s.all("learningReport").length, 1);
+  hold.resolve(JSON.stringify({ skills: [draft] }));
+  await idle(core);
+  const first = core.s.all("learningReport")[0];
+  assert.equal(first.status, "completed");
+  assert.equal(first.sources.length, 1);
+  assert.equal(core.s.all("inbox").filter((i) => i.ref === first.id).length, 1);
+  await core.poll();
+  assert.equal(core.s.all("learningReport").length, 1);
+  assert.equal(core.s.all("inbox").length, 1);
+});
+
+test("a suppressed source invalidates a snapshot before applying suggestions", async (t) => {
+  const { core } = setup(t);
+  const id = await turn(core, "复盘前撤回这条消息");
+  const hold = Promise.withResolvers<string>();
+  core.runtime.reflect = () => hold.promise;
+  await core.poll();
+  core.s.updateMessage(id, "done", { suppressed: true });
+  hold.resolve(JSON.stringify({ skills: [draft] }));
+  await idle(core);
+  await tick(core);
+  assert.deepEqual(
+    core.s.all("learningReport").map((row) => row.status),
+    ["cancelled"],
+  );
+  assert.equal(core.s.all("skill").length, 0);
+});
+
+test("a quiet review preserves an existing program when the model returns rewritten instructions", async (t) => {
+  const { core } = setup(t);
+  const skill = await core.skills.learn("main", draft);
+  await turn(core, "再次查看构建情况并核对输出");
+  core.runtime.reflect = async () =>
+    JSON.stringify({
+      skills: [
+        { id: skill.id, title: skill.title, description: "重新检查构建结果" },
+      ],
+    });
+  await tick(core);
+  assert.equal(core.s.need(skill.id).activeVersion, 1);
+  assert.equal(core.s.need(skill.id).kindName, "program");
+  assert.equal(core.s.all("inbox").length, 0);
 });

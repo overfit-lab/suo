@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Minimize2 } from "lucide-react";
 import type { ContextUsage } from "../../../packages/context/usage";
 import { action, flash, query } from "./api";
+import { queryKeys } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import {
   Popover,
@@ -22,6 +23,7 @@ const EMPTY_USAGE: ContextUsage = {
   messages: 0,
   compacted: 0,
   canCompact: false,
+  sections: [],
 };
 
 const RADIUS = 8.5;
@@ -79,8 +81,8 @@ export function ContextMeter({
     if (!canCompact) return;
     setCompacting(true);
     try {
-      const result = await action(chatId, "chat.compact", {});
-      await query.invalidateQueries({ queryKey: ["messages", chatId] });
+      const result = await action<{ message?: string }>(chatId, "chat.compact", {});
+      await query.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
       flash(result?.message || "上下文已压缩");
       setOpen(false);
     } finally {

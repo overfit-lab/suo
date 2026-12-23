@@ -1,246 +1,233 @@
+import { addAbortListener } from "node:events";
+import { setImmediate as yieldToForeground } from "node:timers/promises";
+import { clockTick } from "../behavior/clock.ts";
 import type { Cycle } from "../behavior/execute.ts";
 import type { Item } from "../contracts/index.ts";
-import { runtimeEvidence } from "../skills/evidence.ts";
-import type { Life } from "../core/life.ts";
-import {
-  learningFacts,
-  selectLearningJob,
-  type Job,
-  type Stage,
-} from "./schedule.ts";
 import { Budget } from "../core/budget.ts";
-import { digest, uid, ensure } from "../storage/index.ts";
-import { visibleTurns, writable } from "./state.ts";
+import type { Life } from "../core/life.ts";
+import { ensure } from "../storage/index.ts";
+import { claim, restoreBatch } from "./batches.ts";
+import { distill } from "./compiler.ts";
+import { consolidate } from "./consolidate.ts";
 import {
-  applyReview,
-  material,
   outcomes,
   parseReview,
+  prepareReview,
   reviewPrompt,
   type Outcomes,
 } from "./review.ts";
-import { consolidate } from "./consolidate.ts";
-import { distill } from "./compiler.ts";
-
-const stageTitles = {
-  quiet_review: "静默复盘",
-  dreaming: "经验整理",
-} satisfies Record<Stage, string>;
+import { idleFacts, prepare, type Job, type Stage } from "./schedule.ts";
+import { snapshot } from "./snapshot.ts";
+import { visibleTurns } from "./state.ts";
 
 function summarize(result: Outcomes) {
   const counts = [
-    [result.skills.length, "skills"],
-    [result.memories.length, "memories to confirm"],
-    [result.rules.length, "rules"],
-    [result.archived.length, "archived memories"],
-    [result.disabled.length, "paused rules"],
-    [result.promoted.length, "verified skills"],
-    [result.merged.length, "merged skills"],
-    [result.duplicates.length, "duplicates"],
-    [result.rejected, "rejected suggestions"],
+    [result.skills.length, "项技能"],
+    [result.memories.length, "条记忆待确认"],
+    [result.rules.length, "条规则"],
+    [result.archived.length, "条记忆已归档"],
+    [result.disabled.length, "条规则已暂停"],
+    [result.promoted.length, "项技能已验证"],
+    [result.merged.length, "项技能已合并"],
+    [result.duplicates.length, "项重复内容"],
+    [result.rejected, "项建议已跳过"],
   ];
   return (
     counts
       .filter(([count]) => count)
       .map(([count, label]) => `${count} ${label}`)
-      .join(" · ") || "Nothing new"
+      .join(" · ") || "已完成，暂无新建议"
   );
 }
 
 function learning(work: Life, job: Job): Cycle {
-  const { s } = work;
-  const { state, conversation, turns, limits } = job;
-  const ctrl = new AbortController();
-  const id = uid("learningReport");
-  let report: Item | undefined;
-  let dream = false;
-  let incomplete = false;
-  let evidence: string[] = [];
-  let stats: ReturnType<typeof runtimeEvidence>;
+  const { s, maintenance } = work;
+  const { conversation, state } = job;
+  const controller = new AbortController();
   const result = outcomes();
-  const cancel = ({
-    type,
-    ref,
-    conversationId: target,
-  }: {
-    type: string;
-    ref: string;
-    conversationId: string;
-  }) => {
-    if (
-      ["preferences", "bot_tree", conversation.id, state?.id].includes(ref) ||
-      type === "provider.updated" ||
-      type.startsWith("memory.") ||
-      type.startsWith("rule.") ||
-      type.startsWith("skill.") ||
-      (target === conversation.id && type.startsWith("message."))
-    )
-      ctrl.abort();
-  };
-  const review = async (stage: Stage, active: AbortSignal) => {
-    ensure(
-      state && job.facts.learning.allowed && writable(s, conversation),
-      "Check learning permissions",
-    );
-    ensure(!report, "Select a learning task");
-    dream = stage === "dreaming";
-    const { backend, model } = job.select(stage);
-    ensure(dream || backend, "Select an available review assistant");
-    report = s.put(
-      "learningReport",
-      {
-        conversationId: conversation.id,
-        title: stageTitles[stage],
-        stage,
-        status: "running",
-        messageId: turns.at(-1)?.input.id,
-        sources: turns.map((turn) => turn.run.id),
-        backend,
-      },
-      id,
-    );
-    const signal = AbortSignal.any([active, AbortSignal.timeout(120000)]);
-    s.events.on("event", cancel);
-    const readMemory = () =>
-      job.memory ? work.memory.owner(conversation.id, false) : [];
-    const memories = readMemory();
-    stats = runtimeEvidence(s, conversation.id);
-    const input =
-      backend && (!dream || turns.length >= 2 || memories.length >= 2)
-        ? material(work, conversation.id, turns, memories, dream, stats)
-        : undefined;
-    let proposals: ReturnType<typeof parseReview> | undefined;
-    if (input) {
-      try {
-        const response = await work.runtime.reflect({
-          backend,
-          signal,
-          runId: id,
-          budget: new Budget(s, id, conversation.id, "autonomous"),
-          selection: { model, permission: "plan" },
-          instruction: reviewPrompt(dream),
-          input: JSON.stringify(input),
-        });
-        proposals = parseReview(response);
-      } catch (error) {
-        if (!dream || signal.aborted) throw error;
+  let report: Item | undefined;
+  let commit: (() => void) | undefined;
+  let includeDistill = false;
+  let incomplete = false;
+  let batch: ReturnType<typeof snapshot> | undefined;
+
+  const review = (stage: Stage, active: AbortSignal) => {
+    ensure(!report, "请选择一项学习任务");
+    const dream = stage === "dreaming";
+    const { backend, model, effort } = job.select(stage);
+    const row = claim(s, job, stage, backend);
+    report = row;
+    batch = snapshot(work, job, row);
+    const { input, memories, stats, turns, valid } = batch;
+    const verify = () => {
+      active.throwIfAborted();
+      if (!valid()) controller.abort("stale");
+      active.throwIfAborted();
+    };
+    return maintenance.submit(row, controller, valid, async () => {
+      verify();
+      s.patch(row.id, { status: "running", startedAt: Date.now() });
+      const signal = AbortSignal.any([active, AbortSignal.timeout(120000)]);
+      let proposals: ReturnType<typeof parseReview> | undefined;
+      if (input) {
+        const timeout = Promise.withResolvers<never>();
+        const listener = addAbortListener(signal, () =>
+          timeout.reject(signal.reason),
+        );
+        try {
+          const response = await Promise.race([
+            timeout.promise,
+            work.runtime.reflect({
+              backend,
+              signal,
+              runId: row.id,
+              budget: new Budget(s, row.id, conversation.id, "autonomous"),
+              selection: { model, effort, permission: "plan" },
+              instruction: reviewPrompt(dream),
+              input: JSON.stringify(input),
+            }),
+          ]);
+          proposals = parseReview(response);
+        } catch (error) {
+          if (!dream || signal.aborted) throw error;
+          incomplete = true;
+        } finally {
+          listener[Symbol.dispose]();
+        }
       }
-    }
-    signal.throwIfAborted();
-    const current = s.need(conversation.id, "conversation");
-    if (
-      work.closed ||
-      !writable(s, current) ||
-      current.projectId !== state.project ||
-      s.get(state.id)?.revision !== state.revision ||
-      (job.history &&
-        digest(visibleTurns(s, state, current)) !== digest(turns)) ||
-      digest(readMemory()) !== digest(memories)
-    ) {
-      ctrl.abort();
       signal.throwIfAborted();
-    }
-    s.events.off("event", cancel);
-    if (input && proposals)
-      await applyReview(
-        work,
-        report,
-        input,
-        memories,
-        proposals,
-        result,
-        job.memory,
-      );
-    incomplete = !!input && !proposals;
-    if (dream)
-      consolidate(work, conversation.id, memories, result, stats);
+      verify();
+      const apply =
+        input &&
+        proposals &&
+        (await prepareReview(
+          work,
+          row,
+          input,
+          memories,
+          proposals,
+          result,
+          job.memory,
+          signal,
+        ));
+      signal.throwIfAborted();
+      commit = () => {
+        apply?.();
+        if (!dream) return;
+        consolidate(work, conversation.id, memories, result, stats);
+        if (includeDistill) {
+          const prior = visibleTurns(
+            s,
+            state,
+            conversation,
+            state.evidence ?? [],
+          );
+          const evidence = distill(
+            work,
+            row,
+            [...prior, ...turns],
+            job.limits.matches,
+            result,
+            stats,
+          );
+          s.patch(state.id, { evidence });
+        }
+      };
+    });
   };
+
+  function interrupt(row: Item) {
+    const cancelled = controller.signal.aborted;
+    if (controller.signal.reason !== "stopped")
+      restoreBatch(s, row, !cancelled);
+    s.patch(row.id, {
+      status: cancelled ? "cancelled" : "failed",
+      summary: cancelled ? "已停止" : "学习未完成",
+    });
+  }
+
   return {
-    controller: ctrl,
+    controller,
     facts: job.facts,
+    exclude: job.exclude,
     actions: {
       quiet_review: (signal) => review("quiet_review", signal),
       dreaming: (signal) => review("dreaming", signal),
       distill: () => {
-        ensure(
-          state && dream && report && job.history,
-          "Consolidate experience first",
-        );
-        const prior = visibleTurns(s, state, conversation, state.evidence ?? []);
-        evidence = distill(
-          work,
-          report,
-          [...prior, ...turns],
-          limits.matches,
-          result,
-          stats,
-        );
+        ensure(report?.stage === "dreaming", "请先整理经验");
+        includeDistill = true;
       },
     },
     finish(failure) {
-      s.events.off("event", cancel);
-      if (!report || !state || !s.get(id)) return;
-      if (failure || ctrl.signal.aborted) {
-        const cancelled = ctrl.signal.aborted;
-        s.patch(id, {
-          status: cancelled ? "cancelled" : "failed",
-          result,
-          summary: cancelled ? "Aborted" : "Learning did not complete",
+      if (!report) return;
+      const row = report;
+      try {
+        s.tx(() => {
+          if (!s.get(row.id)) return;
+          if (!controller.signal.aborted && batch && !batch.valid())
+            controller.abort("stale");
+          if (controller.signal.aborted || failure || !commit)
+            return interrupt(row);
+          commit();
+          const summary =
+            (incomplete ? "已按现有记录整理 · " : "") + summarize(result);
+          s.patch(row.id, { status: "completed", result, summary });
+          if (
+            !incomplete &&
+            (result.skills.length ||
+              result.memories.length ||
+              result.rules.length)
+          )
+            s.inbox(conversation.id, row.title, summary, { ref: row.id });
         });
-        if (!cancelled && s.get(state.id)?.revision === state.revision) {
-          const attempts = state.attempts + 1;
-          if (!dream && attempts >= 2)
-            s.patch(state.id, {
-              reviewPending: false,
-              attempts: 0,
-              at: 0,
-            });
-          else
-            s.patch(state.id, {
-              attempts,
-              at: Date.now() + 60000,
-              status: attempts < 2 ? "pending" : "waiting",
-            });
-        }
-        return;
+      } catch (error) {
+        const current = s.get(row.id);
+        if (current && ["running", "queued"].includes(current.status))
+          s.tx(() => interrupt(row));
+        console.error(error);
+      } finally {
+        maintenance.release(row);
       }
-      const title = report.title;
-      s.tx(() => {
-        if (dream)
-          s.patch(state.id, {
-            status: "waiting",
-            evidence,
-            runs: [],
-            changes: [],
-            reviewPending: false,
-          });
-        else
-          s.patch(state.id, {
-            reviewPending: false,
-            attempts: 0,
-            at: 0,
-          });
-        const summary =
-          (incomplete ? "Assistant consolidation incomplete · " : "") +
-          summarize(result);
-        s.patch(id, { status: "completed", result, summary });
-        if (
-          result.skills.length ||
-          result.memories.length ||
-          result.rules.length
-        )
-          s.inbox(conversation.id, title, summary, { ref: id });
-      });
     },
   };
 }
 
-export function learningCycle(work: Life, now: number): Cycle {
-  const job = selectLearningJob(work, now);
-  if (job) return learning(work, job);
-  return {
-    controller: new AbortController(),
-    facts: learningFacts(work, now, undefined),
-    actions: {},
-  };
+export async function settledReview(work: Life, state: Item) {
+  if (work.closed) return;
+  const current = work.s.get(state.id);
+  if (current?.revision !== state.revision) return;
+  const now = Date.now();
+  const job = prepare(work, now, current, true);
+  if (!job?.facts.learning.pendingReview) return;
+  await clockTick(work, now, learning(work, job), job.conversation.id);
+}
+
+export async function learningTick(work: Life, now: number) {
+  const pending = work.s.byStatus("learningState", "pending");
+  const main = pending.find(
+    (row) =>
+      row.conversationId === "main" &&
+      row.project === work.s.get("main")?.projectId,
+  );
+  const job = main && prepare(work, now, main);
+  await clockTick(
+    work,
+    now,
+    job
+      ? learning(work, job)
+      : {
+          controller: new AbortController(),
+          facts: idleFacts(work, "main"),
+          actions: {},
+        },
+  );
+  for (const state of pending) {
+    if (state.conversationId === "main") continue;
+    await yieldToForeground();
+    if (work.closed) return;
+    const current = work.s.get(state.id);
+    const next = current && prepare(work, now, current);
+    if (next)
+      await clockTick(work, now, learning(work, next), next.conversation.id);
+  }
 }

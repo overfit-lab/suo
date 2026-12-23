@@ -228,3 +228,122 @@ test("feed service discovers alternate feeds, polls deltas, and reads persisted 
   const listed = await tools.feed_list.call({});
   assert.equal(listed.feeds.length, 0);
 });
+
+
+test("feed parser resolves relative links, namespaces, CDATA, enclosures and JSON attachments", () => {
+  const rss = `<?xml version="1.0"?>
+<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"
+     xmlns:dc="http://purl.org/dc/elements/1.1/"
+     xmlns:media="http://search.yahoo.com/mrss/">
+  <channel><title>Namespaced</title><item>
+    <title>Post</title>
+    <link>/posts/1</link>
+    <content:encoded><![CDATA[<p>Body <b>bold</b></p>]]></content:encoded>
+    <dc:date>2026-12-21</dc:date>
+    <media:content url="/media/audio.mp3" type="audio/mpeg" />
+  </item></channel>
+</rss>`;
+  const parsed = parseFeedPayload(Buffer.from(rss), "https://example.com/feed.xml");
+  assert.equal(parsed.sourceType, "rss");
+  assert.equal(parsed.items[0].link, "https://example.com/posts/1");
+  assert.equal(parsed.items[0].summary, "Body bold");
+  assert.equal(parsed.items[0].published, "2026-12-21");
+  assert.equal(parsed.items[0].enclosure?.url, "https://example.com/media/audio.mp3");
+
+  const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title><entry>
+    <id>e1</id><title>Entry</title>
+    <link rel="enclosure" href="media/a.mp3" type="audio/mpeg" />
+    <link rel="alternate" href="../post" />
+    <summary>Summary</summary><published>2026-12-21T00:00:00Z</published>
+  </entry></feed>`;
+  const atomParsed = parseFeedPayload(Buffer.from(atom), "https://example.com/blog/atom.xml");
+  assert.equal(atomParsed.items[0].link, "https://example.com/post");
+  assert.equal(atomParsed.items[0].enclosure?.url, "https://example.com/blog/media/a.mp3");
+
+  const json = JSON.stringify({
+    version: "https://jsonfeed.org/version/1.1",
+    title: "JSON",
+    items: [
+      {
+        id: 1,
+        title: "Item",
+        url: "posts/2",
+        content_text: "Body",
+        date_published: "2026-12-21",
+        attachments: [{ url: "files/a.bin", mime_type: "application/octet-stream", size_in_bytes: 4 }],
+      },
+    ],
+  });
+  const jsonParsed = parseFeedPayload(
+    Buffer.from(json),
+    "https://example.com/feed.json",
+    "application/feed+json",
+  );
+  assert.equal(jsonParsed.items[0].link, "https://example.com/posts/2");
+  assert.deepEqual(jsonParsed.items[0].enclosure, {
+    url: "https://example.com/files/a.bin",
+    type: "application/octet-stream",
+    length: 4,
+  });
+});
+
+test("feed service keeps durable seen ids past the compatibility window and scopes fetch timeouts per feed", async (ctx) => {
+  const { core } = fixture(ctx);
+  const rss = (ids: string[]) =>
+    `<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>${ids
+      .map(
+        (id) =>
+          `<item><guid>${id}</guid><title>${id}</title><description>${id}</description></item>`,
+      )
+      .join("")}</channel></rss>`;
+  const bodies = new Map<string, string>();
+  const calls: { url: string; signal: AbortSignal }[] = [];
+  core.feeds.fetcher = async (url, signal) => {
+    calls.push({ url, signal });
+    return {
+      body: Buffer.from(bodies.get(url) ?? rss([])),
+      contentType: "application/rss+xml",
+    };
+  };
+  const a = (
+    await core.feeds.subscribe({
+      url: "https://example.com/a.xml",
+      seedExisting: false,
+    })
+  ).subscribed;
+  const b = (
+    await core.feeds.subscribe({
+      url: "https://example.com/b.xml",
+      seedExisting: false,
+    })
+  ).subscribed;
+  bodies.set(a.url, rss(["shared"]));
+  bodies.set(b.url, rss(["shared"]));
+  await core.feeds.poll(undefined, { force: true });
+  const signalA = calls.find((call) => call.url === a.url)!.signal;
+  const signalB = calls.find((call) => call.url === b.url)!.signal;
+  assert.notEqual(signalA, signalB);
+  assert.equal(signalA.aborted, false);
+  assert.equal(signalB.aborted, false);
+
+  for (let batch = 0; batch < 8; batch++) {
+    const ids = Array.from({ length: 40 }, (_, index) =>
+      String(batch * 40 + index + 1),
+    );
+    bodies.set(a.url, rss(ids));
+    const deltas = await core.feeds.poll(a.id, { force: true });
+    assert.equal(deltas.length, 40);
+  }
+  const row = core.s.all("feed").find((feed) => feed.id === a.id)!;
+  assert.equal(row.seenIds.length, 300);
+  assert.equal(row.seenIds.includes("1"), false);
+  const durable = core.s.get("feedSeen_" + a.id)!;
+  assert.equal(durable.kind, "feedSeen");
+  assert.equal(durable.ids.length, 321);
+  assert.equal(durable.ids.includes("1"), true);
+  assert.equal(durable.ids.includes("shared"), true);
+
+  bodies.set(a.url, rss(["1", "321"]));
+  const resumed = await core.feeds.poll(a.id, { force: true });
+  assert.deepEqual(resumed.map((item) => item.id), ["321"]);
+});

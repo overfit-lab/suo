@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCheck, Inbox as Tray, Trash2 } from "lucide-react";
 import type { InboxFilter } from "../../../packages/contracts/index.ts";
+import type { InboxPage } from "../../../packages/contracts/http.ts";
 import { action, api, timestamp, type Item } from "./api";
+import { queryKeys } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import {
   Popover,
@@ -34,9 +36,8 @@ export function InboxPopover({
   const [loadingMore, setLoadingMore] = useState(false);
 
   const inbox = useQuery({
-    queryKey: ["inbox-popover", filter],
-    queryFn: () =>
-      api<{ rows: Item[]; next: string | null }>(`inbox?filter=${filter}`),
+    queryKey: queryKeys.inboxPopover(filter),
+    queryFn: () => api<InboxPage>(`inbox?filter=${filter}`),
     enabled: open,
   });
   const baseRows = inbox.data?.rows ?? [];
@@ -68,7 +69,7 @@ export function InboxPopover({
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await api<{ rows: Item[]; next: string | null }>(
+      const page = await api<InboxPage>(
         `inbox?filter=${filter}&before=${encodeURIComponent(nextCursor)}`,
       );
       setExtraRows((prev) => [...prev, ...page.rows]);
@@ -93,7 +94,7 @@ export function InboxPopover({
   function openNotice(row: Item) {
     const navigate = () => {
       handleOpenChange(false);
-      openChild("收件箱", row.id);
+      openChild("inbox", row.id);
     };
     if (row.read) navigate();
     else mutate({ op: "read", row }, { onSuccess: navigate });

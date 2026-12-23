@@ -1,23 +1,46 @@
-import type { Store } from "../storage/index.ts";
 import type { Message } from "../contracts/index.ts";
+import type { Store } from "../storage/index.ts";
 
-export function retract(s: Store, source: string) {
-  const ids = new Set([source]);
-  for (const row of s.db
-    .prepare(
-      `SELECT id FROM messages WHERE role!='user' AND json_extract(meta,'$.replyTo')=?`,
-    )
-    .all(source))
-    ids.add(String(row.id));
-  for (const id of ids) {
-    const m = s.findMessage(id);
-    if (m) s.updateMessage(id, m.status, { suppressed: true });
-  }
-  for (const conversation of s.all("conversation", undefined, -1)) {
-    const rows: Message[] = conversation.compact || [];
-    if (rows.some((message) => ids.has(message.id)))
-      s.patch(conversation.id, {
-        compact: rows.filter((message) => !ids.has(message.id)),
-      });
-  }
+/** Conversation-domain projection used when a memory retracts its source turn. */
+export interface MemoryConversationProjection {
+  retract(sourceMessageId: string): void;
+}
+
+export function storeConversationProjection(
+  store: Store,
+): MemoryConversationProjection {
+  return {
+    retract(sourceMessageId) {
+      const ids = new Set([sourceMessageId]);
+      const source = store.findMessage(sourceMessageId);
+      if (source) {
+        for (const row of store.messages(
+          source.conversationId,
+          Number.MAX_SAFE_INTEGER,
+          Number.MAX_SAFE_INTEGER,
+        ))
+          if (row.role !== "user" && row.meta.replyTo === sourceMessageId)
+            ids.add(row.id);
+      }
+      for (const id of ids) {
+        const row = store.findMessage(id);
+        if (row) store.updateMessage(id, row.status, { suppressed: true });
+      }
+      for (const conversation of store.all("conversation", undefined, -1)) {
+        const compact = conversation.compact;
+        if (!Array.isArray(compact)) continue;
+        const rows = compact.filter(
+          (row: unknown): row is Message =>
+            !!row &&
+            typeof row === "object" &&
+            "id" in row &&
+            typeof row.id === "string",
+        );
+        if (rows.some((row) => ids.has(row.id)))
+          store.patch(conversation.id, {
+            compact: rows.filter((row) => !ids.has(row.id)),
+          });
+      }
+    },
+  };
 }

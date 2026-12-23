@@ -2,6 +2,7 @@ import type {
   FeedArticleResult,
   FeedItem,
   FeedSourceType,
+  FeedSubscribeResult,
   FeedSubscription,
 } from "../contracts/feed.ts";
 import { enqueue } from "../events/index.ts";
@@ -11,6 +12,9 @@ import {
   ArticleReader,
   ARTICLE_TRUST_NOTICE,
   defaultFeedFetch,
+  FEED_FETCH_TIMEOUT_MS,
+  FEED_POLL_TIMEOUT_MS,
+  scopedSignal,
   type FeedFetcher,
   type FetchResult,
 } from "./article.ts";
@@ -20,6 +24,7 @@ import {
   parseFeedPayload,
   type ParsedFeedItem,
 } from "./parse.ts";
+import { deleteFeedSeen, loadFeedSeen, saveFeedSeen } from "./seen.ts";
 
 export { ARTICLE_TRUST_NOTICE, type FeedFetcher, type FetchResult };
 export const DEFAULT_FEED_INTERVAL_SECONDS = 900;
@@ -52,7 +57,6 @@ export class FeedService {
       clock: () => this.clock(),
     });
   }
-
   get articleFetcher() {
     return this.#articles.fetcher;
   }
@@ -72,9 +76,7 @@ export class FeedService {
       url: row.url,
       title: row.title || row.url,
       sourceType: (row.sourceType ?? null) as FeedSourceType | null,
-      intervalSeconds: Number(
-        row.intervalSeconds || DEFAULT_FEED_INTERVAL_SECONDS,
-      ),
+      intervalSeconds: Number(row.intervalSeconds || DEFAULT_FEED_INTERVAL_SECONDS),
       created: row.created,
       lastChecked: row.lastChecked ?? null,
       lastError: row.lastError ?? null,
@@ -95,8 +97,8 @@ export class FeedService {
       intervalSeconds?: number;
       seedExisting?: boolean;
     },
-    signal = AbortSignal.timeout(20_000),
-  ) {
+    signal?: AbortSignal,
+  ): Promise<FeedSubscribeResult> {
     const cleanUrl = publicUrl(input.url.trim()).href;
     const interval = Math.max(
       MIN_FEED_INTERVAL_SECONDS,
@@ -132,7 +134,10 @@ export class FeedService {
     const seedTs = this.clock();
     let fetched: FetchResult;
     try {
-      fetched = await this.fetcher(cleanUrl, signal);
+      fetched = await this.fetcher(
+        cleanUrl,
+        scopedSignal(signal, FEED_FETCH_TIMEOUT_MS),
+      );
     } catch (error) {
       const failed = this.#s.patch(row.id, {
         lastChecked: seedTs,
@@ -141,21 +146,30 @@ export class FeedService {
       return { subscribed: this.#publicFeed(failed) };
     }
 
-    let parsed = parseFeedPayload(fetched.body, cleanUrl, fetched.contentType);
+    let parsed = parseFeedPayload(
+      fetched.body,
+      cleanUrl,
+      fetched.contentType,
+      fetched.finalUrl || cleanUrl,
+    );
     let discoveredUrl: string | undefined;
 
     if (parsed.sourceType === "html") {
-      const candidates = discoverAlternateFeeds(fetched.body, cleanUrl).slice(
+      const candidates = discoverAlternateFeeds(fetched.body, fetched.finalUrl || cleanUrl).slice(
         0,
         MAX_DISCOVERY_CANDIDATES,
       );
       for (const candidate of candidates) {
         try {
-          const candRes = await this.fetcher(candidate, signal);
+          const candRes = await this.fetcher(
+            candidate,
+            scopedSignal(signal, FEED_FETCH_TIMEOUT_MS),
+          );
           const candParsed = parseFeedPayload(
             candRes.body,
             candidate,
             candRes.contentType,
+            candRes.finalUrl || candidate,
           );
           if (candParsed.sourceType !== "html") {
             discoveredUrl = candidate;
@@ -198,7 +212,7 @@ export class FeedService {
       preserveTitle: Boolean(customTitle),
     });
 
-    const result: Record<string, unknown> = {
+    const result: FeedSubscribeResult = {
       subscribed: this.#publicFeed(patched.row),
     };
     if (discoveredUrl) result.discoveredFrom = cleanUrl;
@@ -255,6 +269,7 @@ export class FeedService {
     );
     ensure(found, `Feed not found: ${target}`, 404);
     this.#articles.evictFeed(found.id);
+    deleteFeedSeen(this.#s, found.id);
     this.#s.del(found.id);
     return { unsubscribed: found.id, url: found.url };
   }
@@ -304,7 +319,7 @@ export class FeedService {
   async poll(
     feedId?: string,
     options: { force?: boolean; now?: number } = {},
-    signal = AbortSignal.timeout(25_000),
+    signal?: AbortSignal,
   ) {
     const now = options.now ?? this.clock();
     const force = options.force ?? true;
@@ -326,11 +341,15 @@ export class FeedService {
     for (const target of targets) {
       const checkTime = this.clock();
       try {
-        const fetched = await this.fetcher(target.url, signal);
+        const fetched = await this.fetcher(
+          target.url,
+          scopedSignal(signal, FEED_POLL_TIMEOUT_MS),
+        );
         const parsed = parseFeedPayload(
           fetched.body,
           target.url,
           fetched.contentType,
+          fetched.finalUrl || target.url,
         );
         const applied = this.#applyParsed(target.id, {
           now: checkTime,
@@ -412,64 +431,69 @@ export class FeedService {
       preserveTitle?: boolean;
     },
   ) {
-    const row = this.#s.need(feedId, "feed");
-    const host = URL.canParse(opts.url) ? new URL(opts.url).host : opts.url;
-    const nextTitle =
-      !opts.preserveTitle &&
-      opts.detectedTitle &&
-      (!row.title || row.title === host || row.title === row.url)
-        ? opts.detectedTitle.slice(0, 120)
-        : row.title;
+    return this.#s.tx(() => {
+      const row = this.#s.need(feedId, "feed");
+      const host = URL.canParse(opts.url) ? new URL(opts.url).host : opts.url;
+      const nextTitle =
+        !opts.preserveTitle &&
+        opts.detectedTitle &&
+        (!row.title || row.title === host || row.title === row.url)
+          ? opts.detectedTitle.slice(0, 120)
+          : row.title;
 
-    const seen: string[] = Array.isArray(row.seenIds) ? [...row.seenIds] : [];
-    const seenSet = new Set(seen);
-    const existingItems: FeedItem[] = Array.isArray(row.items) ? row.items : [];
-    const newEntries: FeedItem[] = [];
-    const deltas: (FeedItem & {
-      feedId: string;
-      feedTitle: string;
-      feedUrl: string;
-      sourceType: FeedSourceType | null;
-    })[] = [];
+      const { key, storedIds, seenOrder } = loadFeedSeen(this.#s, row);
+      const seenSet = new Set(seenOrder);
+      const existingItems: FeedItem[] = Array.isArray(row.items) ? row.items : [];
+      const newEntries: FeedItem[] = [];
+      const deltas: (FeedItem & {
+        feedId: string;
+        feedTitle: string;
+        feedUrl: string;
+        sourceType: FeedSourceType | null;
+      })[] = [];
 
-    for (const item of opts.parsedItems) {
-      if (!item.id || seenSet.has(item.id)) continue;
-      seen.push(item.id);
-      seenSet.add(item.id);
-      const stamped: FeedItem = { ...item, seenAt: opts.now };
-      newEntries.push(stamped);
-      if (!opts.seedOnly) {
-        deltas.push({
-          ...stamped,
-          feedId: row.id,
-          feedTitle: nextTitle || opts.url,
-          feedUrl: opts.url,
-          sourceType: opts.sourceType,
-        });
+      for (const item of opts.parsedItems) {
+        if (!item.id || seenSet.has(item.id)) continue;
+        seenOrder.push(item.id);
+        seenSet.add(item.id);
+        const stamped: FeedItem = { ...item, seenAt: opts.now };
+        newEntries.push(stamped);
+        if (!opts.seedOnly) {
+          deltas.push({
+            ...stamped,
+            feedId: row.id,
+            feedTitle: nextTitle || opts.url,
+            feedUrl: opts.url,
+            sourceType: opts.sourceType,
+          });
+        }
       }
-    }
 
-    let nextItems = existingItems;
-    if (newEntries.length) {
-      this.#articles.evictFeed(row.id);
-      nextItems =
-        opts.sourceType === "html"
-          ? newEntries.slice(0, 1)
-          : [...newEntries, ...existingItems].slice(0, MAX_ITEMS_PER_FEED);
-    } else if (opts.sourceType === "html" && existingItems.length > 1) {
-      nextItems = existingItems.slice(0, 1);
-    }
+      let nextItems = existingItems;
+      if (newEntries.length) {
+        this.#articles.evictFeed(row.id);
+        nextItems =
+          opts.sourceType === "html"
+            ? newEntries.slice(0, 1)
+            : [...newEntries, ...existingItems].slice(0, MAX_ITEMS_PER_FEED);
+      } else if (opts.sourceType === "html" && existingItems.length > 1) {
+        nextItems = existingItems.slice(0, 1);
+      }
 
-    const updated = this.#s.patch(row.id, {
-      url: opts.url,
-      ...(opts.discoveredFrom ? { discoveredFrom: opts.discoveredFrom } : {}),
-      title: nextTitle,
-      sourceType: opts.sourceType,
-      seenIds: seen.slice(-MAX_SEEN_IDS),
-      items: nextItems,
-      lastChecked: opts.now,
-      lastError: null,
+      if (storedIds.length !== seenOrder.length)
+        saveFeedSeen(this.#s, key, row.id, seenOrder, opts.now);
+
+      const updated = this.#s.patch(row.id, {
+        url: opts.url,
+        ...(opts.discoveredFrom ? { discoveredFrom: opts.discoveredFrom } : {}),
+        title: nextTitle,
+        sourceType: opts.sourceType,
+        seenIds: seenOrder.slice(-MAX_SEEN_IDS),
+        items: nextItems,
+        lastChecked: opts.now,
+        lastError: null,
+      });
+      return { row: updated, deltas };
     });
-    return { row: updated, deltas };
   }
 }

@@ -43,7 +43,10 @@ export function useChatFiles({
         }
         const body = new FormData();
         body.append("file", file);
-        const row = await api("artifacts?conversationId=" + chat.id, body);
+        const row = await api<Item>(
+          "artifacts?conversationId=" + chat.id,
+          body,
+        );
         attach((current) => [...current, row]);
       }
     } catch {

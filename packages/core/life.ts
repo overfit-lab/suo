@@ -7,7 +7,7 @@ import {
 } from "../policy/approvals.ts";
 import { afterAction, nativeApproval } from "../policy/native.ts";
 import { poll } from "../scheduler/index.ts";
-import { watchLearningSettings } from "../learning/state.ts";
+import { Maintenance } from "../learning/maintenance.ts";
 import { schedule } from "../scheduler/calendar.ts";
 import { TaskSlots } from "../tasks/slots.ts";
 import { Tasks } from "../tasks/index.ts";
@@ -24,8 +24,15 @@ import { Memory } from "../memory/index.ts";
 import { Tree } from "../behavior/index.ts";
 import { Skills } from "../skills/index.ts";
 import { Runtimes } from "../runtimes/index.ts";
+import type { RunStream } from "../execution/runs.ts";
 import { Connectors } from "../tools/mcp.ts";
 import { ProjectWatcher } from "../scheduler/watch.ts";
+import {
+  defaultHostKeyApprovalGateway,
+  hostKeyApprovalDetails,
+  hostKeyApprovalTitle,
+  registerHostKeyApprovalGateway,
+} from "../host/ssh.ts";
 export { err } from "./problem.ts";
 
 export abstract class Life {
@@ -37,6 +44,7 @@ export abstract class Life {
   projects: Projects;
   conversations: Conversations;
   memory: Memory;
+  maintenance: Maintenance;
   tasks: Tasks;
   tree: Tree;
   skills: Skills;
@@ -47,7 +55,7 @@ export abstract class Life {
   email: EmailService;
   active = new Map<string, AbortController>();
   behaviors = new WeakMap<AbortSignal, { key: string; wake: () => void }>();
-  live = new Map<string, any>();
+  live = new Map<string, RunStream>();
   steering = new Map<string, (text: string, consumed: () => void) => void>();
   waiting = new Map<string, (decision: boolean, result?: string) => void>();
   unhandled = new Map<string, (key: string) => number | undefined>();
@@ -57,7 +65,18 @@ export abstract class Life {
 
   constructor(home: string) {
     this.s = new Store(home);
-    watchLearningSettings(this.s);
+    this.maintenance = new Maintenance(this.s);
+    registerHostKeyApprovalGateway(this.s, {
+      pending: (ssh) => defaultHostKeyApprovalGateway(this.s).pending(ssh),
+      request: (input) => {
+        this.approval(
+          input.conversationId,
+          "native",
+          hostKeyApprovalTitle(input.ssh),
+          hostKeyApprovalDetails(input),
+        );
+      },
+    });
     this.workspaces = new Workspaces(this.s);
     this.projects = new Projects(this.s, this.workspaces);
     this.memory = new Memory(this.s);

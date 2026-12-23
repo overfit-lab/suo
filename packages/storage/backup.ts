@@ -1,5 +1,6 @@
 import { defaultProjectSettings } from "../contracts/project.ts";
 import { profileFiles } from "../contracts/profile.ts";
+import { restoredPreferences } from "../contracts/settings.ts";
 import { userInstructionFiles } from "../contracts/workspace.ts";
 import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
@@ -279,17 +280,7 @@ export async function restoreHome(src: string, dest: string, pass: string) {
         for (const msg of [...store.queue(), ...store.queue("steering")])
           store.updateMessage(msg.id, "interrupted");
         store.patch("preferences", {
-          values: {
-            ...store.prefs(),
-            "agent.default": "",
-            "agent.model": "",
-            "agent.effort": "",
-            "agent.worker": "",
-            "agent.workerModel": "",
-            "agent.workerEffort": "",
-            "learning.mode": "frozen",
-            "qq.enabled": "off",
-          },
+          values: { ...store.prefs(), ...restoredPreferences() },
         });
         store.inbox(
           "main",

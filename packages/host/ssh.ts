@@ -11,6 +11,7 @@ import {
   type Store,
 } from "../storage/index.ts";
 import { sshNamespace, type SshTarget } from "../contracts/workspace.ts";
+import { approvalExpiresAt } from "../contracts/approvals.ts";
 import { sshConnectionError } from "./errors.ts";
 import { RemoteConnection, RemoteHost } from "./remote.ts";
 
@@ -150,10 +151,85 @@ export function trustHostKey(
   );
 }
 
+export type HostKeyApprovalRequest = {
+  conversationId: string;
+  ssh: SshTarget;
+  fingerprint: string;
+  keyType: string;
+  publicKey: string;
+};
+
+// Host key confirmation goes through this gateway. policy/approvals.ts can inject
+// an implementation backed by Life.approval so behavior rules and centralized
+// TTLs apply; the default writes the pending approval record directly.
+export interface HostKeyApprovalGateway {
+  pending(ssh: Pick<SshTarget, "target" | "port">): { fingerprint: string } | undefined;
+  request(input: HostKeyApprovalRequest): void | Promise<void>;
+}
+
+export function hostKeyApprovalTitle(ssh: Pick<SshTarget, "target" | "port">) {
+  return `Confirm SSH host ${ssh.target}:${ssh.port} fingerprint`;
+}
+
+export function hostKeyApprovalDetails(
+  input: Omit<HostKeyApprovalRequest, "conversationId">,
+) {
+  return {
+    hostKey: {
+      target: input.ssh.target,
+      port: input.ssh.port,
+      user: input.ssh.user,
+      fingerprint: input.fingerprint,
+      keyType: input.keyType,
+      publicKey: input.publicKey,
+    },
+  };
+}
+
+const approvalGateways = new WeakMap<Store, HostKeyApprovalGateway>();
+
+export function registerHostKeyApprovalGateway(
+  store: Store,
+  gateway: HostKeyApprovalGateway,
+) {
+  approvalGateways.set(store, gateway);
+}
+
+export function defaultHostKeyApprovalGateway(
+  store: Store,
+): HostKeyApprovalGateway {
+  return {
+    pending(ssh) {
+      const row = store
+        .byStatus("approval", "pending")
+        .find(
+          (item) =>
+            item.details?.hostKey?.target === ssh.target &&
+            item.details?.hostKey?.port === ssh.port,
+        );
+      const fingerprint = row?.details?.hostKey?.fingerprint;
+      return typeof fingerprint === "string" ? { fingerprint } : undefined;
+    },
+    request(input) {
+      const details = hostKeyApprovalDetails(input);
+      store.put("approval", {
+        conversationId: input.conversationId,
+        title: hostKeyApprovalTitle(input.ssh),
+        type: "native",
+        details,
+        status: "pending",
+        hash: digest(details),
+        expires: approvalExpiresAt("native", details),
+      });
+    },
+  };
+}
+
 async function ensureTrusted(
   store: Store,
   ssh: SshTarget,
   conversationId: string,
+  approvals: HostKeyApprovalGateway,
 ): Promise<ScannedKey & { id: string }> {
   const scanned = await scanHostKey(ssh.target, ssh.port);
   const existing = trustedHostKey(store, ssh.target, ssh.port);
@@ -170,16 +246,10 @@ async function ensureTrusted(
       id: existing.id,
     };
   }
-  const pending = store
-    .byStatus("approval", "pending")
-    .find(
-      (row) =>
-        row.details?.hostKey?.target === ssh.target &&
-        row.details?.hostKey?.port === ssh.port,
-    );
+  const pending = approvals.pending(ssh);
   if (pending) {
     ensure(
-      pending.details.hostKey.fingerprint === scanned.fingerprint,
+      pending.fingerprint === scanned.fingerprint,
       "Remote host key changed; connection refused",
       403,
     );
@@ -188,24 +258,12 @@ async function ensureTrusted(
       403,
     );
   }
-  const details = {
-    hostKey: {
-      target: ssh.target,
-      port: ssh.port,
-      user: ssh.user,
-      fingerprint: scanned.fingerprint,
-      keyType: scanned.keyType,
-      publicKey: scanned.publicKey,
-    },
-  };
-  store.put("approval", {
+  await approvals.request({
     conversationId,
-    title: `Confirm SSH host ${ssh.target}:${ssh.port} fingerprint`,
-    type: "native",
-    details,
-    status: "pending",
-    hash: digest(details),
-    expires: Date.now() + 86400000,
+    ssh,
+    fingerprint: scanned.fingerprint,
+    keyType: scanned.keyType,
+    publicKey: scanned.publicKey,
   });
   throw new Problem(
     "Confirm the SSH host fingerprint in the approval card before reconnecting",
@@ -229,10 +287,15 @@ type PoolEntry = {
 
 export class SshHosts {
   store: Store;
+  approvals: HostKeyApprovalGateway;
   pool = new Map<string, PoolEntry>();
 
-  constructor(store: Store) {
+  constructor(
+    store: Store,
+    approvals = approvalGateways.get(store) ?? defaultHostKeyApprovalGateway(store),
+  ) {
     this.store = store;
+    this.approvals = approvals;
   }
 
   private idleMs() {
@@ -272,7 +335,7 @@ export class SshHosts {
       return existing.host;
     }
     if (existing) this.drop(key);
-    const trusted = await ensureTrusted(this.store, ssh, conversationId);
+    const trusted = await ensureTrusted(this.store, ssh, conversationId, this.approvals);
     const runtime = join(this.store.home, "runtime");
     mkdirSync(runtime, { recursive: true, mode: 0o700 });
     const knownHosts = join(runtime, `ssh-${uid("kh")}.known_hosts`);
@@ -345,12 +408,12 @@ export class SshHosts {
 
 const managers = new WeakMap<Store, SshHosts>();
 
-export function sshHosts(store: Store) {
+export function sshHosts(store: Store, approvals?: HostKeyApprovalGateway) {
   let manager = managers.get(store);
   if (!manager) {
-    manager = new SshHosts(store);
+    manager = new SshHosts(store, approvals);
     managers.set(store, manager);
-  }
+  } else if (approvals) manager.approvals = approvals;
   return manager;
 }
 

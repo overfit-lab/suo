@@ -101,7 +101,7 @@ function learn(id: LearningNode, when?: Guard) {
 }
 
 const autonomous = all(eq("proactive", "on"), eq("canWake"));
-const idle = all(eq("busy", false), eq("pendingWork", false));
+const idle = all(eq("learning.chatBusy", false), eq("pendingWork", false));
 
 export function learningBranch() {
   return node("learning_evolution", "selector", {
@@ -114,7 +114,7 @@ export function learningBranch() {
     children: [
       {
         ...learn("quiet_review", {
-          path: "learning.turns",
+          path: "learning.reviewTurns",
           op: "gt",
           value: 0,
         }),
@@ -125,6 +125,8 @@ export function learningBranch() {
       },
       node("consolidation", "sequence", {
         description: "整理后从成功记录中提炼规则",
+        requires: eq("learning.dreamAvailable"),
+        when: eq("busy", false),
         children: [
           learn(
             "dreaming",

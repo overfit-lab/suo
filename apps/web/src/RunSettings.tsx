@@ -1,8 +1,13 @@
 import {
   delegationSettings,
-  workspaceLimits,
+  prefValue,
+  proactiveIds,
+  proactiveLabels,
   quotaFields,
-} from "../../../packages/contracts/policies";
+  tellBudgetIds,
+  tellBudgetLabels,
+  workspaceLimits,
+} from "../../../packages/contracts/settings";
 import { eventNames } from "./treeNames";
 import { action, type ShellSnapshot, type Item, timestamp } from "./api";
 import { useWork } from "./queries";
@@ -29,7 +34,7 @@ export function RunSettings({
     placeholder: string,
     note?: string,
   ) {
-    const initial = prefs[key] ?? "";
+    const initial = prefValue(prefs, key);
     return (
       <SettingRow key={key} title={title} note={note}>
         <PreferenceInput
@@ -50,11 +55,11 @@ export function RunSettings({
         >
           <Choice
             label="按约定跟进"
-            value={prefs.proactive || "on"}
-            options={[
-              { value: "on", label: "开启" },
-              { value: "off", label: "暂停" },
-            ]}
+            value={prefValue(prefs, "proactive")}
+            options={proactiveIds.map((value) => ({
+              value,
+              label: proactiveLabels[value],
+            }))}
             change={(value) => save("proactive", value)}
           />
         </SettingRow>
@@ -103,11 +108,11 @@ export function RunSettings({
         <SettingRow title="提醒助手剩余调用次数">
           <Choice
             label="提醒助手剩余调用次数"
-            value={prefs.tellBudget || delegationSettings.tellBudget}
-            options={[
-              { value: "never", label: "关闭" },
-              { value: "always", label: "每次调用" },
-            ]}
+            value={prefValue(prefs, "tellBudget")}
+            options={tellBudgetIds.map((value) => ({
+              value,
+              label: tellBudgetLabels[value],
+            }))}
             change={(value) => save("tellBudget", value)}
           />
         </SettingRow>

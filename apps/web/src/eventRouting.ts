@@ -1,93 +1,137 @@
-export type ServerEvent = {
-  id?: number;
-  type?: string;
-  conversationId?: string;
-  ref?: string;
+import type { ServerEvent } from "../../../packages/contracts/events.ts";
+import {
+  ALL_QUERY_KEYS,
+  keysForDomains,
+  queryKeys,
+  type QueryDomain,
+} from "./queryKeys.ts";
+
+export type { ServerEvent };
+
+type Key = readonly unknown[];
+
+const channelDomains = (text: string): QueryDomain[] => {
+  const lower = text.toLowerCase();
+  if (lower.includes("email")) return ["email"];
+  if (lower.includes("qq")) return ["qq"];
+  return ["email", "qq"];
 };
 
-export const ALL_QUERY_KEYS: readonly (readonly unknown[])[] = [
-  ["shell"],
-  ["messages"],
-  ["work"],
-  ["calendar"],
-  ["library"],
-  ["automation"],
-  ["inbox"],
-  ["inbox-popover"],
-  ["bot-tree"],
-  ["tree-history"],
-  ["memory"],
-  ["memory-index"],
-  ["learning"],
-  ["feeds"],
-  ["email"],
-  ["web-settings"],
-  ["taskActivity"],
-];
-
-function keysForEvent(event: ServerEvent): readonly (readonly unknown[])[] {
+function keysForEvent(event: ServerEvent): readonly Key[] {
   const type = event.type ?? "";
   if (type === "refresh") return ALL_QUERY_KEYS;
   const dot = type.indexOf(".");
   const kind = dot === -1 ? type : type.slice(0, dot);
   const conversationId = event.conversationId || "";
-  const messageKey: readonly unknown[] = conversationId
-    ? ["messages", conversationId]
-    : ["messages"];
+  const messageKey = conversationId
+    ? queryKeys.messages(conversationId)
+    : queryKeys.messages();
+  const domains = (...names: QueryDomain[]) => keysForDomains(...names);
 
   if (type === "run.settled") {
-    return [["shell"], messageKey, ["taskActivity"]];
+    return [
+      queryKeys.shell(),
+      messageKey,
+      ...domains("taskActivity"),
+    ];
   }
+
+  if (kind.startsWith("channels/")) {
+    const subtype = kind.slice("channels/".length);
+    return domains(...channelDomains(subtype));
+  }
+
   switch (kind) {
     case "message":
       return [messageKey];
     case "operation":
     case "native_step":
     case "run":
-      return [messageKey, ["taskActivity"]];
+      return [messageKey, ...domains("taskActivity")];
     case "conversation":
-      return [["shell"]];
+      return domains("shell");
+    case "learningReport":
+      return domains("learning");
     case "approval":
     case "inbox":
-      return [["shell"], ["inbox"], ["inbox-popover"]];
+      return domains("shell", "inbox", "inboxPopover");
     case "task":
-      return [["work"], ["shell"], ["taskActivity"]];
+      return domains("work", "shell", "taskActivity");
     case "attempt":
     case "commitment":
     case "intention":
-      return [["work"]];
+      return domains("work");
     case "schedule":
     case "occurrence":
-      return [["calendar"]];
+      return domains("calendar");
     case "file":
     case "snapshot":
     case "norm":
-      return [["library"]];
+    case "fileChange":
+      return domains("library");
     case "project":
     case "check":
+    case "workspace":
+      return domains("shell");
     case "preferences":
+      return domains("shell", "email", "qq");
     case "provider":
+    case "modelProvider":
     case "key":
-      return [["shell"]];
+    case "agent":
+      return domains("shell", "providers", "models", "agents", "options");
     case "rule":
+    case "ruleVersion":
+    case "tree":
+      return domains(
+        "automation",
+        "botTree",
+        "treeHistory",
+        "treeCommits",
+        "treeDiff",
+      );
     case "execution":
-      return [["automation"], ["bot-tree"], ["tree-history"]];
+      return domains("automation", "botTree", "treeHistory");
     case "skill":
     case "skillTest":
     case "skillRun":
-      return [["automation"], ["learning"]];
+      return domains(
+        "automation",
+        "learning",
+        "skill",
+        "skillEvidence",
+      );
     case "connector":
-      return [["automation"]];
+      return domains("automation");
     case "memory":
-      return [["memory"], ["memory-index"], ["library"]];
+      return domains("memory", "memoryIndex", "library");
     case "feed":
-      return [["feeds"]];
+    case "feeds":
+      return domains("feeds");
     case "email":
-      return [["email"]];
+      return domains("email");
+    case "qq":
+      return domains("qq");
+    case "channel":
+    case "channels":
+      return domains(
+        ...channelDomains(type + " " + (event.ref || "")),
+      );
     case "search":
-      return [["web-settings"]];
+      return domains("webSettings");
+    case "profile":
+      return domains("profile");
+    case "usage":
+      return domains("taskActivity");
+    case "decision":
+    case "learningState":
+    case "sleep":
+    case "session":
+    case "delivery":
+    case "conversationSeed":
+      return [];
     default:
-      return [["shell"]];
+      return ALL_QUERY_KEYS;
   }
 }
 
@@ -95,7 +139,7 @@ export function invalidationKeys(
   events: ServerEvent[],
 ): readonly (readonly unknown[])[] {
   const seen = new Set<string>();
-  const result: (readonly unknown[])[] = [];
+  const result: Key[] = [];
   for (const event of events) {
     for (const key of keysForEvent(event)) {
       const id = JSON.stringify(key);

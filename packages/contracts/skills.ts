@@ -25,3 +25,16 @@ export function skillTimeoutSeconds(
     ? value
     : skillTimeoutDefaults[entry];
 }
+
+export const skillProgramLimits = {
+  maxInputBytes: 2 * 1024 * 1024,
+  maxResultBytes: 2 * 1024 * 1024,
+  maxLogBytes: 16 * 1024,
+} as const;
+
+export const skillEvidencePolicy = {
+  historyLength: 10,
+  minimumSamples: 3,
+  promoteRatio: 0.8,
+  demoteRatio: 0.25,
+} as const;

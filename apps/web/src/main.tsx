@@ -5,17 +5,20 @@ import { useShell } from "./queries";
 import { Sheet, SheetContent, SheetTitle } from "./components/ui/sheet";
 import { Toaster } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { lazy, Suspense, useState, useEffect } from "react";
+import { lazy, Suspense, useRef, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, query, flash, type Item, type ShellSnapshot } from "./api";
+import { conversationPatchPayload } from "../../../packages/contracts/http.ts";
+import type { ConversationPatch } from "../../../packages/contracts/http.ts";
 import { Chat } from "./Chat";
 import { DecisionHost } from "./components/Decision";
 import "./styles.css";
 import "./projects.css";
 import { navigation } from "./Navigation";
 import { TopBar } from "./TopBar";
+import { getSidebar, setSidebar } from "./storage";
 import { useResolvedTheme, type ResolvedTheme } from "./theme";
 
 const loadPanel = () =>
@@ -39,7 +42,7 @@ export interface Workspace extends Omit<
   chat: Item;
   section: string;
   provider: string;
-  edit: (changes: any, row?: Item) => Promise<void>;
+  edit: (changes: ConversationPatch, row?: Item) => Promise<void>;
   create: (opts?: any) => Promise<void>;
   target: string;
 }
@@ -51,13 +54,13 @@ function focusSheet(event: Event) {
 function App() {
   const { data, error, refetch } = useShell();
   const [mobile, drawer] = useState(false),
-    [side, setSide] = useState<string | undefined>(localStorage.side),
+    [side, setSide] = useState<string | undefined>(getSidebar()),
     [online, connect] = useState(false);
   const collapsed = side ? side === "closed" : true;
   const { route, ...nav } = useNavigation(() => {
     drawer(false);
   });
-  const { panel, go, show, back } = nav;
+  const { panel, title, go, show, back } = nav;
   const draft = useChatDraft(data, go, nav.finishDraft);
   const chat =
     nav.chatId === "new"
@@ -67,17 +70,15 @@ function App() {
   async function create(opts: any = {}) {
     draft.open(opts);
   }
-  async function edit(changes: any, row = chat) {
+  async function edit(changes: ConversationPatch, row = chat) {
     if (!row) return;
-    if (row.id === "new") return draft.edit(changes);
-    await api(
+    if (row.id === "new") {
+      draft.edit(changes);
+      return;
+    }
+    await api<Item>(
       "conversations/" + row.id,
-      "backend" in changes &&
-        Object.keys(changes).every((key) =>
-          ["backend", "model", "effort", "permission"].includes(key),
-        )
-        ? { ...changes, expectedAgentRevision: row.agentRevision ?? 0 }
-        : { ...changes, expectedRevision: row.revision },
+      conversationPatchPayload(changes, row),
       "PATCH",
     );
     await refetch();
@@ -86,10 +87,26 @@ function App() {
   function toggle() {
     if (matchMedia("(max-width: 760px)").matches) drawer(!mobile);
     else {
-      localStorage.side = collapsed ? "open" : "closed";
-      setSide(localStorage.side);
+      const next = collapsed ? "open" : "closed";
+      setSidebar(next);
+      setSide(next);
     }
   }
+  const shortcuts = useRef({
+    escape: () => {},
+    search: () => {},
+    create: () => {},
+    toggle: () => {},
+  });
+  shortcuts.current = {
+    escape: () => {
+      if (mobile) drawer(false);
+      else if (panel) void back();
+    },
+    search: () => void show("search"),
+    create: () => void create(),
+    toggle,
+  };
   useEvents(data, connect);
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -100,22 +117,19 @@ function App() {
         )
       )
         return;
-      if (event.key === "Escape") {
-        if (mobile) drawer(false);
-        else if (panel) back();
-      }
+      if (event.key === "Escape") shortcuts.current.escape();
       if (event.ctrlKey || event.metaKey) {
         if (event.key === "k") {
           event.preventDefault();
-          show("搜索");
+          shortcuts.current.search();
         }
         if (event.key === "n") {
           event.preventDefault();
-          void create();
+          shortcuts.current.create();
         }
         if (event.key === "b") {
           event.preventDefault();
-          toggle();
+          shortcuts.current.toggle();
         }
       }
     };
@@ -123,7 +137,7 @@ function App() {
     return () => {
       removeEventListener("keydown", keys);
     };
-  }, [route, mobile, collapsed]);
+  }, []);
   useEffect(() => {
     const phone = matchMedia("(max-width: 760px)");
     function updateLayout() {
@@ -146,8 +160,8 @@ function App() {
   }, []);
   const theme = useResolvedTheme(data?.preferences.theme);
   useEffect(() => {
-    document.title = chat ? (panel || chat.title) + " · 梭" : "梭";
-  }, [panel, chat?.title]);
+    document.title = chat ? (title || chat.title) + " · 梭" : "梭";
+  }, [title, chat?.title]);
   if (data && !chat)
     return (
       <div className="app-status">
@@ -191,7 +205,7 @@ function App() {
   return (
     <div
       className={`shell ${collapsed ? "closed" : ""}`}
-      data-view={panel || "聊天"}
+      data-view={title || "聊天"}
     >
       {mobile ? (
         <Sheet open onOpenChange={drawer}>
@@ -223,7 +237,7 @@ function App() {
           <Suspense
             fallback={
               <div role="status" className="page-content">
-                正在打开{panel}…
+                正在打开{title}…
               </div>
             }
           >

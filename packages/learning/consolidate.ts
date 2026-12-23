@@ -1,9 +1,13 @@
 import { setRuleState } from "../behavior/versions.ts";
-import type { Evidence } from "../skills/evidence.ts";
+import {
+  promotionEligible,
+  type Evidence,
+} from "../skills/evidence.ts";
 import { auditSkills } from "../behavior/skillNodes.ts";
 import type { Node } from "../behavior/evaluator.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Life } from "../core/life.ts";
+import { learningCapabilities } from "../contracts/policies.ts";
 import { digest } from "../storage/index.ts";
 import { type Outcomes, permitted } from "./review.ts";
 
@@ -26,7 +30,9 @@ export function consolidate(
   stats: Evidence,
 ) {
   const { s } = work;
-  const apply = s.prefs()["learning.mode"] === "on";
+  const apply = learningCapabilities(
+    s.prefs()["learning.mode"],
+  ).autoApply;
   const referenced = new Set<string>();
   const rules = s.all("rule");
   const seenRules = new Set<string>();
@@ -107,8 +113,7 @@ export function consolidate(
       else result.duplicates.push(skill.id);
     } else seenSkills.set(key, skill.id);
     if (!skill.enabled || skill.status !== "provisional") continue;
-    const { uses, successes } = stats.summarize(skill);
-    if (apply && uses && successes / uses >= 0.8) {
+    if (apply && promotionEligible(skill, stats.summarize(skill))) {
       const versions = (skill.versions ?? []).map((version: any) =>
         version.version === skill.activeVersion
           ? { ...version, status: "effective" }

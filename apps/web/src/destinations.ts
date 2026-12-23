@@ -35,3 +35,21 @@ export const destinations = [
     group: "internal",
   },
 ] as const;
+
+export type ViewId = (typeof destinations)[number]["id"];
+
+const byId = new Map<string, (typeof destinations)[number]>(
+  destinations.map((item) => [item.id, item]),
+);
+
+export function isViewId(value: string): value is ViewId {
+  return byId.has(value);
+}
+
+export function destinationFor(id: string) {
+  return byId.get(id);
+}
+
+export function viewTitle(id: string) {
+  return byId.get(id)?.title ?? "";
+}

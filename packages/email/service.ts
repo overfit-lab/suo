@@ -1,4 +1,9 @@
-import type { EmailConfigureInput, EmailStatus } from "../contracts/email.ts";
+import type {
+  EmailConfigureInput,
+  EmailStatus,
+  EmailTlsMode,
+} from "../contracts/email.ts";
+import type { ConfigurableChannelRuntime } from "../contracts/channels.ts";
 import { enqueue } from "../events/index.ts";
 import { ensure, type Store } from "../storage/index.ts";
 import type { Credentials } from "../storage/credentials.ts";
@@ -10,7 +15,7 @@ import {
   readEmailCursors,
   resolveConfiguredFolder,
   writeEmailConfig,
-  writeEmailCursors,
+  writeEmailCursor,
   type EmailConfig,
 } from "./config.ts";
 import { ImapClient, quoteImap, type ImapTransport } from "./imap.ts";
@@ -22,7 +27,7 @@ const BATCH = 20;
 const POLL_INTERVAL_MS = 60_000;
 const MAX_BACKOFF_MS = 300_000;
 
-export class EmailService {
+export class EmailService implements ConfigurableChannelRuntime<EmailStatus, EmailConfigureInput> {
   readonly #s: Store;
   readonly #credentials: Credentials;
   #connected = false;
@@ -31,10 +36,14 @@ export class EmailService {
   #nextPollAt = 0;
   #backoffMs = POLL_INTERVAL_MS;
   #polling = false;
+  #stopped = false;
+  readonly id = "email";
   imapTransport?: ImapTransport;
   smtpTransport?: SmtpTransport;
-  imapPort = 993;
-  smtpPort = 465;
+  imapPort?: number;
+  smtpPort?: number;
+  imapTls?: EmailTlsMode;
+  smtpTls?: EmailTlsMode;
 
   constructor(
     s: Store,
@@ -44,14 +53,28 @@ export class EmailService {
       smtpTransport?: SmtpTransport;
       imapPort?: number;
       smtpPort?: number;
+      imapTls?: EmailTlsMode;
+      smtpTls?: EmailTlsMode;
     } = {},
   ) {
     this.#s = s;
     this.#credentials = credentials;
     this.imapTransport = options.imapTransport;
     this.smtpTransport = options.smtpTransport;
-    if (options.imapPort) this.imapPort = options.imapPort;
-    if (options.smtpPort) this.smtpPort = options.smtpPort;
+    this.imapPort = options.imapPort;
+    this.smtpPort = options.smtpPort;
+    this.imapTls = options.imapTls;
+    this.smtpTls = options.smtpTls;
+  }
+
+  start() {
+    this.#stopped = false;
+    this.pollDue();
+  }
+
+  stop() {
+    this.#stopped = true;
+    this.#connected = false;
   }
 
   #requireConfig() {
@@ -67,13 +90,19 @@ export class EmailService {
 
   status(): EmailStatus {
     const cfg = readEmailConfig(this.#s, this.#credentials);
+    const configured = isEmailConfigured(cfg);
     return {
       enabled: cfg.enabled,
-      configured: isEmailConfigured(cfg),
-      connected: cfg.enabled && this.#connected,
+      configured,
+      running: cfg.enabled && configured && !this.#stopped,
+      connected: cfg.enabled && configured && this.#connected,
       username: cfg.username,
       imapHost: cfg.imapHost,
       smtpHost: cfg.smtpHost,
+      imapPort: this.imapPort ?? cfg.imapPort,
+      smtpPort: this.smtpPort ?? cfg.smtpPort,
+      imapTls: this.imapTls ?? cfg.imapTls,
+      smtpTls: this.smtpTls ?? cfg.smtpTls,
       folders: cfg.folders,
       drafts: cfg.drafts,
       passwordSource: cfg.passwordSource,
@@ -84,25 +113,24 @@ export class EmailService {
 
   async configure(raw: EmailConfigureInput): Promise<EmailStatus> {
     const cfg = writeEmailConfig(this.#s, this.#credentials, raw);
-    if (!cfg.enabled) {
+    if (!cfg.enabled || !isEmailConfigured(cfg)) {
       this.#connected = false;
-      this.#lastError = undefined;
+      if (!cfg.enabled) this.#lastError = undefined;
       return this.status();
     }
-    if (isEmailConfigured(cfg)) {
-      try {
-        await this.#withImap(cfg, undefined, true, async () => {});
-        this.#connected = true;
-        this.#lastError = undefined;
-        this.#nextPollAt = 0;
-        this.#backoffMs = POLL_INTERVAL_MS;
-      } catch (error) {
-        this.#connected = false;
-        this.#lastError = String((error as Error)?.message || error).slice(
-          0,
-          240,
-        );
-      }
+    this.#stopped = false;
+    try {
+      await this.#withImap(cfg, undefined, true, async () => {});
+      this.#connected = true;
+      this.#lastError = undefined;
+      this.#nextPollAt = 0;
+      this.#backoffMs = POLL_INTERVAL_MS;
+    } catch (error) {
+      this.#connected = false;
+      this.#lastError = String((error as Error)?.message || error).slice(
+        0,
+        240,
+      );
     }
     return this.status();
   }
@@ -117,7 +145,8 @@ export class EmailService {
     ) => Promise<T>,
   ): Promise<T> {
     const client = await ImapClient.connect(cfg.imapHost, {
-      port: this.imapPort,
+      port: this.imapPort ?? cfg.imapPort,
+      tls: this.imapTls ?? cfg.imapTls,
       transport: this.imapTransport,
     });
     try {
@@ -312,7 +341,8 @@ export class EmailService {
     ];
     await sendSmtpMail({
       host: cfg.smtpHost,
-      port: this.smtpPort,
+      port: this.smtpPort ?? cfg.smtpPort,
+      tls: this.smtpTls ?? cfg.smtpTls,
       username: cfg.username,
       password: cfg.password,
       from: cfg.username,
@@ -329,7 +359,7 @@ export class EmailService {
     const cursors = readEmailCursors(this.#s);
     let online = true;
     const received: Record<string, unknown>[] = [];
-    let changed = false;
+    const changed = new Map<string, [number, number]>();
 
     for (const folder of cfg.folders) {
       const key = folderKey(cfg.imapHost, cfg.username, folder);
@@ -380,7 +410,7 @@ export class EmailService {
           previous[1] !== result.cursor[1]
         ) {
           cursors[key] = result.cursor;
-          changed = true;
+          changed.set(key, result.cursor);
         }
         for (const msg of result.messages) {
           received.push(msg);
@@ -423,7 +453,8 @@ export class EmailService {
       }
     }
 
-    if (changed) writeEmailCursors(this.#s, cursors);
+    for (const [key, cursor] of changed)
+      writeEmailCursor(this.#s, key, cursor);
     this.#connected = online;
     this.#lastChecked = now;
     if (online) this.#lastError = undefined;
@@ -431,7 +462,7 @@ export class EmailService {
   }
 
   pollDue(now = Date.now()) {
-    if (this.#polling || now < this.#nextPollAt) return;
+    if (this.#stopped || this.#polling || now < this.#nextPollAt) return;
     const cfg = readEmailConfig(this.#s, this.#credentials);
     if (!cfg.enabled || !isEmailConfigured(cfg)) return;
     this.#polling = true;
