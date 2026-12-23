@@ -11,7 +11,36 @@ import {
   type Item,
   type Message,
 } from "../contracts/index.ts";
-import { ensure, uid } from "../storage/index.ts";
+import { ensure, uid, type Store } from "../storage/index.ts";
+import { bindingKey } from "../runtimes/conversationSession.ts";
+import { invalidateSessions } from "../runtimes/session.ts";
+import { timelineEnd } from "./timeline.ts";
+
+export function clearContext(store: Store, id: string) {
+  return store.tx(() => {
+    const conversation = store.need(id, "conversation");
+    ensure(
+      !conversation.archived && !conversationHistoryPort(store).busy(id),
+      "请先处理正在执行或排队的消息",
+      409,
+    );
+    invalidateSessions(store, id);
+    if (store.get(bindingKey(id))) store.del(bindingKey(id));
+    const marker = store.add(
+      id,
+      "system",
+      "已清空上下文，之前的聊天记录仍可查看",
+      { contextReset: true },
+    );
+    store.patch(id, {
+      historyRevision: (conversation.historyRevision ?? 0) + 1,
+      contextUsage: null,
+      contextAfter: timelineEnd(store, id),
+      contextStart: marker.seq,
+    });
+    return { message: marker.text };
+  });
+}
 
 export function rewind(this: Conversations, id: string, input: unknown) {
   const body = rewindMessage.parse(input);
@@ -48,19 +77,72 @@ export function rewind(this: Conversations, id: string, input: unknown) {
         "请选择助手的回复",
       );
     const through = anchor.seq - (keepAnswer ? 0 : 1);
+    ensure(
+      through >= (conversation.contextStart ?? 0),
+      "请选择清空上下文之后的消息",
+      409,
+    );
+    if (body.mode !== "rewind") {
+      const run = selected.meta.runId ? s.get(selected.meta.runId) : undefined;
+      if (
+        body.mode === "retry" &&
+        ["failed", "interrupted"].includes(anchor.status) &&
+        (run?.delivery === "unsent" || (!run && anchor.status === "failed"))
+      ) {
+        s.updateMessage(anchor.id, "queued");
+        return {
+          conversationId: id,
+          through: conversation.lastSeq,
+          historyRevision: conversation.historyRevision,
+          messageId: anchor.id,
+        };
+      }
+      ensure(
+        body.mode === "edit" ||
+          (run?.delivery !== "unknown" &&
+            (anchor.status !== "interrupted" || !!run)),
+        "请先核实上一次请求的执行结果",
+        409,
+      );
+      const fork = this.new({
+        forkFrom: {
+          conversationId: id,
+          throughSeq:
+            through > (conversation.contextStart ?? 0) ? through : undefined,
+        },
+        workspaceMode: conversation.workspaceMode,
+        backend: conversation.backend || undefined,
+      });
+      this.change(fork.id, {
+        model: conversation.model ?? null,
+        effort: conversation.effort ?? null,
+        permission: conversation.permission,
+      });
+      const replacement = this.send(fork.id, {
+        clientMessageId: uid(),
+        text: body.mode === "edit" ? body.text : anchor.text,
+        attachmentIds: (anchor.meta.files ?? []).map((file: string) =>
+          this.copyFile(file, id, fork.id),
+        ),
+      });
+      return {
+        conversationId: fork.id,
+        through,
+        historyRevision: fork.historyRevision,
+        messageId: replacement.messageId,
+      };
+    }
     ensure(through < conversation.lastSeq, "已在对话末尾");
     ensure(
-      !s
-        .all("task", id)
-        .some((task) => {
-          const messageId = taskMessageId(task);
-          return (
-            messageId &&
-            ["queued", "running"].includes(task.status) &&
-            s.msg(messageId).conversationId === id &&
-            s.msg(messageId).seq > through
-          );
-        }),
+      !s.all("task", id).some((task) => {
+        const messageId = taskMessageId(task);
+        return (
+          messageId &&
+          ["queued", "running"].includes(task.status) &&
+          s.msg(messageId).conversationId === id &&
+          s.msg(messageId).seq > through
+        );
+      }),
       "请先处理将回退的消息所委派的任务",
       409,
     );
@@ -72,20 +154,12 @@ export function rewind(this: Conversations, id: string, input: unknown) {
       anchor,
       historyRevision,
     );
-    const replacement =
-      body.mode === "rewind"
-        ? null
-        : this.send(id, {
-            clientMessageId: uid(),
-            text: body.mode === "edit" ? body.text : anchor.text,
-            attachmentIds: anchor.meta.files,
-            replyTo: anchor.meta.replyTo,
-          });
     rewindFiles(s, id, removed);
     return {
+      conversationId: id,
       historyRevision,
       through,
-      messageId: replacement?.messageId,
+      messageId: undefined,
     };
   });
 }

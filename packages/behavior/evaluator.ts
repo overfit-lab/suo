@@ -1,3 +1,4 @@
+import { isModelStage } from "../contracts/learning.ts";
 import {
   defaultParent,
   isBranchId,
@@ -167,7 +168,7 @@ function allowedFields(node: Node, entry: boolean) {
     if (
       node.type === "skill" &&
       typeof node.builtin === "string" &&
-      isBuiltinSkillId(node.builtin)
+      isModelStage(node.builtin)
     )
       for (const field of builtinSkillFields) allowed.add(field);
   }
@@ -327,7 +328,7 @@ export function validateTree(
           (entry &&
             type === "skill" &&
             typeof node.builtin === "string" &&
-            isBuiltinSkillId(node.builtin))) &&
+            isModelStage(node.builtin))) &&
           typeof node.agent === "string" &&
           node.agent.trim(),
         "请为助手节点选择有效的助手",

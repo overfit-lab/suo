@@ -12,7 +12,7 @@ export function latestActivity(
 ): number {
   let latest = row.activity || row.created || 0;
   for (const child of children.get(row.id) ?? []) {
-    const at = child.activity || child.created || 0;
+    const at = latestActivity(child, children);
     if (at > latest) latest = at;
   }
   return latest;
@@ -56,11 +56,11 @@ export function buildChatTree(
       latestActivity(b, children) - latestActivity(a, children),
   );
   const flat: Item[] = [];
-  for (const root of roots) {
-    flat.push(root);
-    if (!collapsed[root.id]) {
-      for (const child of children.get(root.id) ?? []) flat.push(child);
-    }
+  function visit(row: Item) {
+    flat.push(row);
+    if (!collapsed[row.id])
+      for (const child of children.get(row.id) ?? []) visit(child);
   }
+  roots.forEach(visit);
   return { roots, children, flat };
 }

@@ -8,7 +8,6 @@ export type FactOptionSource =
   | "repeat"
   | "eventKind"
   | "conversation"
-  | "conversationKind"
   | "workspaceMode"
   | "visibility"
   | "project"
@@ -149,12 +148,8 @@ export const factSpecs: Readonly<Record<string, FactSpec>> = {
     group: "conversation",
     optionSource: "conversation",
   },
-  "conversation.kind": {
-    path: "conversation.kind",
-    label: "对话类型",
-    kind: "choice",
-    group: "conversation",
-    optionSource: "conversationKind",
+  "conversation.branched": {
+    path: "conversation.branched", label:"从其他对话分叉",kind:"boolean",group:"conversation",falseLabel:"独立新建的对话",
   },
   "conversation.permission": {
     path: "conversation.permission",
@@ -273,12 +268,30 @@ export const factSpecs: Readonly<Record<string, FactSpec>> = {
     group: "learning",
     falseLabel: "当前聊天空闲",
   },
-  "learning.dreamAvailable": {
-    path: "learning.dreamAvailable",
-    label: "可以整理经验",
+  "learning.evolutionAvailable": {
+    path: "learning.evolutionAvailable",
+    label: "可以演化技能与规则",
     kind: "boolean",
     group: "learning",
-    falseLabel: "暂缓整理经验",
+    falseLabel: "暂缓演化技能与规则",
+  },
+  "learning.idleSeconds": {
+    path: "learning.idleSeconds",
+    label: "全局空闲时长（秒）",
+    kind: "number",
+    group: "learning",
+  },
+  "learning.uncurated": {
+    path: "learning.uncurated",
+    label: "待归整经历数",
+    kind: "number",
+    group: "learning",
+  },
+  "learning.sinceCuration": {
+    path: "learning.sinceCuration",
+    label: "距上次归整时长（秒）",
+    kind: "number",
+    group: "learning",
   },
   "learning.quietSeconds": {
     path: "learning.quietSeconds",
@@ -288,23 +301,23 @@ export const factSpecs: Readonly<Record<string, FactSpec>> = {
   },
   "learning.reviewTurns": {
     path: "learning.reviewTurns",
-    label: "待复盘轮数",
+    label: "待整合轮数",
     kind: "number",
     group: "learning",
   },
   "learning.pendingReview": {
     path: "learning.pendingReview",
-    label: "有待复盘对话",
+    label: "有待整合对话",
     kind: "boolean",
     group: "learning",
-    falseLabel: "没有待复盘对话",
+    falseLabel: "没有待整合对话",
   },
   "learning.reviewAvailable": {
     path: "learning.reviewAvailable",
-    label: "复盘助手可用",
+    label: "可以整合记忆",
     kind: "boolean",
     group: "learning",
-    falseLabel: "复盘助手不可用",
+    falseLabel: "暂缓整合记忆",
   },
   "learning.turns": {
     path: "learning.turns",

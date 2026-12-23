@@ -127,42 +127,6 @@ test("a nested condition, position change and unwrapping survive restart and cha
   );
 });
 
-test("a parent controls real review, consolidation and distillation actions and their execution history", async (t) => {
-  const { core } = fixture(t);
-  const { tree, s } = core;
-  s.patch("preferences", { values: { ...s.prefs(), quiet: "" } });
-  tree.setLimits({ turns: 1 }, 0);
-  tree.toggle("self_maintenance", false, 1);
-  core.submit("main", input("请整理这次完成的工作"), "web");
-  await idle(core);
-  const poll = async () => {
-    await core.poll();
-    await idle(core);
-  };
-  await poll();
-  assert.equal(s.all("learningReport").length, 0);
-  tree.toggle("self_maintenance", true, 2);
-  await poll();
-  assert.equal(s.all("learningReport")[0].stage, "quiet_review");
-  assert.ok(tree.overview().lit.includes("quiet_review"));
-  await poll();
-  const decisions = s.decisions("main", "clock.tick", "event");
-  assert.equal(decisions.length, 2);
-  const lit = tree.overview().lit;
-  for (const name of [
-    "root",
-    "self_maintenance",
-    "learning_evolution",
-    "consolidation",
-    "dreaming",
-    "distill",
-  ])
-    assert.ok(lit.includes(name), name);
-  assert.equal(tree.activity.snapshot().distill.uses, 1);
-  await poll();
-  assert.equal(s.all("learningReport").length, 2);
-});
-
 test("clock.tick rules honor time conditions and persisted cooldowns across restart with zero-hit silence", async (t) => {
   const { core, restart } = fixture(t);
   core.s.patch("preferences", {
@@ -276,29 +240,6 @@ test("context replay resolves visible message references and keeps approval deta
   assert.equal(replay(s, "main", rule.spec).total, 0);
 });
 
-test("a cooling-down root clock.tick rule yields to a queued review on the next tick", async (t) => {
-  const { core } = fixture(t);
-  const { tree, s } = core;
-  s.patch("preferences", { values: { ...s.prefs(), quiet: "" } });
-  const rule = tree.save("main", "优先处理", {
-    phase: "event",
-    on: "clock.tick",
-    parent: "root",
-    root: { type: "cooldown", seconds: 3600, children: [{ type: "nothing" }] },
-  });
-  core.submit("main", input("请整理这次调试过程中遇到的问题"), "web");
-  await idle(core);
-  const now = Date.now();
-  await core.poll(now);
-  await idle(core);
-  assert.equal(s.need(rule.id).hits, 1);
-  assert.equal(s.all("learningReport").length, 0);
-  await core.poll(now + 1000);
-  await idle(core);
-  assert.equal(s.need(rule.id).hits, 1);
-  assert.equal(s.all("learningReport")[0].stage, "quiet_review");
-});
-
 test("live preview honors persisted cooldowns and replay reconstructs them from the historical clock", async (t) => {
   const { core, restart } = fixture(t);
   const rule = core.tree.save("main", "限频", {
@@ -319,29 +260,6 @@ test("live preview honors persisted cooldowns and replay reconstructs them from 
   );
   assert.equal(proposed.plan[0].text, "新版本");
   assert.equal(next.s.need(rule.id).hits, 1);
-});
-
-test("changing the idle policy keeps a running batch exclusive", async (t) => {
-  const { core } = fixture(t);
-  core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
-  core.tree.edit("learning_evolution", { op: "guard", when: null }, 0);
-  core.submit("main", input("复盘这个项目的本周进度"), "web");
-  await idle(core);
-  const wait = Promise.withResolvers<string>();
-  let calls = 0;
-  core.runtime.reflect = async () => {
-    calls++;
-    return wait.promise;
-  };
-  try {
-    await core.poll();
-    await core.poll();
-    assert.equal(calls, 1);
-  } finally {
-    wait.resolve("{}");
-    await idle(core);
-  }
-  assert.equal(core.s.all("learningReport").length, 1);
 });
 
 test("soft built-in nodes support update, child add and remove while hard invariants stay protected", async (t) => {

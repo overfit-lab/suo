@@ -15,7 +15,6 @@ import {
 import { buildUrl, parseLocation } from "../apps/web/src/routes.ts";
 import { resolveTheme } from "../apps/web/src/theme.ts";
 import {
-  compactConversation,
   contextUsage,
   inferContextWindow,
 } from "../packages/context/usage.ts";
@@ -307,7 +306,7 @@ test("theme resolver derives active theme directly from preference and system se
   assert.equal(resolveTheme(undefined, true), "dark");
 });
 
-test("context usage reports real windows, ACP updates and compaction resets", async (t) => {
+test("context usage reports real windows, ACP updates and native compaction availability", async (t) => {
   const { core } = fixture(t);
   assert.equal(inferContextWindow("claude-opus-4-6[1m]"), 1_000_000);
   assert.equal(inferContextWindow("model[256k]"), 256_000);
@@ -341,7 +340,7 @@ test("context usage reports real windows, ACP updates and compaction resets", as
   assert.ok(before.used !== null && before.used > 600);
   assert.equal(before.remaining, 4000 - before.used!);
   assert.equal(before.messages, 2);
-  assert.equal(before.canCompact, true);
+  assert.equal(before.canCompact, false);
 
   core.s.patch("main", {
     contextUsage: { used: 48_000, window: 200_000, lastSeq: 2 },
@@ -351,15 +350,6 @@ test("context usage reports real windows, ACP updates and compaction resets", as
   assert.equal(acpReported.window, 200_000);
   assert.equal(acpReported.remaining, 152_000);
   assert.equal(acpReported.source, "reported");
-
-  const compacted = compactConversation(core.s, "main");
-  assert.equal(compacted.count, 2);
-
-  const after = contextUsage(core.s, "main", { window: 4000 });
-  assert.equal(after.messages, 0);
-  assert.equal(after.compacted, 2);
-  assert.equal(after.canCompact, false);
-  assert.ok(after.used !== null && after.used < before.used!);
 
   const saved = core.runtime.save({
     key: "test-key",

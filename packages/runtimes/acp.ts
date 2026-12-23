@@ -83,8 +83,7 @@ export async function runAcp(
   const fingerprint = digest([resumeKey, selection]);
   const resumeCompatible =
     !!binding?.previous &&
-    (!binding.previousFingerprint ||
-      binding.previousFingerprint === resumeKey);
+    (!binding.previousFingerprint || binding.previousFingerprint === resumeKey);
   const openOpts: AcpOpenOptions = {
     adapter,
     backend: req.backend,
@@ -145,18 +144,23 @@ export async function runAcp(
     ]
       .filter(Boolean)
       .join("\n\n");
+    if (binding?.dispatching) {
+      binding.opened(session.id, resumeKey);
+      binding.dispatching();
+    }
     const output = await session.prompt(promptText, {
       conversation,
       remote,
       signal: req.signal,
       tools: conversation ? req.tools : undefined,
+      accepted: binding?.accepted,
       delta: conversation ? req.delta : undefined,
       progress: conversation ? req.progress : undefined,
       budget: "budget" in req ? req.budget : undefined,
       permission: conversation ? req.permission : undefined,
       onSteer: conversation ? req.onSteer : undefined,
     });
-    binding?.opened(session.id, resumeKey);
+    if (!binding?.accepted) binding?.opened(session.id, resumeKey);
     return output;
   } finally {
     if (!persistentKey) session.close();

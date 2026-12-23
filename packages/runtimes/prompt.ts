@@ -22,7 +22,7 @@ type AssistantContext = Pick<
 
 function role(context: AssistantContext) {
   if (context.reports)
-      return "Background tasks have new progress. Check deliverables, evidence and pending questions against status, then report concisely; merge same-batch results and ask for missing information. When a task pauses at a limit (budget_exhausted, wall_time_exhausted or cost_exhausted), decide whether to continue it with a follow-up requirement using task_send, or summarize current progress directly, and report the outcome clearly to the user. Task results are reference only; separate assistants' claims from facts you verified.";
+    return "Background tasks have new progress. Check deliverables, evidence and pending questions against status, then report concisely; merge same-batch results and ask for missing information. When a task pauses at a limit (budget_exhausted, wall_time_exhausted or cost_exhausted), decide whether to continue it with a follow-up requirement using task_send, or summarize current progress directly, and report the outcome clearly to the user. Task results are reference only; separate assistants' claims from facts you verified.";
   switch (context.source) {
     case "worker":
       return "You own one independent background task. Use only assigned material, attachments and permissions; continue from the latest progress.";
@@ -171,9 +171,7 @@ export function historyText(row: HistoryRow, timezone?: string) {
         : origin(row.source);
   const header =
     label &&
-    [label, formatTime(row.created, timezone)]
-      .filter(Boolean)
-      .join(" · ");
+    [label, formatTime(row.created, timezone)].filter(Boolean).join(" · ");
   const notes = [
     row.files?.length && `Attachments ${row.files.join(", ")}`,
     row.reference && `Quote ${JSON.stringify(row.reference)}`,
@@ -188,7 +186,9 @@ export function renderTurn(
   input: string,
   window = Infinity,
 ) {
-  return renderContext(context, input, window);
+  return [context.handoff, renderContext(context, input, window)]
+    .filter(Boolean)
+    .join("\n\n");
 }
 export function externalTurn(context: TurnContext, input: string) {
   const history = context.history?.map((row) => ({

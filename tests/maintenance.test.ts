@@ -31,7 +31,7 @@ async function ready(ctx: TestContext, external = false) {
       resolve("tests/acp.mjs"),
       "--review",
     ];
-    core.tree.setAgent("quiet_review", "reflector", 0);
+    core.tree.setAgent("memory_consolidation", "reflector", 0);
   }
   const peer = core.conversations.new({ title: "文档检查" }).id;
   await send(ctx, core, "main", "请检查构建结果");
@@ -44,7 +44,7 @@ async function ready(ctx: TestContext, external = false) {
     );
     return held.promise;
   };
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   return { ...env, peer, requests, held };
 }
 
@@ -53,11 +53,11 @@ test("direct reviews run independently and never occupy a foreground slot", asyn
   assert.deepEqual(requests, [["请检查构建结果"], ["请检查文档质量"]]);
   assert.equal(core.maintenance.status().tasks.length, 2);
   await send(ctx, core, peer, "将结果按章节列出");
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   assert.equal(requests.length, 2);
   held.resolve("{}");
   await idle(core);
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   await idle(core);
   assert.deepEqual(requests.at(-1), ["将结果按章节列出"]);
   assert.equal(core.maintenance.status().busy, false);
@@ -76,7 +76,7 @@ test("ACP yields only unstarted reviews for the source chat and coalesces their 
   await send(ctx, core, peer, "也请检查术语一致性");
   assert.deepEqual(tasks(), [["main", "running"]]);
   assert.equal(core.s.all("learningReport", peer)[0].status, "cancelled");
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   assert.equal(requests.length, 1);
   held.resolve("{}");
   await idle(core);
@@ -99,9 +99,9 @@ test("an isolated ACP process can wait while the same chat completes another for
     "--review-gate",
     gate,
   ];
-  core.tree.setAgent("quiet_review", "reflector", 0);
+  core.tree.setAgent("memory_consolidation", "reflector", 0);
   await send(ctx, core, "main", "请整理今天的测试结果");
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   try {
     await ctx.waitFor(() => assert.ok(existsSync(gate)), { timeout: 15000 });
     await send(ctx, core, "main", "再单独列出失败的用例");
@@ -113,11 +113,11 @@ test("an isolated ACP process can wait while the same chat completes another for
   }
   await idle(core);
   assert.equal(core.s.all("learningReport")[0].status, "completed");
-  assert.equal(core.s.all("skill")[0].title, "整理测试结果");
+  assert.equal(core.memory.owner("main")[0].title, "测试结果按状态分组");
   assert.equal(core.s.messages("main").length, 4);
 });
 
-test("a queued consolidation stays in the ACP lane when its chat receives a message", async (ctx) => {
+test("a queued evolution yields to new chat activity and retains its evidence", async (ctx) => {
   const { core } = fixture(ctx);
   enable(core);
   core.runtime.adapters.reflector = [
@@ -125,27 +125,36 @@ test("a queued consolidation stays in the ACP lane when its chat receives a mess
     resolve("tests/acp.mjs"),
     "--review",
   ];
-  core.tree.setAgent("quiet_review", "reflector", 0);
-  core.tree.setAgent("dreaming", "reflector", 1);
-  core.tree.setLimits({ memories: 2 }, 2);
+  core.tree.setAgent("memory_consolidation", "reflector", 0);
+  core.tree.setAgent("tree_evolution", "reflector", 1);
+  core.tree.setLimits({ turns: 2 }, 2);
   const peer = core.conversations.new({ title: "项目资料" }).id;
+  await send(ctx, core, peer, "整理本周的项目工作");
+  await send(ctx, core, peer, "请列出下周计划");
+  core.runtime.reflect = async () => "{}";
+  await core.poll(Date.now() + 300_000);
+  await idle(core);
   await send(ctx, core, "main", "整理本周的工作");
-  for (const title of ["周一上午开会", "周五下午汇报"])
-    core.memory.add(peer, { title, scope: "conversation" });
   const held = Promise.withResolvers<string>();
   core.runtime.reflect = () => held.promise;
-  await core.poll();
-  const dream = core.s.all("learningReport", peer)[0];
-  assert.equal(dream.stage, "dreaming");
-  assert.equal(dream.status, "queued");
-  await send(ctx, core, peer, "下次汇报还要加上风险");
-  assert.equal(core.s.need(dream.id).status, "queued");
-  held.resolve("{}");
-  await idle(core);
-  assert.equal(core.s.need(dream.id).status, "completed");
-  await core.poll();
-  await idle(core);
-  assert.equal(core.s.all("learningReport", peer)[0].stage, "quiet_review");
+  try {
+    await core.poll(Date.now() + 1_800_000);
+    const queued = core.s.all("learningReport", peer)[0];
+    assert.equal(queued.stage, "tree_evolution");
+    assert.equal(queued.status, "queued");
+    await send(ctx, core, peer, "下次汇报还要加上风险");
+    assert.equal(core.s.need(queued.id).status, "cancelled");
+  } finally {
+    held.resolve("{}");
+    await idle(core);
+  }
+  for (const delay of [300_000, 1_800_000]) {
+    await core.poll(Date.now() + delay);
+    await idle(core);
+  }
+  const result = core.s.all("learningReport", peer)[0];
+  assert.equal(result.stage, "tree_evolution");
+  assert.equal(result.sources.length, 3);
 });
 
 test("stopping the ACP lane discards queued work and ignores late completions", async (ctx) => {
@@ -153,7 +162,7 @@ test("stopping the ACP lane discards queued work and ignores late completions", 
   assert.equal(core.maintenance.stop(), 2);
   await idle(core);
   held.resolve(JSON.stringify({ memories: [{ title: "已停止的整理结果" }] }));
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   await idle(core);
   assert.equal(requests.length, 1);
   assert.deepEqual(
@@ -168,7 +177,7 @@ test("review delay comes entirely from the tree and measures the last settled tu
   const { core } = fixture(ctx);
   enable(core);
   core.tree.edit(
-    "quiet_review",
+    "memory_consolidation",
     {
       op: "guard",
       when: { path: "learning.quietSeconds", op: "gte", value: 45 },
@@ -191,6 +200,9 @@ test("a failed review retries once with its original sources and never reports s
   core.runtime.reflect = async () => {
     throw new Error("offline");
   };
+  const state = core.s.all("learningState")[0];
+  core.s.patch(state.id, { settledAt: Date.now() - 300_000 });
+  core.s.patch("main", { activity: Date.now() - 300_000 });
   for (const offset of [0, 1000, 61000, 122000]) {
     await core.poll(Date.now() + offset);
     await idle(core);
@@ -210,7 +222,7 @@ test("upgrading preserves accumulated experience without reviewing completed sou
   enable(core);
   core.tree.setLimits({ turns: 2 }, 0);
   await send(ctx, core, "main", "请检查第一份文档");
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   await idle(core);
   await send(ctx, core, "main", "请检查第二份文档");
   const project = core.s.need("main").projectId;
@@ -233,13 +245,13 @@ test("upgrading preserves accumulated experience without reviewing completed sou
     id,
   );
   const next = await restart();
-  await next.poll();
+  await next.poll(Date.now() + 300_000);
   await idle(next);
   assert.deepEqual(next.s.all("learningReport")[0].sources, [runs[1]]);
-  await next.poll();
+  await next.poll(Date.now() + 1_800_000);
   await idle(next);
   const dream = next.s.all("learningReport")[0];
-  assert.equal(dream.stage, "dreaming");
+  assert.equal(dream.stage, "tree_evolution");
   assert.deepEqual(dream.sources, runs);
 });
 
@@ -256,14 +268,14 @@ test("an unrelated foreground turn keeps consolidation idle while another chat c
     await ctx.waitFor(() =>
       assert.equal(core.s.msg(receipt.messageId).status, "running"),
     );
-    await core.poll();
+    await core.poll(Date.now() + 1_800_000);
     await ctx.waitFor(() =>
       assert.equal(
         core.s.all("learningReport", peer.id)[0]?.status,
         "completed",
       ),
     );
-    await core.poll();
+    await core.poll(Date.now() + 1_800_000);
     assert.equal(core.s.all("learningReport").length, 1);
   } finally {
     wait.resolve("本周工作已汇总");
@@ -275,7 +287,7 @@ test("a skill edited during consolidation keeps the owner's version", async (ctx
   const { core } = fixture(ctx);
   enable(core);
   core.tree.setLimits({ turns: 2 }, 0);
-  core.tree.toggle("quiet_review", false, 1);
+  core.tree.toggle("memory_consolidation", false, 1);
   const title = "按项目汇总周报";
   const skill = await core.skills.learn("main", {
     title,
@@ -285,7 +297,7 @@ test("a skill edited during consolidation keeps the owner's version", async (ctx
   await send(ctx, core, "main", "再列出各项目风险");
   const held = Promise.withResolvers<string>();
   core.runtime.reflect = () => held.promise;
-  await core.poll();
+  await core.poll(Date.now() + 1_800_000);
   await core.skills.learn(
     "main",
     { title, description: "仅列出已交付的成果" },
@@ -305,29 +317,29 @@ test("consolidation consumes only its own batch and preserves pending reviews an
   const { core } = fixture(ctx);
   enable(core);
   core.tree.setLimits({ turns: 2 }, 0);
-  core.tree.toggle("quiet_review", false, 1);
+  core.tree.toggle("memory_consolidation", false, 1);
   await send(ctx, core, "main", "请检查第一份报告");
   await send(ctx, core, "main", "请检查第二份报告");
   const held = Promise.withResolvers<string>();
   core.runtime.reflect = () => held.promise;
-  await core.poll();
+  await core.poll(Date.now() + 1_800_000);
   const third = await send(ctx, core, "main", "请检查第三份报告");
   held.resolve("{}");
   await idle(core);
   assert.equal(core.s.all("learningReport")[0].sources.length, 2);
-  core.tree.toggle("quiet_review", true, 2);
-  await core.poll();
+  core.tree.toggle("memory_consolidation", true, 2);
+  await core.poll(Date.now() + 1_800_000);
   await idle(core);
   const review = core.s.all("learningReport")[0];
-  assert.equal(review.stage, "quiet_review");
+  assert.equal(review.stage, "memory_consolidation");
   assert.equal(review.sources.length, 3);
   await send(ctx, core, "main", "请检查第四份报告");
   for (const step of [1, 2]) {
-    await core.poll(Date.now() + step);
+    await core.poll(Date.now() + 1_800_000 + step);
     await idle(core);
   }
   const dream = core.s.all("learningReport")[0];
-  assert.equal(dream.stage, "dreaming");
+  assert.equal(dream.stage, "tree_evolution");
   assert.deepEqual(
     dream.sources,
     review.sources.slice(2).concat(core.s.all("learningReport")[1].sources),
@@ -345,9 +357,9 @@ test("restart restores interrupted work and leaves completed batches consumed", 
     "--review",
   ];
   core.runtime.reflect = async () => "{}";
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   await idle(core);
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   await idle(core);
   const reports = core.s.byStatus("learningReport", "completed");
   assert.equal(reports.length, 2);
@@ -361,7 +373,7 @@ test("owner can inspect and stop one background task without stopping the servic
   const held = Promise.withResolvers<string>();
   core.runtime.reflect = () => held.promise;
   await send(ctx, core, "main", "检查今天所有的报告");
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   const headers = { "X-Suo": "1", "Content-Type": "application/json" };
   const response = await fetch(`${url}/maintenance`, { headers });
   assert.equal(response.status, 200);

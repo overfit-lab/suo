@@ -14,7 +14,6 @@ import type {
 } from "../../../packages/contracts/calendar.ts";
 import type { PermissionMode } from "../../../packages/contracts/permissions.ts";
 import type {
-  ConversationKind,
   ConversationVisibility,
   WorkspaceMode,
 } from "../../../packages/contracts/conversation.ts";
@@ -23,7 +22,7 @@ import type {
   Comparison,
   Provider,
 } from "../../../packages/contracts/tree.ts";
-import type { LearningNode, Threshold } from "../../../packages/contracts/learning.ts";
+import { learningNodeNames, type Threshold } from "../../../packages/contracts/learning.ts";
 
 export const branchNames = {
   root: "根节点",
@@ -47,7 +46,7 @@ export const eventNames = {
   "project.changed": "项目目录发生变化",
   "project.check_failed": "项目检查失败",
   "agent.requested": "收到自动化请求",
-  "conversation.replied": "子对话回复完成",
+  "conversation.replied": "委派的对话已回复",
   "task.dispatched": "开始后台任务",
   "task.completed": "后台任务完成",
   "task.waiting_input": "任务等待补充",
@@ -215,10 +214,6 @@ export const permissionNames = {
   full: "完全访问",
 } satisfies Record<PermissionMode, string>;
 
-export const conversationKindNames = {
-  main: "主对话",
-  work: "工作对话",
-} satisfies Record<ConversationKind, string>;
 
 export const workspaceModeNames = {
   shared: "共享工作区",
@@ -242,11 +237,7 @@ export const comparisonNames = {
   exists: "存在",
 } satisfies Record<Comparison, string>;
 
-export const learningNodeNames = {
-  quiet_review: "静默复盘",
-  dreaming: "经验整理",
-  distill: "提炼规则",
-} satisfies Record<LearningNode, string>;
+export { learningNodeNames };
 
 export const builtinSkillNames = {
   ...learningNodeNames,
@@ -289,10 +280,8 @@ export const builtinNodeNames = {
   task_request: "运行后台任务",
   intention_request: "主动跟进",
   learning_evolution: "自主学习",
-  quiet_review: "静默复盘",
+  ...learningNodeNames,
   consolidation: "整理与提炼",
-  dreaming: "经验整理",
-  distill: "提炼规则",
   default_notice: "事件投递",
   event_reminder: "发送提醒",
   event_message: "发送消息",

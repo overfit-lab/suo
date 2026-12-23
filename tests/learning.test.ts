@@ -18,8 +18,8 @@ async function turn(core: Suo, text: string, chat = "main") {
   assert.equal(core.s.msg(messageId).status, "done");
   return messageId;
 }
-async function tick(core: Suo) {
-  await core.poll();
+async function tick(core: Suo, delay = 300_000) {
+  await core.poll(Date.now() + delay);
   await idle(core);
 }
 const draft = {
@@ -30,8 +30,10 @@ const draft = {
   check: `export function main({result}){return result.data.ready}`,
 };
 
-test("a settled conversation is reviewed privately after restart and self-tested programs activate immediately", async (t) => {
+test("after restart memory consolidation only proposes memories and later evolution self-tests skills", async (t) => {
   const env = setup(t);
+  env.core.tree.setLimits({ turns: 2 }, 0);
+  await turn(env.core, "请检查项目构建状态");
   const id = await turn(env.core, "修复构建失败后保留可复用的检查步骤");
   const core = await env.restart();
   const existing = core.s.messages("main");
@@ -46,19 +48,23 @@ test("a settled conversation is reviewed privately after restart and self-tested
   const reports = core.s.all("learningReport");
   assert.equal(reports.length, 1);
   assert.equal(reports[0].status, "completed");
-  assert.equal(reports[0].result.rejected, 1);
+  assert.equal(reports[0].result.rejected, 0);
   assert.equal(reports[0].messageId, id);
-  const skills = core.s.all("skill");
-  assert.equal(skills.length, 1);
-  assert.equal(skills[0].source, reports[0].id);
-  assert.equal(skills[0].status, "provisional");
-  assert.equal(skills[0].enabled, true);
-  assert.equal(skills[0].tested?.ok, true);
+  assert.equal(core.s.all("skill").length, 0);
   assert.equal(core.memory.owner("main")[0].status, "proposed");
   assert.equal(core.memory.owner("main")[0].source, id);
   assert.deepEqual(core.s.messages("main"), existing);
   await tick(core);
   assert.equal(core.s.all("learningReport").length, 1);
+  await tick(core, 1_800_000);
+  const [evolution] = core.s.all("learningReport");
+  assert.equal(evolution.stage, "tree_evolution");
+  assert.equal(evolution.result.rejected, 1);
+  const [skill] = core.s.all("skill");
+  assert.equal(skill.source, evolution.id);
+  assert.equal(skill.status, "provisional");
+  assert.equal(skill.enabled, true);
+  assert.equal(skill.tested?.ok, true);
 });
 
 test("review requests use a fresh tool-free provider call, respect quota, and cannot accept model-issued actions", async (t) => {
@@ -87,7 +93,7 @@ test("review requests use a fresh tool-free provider call, respect quota, and ca
   await tick(core);
   assert.equal(calls.length, 2);
   assert.ok(!calls[1].tools?.length);
-  assert.equal(core.s.all("skill").length, 1);
+  assert.equal(core.s.all("skill").length, 0);
   assert.equal(core.s.all("rule").length, 0);
   const usage = core.s.all("usage").find((u) => u.lane === "autonomous")!;
   assert.equal(usage.requests, 1);
@@ -97,7 +103,7 @@ test("review requests use a fresh tool-free provider call, respect quota, and ca
   assert.equal(calls.length, 3);
 });
 
-test("dreaming counts distinct modified memories, archives exact duplicates by scope and keeps referenced facts", async (t) => {
+test("memory consolidation counts distinct modified memories, archives exact duplicates by scope and keeps referenced facts", async (t) => {
   const { core } = setup(t);
   const memory = (key: string, title: string, scope = "conversation") =>
     core.memory.add("main", { key, title, scope });
@@ -117,7 +123,7 @@ test("dreaming counts distinct modified memories, archives exact duplicates by s
   memory("第三条", "汇总进度");
   await tick(core);
   const reports = core.s.all("learningReport");
-  assert.equal(reports[0].stage, "dreaming");
+  assert.equal(reports[0].stage, "memory_consolidation");
   assert.equal(core.memory.get("main", linked.id).status, "confirmed");
   assert.equal(core.memory.get("main", personal.id).status, "confirmed");
   assert.equal(
@@ -128,7 +134,7 @@ test("dreaming counts distinct modified memories, archives exact duplicates by s
   assert.equal(core.s.all("learningReport").length, 1);
 });
 
-test("memory pressure wakes Dreaming once. Review-first preserves every original", async (t) => {
+test("memory pressure wakes consolidation once. Review-first preserves every original", async (t) => {
   const { core } = setup(t);
   await action(core, "main", "config", {
     values: { "learning.mode": "review_first" },
@@ -149,7 +155,7 @@ test("verified independent invocations become a narrow rule and manual removal s
   const { core } = setup(t);
   const skill = await core.skills.learn("main", draft);
   core.tree.setLimits(thresholds.parse({ turns: 1 }), 0);
-  core.tree.toggle("quiet_review", false, 1);
+  core.tree.toggle("memory_consolidation", false, 1);
   let requests = 0;
   const runSkill: typeof core.runtime.run = async (req) => {
     requests++;
@@ -158,10 +164,10 @@ test("verified independent invocations become a narrow rule and manual removal s
   };
   core.runtime.run = runSkill;
   await turn(core, draft.title);
-  await tick(core);
+  await tick(core, 1_800_000);
   assert.equal(core.s.all("rule").length, 0);
   await turn(core, draft.title);
-  await tick(core);
+  await tick(core, 1_800_000);
   const [rule] = core.s.all("rule");
   assert.ok(rule?.enabled);
   assert.ok(
@@ -184,7 +190,7 @@ test("verified independent invocations become a narrow rule and manual removal s
   core.tree.remove("main", rule.id, core.s.need(rule.id).revision, true);
   core.runtime.run = runSkill;
   for (let i = 0; i < 2; i++) await turn(core, draft.title);
-  await tick(core);
+  await tick(core, 1_800_000);
   assert.equal(core.s.all("rule").length, 0);
 });
 
@@ -212,10 +218,10 @@ test("review respects shared, plan, frozen, quiet, suppressed history and cancel
   await config({ quiet: "" });
   const pending = Promise.withResolvers<string>();
   core.runtime.reflect = () => pending.promise;
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   assert.equal(core.s.all("learningReport")[0].status, "running");
   await config({ "learning.mode": "off" });
-  pending.resolve(JSON.stringify({ skills: [draft] }));
+  pending.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
   await idle(core);
   assert.equal(core.s.all("learningReport")[0].status, "cancelled");
   assert.equal(core.s.all("skill").length, 0);
@@ -230,29 +236,29 @@ test("an ACP review uses its own read-only session without a bridge or chat outp
     "--review",
   ];
   core.runtime.url = "http://127.0.0.1:1";
-  core.tree.setAgent("quiet_review", "reflector", 0);
+  core.tree.setAgent("memory_consolidation", "reflector", 0);
   await turn(core, "汇总测试结果并检查失败用例");
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   await t.waitFor(
     () => assert.notEqual(core.s.all("learningReport")[0].status, "running"),
     { timeout: 15000 },
   );
   assert.equal(core.s.all("learningReport")[0].status, "completed");
-  assert.equal(core.s.all("skill")[0].title, "整理测试结果");
+  assert.equal(core.memory.owner("main")[0].title, "测试结果按状态分组");
   assert.equal(core.s.messages("main").length, 2);
   assert.equal(core.s.all("approval").length, 0);
 });
 
 test("a changed threshold wakes waiting work, merging only untouched duplicate proposals and keeping rule and memory protections", async (t) => {
   const { core } = setup(t);
-  core.tree.toggle("quiet_review", false, 0);
+  core.tree.toggle("memory_consolidation", false, 0);
   const duplicate = { title: "统一周报", description: "按项目整理周报" };
   core.runtime.run = async (req) => {
     await req.tools.skill_learn.call(duplicate);
     return "已整理";
   };
   for (let i = 0; i < 2; i++) await turn(core, "把项目周报合并一下");
-  await tick(core);
+  await tick(core, 1_800_000);
   assert.equal(core.s.all("skill").length, 1);
   assert.equal(core.s.all("skill")[0].versions.length, 2);
   const fact = core.memory.add("main", {
@@ -278,9 +284,9 @@ test("a changed threshold wakes waiting work, merging only untouched duplicate p
   );
   core.tree.setLimits(thresholds.parse({ turns: 2 }), 1);
   core.runtime.reflect = async () => "invalid response";
-  await tick(core);
+  await tick(core, 1_800_000);
   const report = core.s.all("learningReport")[0];
-  assert.equal(report.stage, "dreaming");
+  assert.equal(report.stage, "tree_evolution");
   assert.equal(core.s.all("skill").length, 1);
   assert.ok(core.s.need(id).enabled);
   assert.equal(core.s.need(agent.id).enabled, false);
@@ -310,8 +316,11 @@ test("review reuses confirmed facts in scoped rules, respects review-first and d
       rules: [{ title: "周报时间", keyword: "周报", memoryId: fact.id }],
     });
   };
+  core.tree.toggle("memory_consolidation", false, 0);
+  core.tree.setLimits({ turns: 2 }, 1);
+  await turn(core, "周报应该如何提交");
   await turn(core, "下周周报的时间是什么");
-  await tick(core);
+  await tick(core, 1_800_000);
   assert.equal(core.s.all("skill").length, 0);
   assert.equal(core.s.all("approval").length, 0);
   const rule = core.s.all("rule").find((r) => r.title === "周报时间")!;
@@ -343,19 +352,19 @@ test("a running review keeps its snapshot while foreground messages form a new b
     return batches.length === 1 ? wait.promise : "{}";
   };
   try {
-    await core.poll();
+    await core.poll(Date.now() + 300_000);
     for (const text of ["更新一下刚才的要求", "再补充一项新的要求"]) {
       const receipt = core.submit("main", input(text), "web");
       assert.equal(receipt.delivery, "running");
       await t.waitFor(() =>
         assert.equal(core.s.msg(receipt.messageId).status, "done"),
       );
-      await core.poll();
+      await core.poll(Date.now() + 300_000);
       assert.equal(core.s.all("learningReport").length, 1);
       assert.equal(core.s.all("learningReport")[0].status, "running");
     }
   } finally {
-    wait.resolve(JSON.stringify({ skills: [draft] }));
+    wait.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
   }
   await idle(core);
   const first = core.s.all("learningReport")[0];
@@ -371,9 +380,9 @@ test("a running review keeps its snapshot while foreground messages form a new b
   assert.equal(core.s.all("learningReport")[0].sources.length, 2);
 });
 
-test("Dreaming uses twelve turns in one conversation and proposes pending versions without changing active ones", async (t) => {
+test("evolution uses twelve turns in one conversation and proposes pending versions without changing active ones", async (t) => {
   const { core } = setup(t);
-  core.tree.toggle("quiet_review", false, 0);
+  core.tree.toggle("memory_consolidation", false, 0);
   const peer = core.conversations.new({ title: "另一个聊天" });
   const skill = await core.skills.learn("main", {
     title: "每周汇报",
@@ -385,7 +394,7 @@ test("Dreaming uses twelve turns in one conversation and proposes pending versio
   });
   await turn(core, "仅在另一个聊天出现的要求", peer.id);
   for (let i = 1; i < 12; i++) await turn(core, `汇报本周进展第${i}次`);
-  await tick(core);
+  await tick(core, 1_800_000);
   assert.equal(core.s.all("learningReport").length, 0);
   await action(core, "main", "config", {
     values: { "learning.mode": "review_first" },
@@ -409,11 +418,11 @@ test("Dreaming uses twelve turns in one conversation and proposes pending versio
     });
   };
   await turn(core, "每周汇报也要列出风险");
-  await tick(core);
+  await tick(core, 1_800_000);
   assert.doesNotMatch(evidence, /另一个聊天出现/);
   assert.match(evidence, /每周汇报也要列出风险/);
   const [report] = core.s.all("learningReport");
-  assert.equal(report.stage, "dreaming");
+  assert.equal(report.stage, "tree_evolution");
   assert.equal(report.sources.length, 12);
   assert.equal(report.result.rejected, 0);
   assert.equal(core.s.all("skill").length, 2);
@@ -430,20 +439,20 @@ test("read receipts and metadata updates preserve one review and one notificatio
   await turn(core, "从源文件检查具体内容");
   const hold = Promise.withResolvers<string>();
   core.runtime.reflect = async () => hold.promise;
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   assert.equal(core.s.all("learningReport").length, 1);
   assert.equal(core.s.all("learningReport")[0].status, "running");
   core.s.patch("main", { read: core.s.need("main").lastSeq });
   core.s.patch("main", { title: "更改标题", pinned: true });
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   assert.equal(core.s.all("learningReport").length, 1);
-  hold.resolve(JSON.stringify({ skills: [draft] }));
+  hold.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
   await idle(core);
   const first = core.s.all("learningReport")[0];
   assert.equal(first.status, "completed");
   assert.equal(first.sources.length, 1);
   assert.equal(core.s.all("inbox").filter((i) => i.ref === first.id).length, 1);
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   assert.equal(core.s.all("learningReport").length, 1);
   assert.equal(core.s.all("inbox").length, 1);
 });
@@ -453,9 +462,9 @@ test("a suppressed source invalidates a snapshot before applying suggestions", a
   const id = await turn(core, "复盘前撤回这条消息");
   const hold = Promise.withResolvers<string>();
   core.runtime.reflect = () => hold.promise;
-  await core.poll();
+  await core.poll(Date.now() + 300_000);
   core.s.updateMessage(id, "done", { suppressed: true });
-  hold.resolve(JSON.stringify({ skills: [draft] }));
+  hold.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
   await idle(core);
   await tick(core);
   assert.deepEqual(

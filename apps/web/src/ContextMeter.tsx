@@ -21,7 +21,6 @@ const EMPTY_USAGE: ContextUsage = {
   source: "unknown",
   external: false,
   messages: 0,
-  compacted: 0,
   canCompact: false,
   sections: [],
 };
@@ -56,18 +55,20 @@ export function ContextMeter({
   const [compacting, setCompacting] = useState(false);
   const current = usage ?? EMPTY_USAGE;
   const ratio = current.ratio ?? 0;
-  const percent = current.ratio !== null ? Math.round(current.ratio * 100) : null;
+  const percent =
+    current.ratio !== null ? Math.round(current.ratio * 100) : null;
   const cachePercent =
     current.cacheHitRate !== null
       ? Math.round(current.cacheHitRate * 100)
       : null;
   const dashOffset = CIRCUMFERENCE * (1 - ratio);
   const tone = toneFor(current.ratio);
+  const pending = current.compaction === "queued";
+  const running = compacting || current.compaction === "running";
   const canCompact =
-    chatId !== "new" && !disabled && !compacting && current.canCompact;
+    chatId !== "new" && !disabled && !pending && !running && current.canCompact;
 
-  const label =
-    percent !== null ? `上下文用量 ${percent}%` : "上下文用量";
+  const label = percent !== null ? `上下文用量 ${percent}%` : "上下文用量";
   const cacheSummary =
     cachePercent !== null ? ` · 缓存命中 ${cachePercent}%` : "";
   const tooltip =
@@ -81,7 +82,11 @@ export function ContextMeter({
     if (!canCompact) return;
     setCompacting(true);
     try {
-      const result = await action<{ message?: string }>(chatId, "chat.compact", {});
+      const result = await action<{ message?: string }>(
+        chatId,
+        "conversation.compact",
+        {},
+      );
       await query.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
       flash(result?.message || "上下文已压缩");
       setOpen(false);
@@ -103,17 +108,8 @@ export function ContextMeter({
           aria-label={label}
           title={tooltip}
         >
-          <svg
-            viewBox="0 0 24 24"
-            className="context-ring"
-            aria-hidden="true"
-          >
-            <circle
-              className="context-ring-track"
-              cx="12"
-              cy="12"
-              r={RADIUS}
-            />
+          <svg viewBox="0 0 24 24" className="context-ring" aria-hidden="true">
+            <circle className="context-ring-track" cx="12" cy="12" r={RADIUS} />
             <circle
               className="context-ring-fill"
               cx="12"
@@ -184,21 +180,28 @@ export function ContextMeter({
           {current.source === "unknown"
             ? "发送消息后将显示当前助手上报的真实上下文占用"
             : current.messages > 0
-              ? `当前计入 ${current.messages} 条消息`
+              ? `近期记录 ${current.messages} 条`
               : "当前暂无上下文消息"}
-          {current.compacted > 0 && ` · 已保留 ${current.compacted} 条摘要`}
         </p>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="context-compact-btn"
-          disabled={!canCompact}
-          onClick={() => void compact()}
-        >
-          <Minimize2 />
-          {compacting ? "正在压缩…" : "压缩上下文"}
-        </Button>
+        {current.compaction === "failed" && (
+          <p role="alert">压缩失败，可以重试</p>
+        )}
+        {current.compaction === "unknown" && (
+          <p role="status">上次压缩结果待确认</p>
+        )}
+        {current.canCompact && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="context-compact-btn"
+            disabled={!canCompact}
+            onClick={() => void compact()}
+          >
+            <Minimize2 />
+            {running ? "正在压缩…" : pending ? "等待压缩…" : "压缩上下文"}
+          </Button>
+        )}
       </PopoverContent>
     </Popover>
   );

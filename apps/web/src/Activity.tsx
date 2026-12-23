@@ -369,10 +369,7 @@ export function Progress({
           {!!usage?.compactions && (
             <li>
               <Check />
-              <div>
-                已整理聊天记录 {usage.compactions} 次
-                {usage.recoveries > 0 && ` · 自动恢复 ${usage.recoveries} 次`}
-              </div>
+              <div>已压缩上下文 {usage.compactions} 次</div>
             </li>
           )}
         </ol>

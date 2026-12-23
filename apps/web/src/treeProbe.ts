@@ -13,7 +13,6 @@ import {
   scheduleKinds,
 } from "../../../packages/contracts/calendar.ts";
 import {
-  conversationKinds,
   conversationVisibility,
   workspaceModes,
 } from "../../../packages/contracts/conversation.ts";
@@ -70,8 +69,6 @@ function sampleChoice(path: string): string {
       return repeats[0];
     case "eventKind":
       return eventIds[0];
-    case "conversationKind":
-      return conversationKinds[0];
     case "workspaceMode":
       return workspaceModes[0];
     case "visibility":

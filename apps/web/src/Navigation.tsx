@@ -33,11 +33,7 @@ import { api, refresh, type Item } from "./api";
 import { askValue, confirmChoice } from "./components/Decision";
 import type { Workspace } from "./main";
 import { buildChatTree } from "./chatList";
-import {
-  getCollapsedChats,
-  removeDraft,
-  setCollapsedChats,
-} from "./storage";
+import { getCollapsedChats, removeDraft, setCollapsedChats } from "./storage";
 
 export function navigation(work: Workspace, toggle: () => void) {
   const { chat, show, go, edit, create } = work;
@@ -62,36 +58,23 @@ export function navigation(work: Workspace, toggle: () => void) {
         },
       },
     ];
-    if (!row.parentId && !row.archived)
+    if (!row.archived && row.visibility === "private") {
+      if (row.lastSeq > (row.contextStart ?? 0))
+        items.push({
+          label: "从最新消息分叉",
+          icon: <GitBranch />,
+          onClick: () =>
+            void create({
+              sourceConversationId: row.id,
+              throughSeq: row.lastSeq,
+            }),
+        });
       items.push({
-        label: "新建子聊天",
+        label: "创建空白分叉",
         icon: <MessagesSquare />,
-        onClick: () => void create({ parentId: row.id }),
+        onClick: () => void create({ sourceConversationId: row.id }),
       });
-    if (row.lastSeq)
-      items.push({
-        label: "创建分支",
-        icon: <GitBranch />,
-        onClick: () =>
-          void create({
-            mode: "fork",
-            sourceConversationId: row.id,
-            throughSeq: row.lastSeq,
-          }),
-      });
-    if (row.lastSeq && !row.parentId && !row.archived)
-      items.push({
-        label: "创建子分支",
-        icon: <GitBranch />,
-        onClick: () =>
-          void create({
-            mode: "fork",
-            relation: "sub",
-            parentId: row.id,
-            sourceConversationId: row.id,
-            throughSeq: row.lastSeq,
-          }),
-      });
+    }
     if (row.id !== "main")
       items.push({
         label: row.pinned ? "取消置顶" : "置顶",
@@ -136,7 +119,7 @@ export function navigation(work: Workspace, toggle: () => void) {
 }
 
 function ChatTypeIcon({ row, sub }: { row: Item; sub: boolean }) {
-  if (row.forkFrom) return <GitBranch aria-hidden="true" />;
+  if (row.parentId) return <GitBranch aria-hidden="true" />;
   if (sub) return <Layers aria-hidden="true" />;
   return <MessageCircle aria-hidden="true" />;
 }
@@ -193,24 +176,28 @@ function NavRow({
           <ChatTypeIcon row={row} sub={sub} />
           <span className="truncate">
             {row.title}
-            {projectTitle && <small className="nav-project">{projectTitle}</small>}
+            {projectTitle && (
+              <small className="nav-project">{projectTitle}</small>
+            )}
           </span>
         </button>
         <div className="navrow-meta">
-          {row.pinned && (
-            <Pin className="nav-pin" aria-label="已置顶" />
+          {row.pinned && <Pin className="nav-pin" aria-label="已置顶" />}
+          {(unread || (collapsed && hiddenUnread)) && (
+            <i aria-label="有未读消息" />
           )}
-          {(unread || (collapsed && hiddenUnread)) && <i aria-label="有未读消息" />}
           {childCount > 0 && onToggleChildren && (
             <Button
               size="icon"
               variant="ghost"
               className="nav-collapse"
               aria-expanded={!collapsed}
-              aria-label={collapsed ? "展开子聊天" : "收起子聊天"}
+              aria-label={collapsed ? "展开分叉" : "收起分叉"}
               onClick={onToggleChildren}
             >
-              {collapsed && <span className="nav-child-count">{childCount}</span>}
+              {collapsed && (
+                <span className="nav-child-count">{childCount}</span>
+              )}
               <ChevronDown
                 className={collapsed ? "is-collapsed" : undefined}
                 aria-hidden="true"
@@ -299,11 +286,13 @@ function WorkspaceNav({
   }
 
   function entry(row: Item, sub = false) {
-    const kids = sub ? [] : (children.get(row.id) ?? []);
+    const kids = children.get(row.id) ?? [];
     const isCollapsed = !!collapsed[row.id];
     const hiddenUnread = kids.some((k) => k.lastSeq > (k.read || 0));
     const projectTitle =
-      row.projectId !== defaultProjectId ? projects.get(row.projectId) : undefined;
+      row.projectId !== defaultProjectId
+        ? projects.get(row.projectId)
+        : undefined;
 
     return (
       <div key={row.id} className="nav-branch">
@@ -317,7 +306,9 @@ function WorkspaceNav({
           childCount={kids.length}
           collapsed={isCollapsed}
           hiddenUnread={hiddenUnread}
-          onToggleChildren={kids.length ? () => toggleCollapsed(row.id) : undefined}
+          onToggleChildren={
+            kids.length ? () => toggleCollapsed(row.id) : undefined
+          }
           onOpen={() => openChat(row.id)}
         />
         {kids.length > 0 && !isCollapsed && (
@@ -431,9 +422,7 @@ function WorkspaceNav({
       </div>
       <div className="chatlist">
         {roots.map((row) => entry(row))}
-        {query && !roots.length && (
-          <p className="chat-empty">没有匹配的聊天</p>
-        )}
+        {query && !roots.length && <p className="chat-empty">没有匹配的聊天</p>}
         {query && (
           <Button
             className="search-history"

@@ -3,6 +3,7 @@ import { resolveSkill } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { automatedReply, canQueueAgent } from "../core/agent.ts";
 import { primaryRunContext } from "../execution/context.ts";
+import { dispatchTask, triggerFor } from "../tasks/triggers.ts";
 import { queueReport } from "../tasks/reports.ts";
 import type { Life } from "../core/life.ts";
 import { err } from "../core/problem.ts";
@@ -213,6 +214,7 @@ export async function fire(
           active,
           model,
           effort,
+          `${rule.id}:${path}`,
         );
       }
       return this.checkAction(
@@ -481,20 +483,9 @@ function queueAgent(
     );
     return;
   }
-  work.conversations.send(
-    conversationId,
-    {
-      text:
-        event.title && event.title !== text ? `${text} · ${event.title}` : text,
-      clientMessageId: id,
-    },
-    "automation",
-    {
-      cause: event.id,
-      correlationId: event.correlationId,
-      agent,
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-    },
-  );
+  dispatchTask(work,conversationId,{
+    ...triggerFor(s,event),goal:[text,event.note].filter(Boolean).join("\n"),
+    title:event.title,agent,model,effort,correlationId:event.correlationId,
+  });
+  work.scheduleDrain();
 }

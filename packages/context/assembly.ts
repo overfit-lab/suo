@@ -3,7 +3,7 @@ import { reportsFor } from "../tasks/reports.ts";
 import { readProfile } from "../storage/profile.ts";
 import { actionsFor } from "./actions.ts";
 import type { Store } from "../storage/index.ts";
-import { historyFor } from "./recap.ts";
+import { timelineRows, timelineEnd, timelineVersion } from "./timeline.ts";
 import {
   messageForAgent,
   taskTimes,
@@ -14,8 +14,7 @@ import { contextLimits } from "./limits.ts";
 import type { Conversations } from "../conversations/index.ts";
 import type { Item, Message } from "../contracts/index.ts";
 
-export const short = (text: string) =>
-  text.slice(0, contextLimits.shortText);
+export const short = (text: string) => text.slice(0, contextLimits.shortText);
 
 export function reference(this: Conversations, row: Message) {
   if (!row.meta.reference) return;
@@ -59,7 +58,6 @@ export function context(
   message: Message,
   fields?: string[],
   refs: string[] = [],
-  window?: number,
 ) {
   const include = (field: string) => !fields || fields.includes(field);
   const now = Date.now();
@@ -89,13 +87,14 @@ export function context(
         ? row.meta.runId
         : undefined,
   });
-  const prior = historyFor(
+  const through = timelineEnd(this.s, conversation.id);
+  const prior = timelineRows(
     this.s,
     message,
-    conversation.compactThrough || 0,
-    historyRow,
-    window,
+    through,
+    conversation.contextAfter,
   );
+  const history = prior.rows.map(historyRow);
   const attachments = Array.isArray(message.meta.files)
     ? message.meta.files.filter(
         (id: unknown): id is string => typeof id === "string",
@@ -126,21 +125,8 @@ export function context(
     reports: message.meta.taskReport
       ? reportsFor(this.s, conversation.id, message.meta.taskReport)
       : undefined,
-    actions: prior
-      ? actionsFor(this.s, conversation.id, prior.history)
-      : undefined,
-    seed: seed?.summary,
-    compact: Array.isArray(conversation.compact)
-      ? conversation.compact
-          .filter(
-            (row: unknown): row is Message =>
-              !!row &&
-              typeof row === "object" &&
-              "id" in row &&
-              typeof row.id === "string",
-          )
-          .map(info)
-      : undefined,
+    actions: actionsFor(this.s, conversation.id, history),
+    seed: seed?.text,
     commitments: !include("commitments")
       ? undefined
       : this.s
@@ -180,11 +166,13 @@ export function context(
     ...(include("memory") || refs.length
       ? this.memory.hot(conversation.id, refs)
       : {}),
-    history: prior?.history.map(({ runId, ...row }) => row),
-    timeline: prior?.timeline,
-    earlier: prior?.earlier,
-    omitted: prior?.omitted,
-    saveHistory: prior?.save,
+    history,
+    timeline: {
+      through,
+      revision: timelineVersion(this.s, conversation.id),
+      positions: prior.positions,
+    },
+    omitted: prior.omitted,
     quote: message.meta.replyTo
       ? info(this.s.msg(String(message.meta.replyTo)))
       : undefined,
@@ -212,8 +200,9 @@ export function context(
 }
 
 export type TurnContext = Partial<
-  Omit<ReturnType<typeof context>, "saveHistory" | "timeline">
+  Omit<ReturnType<typeof context>, "timeline">
 > & {
+  handoff?: string;
   previousGoal?: string;
   previousResult?: string;
   extra?: string[];

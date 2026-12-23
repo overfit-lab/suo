@@ -338,7 +338,7 @@ export function Settings(work: Workspace) {
               <SettingsGroup title="学习偏好">
                 <SettingRow
                   title="学习新做法"
-                  note="空闲时复盘对话、整理经验；程序技能提交时自动自测。允许学习时新版本立即生效，可回滚；先审核时等待批准。调用助手计入自动唤醒额度。"
+                  note="对话静默后整合记忆，空闲时提炼技能与规则；程序技能提交时自动自测。允许学习时新版本立即生效，可回滚；先审核时等待批准。调用助手计入自动唤醒额度。"
                 >
                   <Choice
                     label="学习新做法"

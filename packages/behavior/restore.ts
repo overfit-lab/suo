@@ -119,7 +119,11 @@ export function restoreTree(
 ) {
   const state = currentState(store, revision);
   const target = readTreeCommit(store.home, sha);
-  if (target.format < treeFormat) migrateLearning(target.root, seed());
+  if (target.format < treeFormat) {
+    const tombstones = new Set(target.tombstones);
+    migrateLearning(target.root, seed(), tombstones);
+    target.tombstones = [...tombstones];
+  }
   const root = target.root as unknown as Node;
   validateTree(root, "event", { entry: true });
   validateSkills(store, root);

@@ -1,5 +1,5 @@
 import { ensure } from "../../storage/index.ts";
-import { compactConversation } from "../../context/usage.ts";
+import { compactConversation } from "../compaction.ts";
 import type { ActionContext, ActionHandler } from "./types.ts";
 
 function conversationReference({
@@ -16,6 +16,7 @@ function conversationReference({
   ensure(
     !target.archived &&
       id !== conversationId &&
+      target.visibility === conversation.visibility &&
       message.conversationId === conversationId &&
       !message.meta.suppressed &&
       message.status === "done",
@@ -28,7 +29,7 @@ function conversationReference({
 }
 
 function conversationCompact({ core, conversationId }: ActionContext) {
-  return compactConversation(core.s, conversationId);
+  return compactConversation(core, conversationId);
 }
 
 export const conversationActions: Record<string, ActionHandler> = {

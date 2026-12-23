@@ -3,14 +3,15 @@ import type { Life } from "../core/life.ts";
 import { runtimeEvidence } from "../skills/evidence.ts";
 import { digest } from "../storage/index.ts";
 import { material } from "./review.ts";
+import { experiences } from "./curation.ts";
 import { eligible, type Job } from "./schedule.ts";
 import { visibleTurns } from "./state.ts";
 
 export function snapshot(work: Life, job: Job, report: Item) {
   const { s } = work;
   const { conversation, state } = job;
-  const dream = report.stage === "dreaming";
-  const turns = dream ? job.turns : job.reviewTurns;
+  const evolution = report.stage === "tree_evolution";
+  const turns = visibleTurns(s, conversation, report.sources);
   const messages = new Set(
     turns.flatMap(({ input, answer }) => [input.id, answer.id]),
   );
@@ -22,8 +23,15 @@ export function snapshot(work: Life, job: Job, report: Item) {
   const memories = readMemory();
   const stats = runtimeEvidence(s, conversation.id);
   const input =
-    report.backend && (!dream || turns.length >= 2 || memories.length >= 2)
-      ? material(work, conversation.id, turns, memories, dream, stats)
+    report.backend && turns.length >= (evolution ? 2 : 1)
+      ? material(
+          work,
+          conversation.id,
+          turns,
+          memories,
+          stats,
+          evolution ? experiences(state, report.sources).curated : undefined,
+        )
       : undefined;
 
   function valid(ref?: string) {
@@ -39,7 +47,7 @@ export function snapshot(work: Life, job: Job, report: Item) {
     )
       return false;
     if (ref && !messages.has(ref)) return true;
-    if (fingerprint !== digest(visibleTurns(s, state, current, report.sources)))
+    if (fingerprint !== digest(visibleTurns(s, current, report.sources)))
       return false;
     const revisions = new Map(
       readMemory().map((row) => [row.id, row.revision]),

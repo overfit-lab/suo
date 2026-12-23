@@ -34,7 +34,6 @@ export type Activity = {
     cacheWrite: number;
     cost: number;
     compactions: number;
-    recoveries: number;
     summaryRequests: number;
     requests: number;
   };

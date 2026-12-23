@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fixture, input } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
-import { backend, reply, failure, type Payload } from "./chatStream.ts";
+import { backend, reply, type Payload } from "./chatStream.ts";
 
 function conversation(ctx: TestContext) {
   const { core: initial, restart } = fixture(ctx);
@@ -143,7 +143,7 @@ test("ordinary project wording and short follow-ups retain the earlier decision 
   }
 });
 
-test("prior actions survive restart as bounded receipts without raw arguments, and disappear on rewind", async (ctx) => {
+test("native tool results survive restart, stay outside public chat, and disappear on rewind", async (ctx) => {
   const { reopen, send } = conversation(ctx);
   await send(
     "做份表格",
@@ -161,7 +161,7 @@ test("prior actions survive restart as bounded receipts without raw arguments, a
   const text = JSON.stringify(follow.messages.slice(1));
   assert.match(text, /artifact_create/);
   assert.ok(text.includes(file.id));
-  assert.doesNotMatch(text, /private-payload-512/);
+  assert.doesNotMatch(JSON.stringify(core.s.messages("main")), /private-payload-512/);
   const rows = core.s.messages("main");
   core.conversations.rewind("main", {
     mode: "rewind",
@@ -188,13 +188,12 @@ test("history, automation and chat notices never become elevated instructions", 
   assert.match(records, /Automation event.*自动任务Y/);
 });
 
-test("compacting live work keeps one current request, earlier summary and matched tool results", async (ctx) => {
+test("native tool turns keep one current request and matched results", async (ctx) => {
   const { send } = conversation(ctx);
   await send("要记得周三", reply("好的，周三。"));
   const { messages } = await send(
     "先查时间",
     reply([{ name: "time_get" }]),
-    failure(),
     reply("查完了"),
   );
   assert.equal(
@@ -203,8 +202,7 @@ test("compacting live work keeps one current request, earlier summary and matche
     1,
   );
   assert.equal(messages.filter((m) => m.role === "tool").length, 1);
-  assert.match(JSON.stringify(messages), /前情摘要/);
-  assert.doesNotMatch(JSON.stringify(messages), /要记得周三/);
+  assert.match(JSON.stringify(messages), /要记得周三/);
 });
 
 test("persona is stable across turns while memory, rule output and the current request remain contextual", async (ctx) => {
@@ -319,7 +317,7 @@ test("attachment pages preserve escaped text and give a usable continuation offs
       ]),
       reply("已读"),
     );
-    const page = JSON.parse(messages.find((m) => m.role === "tool")!.content);
+    const page = JSON.parse(messages.findLast((m) => m.role === "tool")!.content);
     assert.ok(page.content?.length);
     assert.ok(page.content.isWellFormed());
     restored += page.content;

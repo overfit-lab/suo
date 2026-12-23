@@ -64,7 +64,6 @@ test("same assistant resumes across restart while switching assistants rebuilds 
   assert.ok(firstAcp.history);
   assert.deepEqual(firstAcp.labels, ["标签甲", "标签乙", "标签丙", "标签丁"]);
 
-  // Changing permission without switching assistant preserves the ACP session.
   reopened.conversations.change("main", { permission: "ask" });
   const changed = JSON.parse((await turn(reopened, "codex", "继续")).text);
   assert.equal(changed.sessionId, firstAcp.sessionId);
@@ -86,6 +85,20 @@ test("same assistant resumes across restart while switching assistants rebuilds 
   assert.equal(reopened.s.all("runtimeSession").length, 1);
   assert.equal(reopened.s.all("runtimeSession")[0].backend, backend);
   assert.ok(requests.at(-1)!.messages.some((row) => row.content.endsWith("回到内置")));
+});
+
+test("ACP confirmation consumes handoff even when the agent returns no text", async (context) => {
+  const { core } = fixture(context);
+  connect(core);
+  await turn(core, "codex", "标签甲");
+  core.conversations.change("main", { backend: "claude" });
+  const { messageId } = core.conversations.send("main", input("已接收无正文"));
+  await core.turn(core.s.msg(messageId));
+  assert.equal(core.s.msg(messageId).status, "failed");
+  const runId = core.s.messages("main").at(-1)!.meta.runId;
+  assert.equal(core.s.need(runId).delivery, "accepted");
+  const next = JSON.parse((await turn(core, "claude", "继续")).text);
+  assert.equal(next.history, false);
 });
 
 for (const mode of ["load", "expired"])

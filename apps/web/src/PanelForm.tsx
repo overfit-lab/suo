@@ -45,6 +45,7 @@ export function PanelForm({
   agent,
   workers,
 }: PanelState & { onSaved?: () => void }) {
+  const [scheduledTask, setScheduledTask] = useState(false);
   const [access, setAccess] = useState("none");
   const defaultWorker = workers.includes(agent) ? agent : workers[0] || "";
   const [workerBackend, setWorkerBackend] = useState(defaultWorker);
@@ -92,6 +93,7 @@ export function PanelForm({
               spawnSubagents: false,
             },
             auto: args.auto === "on",
+            target: args.target,
             ...(workerBackend ? { backend: workerBackend } : {}),
             ...(workerModel ? { model: workerModel } : {}),
             ...(workerEffort ? { effort: workerEffort } : {}),
@@ -106,6 +108,7 @@ export function PanelForm({
         }
         set("");
         form.reset();
+        setScheduledTask(false);
         setAccess("none");
         setWorkerModel("");
         setWorkerEffort("");
@@ -154,7 +157,13 @@ export function PanelForm({
               <NativeSelectOption value="weekdays">工作日</NativeSelectOption>
               <NativeSelectOption value="weekly">每周</NativeSelectOption>
             </NativeSelect>
-            <NativeSelect aria-label="日程类型" name="scheduleKind">
+            <NativeSelect
+              aria-label="日程类型"
+              name="scheduleKind"
+              onChange={(event) =>
+                setScheduledTask(event.target.value === "task")
+              }
+            >
               <NativeSelectOption value="reminder">仅提醒</NativeSelectOption>
               <NativeSelectOption value="task">拉起助手执行</NativeSelectOption>
             </NativeSelect>
@@ -174,6 +183,18 @@ export function PanelForm({
           </Collapsible>
         </>
       )}
+      {chat.visibility === "private" &&
+        (panel === "tasks" || (panel === "calendar" && scheduledTask)) && (
+          <Label>
+            目标对话
+            <NativeSelect name="target" aria-label="目标对话">
+              <NativeSelectOption value="current">
+                在当前对话执行
+              </NativeSelectOption>
+              <NativeSelectOption value="new">新建对话执行</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+        )}
       {panel === "tasks" && (
         <Label>
           任务目标

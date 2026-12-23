@@ -1,13 +1,29 @@
 import { entries } from "../behavior/root.ts";
 import type { Item } from "../contracts/index.ts";
+import type { Stage } from "../contracts/learning.ts";
+import { experiences } from "./curation.ts";
 import type { Life } from "../core/life.ts";
 import { outstanding } from "./batches.ts";
 import { learningStateId } from "./identity.ts";
 import { permitted } from "./review.ts";
-import { sources, visibleTurns, writable } from "./state.ts";
+import { sources, visibleRunIds, writable } from "./state.ts";
 
-export type Stage = "quiet_review" | "dreaming";
 export type Job = NonNullable<ReturnType<typeof prepare>>;
+
+function elapsed(now: number, since: number) {
+  return Math.max(0, now - since) / 1000;
+}
+
+export function idleSeconds(work: Life, now: number) {
+  const last = work.s.db
+    .prepare(
+      `SELECT max(CASE kind WHEN 'conversation' THEN json_extract(payload,'$.activity')
+      ELSE json_extract(payload,'$.settledAt') END) AS activity
+     FROM items WHERE kind IN ('conversation','learningState')`,
+    )
+    .get();
+  return elapsed(now, Number(last?.activity ?? now));
+}
 
 export function eligible(work: Life, conversation: Item, project: string) {
   const { s } = work;
@@ -24,7 +40,7 @@ export function prepare(
   work: Life,
   now: number,
   state: Item,
-  reviewOnly = false,
+  idle = idleSeconds(work, now),
 ) {
   const { s } = work;
   const conversation = s.get(state.conversationId);
@@ -53,21 +69,29 @@ export function prepare(
     };
   };
   const memory = sources(s, conversation.id, now).includes("memory");
-  const turns = visibleTurns(s, state, conversation);
-  const reviewTurns = visibleTurns(s, state, conversation, state.reviewRuns);
+  const runs: string[] = state.runs ?? [];
+  const reviewRuns: string[] = state.reviewRuns ?? [];
+  const candidates = new Set([...runs, ...reviewRuns]);
+  const visible = new Set(visibleRunIds(s, conversation, [...candidates]));
+  const turnIds = runs.filter((id) => visible.has(id));
+  const reviewIds = reviewRuns.filter((id) => visible.has(id));
   const pressure =
     memory && state.changes.length
       ? work.memory.pressure(conversation.id, state.changes)
       : undefined;
   const pendingReview =
-    reviewTurns.length > 0 && (state.quiet_review?.at ?? 0) <= now;
-  const review = pendingReview ? select("quiet_review") : undefined;
-  const dreamAvailable =
-    !reviewOnly &&
-    (turns.length > 0 || !!pressure?.count) &&
-    (state.dreaming?.at ?? 0) <= now &&
-    (state.dreaming?.attempts ?? 0) < 2 &&
-    !active.some((row) => row.stage === "dreaming");
+    memory &&
+    (reviewIds.length > 0 || !!pressure?.count) &&
+    (state.memory_consolidation?.at ?? 0) <= now;
+  const review =
+    pendingReview && reviewIds.length
+      ? select("memory_consolidation")
+      : undefined;
+  const evolutionAvailable =
+    turnIds.length > 0 &&
+    (state.tree_evolution?.at ?? 0) <= now &&
+    (state.tree_evolution?.attempts ?? 0) < 2 &&
+    !active.some((row) => row.stage === "tree_evolution");
   const exclude = new Set(
     nodes
       .filter((node) => conversation.id !== "main" && node.rule)
@@ -76,30 +100,38 @@ export function prepare(
   const learning = {
     allowed: true,
     pendingReview,
-    dreamAvailable,
+    evolutionAvailable,
     chatBusy: work.live.has(conversation.id),
-    reviewAvailable: !!review?.backend,
-    quietSeconds:
+    reviewAvailable: !reviewIds.length || !!review?.backend,
+    uncurated: experiences(state, turnIds).pending.length,
+    sinceCuration: elapsed(now, state.curatedAt ?? 0),
+    idleSeconds: idle,
+    quietSeconds: elapsed(
+      now,
       Math.max(
-        0,
-        now - Math.max(state.settledAt ?? 0, conversation.activity ?? 0),
-      ) / 1000,
-    reviewTurns: reviewTurns.length,
-    turns: turns.length,
+        state.settledAt ?? 0,
+        state.changedAt ?? 0,
+        conversation.activity ?? 0,
+      ),
+    ),
+    reviewTurns: reviewIds.length,
+    turns: turnIds.length,
     memories: pressure?.count ?? 0,
     pressure: (pressure?.pressure ?? 0) * 100,
   };
   return {
     conversation,
     state,
-    turns,
-    reviewTurns,
+    turnIds,
+    reviewIds,
     memory,
     exclude,
     facts: { busy: busy(work), learning },
     limits: definition.limits,
     select: (stage: Stage) =>
-      stage === "quiet_review" && review ? review : select(stage),
+      stage === "memory_consolidation"
+        ? (review ?? { backend: "", model: undefined, effort: undefined })
+        : select(stage),
   };
 }
 
@@ -112,15 +144,18 @@ function busy(work: Life) {
   );
 }
 
-export function idleFacts(work: Life, conversationId: string) {
+export function idleFacts(work: Life, conversation: Item, idle: number) {
   return {
     busy: busy(work),
     learning: {
       allowed: false,
-      chatBusy: work.live.has(conversationId),
+      chatBusy: work.live.has(conversation.id),
       pendingReview: false,
       reviewAvailable: false,
-      dreamAvailable: false,
+      evolutionAvailable: false,
+      uncurated: 0,
+      sinceCuration: 0,
+      idleSeconds: idle,
       quietSeconds: 0,
       reviewTurns: 0,
       turns: 0,
@@ -137,6 +172,6 @@ export function learningFacts(work: Life, now: number, conversationId: string) {
   );
   return (
     (state && prepare(work, now, state)?.facts) ??
-    idleFacts(work, conversationId)
+    idleFacts(work, conversation, idleSeconds(work, now))
   );
 }

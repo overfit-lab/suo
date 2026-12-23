@@ -65,7 +65,6 @@ export class Budget {
     tools: 0,
     summaryRequests: 0,
     compactions: 0,
-    recoveries: 0,
     input: 0,
     output: 0,
     cacheRead: 0,
@@ -114,8 +113,7 @@ export class Budget {
     this.store.patch(this.id, { tools: ++this.usage.tools });
   }
 
-  compact(recovery: boolean) {
-    if (recovery) this.usage.recoveries++;
+  compact() {
     this.usage.compactions++;
     this.store.patch(this.id, this.usage);
   }
@@ -178,7 +176,7 @@ export class Budget {
       ...(validUsed !== undefined ? { contextTokens: validUsed } : {}),
       ...(validWindow !== undefined ? { contextWindow: validWindow } : {}),
     });
-    if (this.lane === "background") return;
+    if (this.lane !== "interactive") return;
     const current = this.store.get(this.conversationId);
     if (!current) return;
     const previous = current.contextUsage as

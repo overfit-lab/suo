@@ -82,6 +82,7 @@ export async function runWorker(work: Life, task: Item) {
       "run",
       {
         role: "worker",
+        triggerId: attemptId,
         conversationId: task.conversationId,
         taskId: task.id,
         attemptId,
@@ -104,6 +105,17 @@ export async function runWorker(work: Life, task: Item) {
   const lifecycle = RunLifecycle.register(work, {
     runId,
     conversationId: task.conversationId,
+    live: task.target === "new",
+    stream:
+      task.target === "new"
+        ? {
+            id: runId,
+            conversationId: task.conversationId,
+            text: "",
+            parts: [],
+            afterSeq: s.need(task.conversationId).lastSeq,
+          }
+        : undefined,
   });
   const ctrl = lifecycle.controller;
   const outputs: AttemptOutput[] = [];
@@ -182,7 +194,11 @@ export async function runWorker(work: Life, task: Item) {
       if (latestTask.goal.length > (latestTask.receivedLength ?? 0)) {
         const previousResult = question || delivery;
         s.tx(() => {
-          s.patch(runId, { status: "completed", result: previousResult, artifacts: files });
+          s.patch(runId, {
+            status: "completed",
+            result: previousResult,
+            artifacts: files,
+          });
           s.patch(attemptId, {
             status: "completed",
             result: previousResult,
@@ -288,7 +304,13 @@ async function workerTurn(
     shared: false,
     source: "worker",
   };
-  const budget = new Budget(s, runId, task.conversationId, "background", task.id);
+  const budget = new Budget(
+    s,
+    runId,
+    task.conversationId,
+    "background",
+    task.id,
+  );
   let outcome: WorkerOutcome = {};
   const subagents = new Subagents(work, runContext, {
     depth: task.depth ?? 0,
@@ -410,8 +432,7 @@ async function workerTurn(
   }
   await subagents.close();
   const text = outcome.submission?.summary || output;
-  const generated =
-    outcome.submission?.files ?? generatedFiles(s, task, runId);
+  const generated = outcome.submission?.files ?? generatedFiles(s, task, runId);
   return {
     text,
     files: generated,

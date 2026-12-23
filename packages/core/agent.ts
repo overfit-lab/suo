@@ -5,18 +5,23 @@ import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
 import { Subagents } from "../execution/subagents.ts";
 import {
-  createPrimaryRun,
   replyPart,
   requestModelTurn,
   type RunStream,
-  waitForConversationTurn,
+  waitForStoreEvent,
 } from "../execution/runs.ts";
-import { conversationSession } from "../runtimes/session.ts";
+import { conversationSession } from "../runtimes/conversationSession.ts";
 import { defaultPermission, isReadOnly } from "../contracts/permissions.ts";
 import { nativePermission } from "../policy/native.ts";
 import { blackboard } from "../autonomy/index.ts";
 import { Budget } from "./budget.ts";
-import { enqueue, type AgentEvent } from "../events/index.ts";
+import {
+  dispatchTask,
+  triggerFor,
+  cancelTriggeredRun,
+  returnResult,
+} from "../tasks/triggers.ts";
+import { type AgentEvent } from "../events/index.ts";
 import type { Life } from "./life.ts";
 import { registry } from "../tools/index.ts";
 import { turnWorkspace } from "../tools/guidance.ts";
@@ -25,18 +30,23 @@ import type { RunContext } from "../contracts/run.ts";
 import { replySeparator } from "../contracts/events.ts";
 import { ensure } from "../storage/index.ts";
 
-export function canQueueAgent(work: Life, conversationId: string, agent?: string) {
+export function canQueueAgent(
+  work: Life,
+  conversationId: string,
+  agent?: string,
+) {
   const conversation = work.s.need(conversationId, "conversation");
   if (conversation.archived) return false;
   if (agent) return capabilities(agent).background;
-  return !!capabilities(
-    conversation.backend || work.s.prefs()["agent.default"],
-  ).background;
+  return !!capabilities(conversation.backend || work.s.prefs()["agent.default"])
+    .background;
 }
 
 export function replyScope(work: Life, message: Message) {
   const conversation = work.s.need(message.conversationId, "conversation");
-  const resolved = resolveConversationModel(work.s.prefs(), conversation);
+  const resolved =
+    message.meta.target ??
+    resolveConversationModel(work.s.prefs(), conversation);
   return {
     conversation,
     message,
@@ -66,11 +76,10 @@ export async function agentReply(
   const conversation = s.need(message.conversationId, "conversation");
   const interactive = isUserSource(message.source);
   const isolated = !!options.isolated;
-  const resolved = resolveConversationModel(
-    s.prefs(),
-    conversation,
-    options.backend,
-  );
+  const resolved =
+    message.meta.target?.backend === options.backend
+      ? message.meta.target
+      : resolveConversationModel(s.prefs(), conversation, options.backend);
   const backend = resolved.backend;
   const model = options.model ?? resolved.model;
   const effort = options.effort ?? resolved.effort;
@@ -84,7 +93,11 @@ export async function agentReply(
     s.inbox(conversation.id, "需要处理", message.text);
     return;
   }
-  s.patch(run.id, { backend, model: model ?? undefined, effort: effort ?? undefined });
+  s.patch(run.id, {
+    backend,
+    model: model ?? undefined,
+    effort: effort ?? undefined,
+  });
   const budget = new Budget(
     s,
     run.id,
@@ -99,9 +112,9 @@ export async function agentReply(
   const subagents = new Subagents(work, runContext, {
     depth: 0,
     modelCarrier: {
-      backend: conversation.backend ?? backend,
-      model: conversation.model ?? model,
-      effort: conversation.effort ?? effort,
+      backend,
+      model,
+      effort,
     },
   });
   const tools = registry(work, runContext, signal, {
@@ -118,11 +131,10 @@ export async function agentReply(
     },
     tools,
   );
-  const { saveHistory, timeline, ...assembled } = work.conversations.context(
+  const { timeline, ...assembled } = work.conversations.context(
     message,
     decision.fields,
     decision.injectMemories,
-    work.runtime.window(backend),
   );
   const workspaceContext = await turnWorkspace(work, runContext, signal);
   const context = {
@@ -145,7 +157,7 @@ export async function agentReply(
     },
   });
   const session =
-    interactive && timeline && !isolated
+    interactive && !isolated
       ? conversationSession(
           s,
           message,
@@ -156,6 +168,7 @@ export async function agentReply(
           decision.fields,
           work.runtime.scope(backend),
           timeline,
+          run.id,
         )
       : undefined;
   try {
@@ -164,7 +177,6 @@ export async function agentReply(
       session: session?.binding,
       runId: run.id,
       budget,
-      saveHistory,
       onSteer:
         interactive && !isolated
           ? (handler) => {
@@ -181,7 +193,7 @@ export async function agentReply(
       allowWeb: runContext.capability.web,
       codemode: interactive && runContext.capability.writeIdentity,
       input: message.text || "Please check the attachment",
-      context,
+      context: session?.context ?? context,
       tools,
       signal,
       permission: nativePermission(work, runContext, signal),
@@ -209,6 +221,7 @@ export async function agentReply(
       requestModelTurn(budget, backend);
       firstChunk = true;
       output = await work.runtime.run(request);
+      session?.binding.accepted?.();
       signal.throwIfAborted();
       if (!subagents.outstanding.length) break;
       if (stream.text) replyPrefix = stream.text + replySeparator;
@@ -242,27 +255,22 @@ export async function agentReply(
         backend,
       );
       s.patch(run.id, { response: response.id });
-      session?.commit(response.seq, run.id);
-      const parentConversationId =
-        conversation.originConversationId ?? conversation.parentId;
-      if (parentConversationId && message.source === "delegate")
-        enqueue(s, String(parentConversationId), {
-          kind: "conversation.replied",
-          id: response.id,
-          source: "delegate",
-          title: conversation.title,
-          notice: {
-            title: conversation.title,
-            body: output.slice(0, 320),
-            links: [
-              {
-                kind: "conversation",
-                conversationId: conversation.id,
-                label: "前往对话",
-              },
-            ],
-          },
-        });
+      session?.commit(response.id);
+      const parent = message.meta.returnTo;
+      if (
+        parent &&
+        message.source === "delegate" &&
+        s.get(parent.id)?.permission === parent.permission
+      )
+        returnResult(
+          s,
+          parent.id,
+          conversation.id,
+          response.id,
+          conversation.title,
+          output,
+          parent.historyRevision,
+        );
       return response;
     });
   } finally {
@@ -281,68 +289,34 @@ export async function automatedReply(
   signal: AbortSignal,
   model?: string,
   effort?: string,
+  ruleId?: string,
 ) {
-  const { s } = work;
-  const conversation = s.need(conversationId, "conversation");
-  const backend =
-    agent ?? conversation.backend ?? s.prefs()["agent.default"];
+  signal.throwIfAborted();
   ensure(
-    canQueueAgent(work, conversationId, backend),
+    canQueueAgent(work, conversationId, agent),
     "Choose an assistant that supports background runs for automation",
   );
-  const message = s.add(
-    conversationId,
-    "user",
-    text,
-    {
-      cause: event.id,
-      correlationId: event.correlationId,
-      agent,
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-    },
-    "automation",
-    "pending",
-  );
-  const { run, context: runContext, lifecycle, stream } = createPrimaryRun(
-    work,
-    { message, backend, model, effort, status: "queued", live: false },
-  );
-  const abortFromExternal = () => lifecycle.controller.abort(signal.reason);
-  if (signal.aborted) abortFromExternal();
-  else signal.addEventListener("abort", abortFromExternal, { once: true });
-  try {
-    while (true) {
-      await waitForConversationTurn(work, conversationId, lifecycle.signal);
-      lifecycle.signal.throwIfAborted();
-      if (lifecycle.claim()) break;
+  const run = dispatchTask(work, conversationId, {
+    ...triggerFor(work.s, event, ruleId),
+    goal: text,
+    agent,
+    model,
+    effort,
+    correlationId: event.correlationId,
+  });
+  work.scheduleDrain();
+  while (true) {
+    const current = work.s.need(run.id, "run");
+    if (signal.aborted) {
+      cancelTriggeredRun(work, run.id);
+      signal.throwIfAborted();
     }
-    await work.checkAction(
-      runContext,
-      "agent_run",
-      { source: event.source, event: event.kind, agent },
-      lifecycle.signal,
-      { effect: "read" },
+    if (current.status === "completed") return current.result;
+    if (current.status === "cancelled") return;
+    ensure(
+      ["running", "queued"].includes(current.status),
+      current.error || "任务需要确认",
     );
-    lifecycle.signal.throwIfAborted();
-    const response = await agentReply(
-      work,
-      message,
-      run,
-      runContext,
-      lifecycle.signal,
-      stream,
-      { backend, model, effort },
-    );
-    lifecycle.signal.throwIfAborted();
-    lifecycle.complete(response?.id);
-    return response?.text;
-  } catch (error) {
-    lifecycle.fail(error);
-    if (lifecycle.signal.aborted && !signal.aborted) return;
-    throw error;
-  } finally {
-    signal.removeEventListener("abort", abortFromExternal);
-    lifecycle.cleanup();
+    await waitForStoreEvent(work.s, signal);
   }
 }

@@ -42,6 +42,7 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
   }
 
   switch (kind) {
+    case "compaction":
     case "message":
       return [messageKey];
     case "operation":
@@ -128,7 +129,6 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
     case "sleep":
     case "session":
     case "delivery":
-    case "conversationSeed":
       return [];
     default:
       return ALL_QUERY_KEYS;

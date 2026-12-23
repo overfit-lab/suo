@@ -1,7 +1,6 @@
-import { contextLimits } from "../context/limits.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
-import { digest, type Store } from "../storage/index.ts";
+import { type Store } from "../storage/index.ts";
 
 export interface ConversationHistoryPort {
   busy(conversationId: string): boolean;
@@ -18,7 +17,11 @@ export function conversationHistoryPort(s: Store): ConversationHistoryPort {
         .get(conversationId);
       return (
         !!pending ||
-        s.all("approval", conversationId).some((row) => row.status === "pending")
+        s.byStatus("compaction", "running", conversationId).length > 0 ||
+        s.byStatus("compaction", "queued", conversationId).length > 0 ||
+        s
+          .all("approval", conversationId)
+          .some((row) => row.status === "pending")
       );
     },
     deleteAfter(conversationId, through) {
@@ -29,9 +32,7 @@ export function conversationHistoryPort(s: Store): ConversationHistoryPort {
         .all(conversationId, through);
       return new Set(
         rows.map((row) =>
-          row && typeof row === "object" && "id" in row
-            ? String(row.id)
-            : "",
+          row && typeof row === "object" && "id" in row ? String(row.id) : "",
         ),
       );
     },
@@ -63,9 +64,7 @@ export function trimHistory(
     const messageId = taskMessageId(task);
     if (!messageId || !removed.has(messageId)) continue;
     const origin: TaskOrigin =
-      task.origin && typeof task.origin === "object"
-        ? { ...task.origin }
-        : {};
+      task.origin && typeof task.origin === "object" ? { ...task.origin } : {};
     origin.messageId = null;
     s.patch(task.id, { origin });
   }
@@ -76,43 +75,11 @@ export function trimHistory(
     read: Math.min(through, conversation.read || 0),
     preview: last?.text.slice(0, 96) || "",
     activity: Date.now(),
-    ...(conversation.compactThrough > through
-      ? { compact: [], compactThrough: 0 }
-      : {}),
+    contextUsage: null,
     ...(removed.has(conversation.titleSource)
       ? { title: "新对话", named: false, titleSource: null }
       : {}),
   });
   s.emit("message.rewound", id, anchor.id);
   return removed;
-}
-
-/** Conversation-domain compaction; keeps mutations out of context usage accounting. */
-export function compactConversation(s: Store, conversationId: string) {
-  const conversation = s.need(conversationId, "conversation");
-  const history = s.messages(
-    conversationId,
-    Number.MAX_SAFE_INTEGER,
-    contextLimits.compactWindow,
-  );
-  const snapshot = history
-    .filter((message) => !message.meta.suppressed && message.status === "done")
-    .slice(-contextLimits.compactSnapshot)
-    .map((message) => ({
-      ...message,
-      text: message.text.slice(0, contextLimits.compactTextChars),
-      meta: {},
-    }));
-  const recapKey = "recap_" + digest([conversationId, "all"]);
-  if (s.get(recapKey)) s.del(recapKey);
-  s.patch(conversationId, {
-    compact: snapshot,
-    compactThrough: conversation.lastSeq || 0,
-    contextUsage: null,
-  });
-  invalidateSessions(s, conversationId);
-  return {
-    count: snapshot.length,
-    message: `已保留 ${snapshot.length} 条近期记录摘要。原文仍可搜索。`,
-  };
 }

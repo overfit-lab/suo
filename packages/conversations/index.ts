@@ -7,7 +7,11 @@ import {
   type Item,
   type Message,
 } from "../contracts/index.ts";
-import { defaultPermission, permissionValues } from "../contracts/permissions.ts";
+import {
+  defaultPermission,
+  isReadOnly,
+  permissionValues,
+} from "../contracts/permissions.ts";
 import { defaultProjectId } from "../contracts/project.ts";
 import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
@@ -16,7 +20,9 @@ import type { Memory } from "../memory/index.ts";
 import type { Workspaces } from "../workspaces/index.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
 import { Store, ensure, uid } from "../storage/index.ts";
-import { context, reference, short } from "../context/assembly.ts";
+import { resolveConversationModel } from "../context/modelSettings.ts";
+import { forkContext, forkPoint } from "./fork.ts";
+import { context, reference } from "../context/assembly.ts";
 import { rewind, trimHistory } from "../context/history.ts";
 
 export function sanitize(row: Item): Item {
@@ -32,14 +38,6 @@ export function sanitize(row: Item): Item {
     ...publicFields
   } = row;
   return publicFields;
-}
-
-function forkSummary(s: Store, sourceConversationId: string, throughSeq: number) {
-  return s
-    .messages(sourceConversationId, throughSeq + 1, 24)
-    .filter((row) => row.status === "done" && !row.meta.suppressed)
-    .map((row) => `${row.role === "user" ? "User" : "Assistant"}: ${short(row.text)}`)
-    .join("\n\n");
 }
 
 export class Conversations {
@@ -60,15 +58,15 @@ export class Conversations {
 
   private ensureMain(project: Item): Item {
     const workspace =
-      (project.workspaceId ? this.workspaces.get(String(project.workspaceId)) : undefined) ??
-      this.workspaces.ensureShared(project);
+      (project.workspaceId
+        ? this.workspaces.get(String(project.workspaceId))
+        : undefined) ?? this.workspaces.ensureShared(project);
     const existing = this.s.get("main");
     if (!existing) {
       const main = this.s.put(
         "conversation",
         {
           title: "主对话",
-          kind: "main",
           named: true,
           projectId: defaultProjectId,
           workspaceMode: "shared",
@@ -90,13 +88,11 @@ export class Conversations {
       return main;
     }
     const corrected = {
-      kind: "main",
       projectId: defaultProjectId,
       workspaceMode: "shared",
       workspaceId: workspace.id,
     };
     if (
-      existing.kind !== "main" ||
       existing.projectId !== defaultProjectId ||
       existing.workspaceId !== workspace.id
     ) {
@@ -111,18 +107,16 @@ export class Conversations {
 
   new(input: unknown, by = "owner"): Item {
     const opts = createConversation.parse(input);
-    let parent: Item | undefined;
-    if (opts.parentId) {
-      parent = this.s.need(opts.parentId, "conversation");
-      ensure(!parent.archived, "The parent conversation is archived", 409);
-    }
     const source = opts.forkFrom
       ? this.s.need(opts.forkFrom.conversationId, "conversation")
       : undefined;
-    const projectId =
-      opts.projectId ?? parent?.projectId ?? source?.projectId ?? defaultProjectId;
+    const projectId = opts.projectId ?? source?.projectId ?? defaultProjectId;
     const project = this.s.need(projectId, "project");
-    ensure(project.binding && project.directory, "Select a connected project", 409);
+    ensure(
+      project.binding && project.directory,
+      "Select a connected project",
+      409,
+    );
     ensure(
       opts.workspaceMode !== "isolated" || project.projectKind !== "ssh",
       "Isolated workspaces are available for local projects",
@@ -135,31 +129,26 @@ export class Conversations {
         409,
       );
       ensure(
-        opts.forkFrom.throughSeq <= (source.lastSeq || 0),
-        "Invalid branch starting point",
+        source.visibility === "private",
+        "请选择私人对话作为分叉来源",
+        403,
       );
     }
     const id = uid("conversation");
     return this.s.tx(() => {
       const shared = this.workspaces.ensureShared(project);
-      const workspace =
-        opts.workspaceMode === "isolated"
-          ? undefined
-          : shared;
+      const workspace = opts.workspaceMode === "isolated" ? undefined : shared;
       const conversation = this.s.put(
         "conversation",
         {
-          title:
-            opts.title ||
-            (source ? `分支 · ${source.title}` : parent ? "新建子对话" : "新对话"),
-          kind: "work",
+          title: opts.title || (source ? `分叉 · ${source.title}` : "新对话"),
           named: !!opts.title,
           projectId: project.id,
           workspaceMode: opts.workspaceMode,
           workspaceId: workspace?.id,
-          parentId: opts.parentId,
+          parentId: source?.id,
           visibility: "private",
-          permission: defaultPermission,
+          permission: source?.permission ?? defaultPermission,
           archived: false,
           pinned: false,
           lastSeq: 0,
@@ -169,7 +158,10 @@ export class Conversations {
           historyRevision: 0,
           agentRevision: 0,
           ...(opts.backend ? { backend: opts.backend } : {}),
-          ...(opts.forkFrom ? { forkFrom: opts.forkFrom } : {}),
+          forkPoint:
+            source && opts.forkFrom
+              ? forkPoint(this.s, source, opts.forkFrom)
+              : undefined,
           by,
         },
         id,
@@ -181,24 +173,6 @@ export class Conversations {
           shared,
         );
         this.s.patchQuiet(id, { workspaceId: isolated.id });
-      }
-      if (source) {
-        const seed = this.s.put(
-          "conversationSeed",
-          {
-            conversationId: id,
-            sourceConversationId: source.id,
-            throughSeq: opts.forkFrom!.throughSeq,
-            summary: forkSummary(
-              this.s,
-              source.id,
-              opts.forkFrom!.throughSeq,
-            ),
-            sourceTitle: source.title,
-          },
-          "seed_" + id,
-        );
-        this.s.patchQuiet(id, { seedId: seed.id });
       }
       return this.s.need(id, "conversation");
     });
@@ -236,14 +210,14 @@ export class Conversations {
       !(id === "main" && changes.archived),
       "The main conversation cannot be archived",
     );
-    const switchedModel =
-      ("backend" in changes && changes.backend !== conversation.backend) ||
-      ("model" in changes && changes.model !== conversation.model);
+    const scopeChanged =
+      "permission" in changes &&
+      isReadOnly(changes.permission) !== isReadOnly(conversation.permission);
     const updated = this.s.patch(
       id,
       {
         ...changes,
-        ...(switchedModel ? { contextUsage: null } : {}),
+        ...(scopeChanged ? { contextUsage: null } : {}),
         ...(keys.some((key) => agentFields.includes(key))
           ? { agentRevision: (conversation.agentRevision ?? 0) + 1 }
           : {}),
@@ -251,7 +225,7 @@ export class Conversations {
       },
       expectedRevision,
     );
-    if (updated.archived || switchedModel) invalidateSessions(this.s, id);
+    if (updated.archived || scopeChanged) invalidateSessions(this.s, id);
     return updated;
   }
 
@@ -266,6 +240,7 @@ export class Conversations {
         !this.s
           .all("run", id)
           .some((run) => ["queued", "running"].includes(String(run.status))) &&
+        !this.s.byStatus("compaction", "running", id).length &&
         !this.s
           .all("approval", id)
           .some((approval) => approval.status === "pending") &&
@@ -283,7 +258,13 @@ export class Conversations {
     const runIds = this.s.all("run", id).map((run) => run.id);
     this.s.tx(() => {
       for (const row of this.s.all("conversation")) {
-        if (row.parentId === id) this.s.patch(row.id, { parentId: null });
+        if (row.parentId === id) {
+          invalidateSessions(this.s, row.id);
+          this.s.patch(row.id, {
+            parentId: null,
+            forkPoint: null,
+          });
+        }
       }
       if (conversation.workspaceId && conversation.workspaceMode === "isolated")
         this.workspaces.release(conversation.workspaceId);
@@ -300,11 +281,8 @@ export class Conversations {
     for (const file of files) rmSync(this.path(file.id), { force: true });
   }
 
-  seed(id: string): Item | undefined {
-    const conversation = this.s.get(id);
-    return conversation?.seedId
-      ? this.s.get(String(conversation.seedId))
-      : undefined;
+  seed(id: string) {
+    return forkContext(this.s, this.s.need(id, "conversation"));
   }
 
   workspace(id: string): WorkspaceRef {
@@ -373,12 +351,24 @@ export class Conversations {
     id: string,
     input: unknown,
     source = "web",
-    origin?: { cause: string; correlationId?: string; agent?: string },
+    origin?: {
+      cause: string;
+      correlationId?: string;
+      agent?: string;
+      model?: string;
+      effort?: string;
+      taskId?: string;
+      runId?: string;
+    },
   ) {
     const body = postMessage.parse(input);
     return this.s.once("msg:" + id + ":" + body.clientMessageId, body, () => {
       const conversation = this.s.need(id, "conversation");
-      ensure(!conversation.archived, "Restore the archived conversation first", 409);
+      ensure(
+        !conversation.archived,
+        "Restore the archived conversation first",
+        409,
+      );
       ensure(
         body.historyRevision === undefined ||
           body.historyRevision === (conversation.historyRevision || 0),
@@ -395,11 +385,29 @@ export class Conversations {
           this.s.need(file, "file").conversationId === id,
           "Attachment does not belong to this conversation",
         );
+      const target = resolveConversationModel(
+        this.s.prefs(),
+        conversation,
+        origin?.agent,
+      );
+      const parentId = conversation.parentId;
+      const parent =
+        source === "delegate" && parentId ? this.s.get(parentId) : undefined;
       const message = this.s.add(
         id,
         "user",
         body.text,
         {
+          target: {
+            ...target,
+            model: origin?.model ?? target.model,
+            effort: origin?.effort ?? target.effort,
+          },
+          returnTo: parent && {
+            id: parent.id,
+            historyRevision: parent.historyRevision,
+            permission: parent.permission,
+          },
           files: body.attachmentIds,
           replyTo: body.replyTo,
           clientMessageId: body.clientMessageId,

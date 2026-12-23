@@ -3,12 +3,15 @@ import { setImmediate as yieldToForeground } from "node:timers/promises";
 import { clockTick } from "../behavior/clock.ts";
 import type { Cycle } from "../behavior/execute.ts";
 import type { Item } from "../contracts/index.ts";
+import type { Stage } from "../contracts/learning.ts";
 import { Budget } from "../core/budget.ts";
 import type { Life } from "../core/life.ts";
 import { ensure } from "../storage/index.ts";
 import { claim, restoreBatch } from "./batches.ts";
 import { distill } from "./compiler.ts";
-import { consolidate } from "./consolidate.ts";
+import { consolidate, consolidateMemories } from "./consolidate.ts";
+import { curate } from "./curation.ts";
+import { learningStateId } from "./identity.ts";
 import {
   outcomes,
   parseReview,
@@ -16,7 +19,12 @@ import {
   reviewPrompt,
   type Outcomes,
 } from "./review.ts";
-import { idleFacts, prepare, type Job, type Stage } from "./schedule.ts";
+import {
+  idleFacts,
+  idleSeconds,
+  prepare,
+  type Job,
+} from "./schedule.ts";
 import { snapshot } from "./snapshot.ts";
 import { visibleTurns } from "./state.ts";
 
@@ -40,7 +48,7 @@ function summarize(result: Outcomes) {
   );
 }
 
-function learning(work: Life, job: Job): Cycle {
+function learning(work: Life, job: Job, now: number): Cycle {
   const { s, maintenance } = work;
   const { conversation, state } = job;
   const controller = new AbortController();
@@ -53,7 +61,7 @@ function learning(work: Life, job: Job): Cycle {
 
   const review = (stage: Stage, active: AbortSignal) => {
     ensure(!report, "请选择一项学习任务");
-    const dream = stage === "dreaming";
+    const evolution = stage === "tree_evolution";
     const { backend, model, effort } = job.select(stage);
     const row = claim(s, job, stage, backend);
     report = row;
@@ -83,13 +91,13 @@ function learning(work: Life, job: Job): Cycle {
               runId: row.id,
               budget: new Budget(s, row.id, conversation.id, "autonomous"),
               selection: { model, effort, permission: "plan" },
-              instruction: reviewPrompt(dream),
+              instruction: reviewPrompt(evolution),
               input: JSON.stringify(input),
             }),
           ]);
-          proposals = parseReview(response);
+          proposals = parseReview(response, evolution);
         } catch (error) {
-          if (!dream || signal.aborted) throw error;
+          if (!evolution || signal.aborted) throw error;
           incomplete = true;
         } finally {
           listener[Symbol.dispose]();
@@ -113,15 +121,11 @@ function learning(work: Life, job: Job): Cycle {
       signal.throwIfAborted();
       commit = () => {
         apply?.();
-        if (!dream) return;
-        consolidate(work, conversation.id, memories, result, stats);
+        if (!evolution)
+          return consolidateMemories(work, conversation.id, memories, result);
+        consolidate(work, conversation.id, result, stats);
         if (includeDistill) {
-          const prior = visibleTurns(
-            s,
-            state,
-            conversation,
-            state.evidence ?? [],
-          );
+          const prior = visibleTurns(s, conversation, state.evidence ?? []);
           const evidence = distill(
             work,
             row,
@@ -151,10 +155,11 @@ function learning(work: Life, job: Job): Cycle {
     facts: job.facts,
     exclude: job.exclude,
     actions: {
-      quiet_review: (signal) => review("quiet_review", signal),
-      dreaming: (signal) => review("dreaming", signal),
+      experience_curation: () => curate(s, state, job.turnIds, now),
+      memory_consolidation: (signal) => review("memory_consolidation", signal),
+      tree_evolution: (signal) => review("tree_evolution", signal),
       distill: () => {
-        ensure(report?.stage === "dreaming", "请先整理经验");
+        ensure(report?.stage === "tree_evolution", "请先整理经验");
         includeDistill = true;
       },
     },
@@ -192,42 +197,29 @@ function learning(work: Life, job: Job): Cycle {
   };
 }
 
-export async function settledReview(work: Life, state: Item) {
-  if (work.closed) return;
-  const current = work.s.get(state.id);
-  if (current?.revision !== state.revision) return;
-  const now = Date.now();
-  const job = prepare(work, now, current, true);
-  if (!job?.facts.learning.pendingReview) return;
-  await clockTick(work, now, learning(work, job), job.conversation.id);
-}
-
 export async function learningTick(work: Life, now: number) {
-  const pending = work.s.byStatus("learningState", "pending");
-  const main = pending.find(
-    (row) =>
-      row.conversationId === "main" &&
-      row.project === work.s.get("main")?.projectId,
-  );
-  const job = main && prepare(work, now, main);
-  await clockTick(
-    work,
-    now,
-    job
-      ? learning(work, job)
+  const { s } = work;
+  const pending = s.byStatus("learningState", "pending");
+  const chats = new Set<string>([
+    "main",
+    ...pending.map((row) => row.conversationId),
+  ]);
+  const idle = idleSeconds(work, now);
+  for (const id of chats) {
+    if (id !== "main") await yieldToForeground();
+    if (work.closed) return;
+    const conversation = s.get(id);
+    if (!conversation) continue;
+    const state = s.get(learningStateId(id, conversation.projectId));
+    const job = state?.status === "pending" && prepare(work, now, state, idle);
+    const cycle: Cycle = job
+      ? learning(work, job, now)
       : {
           controller: new AbortController(),
-          facts: idleFacts(work, "main"),
+          facts: idleFacts(work, conversation, idle),
           actions: {},
-        },
-  );
-  for (const state of pending) {
-    if (state.conversationId === "main") continue;
-    await yieldToForeground();
-    if (work.closed) return;
-    const current = work.s.get(state.id);
-    const next = current && prepare(work, now, current);
-    if (next)
-      await clockTick(work, now, learning(work, next), next.conversation.id);
+        };
+    if (!job && id !== "main") continue;
+    await clockTick(work, now, cycle, id);
   }
 }

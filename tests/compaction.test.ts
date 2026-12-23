@@ -12,7 +12,7 @@ const answer = "已汇总";
 const timeCall = { name: "time_get" };
 
 function conversation(ctx: TestContext) {
-  const { core } = fixture(ctx);
+  const { core, restart } = fixture(ctx);
   core.runtime.setKey("opencode-go", "fixture");
   core.s.patch("main", { backend });
   const requests: Payload[] = [],
@@ -40,91 +40,88 @@ function conversation(ctx: TestContext) {
     await core.turn(core.s.msg(messageId));
     return core.s.messages("main").at(-1)!.text;
   };
-  return { core, requests, summaries, run, window };
+  return { core, requests, summaries, run, window, restart };
 }
 
-test("a background summary covers only earlier work, keeps late instructions and paired results, and uses the selected model without tools", async (ctx) => {
-  const { core, run, requests, summaries, window } = conversation(ctx);
-  const waiting = Promise.withResolvers<Response>();
-  const result = await run(
-    (round) => {
-      if (round === 1)
-        return reply([
-          { name: "tool_search", args: { query: "schedule_create" } },
-        ]);
-      if (round === 2) return reply([timeCall], Math.floor(window * 0.6));
-      if (round === 3) {
-        core.submit(
-          "main",
-          { ...input("追加要求，给出表格"), mode: "steer" },
-          "web",
-        );
-        waiting.resolve(reply(brief));
-        return reply([timeCall, timeCall], Math.floor(window * 0.81));
-      }
-      return reply(answer);
-    },
-    () => waiting.promise,
-  );
-  assert.equal(result, answer);
+function populate(core: ReturnType<typeof conversation>["core"]) {
+  for (let index = 0; index < 18; index++)
+    core.s.add(
+      "main",
+      index % 2 ? "assistant" : "user",
+      ("material " + index + " ").repeat(560),
+    );
+}
+
+test("Pi compacts automatically on its own window and resumes after restart without a second summary", async (ctx) => {
+  const { core, run, requests, summaries, window, restart } = conversation(ctx);
+  populate(core);
+  assert.equal(await run(() => reply(answer, window - 500)), answer);
+  assert.equal(await run(() => reply("压缩后")), "压缩后");
   assert.equal(summaries.length, 1);
-  assert.equal(summaries[0].model, requests[0].model);
-  assert.match(JSON.stringify(summaries[0].messages), /schedule_create/);
-  assert.doesNotMatch(JSON.stringify(requests[2].messages), new RegExp(brief));
-  const last = requests.at(-1)!;
-  for (const expected of [question, brief, "追加要求，给出表格"])
-    assert.ok(JSON.stringify(last.messages).includes(expected));
-  assert.ok(last.tools?.some((t) => t.function.name === "schedule_create"));
-  const calls = last.messages.flatMap(
-    (m) => m.tool_calls?.map((c) => c.id) ?? [],
-  );
-  assert.equal(calls.length, 3);
-  assert.deepEqual(
-    last.messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id),
-    calls,
-  );
-  assert.equal(core.s.all("operation").length, 4);
-  const [usage] = core.s.all("usage");
-  assert.equal(usage.summaryRequests, 1);
-  assert.equal(usage.requests, 5);
-  assert.equal(usage.output, 50);
-  assert.equal(usage.compactions, 1);
-  assert.equal(usage.recoveries, 0);
-});
-
-test("an overflow continues after an existing file write and preserves the receipt without executing the action again", async (ctx) => {
-  const { run, core, requests } = conversation(ctx);
-  const result = await run((round) => {
-    if (round === 1) return reply([timeCall]);
-    if (round === 2)
-      return reply([
-        {
-          name: "artifact_create",
-          args: { title: "report.txt", content: "正文" },
-        },
-      ]);
-    if (round === 3) return failure();
-    return reply(answer);
-  });
-  assert.equal(result, answer);
-  assert.equal(requests.length, 4);
-  const files = core.s.all("file");
-  assert.equal(files.length, 1);
-  assert.ok(JSON.stringify(requests[3].messages).includes(files[0].id));
-  assert.equal(core.s.all("operation").length, 2);
-  assert.equal(core.s.all("usage")[0].recoveries, 1);
-  assert.equal(core.s.all("run")[0].status, "completed");
-});
-
-test("the retry allowance applies to overflows only, and a persistent overflow gives an actionable result", async (ctx) => {
-  const { run, requests, core } = conversation(ctx);
-  const result = await run(() => failure());
+  assert.match(JSON.stringify(requests.at(-1)), new RegExp(brief));
+  const reopened = await restart();
+  reopened.runtime.setKey("opencode-go", "fixture");
+  const message = reopened.conversations.send("main", input("继续工作"));
+  await reopened.turn(reopened.s.msg(message.messageId));
   assert.equal(requests.length, 3);
-  assert.match(result, /smaller parts/);
-  assert.equal(core.s.all("usage")[0].recoveries, 2);
-  assert.ok(
-    requests.every((r) => JSON.stringify(r.messages).includes(question)),
+  assert.equal(summaries.length, 1);
+  assert.match(JSON.stringify(requests.at(-1)), new RegExp(brief));
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /material 0 /);
+  assert.ok(reopened.s.search("material 0").length);
+});
+
+test("failed manual compaction preserves the session and all visible messages", async (ctx) => {
+  const { core, run } = conversation(ctx);
+  populate(core);
+  assert.equal(
+    await run(
+      () => reply(answer),
+      () => failure("summary failed"),
+    ),
+    answer,
   );
+  const before = core.s.messages("main");
+  const session = core.s.all("runtimeSession")[0];
+  await assert.rejects(action(core, "main", "conversation.compact"));
+  assert.equal(core.s.all("compaction")[0].status, "failed");
+  assert.deepEqual(core.s.messages("main"), before);
+  assert.equal(await run(() => reply(answer)), answer);
+  assert.equal(core.s.all("runtimeSession")[0].sessionId, session.sessionId);
+});
+
+test("manual compaction operates on the Pi session and keeps journal history", async (ctx) => {
+  const { core, run, requests, summaries } = conversation(ctx);
+  populate(core);
+  assert.equal(await run(() => reply(answer)), answer);
+  const before = core.s.messages("main");
+  const session = core.s.all("runtimeSession")[0];
+  await action(core, "main", "conversation.compact");
+  assert.equal(core.s.all("compaction")[0].status, "completed");
+  assert.deepEqual(core.s.messages("main"), before);
+  assert.equal(summaries.length, 1);
+  assert.equal(await run(() => reply(answer)), answer);
+  assert.equal(core.s.all("runtimeSession")[0].sessionId, session.sessionId);
+  assert.match(JSON.stringify(requests.at(-1)), new RegExp(brief));
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /material 0 /);
+});
+
+test("a short window failure preserves completed side effects and avoids blind host retries", async (ctx) => {
+  const { core, run, requests } = conversation(ctx);
+  const result = await run((round) =>
+    round === 1
+      ? reply([
+          {
+            name: "artifact_create",
+            args: { title: "report.txt", content: "正文" },
+          },
+        ])
+      : failure(),
+  );
+  assert.match(result, /context length/);
+  assert.equal(requests.length, 2);
+  assert.equal(core.s.all("file").length, 1);
+  assert.equal(core.s.all("run")[0].delivery, "accepted");
+  assert.equal(core.s.all("run")[0].status, "failed");
 });
 
 test("ordinary provider errors pass through on the first attempt", async (ctx) => {
@@ -147,34 +144,6 @@ test("transient upstream errors retry through Pi and succeed", async (ctx) => {
   assert.equal(result, answer);
   assert.equal(requests.length, 2);
 });
-
-test(
-  "stopping during a summary aborts it and skips the next model call",
-  { timeout: 15000 },
-  async (ctx) => {
-    const { run, requests, core, window } = conversation(ctx);
-    let cancelled = false;
-    const result = await run(
-      (round) =>
-        reply([timeCall], round === 2 ? Math.floor(window * 0.81) : 100),
-      (signal) =>
-        new Promise((_, reject) => {
-          signal.addEventListener(
-            "abort",
-            () => {
-              cancelled = true;
-              reject(signal.reason);
-            },
-            { once: true },
-          );
-          void action(core, "main", "stop", {});
-        }),
-    );
-    assert.equal(cancelled, true);
-    assert.equal(requests.length, 2);
-    assert.match(result, /停止/);
-  },
-);
 
 test("consecutive tool calls are recorded without saving arguments, blocking execution, or crossing run boundaries", async (ctx) => {
   const { core } = fixture(ctx);
@@ -199,68 +168,16 @@ test("consecutive tool calls are recorded without saving arguments, blocking exe
   assert.equal(core.s.all("operation").filter((op) => op.repeated).length, 1);
 });
 
-test("a long conversation reuses the history summary and excludes withdrawn messages", async (ctx) => {
-  const { core, requests, run, summaries } = conversation(ctx);
-  const custom = core.runtime.save({
-    key: "fixture",
-    definition: {
-      name: "短窗口测试",
-      baseUrl: "https://example.invalid/v1",
-      api: "openai-completions",
-      models: ["small"],
-      contextWindow: 32_000,
-    },
-  });
-  core.s.patch("main", { backend: `pi/${custom.id}/small` });
-  const { s } = core;
-  const old = s.add("main", "user", "第一条重要决策");
-  for (let i = 0; i < 28; i++)
-    s.add("main", "assistant", "梭".repeat(920) + `尾部${i}`);
-  s.add("main", "user", "最后一条必须原样保留");
-  assert.equal(await run(() => reply(answer)), answer);
-  const firstBatch = summaries.length;
-  assert.ok(firstBatch > 0);
-  const material = JSON.stringify(summaries);
-  assert.match(material, /第一条重要决策/);
-  assert.doesNotMatch(material, /最后一条必须原样保留/);
-  assert.equal(await run(() => reply(answer)), answer);
-  assert.equal(summaries.length, firstBatch);
-  for (const request of requests) {
-    const text = JSON.stringify(request.messages);
-    assert.ok(text.includes(brief));
-    assert.match(text, /最后一条必须原样保留/);
-    assert.match(text, /尾部27/);
-  }
-  assert.equal(s.msg(old.id).text, "第一条重要决策");
-  s.updateMessage(old.id, "done", { suppressed: true });
-  assert.equal(
-    await run(
-      () => reply(answer),
-      () => reply("重新整理的摘要"),
-    ),
-    answer,
-  );
-  const updated = JSON.stringify([
-    requests.at(-1),
-    summaries.slice(firstBatch),
-  ]);
-  assert.doesNotMatch(updated, /第一条重要决策|上次已找到相关资料/);
-});
-
-test("summary failures preserve the original request and allow the main task to finish", async (ctx) => {
-  const { run, requests, summaries, window, core } = conversation(ctx);
-  const result = await run(
-    (round) =>
-      round <= 2
-        ? reply([timeCall], round === 2 ? Math.floor(window * 0.84) : 100)
-        : reply(answer),
-    () => failure("Unable to summarize"),
-  );
-  assert.equal(result, answer);
-  assert.equal(summaries.length, 1);
-  assert.equal(requests.length, 3);
-  assert.ok(JSON.stringify(requests.at(-1)?.messages).includes(question));
-  assert.equal(core.s.all("usage")[0].requests, 4);
+test("a withdrawn message invalidates the native session and stays out of replay", async (ctx) => {
+  const { core, run, requests } = conversation(ctx);
+  const old = core.s.add("main", "user", "第一条重要决策");
+  core.s.add("main", "assistant", "最近回复");
+  await run(() => reply(answer));
+  assert.match(JSON.stringify(requests[0]), /第一条重要决策/);
+  core.s.updateMessage(old.id, "done", { suppressed: true });
+  await run(() => reply(answer));
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /第一条重要决策/);
+  assert.match(JSON.stringify(requests.at(-1)), /最近回复/);
 });
 
 test("repeated unhandled events are marked per chat without changing delivery or routing", async (ctx) => {
@@ -290,7 +207,7 @@ test("repeated unhandled events are marked per chat without changing delivery or
   assert.equal(core.s.all("inbox")[0].body, "已接手");
 });
 
-test("a delegated task keeps its goal, checkpoint and generated file through recovery", async (ctx) => {
+test("a delegated task keeps its goal, checkpoint and generated file across tool steps", async (ctx) => {
   const { core } = fixture(ctx);
   core.runtime.setKey("opencode-go", "fixture");
   const task = core.task("main", "编制报告", { auto: true, backend });
@@ -311,7 +228,7 @@ test("a delegated task keeps its goal, checkpoint and generated file through rec
           },
         ]);
       case 2:
-        return failure();
+        return reply([timeCall]);
       case 3:
         return reply([
           {
@@ -336,18 +253,4 @@ test("a delegated task keeps its goal, checkpoint and generated file through rec
   assert.match(resumed, /写入已核实的结果/);
   assert.ok(resumed.includes(final.artifacts[0]));
   assert.equal(core.s.all("usage")[0].lane, "background");
-});
-
-test("summary usage counts toward an explicit quota before further tool work", async (ctx) => {
-  const { core, run, requests, summaries, window } = conversation(ctx);
-  await action(core, "main", "config", { values: { tokens: "60" } });
-  const result = await run((round) =>
-    round <= 2
-      ? reply([timeCall], round === 2 ? Math.floor(window * 0.81) : 100)
-      : reply(answer),
-  );
-  assert.match(result, /每轮词元上限.*60/);
-  assert.equal(summaries.length, 1);
-  assert.equal(requests.length, 2);
-  assert.equal(core.s.all("operation").length, 2);
 });

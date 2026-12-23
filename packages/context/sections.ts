@@ -14,10 +14,8 @@ export type ContextSectionId =
   | "checkpoint"
   | "previousGoal"
   | "previousResult"
-  | "earlier"
   | "omitted"
   | "seed"
-  | "compact"
   | "memory"
   | "memoryIndex"
   | "unavailable"
@@ -106,10 +104,8 @@ export const sectionTitles: Record<ContextSectionId, string> = {
   checkpoint: "Recent progress",
   previousGoal: "Previous task (background only; handle only the new request)",
   previousResult: "Last result (check completed actions first, then continue)",
-  earlier: "Earlier conversation summary",
   omitted: "History range",
   seed: "Conversation seed",
-  compact: "Earlier conversation excerpt",
   memory: "Confirmed memories",
   memoryIndex: "Other memory index",
   unavailable: "Unavailable memories",
@@ -136,9 +132,7 @@ export const sectionWeights: Partial<Record<ContextSectionId, number>> = {
   checkpoint: 2,
   previousGoal: 2,
   previousResult: 2,
-  earlier: 3,
   seed: 2,
-  compact: 3,
   memory: 2,
   tasks: 2,
   reports: 2,
@@ -298,14 +292,12 @@ export function contextSections(
   add("checkpoint", context.checkpoint);
   add("previousGoal", context.previousGoal);
   add("previousResult", context.previousResult);
-  add("earlier", context.earlier);
   if (context.omitted)
     add(
       "omitted",
       "Some earlier records are outside this turn; search originals when needed.",
     );
   add("seed", context.seed);
-  add("compact", context.compact);
   add("memory", context.memory);
   add("memoryIndex", context.memoryIndex);
   add("unavailable", context.unavailable);
@@ -406,9 +398,7 @@ export function renderContext(
  * assembled TurnContext is available. Uses the same titles and token counting.
  */
 export function storedContextSections(input: {
-  earlier?: string;
   seed?: string;
-  compact?: unknown[];
   history?: unknown[];
   budget?: ContextBudget;
 }): ContextSection[] {
@@ -436,9 +426,7 @@ export function storedContextSections(input: {
       required: false,
     });
   };
-  add("earlier", input.earlier);
   add("seed", input.seed);
-  add("compact", input.compact);
   if (input.history?.length)
     sections.push({
       id: "history",

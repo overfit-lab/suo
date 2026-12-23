@@ -110,7 +110,7 @@ export function learningTools(
         const result = work.tree.setLimits(a.limits, a.revision);
         return { revision: result.version, limits: result.limits };
       },
-      { approval: "更改全局经验整理和规则提炼条件" },
+      { approval: "更改全局记忆整合和技能与规则演化条件" },
     );
     if (learning.execute && conversationId === "main")
       expose(

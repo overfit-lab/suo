@@ -5,7 +5,8 @@ import {
   defaultPermission,
   permissionNotice,
 } from "../contracts/permissions.ts";
-import { compactConversation } from "../context/usage.ts";
+import { compactConversation } from "./compaction.ts";
+import { clearContext } from "../context/history.ts";
 import { action, backend } from "./commands.ts";
 import { registry } from "../tools/index.ts";
 import { primaryRunContext } from "../execution/context.ts";
@@ -44,8 +45,7 @@ export async function slash(
     result(
       rows
         .map(
-          (row) =>
-            `${row.id}  ${row.title}  ${stateLabels[row.status] || ""}`,
+          (row) => `${row.id}  ${row.title}  ${stateLabels[row.status] || ""}`,
         )
         .join("\n") || "暂无记录",
     );
@@ -99,18 +99,24 @@ export async function slash(
   if (name === "/context")
     return result(s.currentRuns(1, conversationId)[0]?.context || "暂无上下文");
   if (name === "/compact")
-    return result(compactConversation(s, conversationId).message);
+    return result((await compactConversation(core, conversationId)).message);
+  if (name === "/clear") return result(clearContext(s, conversationId).message);
   if (name === "/approvals")
     return list(s.all("approval").filter((row) => row.status === "pending"));
   if (["/approve", "/deny"].includes(name)) {
     const approval = s.need(verb, "approval");
     const scope = approvalScopes.find((item) => item === (value || "once"));
-    ensure(scope && (scope === "once" || (name === "/approve" && approval.details.persistent)), "请选择可用的审批范围");
+    ensure(
+      scope &&
+        (scope === "once" ||
+          (name === "/approve" && approval.details.persistent)),
+      "请选择可用的审批范围",
+    );
     const hash = digest([approval.id, approval.hash, name, scope]);
     if (!confirmed)
       return {
         confirm: true,
-        text: `${name === "/deny" ? "拒绝" : {once: "批准一次", session: "此聊天持续允许", project: "此项目持续允许"}[scope]} · ${approval.title}\n${JSON.stringify(approval.details, null, 2)}`,
+        text: `${name === "/deny" ? "拒绝" : { once: "批准一次", session: "此聊天持续允许", project: "此项目持续允许" }[scope]} · ${approval.title}\n${JSON.stringify(approval.details, null, 2)}`,
         hash,
         revision: approval.revision,
       };
@@ -159,9 +165,9 @@ export async function slash(
   if (cmd === "/config set")
     return result(
       (
-        await action(core, conversationId, "config", {
+        (await action(core, conversationId, "config", {
           values: { [first]: rest.join(" ") },
-        }) as { values: Record<string, string> }
+        })) as { values: Record<string, string> }
       ).values,
     );
   if (verb === "list") {
@@ -192,41 +198,27 @@ export async function slash(
             ? s.all("task", conversationId)
             : s.all(type);
     const found = rows.filter(
-      (row) =>
-        row.id === key || row.id.startsWith(key) || row.title === key,
+      (row) => row.id === key || row.id.startsWith(key) || row.title === key,
     );
     ensure(key && found.length === 1, "找不到目标或名称重复");
     return found[0];
   };
   if (name === "/chat") {
-    if (["sub", "new", "fork"].includes(verb)) {
-      if (verb === "fork") {
-        const message = s.msg(first);
-        const source = s.need(message.conversationId, "conversation");
-        const row = core.conversations.new(
-          {
-            title: rest.join(" ") || undefined,
-            projectId: source.projectId,
-            workspaceMode: "shared",
-            forkFrom: {
-              conversationId: source.id,
-              throughSeq: message.seq,
-            },
-          },
-          "owner",
-        );
-        return result("已创建对话", row.id);
-      }
-      const row = core.conversations.new(
-        {
-          title: value || undefined,
-          projectId:
-            verb === "sub" ? conversation.projectId : undefined,
-          workspaceMode: "shared",
-          parentId: verb === "sub" ? conversationId : undefined,
-        },
-        "owner",
-      );
+    if (verb === "new" || verb === "fork") {
+      const message =
+        verb === "fork" && first && first !== "blank"
+          ? s.msg(first)
+          : undefined;
+      const row = core.conversations.new({
+        title: (verb === "fork" ? rest.join(" ") : value) || undefined,
+        forkFrom:
+          verb === "fork"
+            ? {
+                conversationId: message?.conversationId ?? conversationId,
+                throughSeq: message?.seq,
+              }
+            : undefined,
+      });
       return result("已创建对话", row.id);
     }
     const row = resolveId("chat", first);
@@ -244,10 +236,7 @@ export async function slash(
       restore: { archived: false },
     };
     ensure(Object.hasOwn(changes, verb), "未知对话命令");
-    core.conversations.change(
-      row.id,
-      changes[verb] as Record<string, unknown>,
-    );
+    core.conversations.change(row.id, changes[verb] as Record<string, unknown>);
     return result(
       "已更新",
       verb === "archive" && conversationId === row.id ? "main" : undefined,
@@ -300,13 +289,14 @@ export async function slash(
       page: "settings",
       section: "connections",
     };
-  if (!commands.includes(cmd))
-    throw new Problem("未知命令，请使用 /help 查看");
+  if (!commands.includes(cmd)) throw new Problem("未知命令，请使用 /help 查看");
   const kind = name.slice(1);
   const target = resolveId(kind === "mcp" ? "connector" : kind, first);
   if (verb === "show") return result(target);
   if (
-    ["bind", "forget", "test", "enable", "approve", "rollback"].includes(verb) &&
+    ["bind", "forget", "test", "enable", "approve", "rollback"].includes(
+      verb,
+    ) &&
     !confirmed
   )
     return {

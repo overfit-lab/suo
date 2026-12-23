@@ -58,6 +58,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
   } else if (method === "session/prompt") {
     const prompt = params.prompt[0].text;
+    if (prompt.includes("已接收无正文")) {
+      send({ id, result: { stopReason: "end_turn" } });
+      continue;
+    }
     if (prompt.includes("分段汇报")) {
       chunk("先查", "first");
       chunk("资料。\n\n保留段落。", "first");

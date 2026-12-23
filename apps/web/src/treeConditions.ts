@@ -21,7 +21,6 @@ import {
   type Repeat,
 } from "../../../packages/contracts/calendar.ts";
 import {
-  conversationKinds,
   conversationVisibility,
   workspaceModes,
 } from "../../../packages/contracts/conversation.ts";
@@ -43,7 +42,6 @@ import {
   approvalNames,
   comparisonNames,
   contextKindNames,
-  conversationKindNames,
   eventNames,
   operationNames,
   permissionNames,
@@ -143,11 +141,6 @@ function optionsForSource(
       return (resources?.conversations ?? []).map((row) => ({
         value: row.id,
         label: row.title,
-      }));
-    case "conversationKind":
-      return conversationKinds.map((id) => ({
-        value: id,
-        label: conversationKindNames[id],
       }));
     case "workspaceMode":
       return workspaceModes.map((id) => ({

@@ -211,15 +211,17 @@ test("a context rule mounts a stable memory only when it matches and respects la
   assert.equal(inspect().dangling.length, 1);
 });
 
-test("forgetting removes the source and answer from model context including compacted excerpts", async (ctx) => {
+test("forgetting removes the source and answer from model context including forks", async (ctx) => {
   const { core } = fixture(ctx);
   const { memory, s, conversations: chats } = core;
   chats.send("main", input("记住 小满喜欢橙色"));
   await idle(core);
   const row = memory.owner()[0];
   memory.change("main", "confirm", row);
-  s.patch("main", { compact: s.messages("main") });
+  const fork = chats.new({forkFrom:{conversationId:"main",throughSeq:s.need("main").lastSeq}});
+  assert.match(chats.seed(fork.id)!.text,/橙色/);
   memory.change("main", "forget", row);
+  assert.doesNotMatch(chats.seed(fork.id)!.text,/橙色/);
   const next = chats.send("main", input("我的偏好"));
   assert.doesNotMatch(
     JSON.stringify(chats.context(s.msg(next.messageId))),

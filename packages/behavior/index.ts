@@ -1,6 +1,6 @@
 import { saveTreeCooldowns, ruleCooldownId } from "./cooldowns.ts";
 import { auditSkills, validateSkills } from "./skillNodes.ts";
-import { thresholds } from "../contracts/learning.ts";
+import { isModelStage, thresholds } from "../contracts/learning.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { decide, type evaluation } from "./program.ts";
 import { assignLeafIds, TreeActivity } from "./activity.ts";
@@ -278,7 +278,7 @@ export class Tree {
         node.type === "agent" ||
           (node.type === "skill" &&
             !!node.builtin &&
-            ["quiet_review", "dreaming"].includes(node.builtin)),
+            isModelStage(node.builtin)),
         "请选择助手节点",
       );
       if (agent === null) {

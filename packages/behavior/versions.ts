@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { ensure, Problem } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 
-export const treeFormat = 4;
+export const treeFormat = 5;
 
 function repository(home: string) {
   const dir = join(home, "tree");

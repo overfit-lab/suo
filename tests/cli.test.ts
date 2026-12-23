@@ -67,8 +67,8 @@ test("CLI reports and stops background learning separately from the service", as
   core.runtime.reflect = () => held.promise;
   const receipt = core.submit("main", input("检查构建任务的输出"), "web");
   await ctx.waitFor(() => assert.equal(core.s.msg(receipt.messageId).status, "done"));
-  await core.poll();
-  assert.match(await cli(home, "status"), /静默复盘 · 进行中/);
+  await core.poll(Date.now() + 300_000);
+  assert.match(await cli(home, "status"), /记忆整合 · 进行中/);
   assert.match(await cli(home, "stop", "--learning"), /停止 1 项后台学习/);
   held.resolve("{}");
   assert.equal(core.s.all("learningReport")[0].status, "cancelled");

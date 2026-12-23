@@ -15,10 +15,12 @@ const oneOf = (path: string, value: string[]): Guard => ({
 });
 const all = (...conditions: Guard[]): Guard => ({ all: conditions });
 const any = (...conditions: Guard[]): Guard => ({ any: conditions });
-const atLeast = (path: string, ref: string): Guard => ({
+const atLeast = (path: string, threshold: string | number): Guard => ({
   path,
   op: "gte",
-  ref,
+  ...(typeof threshold === "string"
+    ? { ref: threshold }
+    : { value: threshold }),
 });
 
 function node(id: string, type: string, details: Partial<Entry> = {}): Entry {
@@ -86,8 +88,9 @@ function builtinSkill(
 }
 
 const learningDescriptions: Record<LearningNode, string> = {
-  quiet_review: "对话结束后，提炼值得保留的记忆和技能",
-  dreaming: "空闲时在满足任一条件时，整理反复出现的做法、记忆和技能",
+  experience_curation: "在本地归整新经历，汇总操作结果",
+  memory_consolidation: "对话静默后，集中提取长期记忆并整理重复内容",
+  tree_evolution: "空闲时从积累的经历中提炼可复用的技能和规则",
   distill: "整理过程中，把多次成功的技能调用保存为规则",
 };
 
@@ -108,37 +111,44 @@ export function learningBranch() {
     failOnError: true,
     phase: "event",
     on: "clock.tick",
-    description: "先复盘新对话，再整理积累的经验",
-    requires: all(autonomous, eq("learning.allowed")),
+    description: "先归整经历，再整合记忆，空闲时演化技能与规则",
+    requires: eq("learning.allowed"),
     when: all(idle, eq("quiet", false)),
     children: [
+      learn(
+        "experience_curation",
+        all(
+          atLeast("learning.uncurated", 6),
+          atLeast("learning.sinceCuration", 60),
+        ),
+      ),
       {
-        ...learn("quiet_review", {
-          path: "learning.reviewTurns",
-          op: "gt",
-          value: 0,
-        }),
+        ...learn(
+          "memory_consolidation",
+          all(
+            atLeast("learning.quietSeconds", 300),
+            any(
+              atLeast("learning.reviewTurns", 1),
+              atLeast("learning.memories", "limits.memories"),
+              all(
+                atLeast("learning.memories", 1),
+                atLeast("learning.pressure", "limits.pressure"),
+              ),
+            ),
+          ),
+        ),
         requires: all(
+          autonomous,
           eq("learning.pendingReview"),
           eq("learning.reviewAvailable"),
         ),
       },
       node("consolidation", "sequence", {
         description: "整理后从成功记录中提炼规则",
-        requires: eq("learning.dreamAvailable"),
-        when: eq("busy", false),
+        requires: all(autonomous, eq("learning.evolutionAvailable")),
+        when: all(eq("busy", false), atLeast("learning.idleSeconds", 1800)),
         children: [
-          learn(
-            "dreaming",
-            any(
-              atLeast("learning.turns", "limits.turns"),
-              atLeast("learning.memories", "limits.memories"),
-              all(
-                { path: "learning.memories", op: "gt", value: 0 },
-                atLeast("learning.pressure", "limits.pressure"),
-              ),
-            ),
-          ),
+          learn("tree_evolution", atLeast("learning.turns", "limits.turns")),
           {
             ...learn("distill"),
             optional: true,
@@ -275,11 +285,19 @@ export function seed() {
         ],
         { priority: 2, locked: false, lockedPosition: true },
       ),
-      group("self_maintenance", "parallel", 1, [learningBranch()], {
-        priority: 3,
-        locked: false,
-        lockedPosition: true,
-      }),
+      group(
+        "self_maintenance",
+        "parallel",
+        2,
+        [
+          learningBranch(),
+        ],
+        {
+          priority: 3,
+          locked: false,
+          lockedPosition: true,
+        },
+      ),
     ],
     {
       arbitrate: true,

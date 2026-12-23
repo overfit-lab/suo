@@ -1,6 +1,6 @@
 import { useChatFiles } from "./useChatFiles";
 import { commandTarget, pendingRow, slashSuggestions } from "./messaging";
-import { rewindNotice } from "../../../packages/contracts/workspace";
+import { confirmRevision, type Revision } from "./confirmRevision";
 import { assistantName } from "../../../packages/contracts/profile";
 import {
   rewindPayload,
@@ -22,8 +22,6 @@ import { getDraft, setDraft } from "./storage";
 import { isViewId } from "./destinations";
 import { usePendingMessages } from "./usePendingMessages";
 import type { Workspace } from "./main";
-
-type Revision = "edit" | "retry" | "rewind";
 
 export function useChat({
   draft: chatDraft,
@@ -98,13 +96,12 @@ export function useChat({
       !messages.length &&
       !pending.length &&
       !inlineApprovals.length &&
-      !chat.forkFrom);
+      !chat.forkPoint);
   const suggestions =
     !panel && hint && text.startsWith("/")
       ? slashSuggestions.filter(
           (item) =>
-            item.command.startsWith(text) ||
-            item.label.includes(text.slice(1)),
+            item.command.startsWith(text) || item.label.includes(text.slice(1)),
         )
       : [];
   const running = feed?.live;
@@ -134,7 +131,7 @@ export function useChat({
   const { data: branch } = useQuery({
     queryKey: queryKeys.branch(chat.id),
     queryFn: () => api<Item>(base),
-    enabled: !!chat.forkFrom,
+    enabled: !!chat.forkPoint,
   });
 
   useLayoutEffect(() => {
@@ -172,7 +169,9 @@ export function useChat({
 
   async function load() {
     if (!messages[0] || messages[0].seq <= 1) return;
-    const rows = await api<Feed>(base + "/messages?beforeSeq=" + messages[0].seq);
+    const rows = await api<Feed>(
+      base + "/messages?beforeSeq=" + messages[0].seq,
+    );
     if (log.current)
       position.current = log.current.scrollHeight - log.current.scrollTop;
     if (rows.historyRevision !== feed?.historyRevision) {
@@ -265,7 +264,11 @@ export function useChat({
         });
       let row = await command();
       if (row.confirm) {
-        if (!(await confirmChoice(row.text || "确认执行此命令？", { title: "核对命令" })))
+        if (
+          !(await confirmChoice(row.text || "确认执行此命令？", {
+            title: "核对命令",
+          }))
+        )
           return;
         if (!row.hash || row.revision === undefined) return;
         row = await command({ hash: row.hash, revision: row.revision });
@@ -347,31 +350,15 @@ export function useChat({
   async function revise(row: Message, mode: Revision) {
     if (!feed || !tail || !revisable) return;
     const restore = mode === "rewind" && row.role === "user";
-    const removed = tail.seq - row.seq;
-    if (mode !== "edit") {
-      const retry = mode === "retry";
-      const after = removed ? `及之后的 ${removed} 条消息` : "";
-      const detail = restore
-        ? `移除这条提问${after}，把原文、引用和附件放回输入框。`
-        : retry
-          ? `从原提问重新开始，移除这轮回复${after}。梭会用当前设置再次执行请求。`
-          : `保留这条回复，移除之后的 ${removed} 条消息。`;
-      if (
-        !(await confirmChoice(
-          detail +
-            (restore && (text || files.length || reply)
-              ? "这会替换当前草稿。"
-              : "") +
-            rewindNotice,
-          {
-            title: retry ? "重新生成回复？" : "回退到这里？",
-            accept: retry ? "重新生成" : "确认回退",
-            destructive: !retry || !!removed,
-          },
-        ))
-      )
-        return;
-    }
+    if (
+      !(await confirmRevision(
+        mode,
+        row,
+        tail,
+        !!(text || files.length || reply),
+      ))
+    )
+      return;
     lock(true);
     try {
       const original =
@@ -384,12 +371,19 @@ export function useChat({
         {
           messageId: row.id,
           clientMessageId: crypto.randomUUID(),
-          lastMessageId:
-            mode === "edit" ? (editing?.tail ?? tail.id) : tail.id,
+          lastMessageId: mode === "edit" ? (editing?.tail ?? tail.id) : tail.id,
         },
         editing?.text ?? row.text,
       );
-      const { through } = await api<RewindResult>(base + "/rewind", rewind);
+      const { through, conversationId } = await api<RewindResult>(
+        base + "/rewind",
+        rewind,
+      );
+      if (conversationId !== chat.id) {
+        refresh();
+        go(conversationId);
+        return;
+      }
       pendingApi.clear();
       if (restore) {
         change(row.text);

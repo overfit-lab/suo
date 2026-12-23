@@ -19,7 +19,7 @@ export class Maintenance {
     store.events.on("event", ({ type, conversationId, ref }) => {
       const task = this.tasks.get(conversationId);
       if (type === "message.queued" || type === "message.running") {
-        if (task?.queued && task.report.stage === "quiet_review") {
+        if (task?.queued) {
           const message = store.findMessage(ref);
           if (message?.role === "user" && isUserSource(message.source))
             task.controller.abort("foreground");

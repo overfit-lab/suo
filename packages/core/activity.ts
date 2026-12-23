@@ -122,7 +122,6 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
       cacheWrite,
       cost,
       compactions,
-      recoveries,
       summaryRequests,
       requests,
     } = JSON.parse(parsed) as Record<string, unknown>;
@@ -137,7 +136,6 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
         cacheWrite: Number(cacheWrite ?? 0),
         cost: Number(cost ?? 0),
         compactions: Number(compactions ?? 0),
-        recoveries: Number(recoveries ?? 0),
         summaryRequests: Number(summaryRequests ?? 0),
         requests: Number(requests ?? 0),
       };

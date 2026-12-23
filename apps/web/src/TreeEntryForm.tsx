@@ -1,3 +1,4 @@
+import { isModelStage } from "../../../packages/contracts/learning.ts";
 import { useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -85,7 +86,7 @@ export function TreeEntryForm({
     (!!parent?.group || (parent?.children?.length ?? 0) > 1);
   const showAgent =
     draft.type === "agent" ||
-    (!!entry.builtin && ["quiet_review", "dreaming"].includes(entry.builtin));
+    isModelStage(entry.builtin);
   const showContent =
     !entry.mount &&
     rawPhase !== "approval" &&

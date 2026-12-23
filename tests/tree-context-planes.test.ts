@@ -225,7 +225,7 @@ test("approvals skip inbox while feed, email and delegated chat replies deliver 
   // Delegated child chat replies flow through default_notice -> event_reminder.
   core.runtime.run = async () => "子聊天分析结论";
   const child = core.conversations.new(
-    { title: "子研究", parentId: "main" },
+    { title: "子研究", forkFrom:{conversationId:"main"} },
     "agent",
   );
   core.conversations.send(
@@ -287,7 +287,7 @@ test("AST auto-probe synthesizes minimal matching facts for built-in and custom 
     "personal_context",
     "wake_context",
     "plan_context",
-    "dreaming",
+    "tree_evolution",
     "intention_request",
   ]) {
     const item = model.byId.get(id)!;

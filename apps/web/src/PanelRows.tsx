@@ -116,7 +116,8 @@ export function PanelRows({
                   ? ` · 截止 ${time(row.until)}`
                   : ` – ${time(row.until)}`
                 : ""}{" "}
-              {panel === "calendar" && (row.by === "owner" ? " · 我" : " · 助手")}
+              {panel === "calendar" &&
+                (row.by === "owner" ? " · 我" : " · 助手")}
               {panel === "calendar" &&
                 row.scheduleKind === "task" &&
                 " · 拉起助手执行"}{" "}
@@ -148,10 +149,19 @@ export function PanelRows({
                 <CollapsibleContent>
                   <TaskProgress task={row} data={data} />
                   <Reply text={row.goal} />
-                  <p>
-                    联网查阅 · {row.capability?.web ? "允许" : "未授权"}
-                  </p>
-                  <p>{taskDirectory(data, row)}</p>
+                  <p>联网查阅 · {row.capability?.web ? "允许" : "未授权"}</p>
+                  {row.executor === "worker" && (
+                    <p>{taskDirectory(data, row)}</p>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      go(row.lastConversationId ?? row.conversationId)
+                    }
+                  >
+                    打开对话
+                  </Button>
                   {row.spent && (
                     <p>
                       模型调用 · {row.spent.calls}
@@ -185,10 +195,7 @@ export function PanelRows({
                         size="sm"
                         variant="outline"
                         onClick={() =>
-                          go(
-                            row.origin.conversationId,
-                            row.origin.messageId,
-                          )
+                          go(row.origin.conversationId, row.origin.messageId)
                         }
                       >
                         回到请求

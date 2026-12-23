@@ -13,7 +13,7 @@ import { Providers } from "./providers.ts";
 import type { Store } from "../storage/index.ts";
 import { type Controls, type Selection } from "./options.ts";
 import { discoverAdapters } from "./discovery.ts";
-import { ensure, uid } from "../storage/index.ts";
+import { digest, ensure, uid } from "../storage/index.ts";
 import type { Tools } from "../tools/index.ts";
 import type { Budget } from "../core/budget.ts";
 import { runPi } from "./pi.ts";
@@ -42,7 +42,6 @@ export interface PermissionRequest {
 export interface Request {
   session?: SessionBinding;
   budget?: Budget;
-  saveHistory?: (last: string, summary: string) => void;
   onSteer?: (steer: (text: string, consumed: () => void) => void) => void;
   selection?: Selection;
   allowWeb?: boolean;
@@ -156,8 +155,8 @@ export class Runtimes extends Providers {
     pi: {
       window: (backend) => this.piModel(backend).model.contextWindow,
       scope: (backend) => {
-        const { model } = this.piModel(backend);
-        return [model.api, model.baseUrl];
+        const { model, name } = this.piModel(backend);
+        return [model.api, model.baseUrl, digest(this.key(name) ?? "")];
       },
       options: async (backend) => {
         const { levels } = this.piModel(backend);

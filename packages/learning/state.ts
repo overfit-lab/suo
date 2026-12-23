@@ -106,8 +106,8 @@ export function rememberTurn(s: Store, message: Message, run: Item) {
     settledAt: Date.now(),
     runs: mergeIds(old?.runs ?? [], [run.id], "turns"),
     reviewRuns: mergeIds(old?.reviewRuns ?? [], [run.id], "turns"),
-    quiet_review: undefined,
-    dreaming: undefined,
+    memory_consolidation: undefined,
+    tree_evolution: undefined,
   });
 }
 
@@ -125,43 +125,38 @@ export function rememberChange(
   const old = s.get(learningStateId(conversation.id, conversation.projectId));
   saveState(s, conversation, {
     changes: mergeIds(old?.changes ?? [], [memory], "memories"),
-    dreaming: undefined,
+    changedAt: Date.now(),
+    memory_consolidation: undefined,
   });
 }
 
-export function visibleTurns(
-  s: Store,
-  state: Item,
-  conversation: Item,
-  ids: string[] = state.runs ?? [],
-) {
-  const turns = [];
-  for (const id of ids) {
-    const run = s.get(id);
-    if (
-      !run?.messageId ||
-      !run.response ||
-      run.conversationId !== conversation.id ||
-      run.status !== "completed"
+export function visibleRunIds(s: Store, conversation: Item, ids: string[]) {
+  if (!ids.length) return [];
+  const rows = s.db
+    .prepare(
+      `SELECT run.id, request.source FROM json_each(?) AS batch
+     JOIN items AS run ON run.id=batch.value
+     JOIN messages AS request ON request.id=json_extract(run.payload,'$.messageId')
+     JOIN messages AS answer ON answer.id=json_extract(run.payload,'$.response')
+     WHERE run.kind='run' AND run.conversation=? AND json_extract(run.payload,'$.status')='completed'
+       AND request.conversation=run.conversation AND answer.conversation=run.conversation
+       AND request.role='user' AND answer.role='assistant'
+       AND request.status='done' AND answer.status='done'
+       AND json_extract(answer.meta,'$.replyTo')=request.id
+       AND NOT coalesce(json_extract(request.meta,'$.suppressed'),0)
+       AND NOT coalesce(json_extract(answer.meta,'$.suppressed'),0)
+     ORDER BY batch.key`,
     )
-      continue;
-    const input = s.findMessage(String(run.messageId));
-    const answer = s.findMessage(String(run.response));
-    if (
-      !input ||
-      !answer ||
-      !isUserSource(input.source) ||
-      answer.meta.replyTo !== input.id ||
-      [input, answer].some(
-        (message) =>
-          message.conversationId !== conversation.id ||
-          message.status !== "done" ||
-          message.meta.suppressed,
-      )
-    )
-      continue;
-    turns.push({ run, input, answer });
-  }
-  return turns;
+    .all(JSON.stringify(ids), conversation.id);
+  return rows
+    .filter(({ source }) => isUserSource(String(source)))
+    .map(({ id }) => String(id));
+}
+
+export function visibleTurns(s: Store, conversation: Item, ids: string[]) {
+  return visibleRunIds(s, conversation, ids).map((id) => {
+    const run = s.need(id, "run");
+    return { run, input: s.msg(run.messageId), answer: s.msg(run.response) };
+  });
 }
 export type Turns = ReturnType<typeof visibleTurns>;

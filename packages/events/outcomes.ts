@@ -1,5 +1,6 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
+import { returnResult } from "../tasks/triggers.ts";
 import { enqueue } from "./index.ts";
 import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import {
@@ -57,6 +58,31 @@ export function finishTask(
           artifacts: task.artifacts,
           question: task.question,
         });
+    }
+    if (
+      task.target === "new" &&
+      task.runId &&
+      task.result &&
+      status === "completed"
+    ) {
+      s.add(
+        task.conversationId,
+        "assistant",
+        task.result,
+        { taskId: id, runId: task.runId, files: task.artifacts },
+        task.backend,
+      );
+      if (taskNotification(task) !== "none")
+        returnResult(
+          s,
+          task.origin.conversationId,
+          task.conversationId,
+          task.runId,
+          task.title,
+          task.result,
+          task.origin.historyRevision,
+        );
+      return task;
     }
     const notify = taskNotification(task);
     if (notify === "none") return task;

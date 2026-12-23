@@ -1,4 +1,5 @@
 import { IANAZone } from "luxon";
+import { taskTarget } from "../contracts/tasks.ts";
 import {
   calendarTime,
   latestOccurrence,
@@ -25,6 +26,16 @@ export function saveEntry(
   const scheduleKind = String(
     args.scheduleKind ?? old?.scheduleKind ?? "reminder",
   );
+  const target =
+    scheduleKind === "task"
+      ? taskTarget.parse(args.target ?? old?.target)
+      : undefined;
+  if (target === "new")
+    ensure(
+      s.need(conversationId, "conversation").visibility === "private",
+      "请在私人对话中创建任务分叉",
+      403,
+    );
   const zone = String(args.zone ?? old?.zone ?? s.prefs().timezone);
   ensure(
     title && repeats.includes(repeat as never),
@@ -55,8 +66,7 @@ export function saveEntry(
               throw new Error("Enter a valid end time");
             })();
   ensure(
-    until === undefined ||
-      (Number.isFinite(until) && until > start),
+    until === undefined || (Number.isFinite(until) && until > start),
     "End time must be later than start time",
   );
   const note = args.note ?? old?.note ?? "";
@@ -74,6 +84,7 @@ export function saveEntry(
     title,
     repeat,
     scheduleKind,
+    target,
     zone,
     start,
     until,
@@ -81,8 +92,7 @@ export function saveEntry(
     by: old?.by ?? by,
   };
   const now = Date.now();
-  const missed =
-    start < now - 1000 ? latestOccurrence(row, now) : undefined;
+  const missed = start < now - 1000 ? latestOccurrence(row, now) : undefined;
   const next = nextOccurrence(row, missed ?? start - 1);
   return s.put(
     "schedule",

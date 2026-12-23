@@ -1,5 +1,8 @@
 import { saveEntry, removeEntry, recordOutcome } from "../scheduler/entries.ts";
 import { repeats, scheduleKinds } from "../contracts/calendar.ts";
+import { forkSelection } from "../contracts/conversation.ts";
+import { taskTarget } from "../contracts/tasks.ts";
+import { dispatchTask } from "../tasks/triggers.ts";
 import { conversationListIds } from "../contracts/behavior.ts";
 import { z } from "zod";
 import type { Life } from "../core/life.ts";
@@ -39,26 +42,19 @@ export function conversationTools(
     "Search original messages in this conversation.",
     { query: text },
     (a) =>
-      s
-        .search(a.query, conversationId, 10, "assistant")
-        .map(messageForAgent),
+      s.search(a.query, conversationId, 10, "assistant").map(messageForAgent),
   );
-  expose(
-    "message_get",
-    "Read an original message.",
-    { id },
-    (a) => {
-      const message = s.msg(a.id);
-      ensure(
-        message.conversationId === conversationId && !message.meta.suppressed,
-        "Not allowed to read this message",
-      );
-      return {
-        ...messageForAgent(message),
-        reference: conversations.reference(message),
-      };
-    },
-  );
+  expose("message_get", "Read an original message.", { id }, (a) => {
+    const message = s.msg(a.id);
+    ensure(
+      message.conversationId === conversationId && !message.meta.suppressed,
+      "Not allowed to read this message",
+    );
+    return {
+      ...messageForAgent(message),
+      reference: conversations.reference(message),
+    };
+  });
 
   const listTitles = {
     task: ["tasks", "task"],
@@ -87,11 +83,7 @@ export function conversationTools(
       () =>
         (kind === "rule"
           ? work.tree.rules().slice(0, 40)
-          : s.all(
-              kind,
-              kind === "skill" ? undefined : conversationId,
-              40,
-            )
+          : s.all(kind, kind === "skill" ? undefined : conversationId, 40)
         ).map((row) =>
           kind === "task"
             ? taskView(row, s.prefs().timezone)
@@ -148,9 +140,7 @@ export function conversationTools(
     "Read a memory by address, key or ID.",
     { id: text, includeArchive },
     (a) =>
-      memoryForAgent(
-        work.memory.get(conversationId, a.id, a.includeArchive),
-      ),
+      memoryForAgent(work.memory.get(conversationId, a.id, a.includeArchive)),
   );
   expose(
     "notify_owner",
@@ -187,17 +177,11 @@ export function conversationTools(
       intentionInput,
       (a) => intend(s, conversationId, a),
     );
-    expose(
-      "intention_list",
-      "List follow-up intentions.",
-      {},
-      () => s.all("intention", conversationId, 40),
+    expose("intention_list", "List follow-up intentions.", {}, () =>
+      s.all("intention", conversationId, 40),
     );
-    expose(
-      "intention_cancel",
-      "Stop a follow-up intention.",
-      { id },
-      (a) => cancelIntention(s, conversationId, a.id),
+    expose("intention_cancel", "Stop a follow-up intention.", { id }, (a) =>
+      cancelIntention(s, conversationId, a.id),
     );
     expose(
       "commitment_close",
@@ -210,6 +194,7 @@ export function conversationTools(
         }),
     );
     const entryFields = {
+      target: taskTarget.optional(),
       until: text.nullable().optional(),
       note: z.string().optional(),
       zone: text.optional(),
@@ -225,8 +210,7 @@ export function conversationTools(
       "schedule_create",
       "Create a schedule (reminder or scheduled task) with ISO start and optional end.",
       { title: text, when: text, ...entryFields },
-      (a) =>
-        saveEntry(s, conversationId, { ...a, at: a.when }, "agent"),
+      (a) => saveEntry(s, conversationId, { ...a, at: a.when }, "agent"),
     );
     expose(
       "schedule_update",
@@ -245,8 +229,7 @@ export function conversationTools(
       "schedule_cancel",
       "Move your reminder to recently deleted.",
       { id },
-      (a) =>
-        removeEntry(s, own(a.id, "schedule"), conversationId, "agent"),
+      (a) => removeEntry(s, own(a.id, "schedule"), conversationId, "agent"),
     );
     expose(
       "schedule_outcome",
@@ -278,23 +261,15 @@ export function conversationTools(
       current: !!project.binding && run.projectId === project.id,
     }));
   expose("project_list", "List available projects.", {}, projects);
-  expose(
-    "project_get",
-    "Get a project by ID.",
-    { id },
-    (a) => {
-      const project = projects().find((row) => row.id === a.id);
-      ensure(project, "Select an available project");
-      return project;
-    },
-  );
+  expose("project_get", "Get a project by ID.", { id }, (a) => {
+    const project = projects().find((row) => row.id === a.id);
+    ensure(project, "Select an available project");
+    return project;
+  });
 
   if (run.capability.createTasks) {
     for (const [name, description] of [
-      [
-        "task_update",
-        "Change a task's title.",
-      ],
+      ["task_update", "Change a task's title."],
       ["task_start", "Start a task that has not started yet."],
       [
         "task_send",
@@ -350,7 +325,7 @@ export function conversationTools(
         .filter(
           (row) =>
             row.id === conversationId ||
-            row.originConversationId === conversationId,
+            (row.by === "agent" && row.parentId === conversationId),
         );
     expose(
       "conversation_list",
@@ -360,106 +335,93 @@ export function conversationTools(
         related().map((row) => ({
           id: row.id,
           title: row.title,
-          kind: row.kind,
+          parentId: row.parentId,
         })),
     );
-    expose(
-      "conversation_get",
-      "Get conversation details.",
-      { id },
-      (a) => {
-        const row = related().find((item) => item.id === a.id);
-        ensure(row, "No access to this conversation");
-        return {
-          id: row.id,
-          title: row.title,
-          kind: row.kind,
-          archived: row.archived,
-          projectId: row.projectId,
-          workspaceMode: row.workspaceMode,
-        };
-      },
-    );
+    expose("conversation_get", "Get conversation details.", { id }, (a) => {
+      const row = related().find((item) => item.id === a.id);
+      ensure(row, "No access to this conversation");
+      return {
+        id: row.id,
+        title: row.title,
+        parentId: row.parentId,
+        archived: row.archived,
+        projectId: row.projectId,
+        workspaceMode: row.workspaceMode,
+      };
+    });
+    const delegate = (target: string, goal: string) => {
+      const triggerId = uid("manual");
+      const execution = dispatchTask(work, target, {
+        goal,
+        trigger: { kind: "manual", sourceId: triggerId },
+        triggerId,
+        target: "current",
+        source: "delegate",
+      });
+      work.scheduleDrain();
+      return {
+        messageId: execution.messageId,
+        runId: execution.id,
+        taskId: execution.taskId,
+        conversationId: target,
+      };
+    };
     expose(
       "open_conversation",
-      "Create a work conversation in a project; option throughSeq forks this conversation at that sequence.",
+      "Fork this conversation in its project. Start blank, include messages through a point, or select specific messages.",
       {
         title: text,
-        projectId: id.optional(),
         workspaceMode: z.enum(["shared", "isolated"]).default("shared"),
-        parentId: id.optional(),
-        throughSeq: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Fork this conversation at the given sequence number"),
+        fork: forkSelection.optional(),
         prompt: text.optional().describe("Initial prompt"),
       },
-      (a) => {
-        ensure(related().length <= 8, "Conversation limit reached");
-        const projectId = a.projectId ?? conversation.projectId;
-        const created = conversations.new(
-          {
-            title: a.title,
-            projectId,
-            workspaceMode: a.workspaceMode,
-            parentId: a.parentId,
-            ...(a.throughSeq
-              ? {
-                  forkFrom: {
-                    conversationId,
-                    throughSeq: a.throughSeq,
-                  },
-                }
-              : {}),
-            backend: conversation.backend,
-          },
-          "agent",
-        );
-        s.patch(created.id, { originConversationId: conversationId });
-        if (a.prompt)
-          conversations.send(
-            created.id,
-            { text: a.prompt, clientMessageId: uid() },
-            "delegate",
+      (args) =>
+        s.tx(() => {
+          ensure(related().length <= 8, "Conversation limit reached");
+          const created = conversations.new(
+            {
+              title: args.title,
+              workspaceMode: args.workspaceMode,
+              forkFrom: { conversationId, ...args.fork },
+              backend: conversation.backend,
+            },
+            "agent",
           );
-        work.scheduleDrain();
-        return {
-          conversationId: created.id,
-          id: created.id,
-          title: created.title,
-          kind: created.kind,
-          projectId: created.projectId,
-          workspaceMode: created.workspaceMode,
-        };
-      },
+          const assignment = args.prompt
+            ? delegate(created.id, args.prompt)
+            : undefined;
+          return {
+            ...assignment,
+            conversationId: created.id,
+            id: created.id,
+            title: created.title,
+            parentId: created.parentId,
+            projectId: created.projectId,
+            workspaceMode: created.workspaceMode,
+          };
+        }),
     );
     for (const [name, description] of [
-      ["conversation_note", "Leave a system note in a conversation you created."],
-      ["conversation_send", "Send a delegated request to a conversation you created."],
+      [
+        "conversation_note",
+        "Leave a system note in a conversation you created.",
+      ],
+      [
+        "conversation_send",
+        "Send a delegated request to a conversation you created.",
+      ],
     ] as const)
-      expose(
-        name,
-        description,
-        { id, text },
-        (a) => {
-          ensure(
-            a.id !== conversationId &&
-              related().some((row) => row.id === a.id),
-            "Not allowed to forward to this conversation",
-          );
-          return name === "conversation_note"
-            ? messageForAgent(
-                s.add(a.id, "system", a.text, { from: conversationId }),
-              )
-            : conversations.send(
-                a.id,
-                { text: a.text, clientMessageId: uid() },
-                "delegate",
-              );
-        },
-      );
+      expose(name, description, { id, text }, (a) => {
+        ensure(
+          a.id !== conversationId && related().some((row) => row.id === a.id),
+          "Not allowed to forward to this conversation",
+        );
+        return name === "conversation_note"
+          ? messageForAgent(
+              s.add(a.id, "system", a.text, { from: conversationId }),
+            )
+          : delegate(a.id, a.text);
+      });
   }
-
 }

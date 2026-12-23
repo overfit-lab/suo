@@ -26,13 +26,13 @@ const backgroundModes = [
   },
   {
     value: "learn",
-    label: "自动复盘学习",
+    label: "自主学习",
     note: "空闲时自动提炼该项目的记忆与技能，仅限只读操作。",
   },
   {
     value: "do",
     label: "自动学习并跟进",
-    note: "空闲时自动复盘学习，并允许按约定或目录变动主动跟进。",
+    note: "空闲时自主学习，并允许按约定或目录变动主动跟进。",
   },
 ] as const;
 

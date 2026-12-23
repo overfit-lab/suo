@@ -21,8 +21,7 @@ import {
 export type DraftOptions = {
   projectId: string;
   workspaceMode: WorkspaceMode;
-  parentId?: string;
-  forkFrom?: { conversationId: string; throughSeq: number };
+  forkFrom?: CreateConversationInput["forkFrom"];
   backend?: string | null;
   permission?: string | null;
   effort?: string | null;
@@ -57,36 +56,28 @@ export function useChatDraft(
   }
   function open(opts: Record<string, any>) {
     if (
-      !opts.parentId &&
       !opts.projectId &&
       !opts.sourceConversationId &&
       (getDraft("new") || uploads.length)
     )
       return go("new");
-    const parent = opts.parentId
-      ? data?.conversations.find((row) => row.id === opts.parentId)
-      : undefined;
     const source = opts.sourceConversationId
       ? data?.conversations.find((row) => row.id === opts.sourceConversationId)
       : undefined;
     save({
       ...options,
-      projectId:
-        opts.projectId ??
-        parent?.projectId ??
-        source?.projectId ??
-        defaultProjectId,
+      projectId: opts.projectId ?? source?.projectId ?? defaultProjectId,
       workspaceMode:
         opts.workspaceMode === "isolated"
           ? "isolated"
           : opts.workspaceMode === "shared"
             ? "shared"
-            : (parent?.workspaceMode ?? source?.workspaceMode ?? "shared"),
-      parentId: opts.parentId,
+            : (source?.workspaceMode ?? "shared"),
       forkFrom: opts.sourceConversationId
         ? {
             conversationId: opts.sourceConversationId,
-            throughSeq: Number(opts.throughSeq) || 1,
+            throughSeq: opts.throughSeq,
+            messageIds: opts.messageIds,
           }
         : undefined,
     });
@@ -109,12 +100,8 @@ export function useChatDraft(
   const chat = {
     ...options,
     id: "new",
-    title: options.forkFrom
-      ? "新建分支"
-      : options.parentId
-        ? "新建子对话"
-        : "新对话",
-    kind: "work",
+    title: options.forkFrom ? "新建分叉" : "新对话",
+    kind: "conversation",
     conversationId: "",
     created: 0,
     updated: 0,
@@ -131,11 +118,10 @@ export function useChatDraft(
       previous.current = { key, id: crypto.randomUUID() };
     const clientMessageId = previous.current.id;
     const savedOptions = getNewConversationOptions();
-    const { projectId, workspaceMode, parentId, forkFrom, backend } = options;
+    const { projectId, workspaceMode, forkFrom, backend } = options;
     const conversation: CreateConversationInput = {
       projectId,
       workspaceMode,
-      ...(parentId ? { parentId } : {}),
       ...(forkFrom ? { forkFrom } : {}),
       ...(backend ? { backend } : {}),
     };

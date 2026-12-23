@@ -1,4 +1,6 @@
+import { settleTriggeredTask } from "../tasks/triggers.ts";
 import { expireApproval } from "../policy/expire.ts";
+import { recoverDelivery } from "../runtimes/conversationSession.ts";
 import { pruneSessions } from "../runtimes/session.ts";
 import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
@@ -12,6 +14,8 @@ export function recover(this: Life) {
   const s = this.s;
   pruneSessions(s);
   s.tx(() => {
+    for (const item of s.byStatus("compaction", "running"))
+      s.patch(item.id, { status: "unknown" });
     for (const row of s.byStatus("check", "running"))
       s.patch(row.id, {
         status: "interrupted",
@@ -20,26 +24,36 @@ export function recover(this: Life) {
     recoverLearning(s);
     for (const message of s.queue("steering"))
       s.updateMessage(message.id, "queued", { steerRun: null });
+    const attempts = new Map(
+      s
+        .byStatus("run", "running")
+        .filter((run) => run.role === "primary")
+        .map((run) => [run.messageId, run]),
+    );
+    for (const run of attempts.values()) recoverDelivery(s, run);
     for (const message of s.queue("running")) {
+      const run = attempts.get(message.id);
       s.updateMessage(message.id, "interrupted");
-      s.add(
-        message.conversationId,
-        "system",
-        interruptedRunMessage,
-        { replyTo: message.id, error: true },
-      );
+      s.add(message.conversationId, "system", interruptedRunMessage, {
+        replyTo: message.id,
+        error: true,
+        runId: run?.id,
+      });
+    }
+    for (const item of s.all("conversationBinding")) {
+      if (!item.owner) continue;
+      s.patch(item.id, { owner: null });
     }
     for (const row of s.byStatus("decision", "running")) {
       s.patch(row.id, {
         status: "needs_review",
         trace: row.trace?.map((node: { status: string }) =>
-          node.status === "running"
-            ? { ...node, status: "cancelled" }
-            : node,
+          node.status === "running" ? { ...node, status: "cancelled" } : node,
         ),
       });
     }
     for (const task of s.byStatus("task", "running")) {
+      if (task.executor === "conversation") continue;
       const sideEffects = s
         .all("operation", task.conversationId)
         .some(
@@ -70,16 +84,31 @@ export function recover(this: Life) {
         const message = run.messageId
           ? s.findMessage(String(run.messageId))
           : undefined;
-        if (message && ["pending", "queued", "running"].includes(message.status))
+        if (
+          message &&
+          ["pending", "queued", "running"].includes(message.status)
+        )
           s.updateMessage(message.id, "cancelled");
         continue;
       }
       if (run.status === "running") {
-        s.patch(run.id, { status: "needs_review", error: interruptedRunMessage });
+        settleTriggeredTask(
+          s,
+          s.patch(run.id, {
+            status: "needs_review",
+            error: interruptedRunMessage,
+          }),
+        );
         continue;
       }
       if (run.status === "queued" && run.role === "primary") {
-        s.patch(run.id, { status: "cancelled", closed: true, error: "Run interrupted" });
+        if (run.taskId && s.findMessage(run.messageId)?.status === "queued")
+          continue;
+        s.patch(run.id, {
+          status: "cancelled",
+          closed: true,
+          error: "Run interrupted",
+        });
         if (run.messageId) {
           const message = s.findMessage(String(run.messageId));
           if (message && ["pending", "queued"].includes(message.status))

@@ -1,5 +1,9 @@
-import { digest, type Store } from "../storage/index.ts";
-import type { Item, Message } from "../contracts/index.ts";
+import { forkContext } from "../conversations/fork.ts";
+import { currentSession } from "../runtimes/conversationSession.ts";
+import { transportOf } from "../contracts/models.ts";
+import { timelineRows, timelineEnd } from "./timeline.ts";
+import { type Store } from "../storage/index.ts";
+import type { Item } from "../contracts/index.ts";
 import { messageForAgent, type AgentMessage } from "./agentView.ts";
 import {
   contextBudget,
@@ -8,8 +12,6 @@ import {
   type ContextSection,
 } from "./sections.ts";
 import type { TurnContext } from "./assembly.ts";
-
-export { compactConversation } from "../conversations/mutations.ts";
 
 export interface ContextSectionUsage {
   id: string;
@@ -28,8 +30,8 @@ export interface ContextUsage {
   source: "reported" | "estimated" | "unknown";
   external: boolean;
   messages: number;
-  compacted: number;
   canCompact: boolean;
+  compaction?: string;
   sections: ContextSectionUsage[];
 }
 
@@ -65,7 +67,7 @@ export function inferContextWindow(model?: string | null): number | null {
   return size >= 1000 ? size : null;
 }
 
-function reportedContext(conversation: Item): ReportedContextUsage {
+export function reportedContext(conversation: Item): ReportedContextUsage {
   const usage = conversation.contextUsage;
   if (!usage || typeof usage !== "object") return {};
   const result: ReportedContextUsage = {};
@@ -86,16 +88,12 @@ export function contextUsage(
   const conversation = s.need(conversationId, "conversation");
   const reported = reportedContext(conversation);
   const external = !!options.external;
-  const after = conversation.compactThrough || 0;
-  const recapKey = "recap_" + digest([conversationId, "all"]);
-  const cached = s.get(recapKey);
-  const useRecap = cached && cached.after === after;
-  const from = useRecap ? cached.through : after;
-
-  const compact: Message[] = Array.isArray(conversation.compact)
-    ? conversation.compact
-    : [];
-
+  const session = currentSession(s, conversationId);
+  const operation = s.all("compaction", conversationId, 1)[0];
+  const compaction =
+    operation && operation.nativeId === session?.id
+      ? operation.status
+      : undefined;
   const reportedWindow =
     typeof reported.window === "number" && reported.window > 0
       ? reported.window
@@ -119,18 +117,15 @@ export function contextUsage(
     });
     messages = options.context.history?.length ?? 0;
   } else {
-    const historyRows: AgentMessage[] = [];
-    for (const row of s.history(conversationId, "", from))
-      historyRows.push(messageForAgent(row));
+    const historyRows: AgentMessage[] = timelineRows(
+      s,
+      { conversationId, id: "" },
+      timelineEnd(s, conversationId),
+      conversation.contextAfter,
+    ).rows.map(messageForAgent);
     messages = historyRows.length;
-    const seed = conversation.seedId
-      ? s.get(String(conversation.seedId))
-      : undefined;
     sections = storedContextSections({
-      earlier:
-        useRecap && typeof cached?.text === "string" ? cached.text : undefined,
-      seed: typeof seed?.summary === "string" ? seed.summary : undefined,
-      compact: compact.map(messageForAgent),
+      seed: forkContext(s, conversation)?.text,
       history: historyRows,
       budget: contextBudget(window ?? Infinity),
     });
@@ -147,7 +142,7 @@ export function contextUsage(
 
   let used: number | null;
   let source: ContextUsage["source"];
-  if (external) {
+  if (external || session) {
     if (reportedUsed !== null) {
       used = reportedUsed;
       source = "reported";
@@ -157,8 +152,7 @@ export function contextUsage(
     }
   } else if (
     reportedUsed !== null &&
-    (reported.lastSeq ?? -1) === (conversation.lastSeq || 0) &&
-    after <= (reported.lastSeq ?? 0)
+    (reported.lastSeq ?? -1) === (conversation.lastSeq || 0)
   ) {
     used = reportedUsed;
     source = "reported";
@@ -196,8 +190,11 @@ export function contextUsage(
     source,
     external,
     messages,
-    compacted: compact.length,
-    canCompact: messages > 0,
+    compaction,
+    canCompact:
+      !!session &&
+      transportOf(session.backend) === "pi" &&
+      !conversation.archived,
     sections: sections.map((section) => ({
       id: section.id,
       tokens: section.tokens,

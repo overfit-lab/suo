@@ -1,3 +1,4 @@
+import { taskTarget } from "../contracts/tasks.ts";
 import { z } from "zod";
 import { capabilityRequest, type Item } from "../contracts/index.ts";
 import { delegationBudget } from "../tasks/limits.ts";
@@ -42,6 +43,7 @@ export function createTaskTool(
           spawnSubagents: false,
         }),
       auto: z.boolean().default(true).describe("false records the task only"),
+      target: taskTarget,
       notify: z
         .enum(["on_done", "on_all_done", "note", "none"])
         .optional()

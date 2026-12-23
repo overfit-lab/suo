@@ -1,4 +1,5 @@
 import type { Activity } from "./activity.ts";
+import { taskTarget } from "./tasks.ts";
 import { z } from "zod";
 import type { QqChannelStatus } from "./qq.ts";
 import type { ChannelStatusBase } from "./channels.ts";
@@ -36,7 +37,6 @@ export type {
   WorkspaceGrant,
 } from "./capability.ts";
 export type {
-  ConversationKind,
   WorkspaceMode,
   ConversationVisibility,
   CreateConversationInput,
@@ -180,6 +180,7 @@ export const rewindMessage = z.discriminatedUnion("mode", [
 
 export const createTaskInput = z
   .object({
+    target:taskTarget,
     title: z.string().trim().min(1).max(120),
     goal: z.string().trim().min(1).max(65536),
     projectId: idSchema.optional(),

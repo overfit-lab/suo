@@ -2,7 +2,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { turnLimitReached } from "../contracts/policies.ts";
 import { digest, uid, type Store } from "../storage/index.ts";
-import type { Item, Message } from "../contracts/index.ts";
+import type { Item } from "../contracts/index.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { Tools } from "../tools/index.ts";
@@ -13,14 +13,9 @@ export interface SessionBinding {
   previousFingerprint?: string;
   fingerprint?: string;
   delta: TurnContext;
+  dispatching?: () => void;
+  accepted?: () => void;
   opened: (id: string, fingerprint?: string) => void;
-}
-
-export interface SessionTimeline {
-  scope: string;
-  signature: (through: number, exclude?: string, steerRun?: string) => string;
-  positions: Map<string, number>;
-  after: number;
 }
 
 export type SessionScope = "task" | "run" | "conversation";
@@ -82,8 +77,6 @@ export interface RuntimeSessionRecord {
   policy: string;
   fingerprint?: string;
   taskId?: string;
-  through?: number;
-  signature?: string;
 }
 
 type SessionSaveFields = Omit<
@@ -94,7 +87,7 @@ type SessionSaveFields = Omit<
 const SESSION_KIND = "runtimeSession";
 const owned = /^session_[a-f0-9]{20}$/;
 
-function sessionRoot(store: Store) {
+export function sessionRoot(store: Store) {
   return join(store.home, "runtime-sessions");
 }
 
@@ -102,7 +95,7 @@ function isOwnedFolder(folder: unknown): folder is string {
   return typeof folder === "string" && owned.test(folder);
 }
 
-function recordFolder(record: Item | undefined) {
+export function recordFolder(record: Item | undefined) {
   return record && isOwnedFolder(record.folder) ? record.folder : undefined;
 }
 
@@ -114,14 +107,14 @@ function recordSessionId(record: Item | undefined) {
     : undefined;
 }
 
-function removeSessionDirectory(store: Store, folder: unknown) {
+export function removeSessionDirectory(store: Store, folder: unknown) {
   if (!isOwnedFolder(folder)) return;
   const directory = join(sessionRoot(store), folder);
   store.events.emit("session.discarded", directory);
   rmSync(directory, { recursive: true, force: true });
 }
 
-function discardSession(store: Store, record: Item) {
+export function discardSession(store: Store, record: Item) {
   if (store.get(record.id)) store.del(record.id);
   removeSessionDirectory(store, recordFolder(record));
 }
@@ -235,7 +228,7 @@ function lease(
       handle = id;
       binding.previous = id;
       if (fingerprint) binding.fingerprint = fingerprint;
-      binding.delta = { ...context, history: undefined, earlier: undefined };
+      binding.delta = { ...context, history: undefined, handoff: undefined };
     },
   };
   function save(fields: SessionSaveFields) {
@@ -401,99 +394,4 @@ export function subagentSession(
       );
     },
   });
-}
-
-export function conversationSession(
-  store: Store,
-  message: Message,
-  conversation: Item,
-  backend: string,
-  context: TurnContext,
-  tools: Tools,
-  fields: string[],
-  adapter: unknown,
-  timeline: SessionTimeline,
-) {
-  const key = "runtime_" + digest([conversation.id, timeline.scope]);
-  const workspace = conversation.workspaceId
-    ? store.get(String(conversation.workspaceId))
-    : undefined;
-  const policy = digest([
-    backend,
-    adapter,
-    conversation.model,
-    conversation.effort,
-    conversation.historyRevision,
-    conversation.compactThrough,
-    conversation.projectId,
-    conversation.workspaceId,
-    workspace?.binding,
-    workspace?.root,
-    workspace?.identity,
-    context.workspace?.guide,
-    context.workspace?.skills,
-    fields,
-    context.identity,
-    context.memory,
-    context.memoryIndex,
-    context.unavailable,
-    context.seed,
-    context.skills,
-    context.extra,
-    context.instructions,
-    Object.entries(tools).map(([name, tool]) => [
-      name,
-      tool.description,
-      tool.parameters,
-    ]),
-  ]);
-  const before = timeline.signature(Number.MAX_SAFE_INTEGER);
-  const current = lease(store, key, policy, context, (saved) => {
-    const through = Number(saved.through);
-    if (
-      context.omitted ||
-      !Number.isFinite(through) ||
-      through < timeline.after ||
-      typeof saved.signature !== "string" ||
-      saved.signature !== timeline.signature(through)
-    )
-      return;
-    return {
-      ...context,
-      earlier: undefined,
-      omitted: false,
-      history: context.history?.filter(
-        (row) => (timeline.positions.get(row.id) ?? 0) > through,
-      ),
-    };
-  });
-  return {
-    binding: current.binding,
-    commit(through: number, runId: string) {
-      const live = store.get(conversation.id);
-      if (
-        !context.history ||
-        !live ||
-        live.archived ||
-        live.workspaceId !== conversation.workspaceId
-      )
-        return;
-      if (workspace && store.get(String(workspace.id))?.binding !== workspace.binding)
-        return;
-      if (
-        store.msg(message.id).meta.suppressed ||
-        before !== timeline.signature(through - 1, message.id, runId)
-      )
-        return;
-      current.save({
-        scopeType: "conversation",
-        scopeId: conversation.id,
-        conversationId: conversation.id,
-        backend,
-        through,
-        signature: timeline.signature(through, ""),
-      });
-    },
-    dispose: current.dispose,
-  };
 }

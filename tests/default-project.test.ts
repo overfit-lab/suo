@@ -283,7 +283,7 @@ test("the default project shares its memory only with its own chats and isolates
   assert.equal(isolated.workspace_request, undefined);
   await isolated.write.call({ path: "private.txt", content: "draft" });
   assert.equal(existsSync(join(home, "workspace", "private.txt")), false);
-  const child = core.conversations.new({ parentId: separate.id });
+  const child = core.conversations.new({ forkFrom: {conversationId:separate.id} });
   assert.equal(child.projectId, other.id);
   const start = core.s.add(separate.id, "assistant", "开始");
   const fork = core.conversations.new({

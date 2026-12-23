@@ -1,3 +1,8 @@
+import { z } from "zod";
+
+export const taskTarget = z.enum(["current", "new"]).default("current");
+export type TaskTarget = z.infer<typeof taskTarget>;
+
 export const taskStatuses = [
   "pending_dispatch",
   "queued",
@@ -128,10 +133,7 @@ export function canCancelTask(status: string): boolean {
   return status !== "cancelled";
 }
 
-export const turnLimitReached = (
-  status: string,
-  budget?: { cost?: number },
-) =>
+export const turnLimitReached = (status: string, budget?: { cost?: number }) =>
   status === "budget_exhausted" ||
   status === "wall_time_exhausted" ||
   (status === "cost_exhausted" && budget !== undefined && budget.cost == null);

@@ -1,3 +1,4 @@
+import { isModelStage } from "../contracts/learning.ts";
 import {
   isTriggerPhase,
   type TriggerPhase,
@@ -12,7 +13,7 @@ import {
   nodeSpecs,
   type NodeType,
 } from "../contracts/nodes.ts";
-import { isBuiltinSkillId, treeEdit } from "../contracts/tree.ts";
+import { treeEdit } from "../contracts/tree.ts";
 import type { Store } from "../storage/index.ts";
 import { ensure, uid } from "../storage/index.ts";
 import { assignLeafIds, type TreeActivity } from "./activity.ts";
@@ -116,9 +117,9 @@ function inspectTree(root: Entry) {
     if (n.wrapper && n.type !== "selector" && (n.children?.length ?? 0) > 1) {
       const reviews = [...entries(n)].filter(
         (child) =>
-          !!child.builtin && isBuiltinSkillId(child.builtin),
+          !!child.builtin && isModelStage(child.builtin),
       );
-      ensure(reviews.length < 2, "请用选择节点组合静默复盘和经验整理");
+      ensure(reviews.length < 2, "请用选择节点组合记忆整合和技能与规则演化");
     }
     for (const child of n.children ?? []) inspect(child, depth + 1);
   };
@@ -201,7 +202,7 @@ function applyUpdate(
       item.type === "agent" ||
         (item.type === "skill" &&
           !!item.builtin &&
-          isBuiltinSkillId(item.builtin)),
+          isModelStage(item.builtin)),
       "请选择助手节点",
     );
     const effectiveOn = item.on ?? context.on;
@@ -219,7 +220,7 @@ function applyUpdate(
       item.type === "agent" ||
         (item.type === "skill" &&
           !!item.builtin &&
-          isBuiltinSkillId(item.builtin)),
+          isModelStage(item.builtin)),
       "请选择助手节点",
     );
     if (edit.model) item.model = edit.model;
@@ -230,7 +231,7 @@ function applyUpdate(
       item.type === "agent" ||
         (item.type === "skill" &&
           !!item.builtin &&
-          isBuiltinSkillId(item.builtin)),
+          isModelStage(item.builtin)),
       "请选择助手节点",
     );
     if (edit.effort) item.effort = edit.effort;

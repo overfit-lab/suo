@@ -8,7 +8,8 @@ import { err } from "../core/problem.ts";
 import { primaryRunContext } from "./context.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { TaskLimit } from "../tasks/limits.ts";
-import { uid } from "../storage/index.ts";
+import { settleTriggeredTask } from "../tasks/triggers.ts";
+import { uid, ensure } from "../storage/index.ts";
 import type { WorkspaceOwner } from "../workspaces/types.ts";
 
 export interface RunStream {
@@ -94,18 +95,6 @@ export class RunLifecycle {
     return this.work.s.patchQuiet(this.runId, changes);
   }
 
-  /** Claim the conversation's single foreground/live slot. */
-  claim() {
-    const { work } = this;
-    if (work.live.has(this.conversationId)) return false;
-    work.s.tx(() => {
-      if (this.messageId) work.s.updateMessage(this.messageId, "running");
-      work.s.patch(this.runId, { status: "running" });
-      if (this.stream) work.live.set(this.conversationId, this.stream);
-    });
-    return true;
-  }
-
   complete(response?: string) {
     let completed = false;
     this.work.s.tx(() => {
@@ -116,10 +105,11 @@ export class RunLifecycle {
         if (message?.status === "running")
           this.work.s.updateMessage(this.messageId, "done");
       }
-      this.work.s.patch(this.runId, {
+      const settled = this.work.s.patch(this.runId, {
         status: "completed",
         ...(response ? { response } : {}),
       });
+      settleTriggeredTask(this.work.s, settled);
       completed = true;
     });
     return completed;
@@ -165,11 +155,12 @@ export class RunLifecycle {
           }
         }
       }
-      s.patch(this.runId, {
+      const settled = s.patch(this.runId, {
         status: stopped ? "cancelled" : "failed",
         error: why,
         ...(replyId ? { response: replyId } : {}),
       });
+      settleTriggeredTask(s, settled);
     });
     return true;
   }
@@ -209,7 +200,19 @@ export function createPrimaryRun(work: Life, input: PrimaryRunInput) {
   const message = input.message;
   const conversationId = message.conversationId;
   const conversation = s.need(conversationId, "conversation");
-  const runId = uid("run");
+  const queued =
+    message.meta.taskId && message.meta.runId
+      ? s.need(message.meta.runId, "run")
+      : undefined;
+  ensure(
+    !queued ||
+      (queued.status === "queued" &&
+        queued.messageId === message.id &&
+        queued.taskId === message.meta.taskId),
+    "本次执行已处理",
+    409,
+  );
+  const runId = queued?.id ?? uid("run");
   const source = input.source ?? message.source;
   const context = primaryRunContext(work, conversationId, {
     runId,
@@ -218,12 +221,20 @@ export function createPrimaryRun(work: Life, input: PrimaryRunInput) {
   });
   const status = input.status ?? "running";
   const run = s.tx(() => {
-    if (status === "running")
+    if (status === "running") {
+      ensure(
+        !work.live.has(conversationId) && s.msg(message.id).status === "queued",
+        "消息已被处理",
+        409,
+      );
       s.updateMessage(message.id, "running");
+      if (queued) s.patch(queued.taskId, { status: "running", runId });
+    }
     return s.put(
       "run",
       {
         role: "primary",
+        delivery: "unsent",
         conversationId,
         messageId: message.id,
         projectId: context.projectId,
@@ -259,7 +270,7 @@ export function createPrimaryRun(work: Life, input: PrimaryRunInput) {
   return { run, context, lifecycle, stream };
 }
 
-function waitForStoreEvent(store: Life["s"], signal: AbortSignal) {
+export function waitForStoreEvent(store: Life["s"], signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     const done = () => {
       store.events.off("event", onEvent);
@@ -271,24 +282,6 @@ function waitForStoreEvent(store: Life["s"], signal: AbortSignal) {
     signal.addEventListener("abort", done, { once: true });
     if (signal.aborted) done();
   });
-}
-
-/** Wait until no live turn or queued message holds the conversation. */
-export async function waitForConversationTurn(
-  work: Life,
-  conversationId: string,
-  signal: AbortSignal,
-) {
-  while (true) {
-    signal.throwIfAborted();
-    const live = work.live.has(conversationId);
-    const queued = work.s
-      .queue()
-      .some((message) => message.conversationId === conversationId);
-    if (!live && !queued) return;
-    if (!live) work.scheduleDrain();
-    await waitForStoreEvent(work.s, signal);
-  }
 }
 
 export type WorkspaceHost = Pick<Life, "s" | "workspaces"> & {
@@ -316,7 +309,10 @@ function ownerIsActive(work: WorkspaceHost, owner: WorkspaceOwner) {
 }
 
 /** Release temp/isolated workspaces once their owner has fully stopped. */
-export function finalizeOwnerWorkspaces(work: WorkspaceHost, owner: WorkspaceOwner) {
+export function finalizeOwnerWorkspaces(
+  work: WorkspaceHost,
+  owner: WorkspaceOwner,
+) {
   if (ownerIsActive(work, owner)) return;
   work.workspaces.releaseFor(owner);
 }

@@ -66,6 +66,7 @@ export interface MessageDetail {
 }
 
 export interface RewindResult {
+  conversationId: string;
   through: number;
 }
 

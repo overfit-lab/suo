@@ -12,6 +12,9 @@ import { Textarea } from "./components/ui/textarea";
 import { askValue } from "./components/Decision";
 
 export function EntryControls({ row }: { row: Item }) {
+  const [scheduledTask, setScheduledTask] = useState(
+    row.scheduleKind === "task",
+  );
   const [editing, edit] = useState(false);
   const format = (at: number) =>
     DateTime.fromMillis(at, { zone: row.zone }).toFormat("yyyy-MM-dd'T'HH:mm");
@@ -31,7 +34,14 @@ export function EntryControls({ row }: { row: Item }) {
       data-suo-slot="schedule-actions"
       className="flex w-full flex-wrap gap-2"
     >
-      <Button size="sm" variant="outline" onClick={() => edit(!editing)}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          setScheduledTask(row.scheduleKind === "task");
+          edit(!editing);
+        }}
+      >
         {editing ? "收起编辑" : "编辑日程"}
       </Button>
       <Button
@@ -98,12 +108,31 @@ export function EntryControls({ row }: { row: Item }) {
             日程类型
             <NativeSelect
               name="scheduleKind"
+              onChange={(event) =>
+                setScheduledTask(event.target.value === "task")
+              }
               defaultValue={row.scheduleKind || "reminder"}
             >
               <NativeSelectOption value="reminder">仅提醒</NativeSelectOption>
               <NativeSelectOption value="task">拉起助手执行</NativeSelectOption>
             </NativeSelect>
           </Label>
+          {scheduledTask && (
+            <Label>
+              目标对话
+              <NativeSelect
+                name="target"
+                defaultValue={row.target ?? "current"}
+              >
+                <NativeSelectOption value="current">
+                  在当前对话执行
+                </NativeSelectOption>
+                <NativeSelectOption value="new">
+                  每次新建对话
+                </NativeSelectOption>
+              </NativeSelect>
+            </Label>
+          )}
           <Label>
             备注
             <Textarea name="note" defaultValue={row.note} />

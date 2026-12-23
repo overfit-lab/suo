@@ -5,6 +5,7 @@ import {
   taskActivity as taskActivityRows,
 } from "../core/activity.ts";
 import { contextUsage } from "../context/usage.ts";
+import { bindingKey } from "../runtimes/conversationSession.ts";
 import { resolveConversationModel } from "../context/modelSettings.ts";
 import { transport } from "../runtimes/capabilities.ts";
 import type { Message } from "../contracts/index.ts";
@@ -24,9 +25,9 @@ export function conversationFeed(
   );
   const live = core.live.get(id);
   const turns = activityFor(s, id, messages, live?.id);
-  const resolved = resolveConversationModel(s.prefs(), conversation);
-  const external =
-    !!resolved.backend && transport(resolved.backend) === "acp";
+  const resolved =
+    s.get(bindingKey(id)) ?? resolveConversationModel(s.prefs(), conversation);
+  const external = !!resolved.backend && transport(resolved.backend) === "acp";
   let contextWindow: number | undefined;
   try {
     contextWindow = core.runtime.window(resolved.backend);
@@ -93,7 +94,9 @@ export function conversationList(
   const s = core.s;
   const q = String(query.q ?? "").trim();
   const ids = q
-    ? s.search(q, undefined, 200).map((message: Message) => message.conversationId)
+    ? s
+        .search(q, undefined, 200)
+        .map((message: Message) => message.conversationId)
     : [];
   return core
     .shell()

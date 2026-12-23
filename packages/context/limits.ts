@@ -19,7 +19,4 @@ export const contextLimits = {
   taskScan: 25,
   tasks: 8,
   quotedText: 900,
-  compactWindow: 200,
-  compactSnapshot: 20,
-  compactTextChars: 280,
 } as const;

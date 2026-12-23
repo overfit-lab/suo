@@ -209,8 +209,9 @@ export const modelComparisonNames = {
 } satisfies Record<Comparison, string>;
 
 export const modelLearningNodeNames = {
-  quiet_review: "Quiet review",
-  dreaming: "Experience consolidation",
+  experience_curation: "Experience curation",
+  memory_consolidation: "Memory consolidation",
+  tree_evolution: "Skill and rule evolution",
   distill: "Rule distillation",
 } satisfies Record<LearningNode, string>;
 
@@ -265,10 +266,8 @@ const builtinNodeTitles = {
   task_request: "Run background task",
   intention_request: "Proactive follow-up",
   learning_evolution: "Learning and evolution",
-  quiet_review: "Quiet review",
+  ...modelLearningNodeNames,
   consolidation: "Consolidate and distill",
-  dreaming: "Experience consolidation",
-  distill: "Rule distillation",
   default_notice: "Event delivery",
   event_reminder: "Send reminder",
   event_message: "Send message",

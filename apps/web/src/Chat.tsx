@@ -136,14 +136,16 @@ export function Chat(work: Workspace) {
         >
           <MessageGroup className="column thread">
             {error && <p>{error.message}</p>}
-            {branch?.seed && chat.forkFrom && (
+            {branch?.seed && chat.forkPoint && (
               <Collapsible>
                 <CollapsibleTrigger>
-                  分支起点 · {branch.seed.sourceTitle} · 第{" "}
-                  {branch.seed.throughSeq} 条
+                  分叉来源 · {branch.seed.sourceTitle}
+                  {branch.seed.throughSeq
+                    ? ` · 截至第 ${branch.seed.throughSeq} 条`
+                    : " · 所选消息"}
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  <p>{branch.seed.summary || "分支起点暂无摘要"}</p>
+                  <p>{branch.seed.text || "来源消息已移除"}</p>
                 </CollapsibleContent>
               </Collapsible>
             )}
@@ -368,7 +370,7 @@ export function Chat(work: Workspace) {
               <ContextMeter
                 chatId={chat.id}
                 usage={contextUsage}
-                disabled={busy || !!running}
+                disabled={busy}
               />
               {running && !text && !files.length ? (
                 <IconButton

@@ -1,13 +1,13 @@
-import {
-  createTaskInput,
-  type Item,
-} from "../contracts/index.ts";
+import { createTaskInput, type Item } from "../contracts/index.ts";
 import {
   defaultPermission,
   type PermissionMode,
 } from "../contracts/permissions.ts";
 import type { Authority } from "../contracts/capability.ts";
-import { primaryCapability, workerCapability } from "../contracts/capability.ts";
+import {
+  primaryCapability,
+  workerCapability,
+} from "../contracts/capability.ts";
 import type { RunContext } from "../contracts/run.ts";
 import { defaultProjectId } from "../contracts/project.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
@@ -39,11 +39,13 @@ import {
 import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
+import { controlTriggeredTask, targetConversation } from "./triggers.ts";
 import { runWorker } from "./worker.ts";
 
 export interface TaskOrigin {
   type: "conversation";
   conversationId: string;
+  historyRevision?: number;
   messageId?: string | null;
 }
 
@@ -91,25 +93,41 @@ export class Tasks {
     rawInput: unknown,
     options: CreateTaskOptions = {},
   ): Item {
-    const { s, workspaces } = this.work;
-    const conversation = s.need(conversationId, "conversation");
     const prefilled =
       rawInput && typeof rawInput === "object"
         ? {
             ...(rawInput as Record<string, unknown>),
-            capability:
-              (rawInput as Record<string, unknown>).capability ?? {},
+            capability: (rawInput as Record<string, unknown>).capability ?? {},
           }
         : {};
     const opts = createTaskInput.parse(prefilled);
-    ensure(opts.title.trim(), "Enter a task");
+    return this.work.s.tx(() =>
+      this.createAssignment(conversationId, opts, options),
+    );
+  }
+
+  private createAssignment(
+    owner: string,
+    opts: ReturnType<typeof createTaskInput.parse>,
+    options: CreateTaskOptions,
+  ) {
+    const { s, workspaces } = this.work;
+    const conversation = targetConversation(
+      this.work,
+      owner,
+      opts.title,
+      opts.target,
+    );
+    const conversationId = conversation.id;
     const id = uid("task");
     const origin: TaskOrigin = {
       type: "conversation",
-      conversationId,
+      conversationId: owner,
+      historyRevision: s.need(owner).historyRevision,
       messageId: options.messageId ?? null,
     };
-    const parentCapability = options.run?.capability ?? ownerCapability(this.work);
+    const parentCapability =
+      options.run?.capability ?? ownerCapability(this.work);
     const capability = workerCapability(parentCapability, opts.capability);
     const mode =
       options.run?.mode ??
@@ -119,10 +137,12 @@ export class Tasks {
     const authority: Authority =
       options.run?.authority ??
       options.authority ??
-      (options.source
-        ? sourceAuthority(s, conversationId, options.source)
-        : "owner");
-    if (conversation.visibility === "shared") ensure(authority === "other", "Shared conversations keep external authority");
+      (options.source ? sourceAuthority(s, owner, options.source) : "owner");
+    if (conversation.visibility === "shared")
+      ensure(
+        authority === "other",
+        "Shared conversations keep external authority",
+      );
 
     const workspaceMode = resolveWorkspaceMode(opts.workspaceMode);
     let projectId =
@@ -135,7 +155,11 @@ export class Tasks {
         projectId = null;
         project = undefined;
       } else {
-        ensure(project?.binding && project.directory, "Select a connected project", 409);
+        ensure(
+          project?.binding && project.directory,
+          "Select a connected project",
+          409,
+        );
         ensure(
           workspaceMode !== "isolated" || project.projectKind !== "ssh",
           "Isolated workspaces are available for local projects",
@@ -165,29 +189,40 @@ export class Tasks {
       } else workspaceId = workspaces.ensureShared(project!).id;
     }
 
-    const files = opts.files ?? options.files ?? [];
+    const attachments = opts.files ?? options.files ?? [];
+    const files =
+      conversationId === owner
+        ? attachments
+        : attachments.map((file) =>
+            this.work.conversations.copyFile(file, owner, conversationId),
+          );
     for (const fileId of files)
       ensure(
         s.need(fileId, "file").conversationId === conversationId,
         "No access to the attachment",
       );
 
-    const resolved = resolveTaskModel(
-      s.prefs(),
-      conversation,
-      { backend: opts.backend ?? undefined, model: opts.model, effort: opts.effort },
-    );
+    const resolved = resolveTaskModel(s.prefs(), conversation, {
+      backend: opts.backend ?? undefined,
+      model: opts.model,
+      effort: opts.effort,
+    });
     const model = resolved.model || undefined;
     const effort = resolved.effort || undefined;
     const backend = selectModel(resolved.backend, model);
     const notify = opts.notify ?? "on_done";
     const status = opts.auto ? "queued" : "pending_dispatch";
     const budget = limits(opts.budget);
+    if (opts.target === "new")
+      s.add(conversationId, "user", opts.goal, { taskId: id, files }, "worker");
     return s.put(
       "task",
       {
         conversationId,
         title: opts.title,
+        executor: "worker",
+        target: opts.target,
+        trigger: { kind: "manual", sourceId: id },
         goal: opts.goal,
         backend,
         model,
@@ -225,7 +260,11 @@ export class Tasks {
   verify(task: Item) {
     const { s, workspaces } = this.work;
     const conversation = s.need(task.conversationId, "conversation");
-    ensure(!conversation.archived, "Restore the origin conversation first", 409);
+    ensure(
+      !conversation.archived,
+      "Restore the origin conversation first",
+      409,
+    );
     if (task.projectId)
       ensure(
         s.get(task.projectId)?.binding === task.binding && task.binding,
@@ -246,6 +285,9 @@ export class Tasks {
   async background(task: Item) {
     const current = this.work.s.need(task.id, "task");
     if (
+      current.executor === "conversation" ||
+      (current.target === "new" &&
+        this.work.live.has(current.conversationId)) ||
       current.status !== "queued" ||
       (current.runId && this.work.active.has(String(current.runId)))
     )
@@ -263,11 +305,10 @@ export class Tasks {
       409,
     );
     ensure(!old.closed, "Task has ended", 409);
+    if (old.executor === "conversation")
+      return controlTriggeredTask(this.work, old, op, patch);
     const changes: Record<string, unknown> = {};
-    if (
-      (op === "retry" || op === "start") &&
-      isLimitTaskStatus(old.status)
-    )
+    if ((op === "retry" || op === "start") && isLimitTaskStatus(old.status))
       op = "continue";
     if (op === "send") {
       const note = String(patch.note ?? "").trim();
@@ -335,12 +376,9 @@ export class Tasks {
       changes.closed = false;
       changes.goal = `${old.goal}\n\n${note}`;
       changes.continuationAt = old.goal.length;
-      changes.previousResult =
-        old.question || old.result || old.previousResult;
+      changes.previousResult = old.question || old.result || old.previousResult;
       changes.previousArtifacts = old.artifacts;
-      changes.files = [
-        ...new Set([...old.files, ...(old.artifacts ?? [])]),
-      ];
+      changes.files = [...new Set([...old.files, ...(old.artifacts ?? [])])];
     } else if (op === "cancel") {
       ensure(canCancelTask(old.status), "Cannot cancel in the current state");
       if (old.runId) {
@@ -392,7 +430,8 @@ export class Tasks {
         ensure(patch.files.length <= 12, "Invalid attachment count");
         for (const fileId of patch.files)
           ensure(
-            s.need(String(fileId), "file").conversationId === old.conversationId,
+            s.need(String(fileId), "file").conversationId ===
+              old.conversationId,
             "Attachment does not belong to this task",
           );
         changes.files = patch.files;
@@ -427,6 +466,9 @@ export function taskView(task: Item, timezone?: string, now = Date.now()) {
   return {
     id: task.id,
     title: task.title,
+    conversationId: task.lastConversationId ?? task.conversationId,
+    trigger: task.trigger,
+    target: task.target,
     goal: task.goal,
     status: task.status,
     progress: task.progress,

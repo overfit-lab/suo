@@ -111,7 +111,7 @@ test("forgetting retracts model access through tools, compaction and branches", 
   const { core } = fixture(ctx);
   core.conversations.send("main", input("记住 宁静山谷"));
   await idle(core);
-  await slash(core, "main", "/compact");
+  await assert.rejects(slash(core, "main", "/compact"));
   const memory = core.memory.owner()[0];
   await action(core, "main", "memory.forget", { id: memory.id });
   const tools = registry(core, "main", uid(), new AbortController().signal);

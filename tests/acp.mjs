@@ -107,6 +107,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         while (existsSync(path)) await wait(10);
       }
       const text = JSON.stringify({
+        memories: [{ title: "测试结果按状态分组" }],
         skills: [
           { title: "整理测试结果", description: "区分通过、失败和跳过的用例" },
         ],

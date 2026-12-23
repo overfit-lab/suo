@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { installTimeline } from "./timeline.ts";
 import { join } from "node:path";
 import { mkdirSync, chmodSync } from "node:fs";
 import { EventEmitter } from "node:events";
@@ -23,7 +24,7 @@ function parse(row: unknown): Item | undefined {
   return JSON.parse(value.payload) as Item;
 }
 
-function message(row: unknown): Message {
+export function message(row: unknown): Message {
   const value = record(row);
   if (!value) throw new Problem("Message row is missing");
   return {
@@ -113,6 +114,7 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY,hash TEXT,response TEXT,at INTEGER);
     `);
+    this.tx(() => installTimeline(this.db));
     if (!this.get("preferences"))
       this.put(
         "settings",

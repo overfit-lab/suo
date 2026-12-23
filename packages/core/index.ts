@@ -3,9 +3,10 @@ import { visibleNorms } from "../policy/norms.ts";
 import { timeline, heartbeat } from "../scheduler/timeline.ts";
 import { inboxCounts } from "./inbox.ts";
 import { rememberTurn } from "../learning/state.ts";
-import { settledReview } from "../learning/index.ts";
+import { settleTriggeredTask } from "../tasks/triggers.ts";
 import { claimTaskReport } from "../tasks/reports.ts";
 import { agentReply, replyScope } from "./agent.ts";
+import { executeCompaction } from "./compaction.ts";
 import {
   createPrimaryRun,
   finalizeOwnerWorkspaces,
@@ -85,8 +86,7 @@ export class Suo extends Life {
     const activeTaskCount = s
       .all("task")
       .filter(
-        (task) =>
-          !["completed", "failed", "cancelled"].includes(task.status),
+        (task) => !["completed", "failed", "cancelled"].includes(task.status),
       ).length;
     return {
       conversations,
@@ -181,6 +181,22 @@ export class Suo extends Life {
         (left, right) =>
           Number(!!left.meta.taskReport) - Number(!!right.meta.taskReport),
       );
+    for (const operation of this.s.byStatus("compaction", "queued")) {
+      if (foreground >= foregroundLimit) break;
+      if (
+        this.live.has(operation.conversationId) ||
+        queued.some(
+          (row) =>
+            row.conversationId === operation.conversationId &&
+            row.seq <= operation.afterSeq,
+        )
+      )
+        continue;
+      foreground++;
+      void executeCompaction(this, operation).catch((error) =>
+        console.error(err(error)),
+      );
+    }
     for (const message of queued) {
       if (foreground >= foregroundLimit) break;
       if (!this.live.has(message.conversationId)) {
@@ -195,7 +211,9 @@ export class Suo extends Life {
             this.s.updateMessage(current.id, "cancelled");
             continue;
           }
-          if (JSON.stringify(report) !== JSON.stringify(current.meta.taskReport)) {
+          if (
+            JSON.stringify(report) !== JSON.stringify(current.meta.taskReport)
+          ) {
             this.s.updateMessage(current.id, "queued", { taskReport: report });
             current = this.s.msg(current.id);
           }
@@ -207,23 +225,23 @@ export class Suo extends Life {
     const acquire = this.taskSlots.admission(this.s);
     for (const task of this.s.byStatus("task", "queued")) {
       if (
+        task.executor === "conversation" ||
+        (task.target === "new" && this.live.has(task.conversationId))
+      )
+        continue;
+      if (
         task.originRunId &&
         this.s.get(String(task.originRunId))?.status === "running"
       )
         continue;
-      if (
-        !(task.runId && this.active.has(String(task.runId))) &&
-        acquire(task)
-      )
+      if (!(task.runId && this.active.has(String(task.runId))) && acquire(task))
         void this.tasks
           .background(task)
           .catch((error) => console.error(err(error)));
     }
     for (const run of this.s.byStatus("run", "queued")) {
       if (run.role !== "subagent" || this.active.has(run.id)) continue;
-      void runSubagent(this, run).catch((error) =>
-        console.error(err(error)),
-      );
+      void runSubagent(this, run).catch((error) => console.error(err(error)));
     }
   }
   turn(message: Message) {
@@ -233,10 +251,12 @@ export class Suo extends Life {
     const message = this.s.findMessage(raw.id) ?? raw;
     const scope = replyScope(this, message);
     const conversation = scope.conversation;
-    const { run, context: runContext, lifecycle, stream } = createPrimaryRun(
-      this,
-      { message, backend: scope.backend },
-    );
+    const {
+      run,
+      context: runContext,
+      lifecycle,
+      stream,
+    } = createPrimaryRun(this, { message, backend: scope.backend });
     await Promise.resolve();
     try {
       ensure(!conversation.archived, "Conversation is archived");
@@ -246,7 +266,8 @@ export class Suo extends Life {
         runContext,
         agent: message.source === "automation" ? message.meta.agent : undefined,
         model: message.source === "automation" ? message.meta.model : undefined,
-        effort: message.source === "automation" ? message.meta.effort : undefined,
+        effort:
+          message.source === "automation" ? message.meta.effort : undefined,
         fallback: scope.backend,
         run: async (agent, instructions, signal, branch, model, effort) => {
           const response = await agentReply(
@@ -299,15 +320,7 @@ export class Suo extends Life {
         !scope.readOnly &&
         runContext.authority === "owner"
       ) {
-        const state = rememberTurn(
-          this.s,
-          this.s.msg(message.id),
-          this.s.need(run.id),
-        );
-        if (this.timer && state && state.conversationId !== "main")
-          setImmediate(() =>
-            void settledReview(this, state).catch((error) => console.error(err(error))),
-          );
+        rememberTurn(this.s, this.s.msg(message.id), this.s.need(run.id));
       }
     } catch (error) {
       lifecycle.fail(error);
@@ -337,7 +350,10 @@ export class Suo extends Life {
       this.s.tx(() => {
         if (run.messageId)
           this.s.updateMessage(String(run.messageId), "cancelled");
-        this.s.patch(run.id, { status: "cancelled", closed: true });
+        settleTriggeredTask(
+          this.s,
+          this.s.patch(run.id, { status: "cancelled", closed: true }),
+        );
       });
       finalizeOwnerWorkspaces(this, { type: "run", id: run.id });
       this.s.emit("run.settled", conversationId, run.id);
@@ -414,7 +430,12 @@ export class Suo extends Life {
     );
     return true;
   }
-  submit(conversationId: string, input: unknown, source: string, runId?: string) {
+  submit(
+    conversationId: string,
+    input: unknown,
+    source: string,
+    runId?: string,
+  ) {
     const body = postMessage.parse(input);
     if (runId)
       ensure(
@@ -423,10 +444,12 @@ export class Suo extends Life {
         409,
       );
     const ack = this.conversations.send(conversationId, body, source);
-    if (body.mode === "steer") this.steerQueued(conversationId, ack.messageId, runId);
+    if (body.mode === "steer")
+      this.steerQueued(conversationId, ack.messageId, runId);
     const row = this.s.msg(ack.messageId);
     const canStartNow =
       row.status === "queued" &&
+      !this.s.byStatus("compaction", "queued", conversationId).length &&
       !this.live.has(conversationId) &&
       this.live.size < foregroundLimit &&
       !this.s

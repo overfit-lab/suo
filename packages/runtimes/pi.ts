@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {
   createAssistantMessageEventStream,
-  isContextOverflow,
   type Models,
 } from "@earendil-works/pi-ai";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -13,9 +12,8 @@ import {
   createCodemodeExtension,
 } from "@earendil-works/pi-durable/codemode";
 import { unknown } from "@earendil-works/pi-schema";
-import { handoff, requestGuard } from "./window.ts";
-import { summarizer } from "./summary.ts";
 import {
+  CompactionEntry,
   Harness,
   MemoryStorage,
   createRegistry,
@@ -54,64 +52,53 @@ function isImageOutput(value: unknown): value is {
 function provider(
   models: Models,
   apiKey: string,
-  req: Request,
+  req: Pick<Request, "signal" | "budget">,
   delta: Request["delta"],
-  guard: ReturnType<typeof requestGuard>,
 ) {
   const wrapped: Models = Object.create(models);
   let failure: unknown;
+  let summarized = false;
   wrapped.streamSimple = (model, input, options) => {
     const stream = createAssistantMessageEventStream();
     const generate = async () => {
-      let overflow = false;
-      while (true) {
-        const messages = await guard.prepare(input.messages, overflow);
-        req.signal.throwIfAborted();
-        const calls = req.budget?.request();
-        const prompt =
-          calls === undefined
-            ? messages
-            : [
-                ...messages,
-                {
-                  role: "system" as const,
-                  content: `Model calls left: ${calls} (including this call). Use the final call to report your findings.`,
-                  timestamp: Date.now(),
-                },
-              ];
-        const events = models.streamSimple(
-          model,
-          { messages: prompt },
-          { ...options, apiKey },
-        );
-        let streamed = false;
-        overflow = false;
-        for await (const event of events) {
-          if (event.type === "text_delta" && event.delta) {
-            delta(event.delta, !streamed);
-            streamed = true;
-          }
-          if (
-            event.type === "error" &&
-            !streamed &&
-            isContextOverflow(event.error, model.contextWindow)
-          ) {
-            overflow = true;
-            break;
-          }
-          if (event.type === "done") {
-            const u = event.message.usage;
-            req.budget?.record(u);
-            req.budget?.recordContext(
-              (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
-              model.contextWindow,
-            );
-          }
-          if (event.type === "error")
-            failure = new Error(event.error.errorMessage || "Model service error");
-          stream.push(event);
+      const messages = input.messages;
+      req.signal.throwIfAborted();
+      const calls = req.budget?.request();
+      const prompt =
+        calls === undefined
+          ? messages
+          : [
+              ...messages,
+              {
+                role: "system" as const,
+                content: `Model calls left: ${calls} (including this call). Use the final call to report your findings.`,
+                timestamp: Date.now(),
+              },
+            ];
+      const events = models.streamSimple(
+        model,
+        { ...input, messages: prompt },
+        { ...options, apiKey },
+      );
+      let streamed = false;
+      for await (const event of events) {
+        if (event.type === "text_delta" && event.delta) {
+          delta(event.delta, !streamed);
+          streamed = true;
         }
-        if (!overflow) return;
+        if (event.type === "done") {
+          const u = event.message.usage;
+          req.budget?.record(u);
+          req.budget?.recordContext(
+            (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
+            model.contextWindow,
+          );
+        }
+        if (event.type === "error")
+          failure = new Error(
+            event.error.errorMessage || "Model service error",
+          );
+        stream.push(event);
       }
     };
     void generate().catch((error) => {
@@ -135,16 +122,66 @@ function provider(
       apiKey,
     });
     req.budget?.record(answer.usage);
-    req.budget?.recordContext(
-      (answer.usage.input || 0) +
-        (answer.usage.cacheRead || 0) +
-        (answer.usage.cacheWrite || 0),
-      model.contextWindow,
-    );
-    if (answer.stopReason === "stop") req.budget?.compact(false);
+    if (answer.stopReason === "stop") summarized = true;
     return answer;
   };
-  return { models: wrapped, error: () => failure };
+  return {
+    models: wrapped,
+    error: () => failure,
+    summarized: () => summarized,
+  };
+}
+
+export async function compactPi(
+  runtime: Runtimes,
+  backend: string,
+  directory: string,
+  sessionId: string,
+  req: Pick<Request, "signal" | "budget">,
+) {
+  const { models, name } = runtime.piModel(backend);
+  const key = runtime.key(name);
+  ensure(key, "Configure the model API key in settings");
+  const path = join(directory, "pi.sqlite");
+  ensure(existsSync(path), "会话已变化，请继续对话后再试", 409);
+  const client = provider(models, key, req, () => {});
+  const storage = await openNodeSqliteStorage(path);
+  let harness: Harness | undefined;
+  try {
+    harness = await Harness.open(
+      storage,
+      { models: client.models, registry: createRegistry() },
+      context,
+    );
+    const root = await harness.root(context);
+    ensure(String(root.id) === sessionId, "会话已变化，请继续对话后再试", 409);
+    const stop = () => {
+      void root.abort(context).catch(() => {});
+    };
+    req.signal.throwIfAborted();
+    req.signal.addEventListener("abort", stop, { once: true });
+    try {
+      const task = await root.compact(undefined, context);
+      const { outcome } = (await harness.waitForTask(task, context)).state;
+      req.signal.throwIfAborted();
+      ensure(outcome.status === "completed", "上下文压缩失败，请稍后再试");
+      if (outcome.result.submissionId === undefined) return false;
+      const submission = await harness.submission(
+        outcome.result.submissionId,
+        context,
+      );
+      const result = await submission?.wait(context);
+      req.signal.throwIfAborted();
+      ensure(result?.status === "done", "上下文压缩失败，请稍后再试");
+      req.budget?.compact();
+      return true;
+    } finally {
+      req.signal.removeEventListener("abort", stop);
+    }
+  } finally {
+    if (harness) await harness.close(context);
+    else await storage.close(context);
+  }
 }
 
 function toolsFor(req: Request) {
@@ -162,7 +199,11 @@ function toolsFor(req: Request) {
         execute: async (args) => {
           try {
             const active = req.tools[name];
-            ensure(active, "This tool is currently unavailable; use the latest available tools list", 403);
+            ensure(
+              active,
+              "This tool is currently unavailable; use the latest available tools list",
+              403,
+            );
             const data = await active.call(args);
             sync();
             if (isImageOutput(data)) {
@@ -209,9 +250,7 @@ function toolsFor(req: Request) {
             return {
               isError: true,
               output: [{ type: "text", text: message }],
-              diagnostics: [
-                { severity: "error", code: "tool_error", message },
-              ],
+              diagnostics: [{ severity: "error", code: "tool_error", message }],
             };
           }
         },
@@ -251,7 +290,10 @@ function toolsFor(req: Request) {
 export async function runPi(runtime: Runtimes, req: Request) {
   const { models, model, name, levels } = runtime.piModel(req.backend);
   const thinkingLevel = levels.find((level) => level === req.selection?.effort);
-  ensure(!req.selection?.effort || thinkingLevel, "The current model does not support this reasoning effort");
+  ensure(
+    !req.selection?.effort || thinkingLevel,
+    "The current model does not support this reasoning effort",
+  );
   const key = runtime.key(name);
   ensure(key, "Configure the model API key in settings");
   const output = replyOutput(req.delta);
@@ -259,28 +301,19 @@ export async function runPi(runtime: Runtimes, req: Request) {
   const binding = req.session;
   const path = binding && join(binding.directory, "pi.sqlite");
   if (binding) mkdirSync(binding.directory, { recursive: true, mode: 0o700 });
-  const write = summarizer(models, model, key, req.budget);
   const web = webPolicy(
     runtime.store?.prefs() ?? {},
     req.backend,
     req.allowWeb,
   );
   const open = async (resume: boolean) => {
-    const data = await handoff(
-      resume && binding ? binding.delta : req.context,
-      req,
-      model.contextWindow,
-      write,
-    );
+    const data = resume && binding ? binding.delta : req.context;
     const current = renderTurn(data, req.input, model.contextWindow);
-    const guard = requestGuard(req, current, model.contextWindow, write);
-    const client = provider(models, key, req, output.append, guard);
+    const client = provider(models, key, req, output.append);
     let storage: Storage | undefined;
     let harness: Harness | undefined;
     try {
-      storage = path
-        ? await openNodeSqliteStorage(path)
-        : new MemoryStorage();
+      storage = path ? await openNodeSqliteStorage(path) : new MemoryStorage();
       harness = await Harness.open(
         storage,
         {
@@ -291,14 +324,20 @@ export async function runPi(runtime: Runtimes, req: Request) {
         context,
       );
       const root = await harness.root(context);
-      if (resume) {
-        const entries = (await root.context(context)).entries;
-        if (binding?.previous !== String(root.id) || !entries.length)
+      const prior = resume ? await root.context(context) : undefined;
+      if (prior) {
+        if (binding?.previous !== String(root.id) || !prior.entries.length)
           throw new SessionIncompatibleError();
       }
-      return { root, harness, guard, client, current, data };
+      return {
+        root,
+        harness,
+        client,
+        current,
+        data,
+        priorHead: prior?.head?.id,
+      };
     } catch (error) {
-      guard.dispose();
       if (harness) await harness.close(context);
       else if (storage) await storage.close(context);
       throw error;
@@ -317,7 +356,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
       return open(false);
     }
   })();
-  const { root, harness, guard, client, current, data } = opened;
+  const { root, harness, client, current, data } = opened;
   try {
     await root.configure(
       {
@@ -328,17 +367,27 @@ export async function runPi(runtime: Runtimes, req: Request) {
       },
       context,
     );
+    if (binding?.dispatching) binding.opened(String(root.id));
     const history = replay(data, model);
-    if (history.length)
+    for (const entry of history)
       await root.submit(
-        { type: "write", entry: { kind: "suo.history", model: history } },
+        { type: "write", entry: { kind: "suo.history", model: [entry] } },
         context,
       );
     req.signal.throwIfAborted();
+    binding?.dispatching?.();
     const submission = await root.submit(
-      { type: "input", content: current },
+      {
+        type: "input",
+        content: current,
+        requestId:
+          binding?.dispatching && !req.context.previousGoal
+            ? req.runId
+            : undefined,
+      },
       context,
     );
+    binding?.accepted?.();
     const stop = () => {
       void root.abort(context).catch(() => {});
     };
@@ -358,34 +407,13 @@ export async function runPi(runtime: Runtimes, req: Request) {
           binding.opened(String(root.id));
         throw error;
       }
-      ensure(output.text, "Model returned no text");
-      if (binding && req.context.source === "worker")
-        binding.opened(String(root.id));
-      else if (binding && result.type === "input") {
-        const view = await root.context(context);
-        const edits = view.entries
-          .filter(
-            (entry) =>
-              entry.id >= result.entry &&
-              entry.model?.some(
-                (message) =>
-                  message.role === "toolResult" ||
-                  (message.role === "assistant" &&
-                    message.content.some((block) => block.type === "toolCall")),
-              ),
-          )
-          .map((entry) => ({ target: entry.id, action: "omit" as const }));
-        if (edits.length) {
-          await root.submit(
-            {
-              type: "write",
-              entry: { kind: "suo.receipts", edits },
-            },
-            context,
-          );
-        }
-        binding.opened(String(root.id));
+      if (client.summarized()) {
+        const { head } = await root.context(context);
+        if (head?.kind === CompactionEntry.kind && head.id !== opened.priorHead)
+          req.budget?.compact();
       }
+      ensure(output.text, "Model returned no text");
+      if (binding && !binding.dispatching) binding.opened(String(root.id));
       return output.text;
     } finally {
       req.signal.removeEventListener("abort", stop);
@@ -393,7 +421,6 @@ export async function runPi(runtime: Runtimes, req: Request) {
   } finally {
     if (req.signal.reason instanceof TaskLimit)
       binding?.opened(String(root.id));
-    guard.dispose();
     await harness.close(context);
     await tools.close();
   }

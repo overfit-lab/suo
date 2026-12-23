@@ -1,5 +1,10 @@
 import { ensure, uid, Problem } from "../storage/index.ts";
-import { configure, type Controls, type Selection, type Session } from "./options.ts";
+import {
+  configure,
+  type Controls,
+  type Selection,
+  type Session,
+} from "./options.ts";
 import type { AdapterPermissionMapping } from "./adapters.ts";
 import { tryResumeSession, type AgentResumeCapabilities } from "./acpResume.ts";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -39,6 +44,7 @@ export interface AcpOpenOptions {
 }
 
 interface TurnHooks {
+  accepted: () => void;
   conversation: boolean;
   remote: boolean;
   output: ReturnType<typeof replyOutput>;
@@ -110,8 +116,10 @@ export class AcpSession {
           (data.sessionUpdate === "tool_call" ||
             data.sessionUpdate === "tool_call_update" ||
             data.sessionUpdate === "plan")
-        )
+        ) {
+          turn.accepted();
           turn.progress?.(data);
+        }
         if (data.sessionUpdate === "usage_update" && turn.conversation) {
           const update = data as { used?: number; size?: number };
           turn.budget?.recordContext(update.used, update.size);
@@ -121,6 +129,7 @@ export class AcpSession {
           data.content.type === "text" &&
           data.content.text
         ) {
+          turn.accepted();
           const startsReply =
             data.messageId && turn.messageId
               ? data.messageId !== turn.messageId
@@ -143,6 +152,7 @@ export class AcpSession {
           !option
         )
           return { outcome: { outcome: "cancelled" as const } };
+        turn.accepted();
         const title =
           params.toolCall.title || "External agent requests permission";
         const rawName = title.trim();
@@ -154,7 +164,10 @@ export class AcpSession {
           turn.suoTools.has(stripped);
         if (isSuoTool)
           return {
-            outcome: { outcome: "selected" as const, optionId: option.optionId },
+            outcome: {
+              outcome: "selected" as const,
+              optionId: option.optionId,
+            },
           };
         const ok =
           !turn.remote &&
@@ -224,8 +237,7 @@ export class AcpSession {
             ]
           : [];
       const caps = init.agentCapabilities?.sessionCapabilities as
-        | { systemPrompt?: object }
-        | undefined;
+        { systemPrompt?: object } | undefined;
       instance.elevated = !!caps?.systemPrompt && !!opts.system;
       const payload = {
         ...(instance.elevated
@@ -238,7 +250,9 @@ export class AcpSession {
           : {}),
         cwd: opts.cwd,
         mcpServers,
-        ...(opts.meta && Object.keys(opts.meta).length ? { _meta: opts.meta } : {}),
+        ...(opts.meta && Object.keys(opts.meta).length
+          ? { _meta: opts.meta }
+          : {}),
       };
       const resumed = opts.previous
         ? await tryResumeSession(
@@ -304,6 +318,7 @@ export class AcpSession {
       budget?: Budget;
       permission?: Request["permission"];
       onSteer?: Request["onSteer"];
+      accepted?: () => void;
     },
   ) {
     this.clearIdle();
@@ -333,6 +348,10 @@ export class AcpSession {
     });
 
     const turn: TurnHooks = {
+      accepted: () => {
+        this.used = true;
+        opts.accepted?.();
+      },
       conversation: opts.conversation,
       remote: opts.remote,
       output: replyOutput(opts.delta),
@@ -353,6 +372,7 @@ export class AcpSession {
             sessionId: this.sessionId,
             prompt: [{ type: "text", text: currentPrompt }],
           })) as {
+            stopReason?: string;
             usage?: {
               totalTokens?: number | null;
               inputTokens?: number | null;
@@ -362,6 +382,8 @@ export class AcpSession {
               cachedWriteTokens?: number | null;
             } | null;
           };
+          if (res?.stopReason && res.stopReason !== "cancelled")
+            turn.accepted();
           const u = res?.usage;
           if (u && opts.budget) {
             const cacheRead = u.cachedReadTokens ?? 0;

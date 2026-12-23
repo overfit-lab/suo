@@ -1,13 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.ts";
 
-export const conversationKinds = ["main", "work"] as const;
-export type ConversationKind = (typeof conversationKinds)[number];
-export const conversationKindLabels: Record<ConversationKind, string> = {
-  main: "主对话",
-  work: "工作对话",
-};
-
 export const workspaceModes = ["shared", "isolated"] as const;
 export type WorkspaceMode = (typeof workspaceModes)[number];
 export const workspaceModeLabels: Record<WorkspaceMode, string> = {
@@ -22,38 +15,44 @@ export const visibilityLabels: Record<ConversationVisibility, string> = {
   shared: "共享对话",
 };
 
-export const forkSource = z
+export const forkSelection = z
   .object({
-    conversationId: idSchema,
-    throughSeq: z.number().int().positive(),
+    throughSeq: z.number().int().positive().optional(),
+    messageIds: z.array(idSchema).min(1).max(64).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (source) => !(source.throughSeq && source.messageIds),
+    "请选择一种分叉方式",
+  );
+
+export const forkSource = forkSelection.safeExtend({
+  conversationId: idSchema,
+});
 
 export const createConversation = z
   .object({
     title: z.string().trim().max(120).optional(),
     projectId: idSchema.optional(),
     workspaceMode: z.enum(workspaceModes).default("shared"),
-    parentId: idSchema.optional(),
     forkFrom: forkSource.optional(),
     backend: z.string().max(180).optional(),
   })
   .strict();
 export type CreateConversationInput = z.infer<typeof createConversation>;
 
-export const startConversationInput = z
-  .strictObject({
-    conversation: createConversation,
-    agent: z
-      .strictObject({
-        model: z.string().max(300).nullable().optional(),
-        effort: z.string().max(100).nullable().optional(),
-        permission: z.string().max(180).nullable().optional(),
-      })
-      .optional(),
-    text: z.string().max(65536),
-    clientMessageId: idSchema,
-  });
+export const startConversationInput = z.strictObject({
+  conversation: createConversation,
+  agent: z
+    .strictObject({
+      model: z.string().max(300).nullable().optional(),
+      effort: z.string().max(100).nullable().optional(),
+      permission: z.string().max(180).nullable().optional(),
+    })
+    .optional(),
+  text: z.string().max(65536),
+  clientMessageId: idSchema,
+});
 export type StartConversationInput = z.infer<typeof startConversationInput>;
 
 export const conversationChanges = z

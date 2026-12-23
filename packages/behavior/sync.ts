@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Guard } from "../contracts/tree.ts";
+import { renamedStages } from "../learning/identity.ts";
 import type { Store } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 import { retiredSeedNodeIds, seed } from "./seed.ts";
@@ -92,11 +93,16 @@ function migrateNoticeGuard(root: Entry, fresh: Entry) {
   return true;
 }
 
-export function migrateLearning(root: Entry, fresh: Entry) {
+export function migrateLearning(
+  root: Entry,
+  fresh: Entry,
+  tombstones: Set<string>,
+) {
+  for (const [old, id] of renamedStages) {
+    if (tombstones.delete(old)) tombstones.add(id);
+  }
   const defaults = new Map([...walk(fresh)].map((entry) => [entry.id, entry]));
-  const current = new Map([...walk(root)].map((entry) => [entry.id, entry]));
-  const branch = current.get("learning_evolution");
-  const previous = {
+  const previousBranch = {
     all: [
       {
         all: [
@@ -107,30 +113,68 @@ export function migrateLearning(root: Entry, fresh: Entry) {
       { path: "quiet", op: "eq", value: false },
     ],
   };
+  const previousEvolution = {
+    any: [
+      { path: "learning.turns", op: "gte", ref: "limits.turns" },
+      { path: "learning.memories", op: "gte", ref: "limits.memories" },
+      {
+        all: [
+          { path: "learning.memories", op: "gt", value: 0 },
+          { path: "learning.pressure", op: "gte", ref: "limits.pressure" },
+        ],
+      },
+    ],
+  };
   let changed = false;
-  if (branch && isDeepStrictEqual(branch.when, previous)) {
-    branch.when = defaults.get(branch.id)?.when;
+  for (const entry of [...walk(root)]) {
+    const id = renamedStages.get(entry.id) ?? entry.id;
+    if (
+      ![
+        "learning_evolution",
+        "consolidation",
+        ...renamedStages.values(),
+      ].includes(id)
+    )
+      continue;
+    const latest = defaults.get(id)!;
+    const guard = entry.when;
+    if (entry.id !== id) {
+      entry.id = id;
+      entry.builtin = latest.builtin;
+    }
+    entry.description = latest.description;
+    entry.requires = latest.requires;
+    if (
+      !guard ||
+      isDeepStrictEqual(guard, previousBranch) ||
+      isDeepStrictEqual(guard, previousEvolution) ||
+      (id === "consolidation" &&
+        isDeepStrictEqual(guard, { path: "busy", op: "eq", value: false })) ||
+      (id === "memory_consolidation" &&
+        "path" in guard &&
+        ["learning.turns", "learning.reviewTurns"].includes(guard.path) &&
+        guard.op === "gt" &&
+        guard.value === 0)
+    )
+      entry.when = latest.when;
+    else if (
+      id === "consolidation" &&
+      latest.when &&
+      !isDeepStrictEqual(guard, latest.when)
+    )
+      entry.when = { all: [latest.when, guard] };
+    if (
+      id === "learning_evolution" &&
+      entry.children &&
+      !tombstones.has("experience_curation") &&
+      ![...walk(root)].some((node) => node.id === "experience_curation")
+    )
+      entry.children.unshift(
+        structuredClone(defaults.get("experience_curation")!),
+      );
     changed = true;
   }
-  const consolidation = current.get("consolidation");
-  if (consolidation && !consolidation.requires) {
-    consolidation.requires = defaults.get(consolidation.id)?.requires;
-    consolidation.when ??= defaults.get(consolidation.id)?.when;
-    changed = true;
-  }
-  const review = current.get("quiet_review");
-  const guard = review?.when;
-  if (
-    !review ||
-    !guard ||
-    !("path" in guard) ||
-    guard.path !== "learning.turns" ||
-    guard.op !== "gt" ||
-    guard.value !== 0
-  )
-    return changed;
-  review.when = defaults.get(review.id)?.when;
-  return true;
+  return addMissing(root, fresh, tombstones) || changed;
 }
 
 export function syncSeedTree(s: Store, settings: Record<string, any>) {
@@ -141,9 +185,10 @@ export function syncSeedTree(s: Store, settings: Record<string, any>) {
   const upgrading = format < treeFormat;
   const changes = [
     dropRetired(root),
-    addMissing(root, fresh, tombstones),
+    upgrading
+      ? migrateLearning(root, fresh, tombstones)
+      : addMissing(root, fresh, tombstones),
     migrateNoticeGuard(root, fresh),
-    upgrading && migrateLearning(root, fresh),
   ];
   const changed = changes.some(Boolean);
   if (!changed && !upgrading) return;

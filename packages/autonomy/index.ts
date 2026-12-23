@@ -30,7 +30,7 @@ export function blackboard(
   return {
     conversation: {
       id: conversationId,
-      kind: conversation.kind,
+      branched: !!conversation.parentId,
       projectId: conversation.projectId,
       workspaceMode: conversation.workspaceMode,
       visibility: conversation.visibility,

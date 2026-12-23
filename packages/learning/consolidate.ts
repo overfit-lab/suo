@@ -1,8 +1,5 @@
 import { setRuleState } from "../behavior/versions.ts";
-import {
-  promotionEligible,
-  type Evidence,
-} from "../skills/evidence.ts";
+import { promotionEligible, type Evidence } from "../skills/evidence.ts";
 import { auditSkills } from "../behavior/skillNodes.ts";
 import type { Node } from "../behavior/evaluator.ts";
 import type { Item } from "../contracts/index.ts";
@@ -12,8 +9,7 @@ import { digest } from "../storage/index.ts";
 import { type Outcomes, permitted } from "./review.ts";
 
 function references(node: Node, ids: Set<string>) {
-  if (node.type === "inject")
-    for (const id of node.memory ?? []) ids.add(id);
+  if (node.type === "inject") for (const id of node.memory ?? []) ids.add(id);
   for (const child of node.children ?? []) references(child, ids);
 }
 
@@ -25,15 +21,11 @@ function shape(node: Node): unknown {
 export function consolidate(
   work: Life,
   conversationId: string,
-  memories: Item[],
   result: Outcomes,
   stats: Evidence,
 ) {
   const { s } = work;
-  const apply = learningCapabilities(
-    s.prefs()["learning.mode"],
-  ).autoApply;
-  const referenced = new Set<string>();
+  const apply = learningCapabilities(s.prefs()["learning.mode"]).autoApply;
   const rules = s.all("rule");
   const seenRules = new Set<string>();
   for (const rule of rules.sort(
@@ -42,7 +34,6 @@ export function consolidate(
       left.created - right.created,
   )) {
     const { root, phase, on } = rule.spec;
-    references(root, referenced);
     if (!rule.enabled || phase !== "context") continue;
     const key = digest([on, shape(root)]);
     if (seenRules.has(key) && rule.origin === "agent") {
@@ -59,6 +50,47 @@ export function consolidate(
     }
     seenRules.add(key);
   }
+  const seenSkills = new Map<string, string>();
+  for (const skill of s
+    .all("skill")
+    .sort((left, right) => left.created - right.created)) {
+    if (skill.originConversationId !== conversationId) continue;
+    const key =
+      skill.kindName === "program"
+        ? "program:" + digest(skill.program ?? "")
+        : "skill:" + skill.hash;
+    if (seenSkills.has(key)) {
+      if (
+        apply &&
+        permitted(work, conversationId, "skill_remove", { id: skill.id }) &&
+        work.skills.mergeDuplicate(skill.id)
+      )
+        result.merged.push(skill.id);
+      else result.duplicates.push(skill.id);
+    } else seenSkills.set(key, skill.id);
+    if (!skill.enabled || skill.status !== "provisional") continue;
+    if (apply && promotionEligible(skill, stats.summarize(skill))) {
+      const versions = (skill.versions ?? []).map((version: any) =>
+        version.version === skill.activeVersion
+          ? { ...version, status: "effective" }
+          : version,
+      );
+      s.patch(skill.id, { versions, status: "effective" });
+      result.promoted.push(skill.id);
+    }
+  }
+  if (apply) auditSkills(s, rules);
+}
+
+export function consolidateMemories(
+  work: Life,
+  conversationId: string,
+  memories: Item[],
+  result: Outcomes,
+) {
+  const apply = learningCapabilities(work.s.prefs()["learning.mode"]).autoApply;
+  const referenced = new Set<string>();
+  for (const rule of work.s.all("rule")) references(rule.spec.root, referenced);
   const seen = new Set<string>();
   for (const row of memories) {
     if (row.status !== "confirmed") continue;
@@ -94,34 +126,4 @@ export function consolidate(
     }
     seen.add(key);
   }
-  const seenSkills = new Map<string, string>();
-  for (const skill of s
-    .all("skill")
-    .sort((left, right) => left.created - right.created)) {
-    if (skill.originConversationId !== conversationId) continue;
-    const key =
-      skill.kindName === "program"
-        ? "program:" + digest(skill.program ?? "")
-        : "skill:" + skill.hash;
-    if (seenSkills.has(key)) {
-      if (
-        apply &&
-        permitted(work, conversationId, "skill_remove", { id: skill.id }) &&
-        work.skills.mergeDuplicate(skill.id)
-      )
-        result.merged.push(skill.id);
-      else result.duplicates.push(skill.id);
-    } else seenSkills.set(key, skill.id);
-    if (!skill.enabled || skill.status !== "provisional") continue;
-    if (apply && promotionEligible(skill, stats.summarize(skill))) {
-      const versions = (skill.versions ?? []).map((version: any) =>
-        version.version === skill.activeVersion
-          ? { ...version, status: "effective" }
-          : version,
-      );
-      s.patch(skill.id, { versions, status: "effective" });
-      result.promoted.push(skill.id);
-    }
-  }
-  if (apply) auditSkills(s, rules);
 }

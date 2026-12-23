@@ -45,13 +45,13 @@ test("a node with no extra guard still shows its event requirements", () => {
   );
 });
 test("nested alternatives retain their grouping and show the selected thresholds", () => {
-  const dreaming = Array.from(entries(seed())).find(
-    (entry) => entry.id === "dreaming",
+  const consolidation = Array.from(entries(seed())).find(
+    (entry) => entry.id === "memory_consolidation",
   )!;
-  const text = describeGuard(dreaming.when!, limits);
+  const text = describeGuard(consolidation.when!, limits);
   assert.equal(
     text,
-    "有效对话轮数 至少 19 或 变更的记忆条数 至少 7 或 （记忆有变更 且 记忆用量 至少 83%）",
+    "会话静默时长（秒） 至少 300 且 （待整合轮数 至少 1 或 变更的记忆条数 至少 7 或 （变更的记忆条数 至少 1 且 记忆用量 至少 83%））",
   );
   assert.equal(
     describeGuard({ path: "hour", op: "gte", value: 6 }),
