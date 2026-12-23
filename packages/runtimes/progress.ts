@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { toolNames } from "../contracts/toolNames.ts";
+import { operationSpec } from "../contracts/operations.ts";
 import { type Store, uid } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 
@@ -26,7 +27,7 @@ function commandSummary(command: unknown) {
     : normalized;
 }
 export function commandOf(name: string, args: Record<string, unknown>) {
-  if (name !== "bash" || typeof args.command !== "string") return;
+  if (!operationSpec(name)?.shell || typeof args.command !== "string") return;
   const command = args.command.slice(0, maxCommand);
   return command.trim() ? command : undefined;
 }
@@ -43,7 +44,7 @@ export function subjectOf(
   args: Record<string, unknown>,
   output?: unknown,
 ) {
-  if (name === "bash") return commandSummary(args.command);
+  if (operationSpec(name)?.shell) return commandSummary(args.command);
   if (["read", "edit", "write", "ls", "find", "grep"].includes(name))
     return fileLabel(args.path);
   if (name === "artifact_get" && typeof args.id === "string")

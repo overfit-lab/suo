@@ -129,7 +129,7 @@ function buildIntent(
       "Select a connected workspace before running commands",
       403,
     );
-    const parsed = shellIntent(command, workspace.root, workspace.namespace);
+    const parsed = shellIntent(command, workspace.root, workspace.namespace, name);
     const effect = parsed.effect;
     const targets = parsed.targets;
     return {
@@ -333,6 +333,7 @@ export async function checkAction(
         String((details.args as { command?: unknown } | undefined)?.command ?? ""),
         workspace.root,
         workspace.namespace,
+        name,
       );
       ensure(after.effect === effect, "A project referenced by the command updated; confirm again", 409);
     }

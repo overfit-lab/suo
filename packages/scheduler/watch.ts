@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { lstat, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { ignoredFolders } from "../contracts/workspace.ts";
 import { enqueue } from "../events/index.ts";
 import { openWorkspaceHost } from "../host/open.ts";
@@ -6,7 +9,7 @@ import { quiet } from "../autonomy/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { err } from "../core/problem.ts";
 
-const fingerprint = `python3 -I - <<'PY'
+const remoteFingerprint = `python3 -I - <<'PY'
 import hashlib,os,stat
 h=hashlib.sha256()
 for root,dirs,files in os.walk('.'):
@@ -18,6 +21,25 @@ for root,dirs,files in os.walk('.'):
         if stat.S_ISREG(st.st_mode): h.update(repr((p,st.st_size,st.st_mtime_ns,st.st_mode)).encode())
 print(h.hexdigest())
 PY`;
+
+async function localFingerprint(root: string, signal: AbortSignal) {
+  const hash = createHash("sha256");
+  const pending = [root];
+  while (pending.length) {
+    signal.throwIfAborted();
+    const directory = pending.pop()!;
+    for (const name of (await readdir(directory)).sort()) {
+      signal.throwIfAborted();
+      const path = join(directory, name);
+      const info = await lstat(path, { bigint: true }).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (info?.isDirectory() && !ignoredFolders.includes(name)) pending.push(path);
+      if (info?.isFile()) hash.update(`${path}\0${info.size}:${info.mtimeNs}:${info.mode}\0`);
+    }
+  }
+  return hash.digest("hex");
+}
 
 type State = {
   signature: string;
@@ -104,17 +126,24 @@ export class ProjectWatcher {
         conversationId,
       );
       signal.throwIfAborted();
-      const job = host.exec(root, command, seconds, signal, true);
+      const job = host.exec(root, command, seconds, signal, grant.ssh ? { mode: "sandbox" } : undefined);
       await job.done;
       return job.state;
     };
-    const scan = await run(fingerprint, 20);
+    const fingerprint = async () => {
+      if (!grant.ssh) {
+        const root = work.workspaces.verify(grant);
+        return localFingerprint(root, AbortSignal.any([signal, AbortSignal.timeout(20_000)]));
+      }
+      const scan = await run(remoteFingerprint, 20);
+      if (scan.status !== "completed") throw new Error(scan.output || "Directory scan failed");
+      return scan.output;
+    };
+    const current = await fingerprint();
     signal.throwIfAborted();
-    if (scan.status !== "completed")
-      throw new Error(scan.output || "Directory scan failed");
     const baseline = !state.fingerprint;
-    if (scan.output === state.fingerprint) return;
-    state.fingerprint = scan.output;
+    if (current === state.fingerprint) return;
+    state.fingerprint = current;
     const latest = s.get(project.id);
     if (latest?.revision !== project.revision) return;
     if (baseline && !project.check) return;
@@ -129,10 +158,7 @@ export class ProjectWatcher {
     if (project.check) {
       try {
         const result = await run(project.check, 120);
-        if (!signal.aborted) {
-          const after = await run(fingerprint, 20);
-          if (after.status === "completed") state.fingerprint = after.output;
-        }
+        if (!signal.aborted) state.fingerprint = await fingerprint();
         s.patch(check.id, {
           status: result.status,
           exitCode: result.exitCode,

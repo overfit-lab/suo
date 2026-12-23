@@ -306,7 +306,7 @@ export function Progress({
                   ? Check
                   : Clock3;
             const command =
-              step.title === "bash" || step.title === "execute"
+              step.title === "bash" || step.title === "powershell" || step.title === "execute"
                 ? (step.command ?? step.subject)
                 : undefined;
             const open = !!command && commands.has(step.id);

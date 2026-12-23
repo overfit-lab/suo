@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { discoverAdapters } from "../packages/runtimes/discovery.ts";
 import { Runtimes } from "../packages/runtimes/index.ts";
 
+const binary = (name: string) => process.platform === "win32" ? `${name}.exe` : name;
+
 test("local discovery follows executable precedence, skips missing commands and never starts candidates", (ctx) => {
   const dir = mkdtempSync(join(tmpdir(), "suo-discovery-"));
   ctx.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -23,7 +25,7 @@ test("local discovery follows executable precedence, skips missing commands and 
     "codex-acp",
     "custom",
   ]) {
-    writeFileSync(join(dir, name), `#!/bin/sh\ntouch "${dir}/started"\n`, {
+    writeFileSync(join(dir, binary(name)), `#!/bin/sh\ntouch "${dir}/started"\n`, {
       mode: 0o755,
     });
   }
@@ -38,10 +40,10 @@ test("local discovery follows executable precedence, skips missing commands and 
   assert.deepEqual(
     { ...result },
     {
-      gemini: [join(dir, "gemini"), "--acp"],
-      cursor: [join(dir, "cursor-agent"), "acp"],
-      "example-acp": [join(dir, "example-acp")],
-      codex: [join(dir, "custom"), "--stdio"],
+      gemini: [join(dir, binary("gemini")), "--acp"],
+      cursor: [join(dir, binary("cursor-agent")), "acp"],
+      "example-acp": [join(dir, binary("example-acp"))],
+      codex: [join(dir, binary("custom")), "--stdio"],
     },
   );
   assert.equal(existsSync(join(dir, "started")), false);
@@ -59,9 +61,9 @@ test("refresh notices additions and removals and includes discovered assistants 
   const runtime = new Runtimes(dir);
   const name = "suo-test-acp";
   assert.ok(!runtime.installed().includes(name));
-  writeFileSync(join(dir, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(dir, binary(name)), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   assert.ok(runtime.installed(true).includes(name));
   assert.ok(runtime.workerBackends().includes(name));
-  unlinkSync(join(dir, name));
+  unlinkSync(join(dir, binary(name)));
   assert.ok(!runtime.installed(true).includes(name));
 });

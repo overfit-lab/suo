@@ -3,6 +3,34 @@ import { existsSync, realpathSync } from "node:fs";
 import { ensure } from "../storage/index.ts";
 
 export type GitView = { common: string; worktree: string };
+export type ExecutionPolicy =
+  { mode: "native" } | { mode: "sandbox"; git?: GitView };
+
+export function localExecution(git?: GitView): ExecutionPolicy {
+  const mode = process.env.SUO_LOCAL_EXECUTION ?? "native";
+  ensure(
+    mode === "native" || mode === "sandbox",
+    "Set SUO_LOCAL_EXECUTION to native or sandbox",
+  );
+  if (mode === "native") return { mode };
+  requireSandbox();
+  return { mode, git };
+}
+
+const bubblewrap = "/usr/bin/bwrap";
+
+function requireSandbox() {
+  ensure(
+    process.platform === "linux" && existsSync(bubblewrap),
+    "Sandboxed commands require Linux and Bubblewrap",
+    403,
+  );
+}
+
+export function workspaceShell(remote: boolean, platform = process.platform) {
+  return !remote && platform === "win32" ? "powershell" : "bash";
+}
+
 // A linked worktree's .git points outside its directory. Mount just the read-only
 // objects, refs and index needed for status, log and diff, excluding hooks and config.
 function gitMounts(view: GitView) {
@@ -33,19 +61,13 @@ function gitMounts(view: GitView) {
     }),
   ];
 }
-export function invocation(
+export function sandboxInvocation(
   root: string,
   command: string,
-  isolated: boolean | GitView,
+  git?: GitView,
   remote = false,
 ) {
-  const bash = ["/bin/bash", "--noprofile", "--norc", "-c", command];
-  if (!isolated) return ["bash", ...bash.slice(1)];
-  ensure(
-    remote || (process.platform === "linux" && existsSync("/usr/bin/bwrap")),
-    "Isolated commands require Linux and Bubblewrap",
-    403,
-  );
+  if (!remote) requireSandbox();
   const runtime = [
     "/usr",
     "/lib",
@@ -56,7 +78,7 @@ export function invocation(
     "/etc/alternatives",
   ];
   return [
-    "/usr/bin/bwrap",
+    bubblewrap,
     "--unshare-all",
     "--die-with-parent",
     "--new-session",
@@ -80,10 +102,14 @@ export function invocation(
     "--bind",
     root,
     root,
-    ...(typeof isolated === "object" ? gitMounts(isolated) : []),
+    ...(git ? gitMounts(git) : []),
     "--chdir",
     root,
     "--",
-    ...bash,
+    "/bin/bash",
+    "--noprofile",
+    "--norc",
+    "-c",
+    command,
   ];
 }

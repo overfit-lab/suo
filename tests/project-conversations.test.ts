@@ -84,15 +84,14 @@ test("a delegated task gets a fresh child, reports to its parent and uses a priv
       path: "note",
       edits: [{ oldText: "draft", newText: "ready" }],
     });
-    const status = await req.tools.bash.call({
+    const shell = process.platform === "win32" ? req.tools.powershell : req.tools.bash;
+    const status = await shell.call({
       command: "git status --porcelain",
     });
     assert.equal(status.exitCode, 0, status.output);
     assert.match(status.output, /M note/);
-    const outside = await req.tools.bash.call({
-      command: `cat ${join(directory, "note")}`,
-    });
-    assert.notEqual(outside.exitCode, 0);
+    const branch = await shell.call({ command: "git branch --show-current" });
+    assert.match(branch.output, /^suo\//);
     await req.tools.note_parent.call({ note: "reviewed" });
     await req.tools.result_submit.call({ summary: "done" });
     return "done";
@@ -251,7 +250,7 @@ test("a declared folder check records the first outcome and a new one on file ch
   const now = Date.now();
   await action(core, "main", "project.configure", {
     id: project.id,
-    check: "cat input",
+    check: process.platform === "win32" ? "[Console]::Write([IO.File]::ReadAllText('input'))" : "cat input",
   });
   async function check(offset: number, count: number) {
     await core.poll(now + offset);

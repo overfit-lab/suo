@@ -1,4 +1,4 @@
-import { invocation } from "./sandbox.ts";
+import { localJob } from "./localJob.ts";
 import {
   closeSync,
   constants,
@@ -13,41 +13,21 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { digest, ensure, Problem, uid } from "../storage/index.ts";
+import { digest, ensure, uid } from "../storage/index.ts";
 import {
   checkLocalAbsolute,
-  checkRelative,
-  checkSshFolder,
+  checkLocalRelative,
+  explicitLocalPath,
   resolveLocalPath,
 } from "../policy/paths.ts";
 import { HOST_LIMITS } from "./limits.ts";
 import { locate } from "./paths.ts";
-import { hostCapabilities, type Host, type HostEntry, type HostJob, type HostStat } from "./types.ts";
-
-function killTree(child: ChildProcess) {
-  if (!child.pid) return;
-  try {
-    if (process.platform === "win32")
-      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        windowsHide: true,
-        timeout: 3000,
-      });
-    else process.kill(-child.pid, "SIGKILL");
-  } catch {
-    child.kill("SIGKILL");
-  }
-}
-
-function within(root: string, target: string) {
-  const rel = relative(root, target);
-  return !!rel && !rel.startsWith("..") && !isAbsolute(rel);
-}
+import { hostCapabilities, type Host, type HostEntry, type HostStat } from "./types.ts";
+import { containsPath, inspectDirectory } from "../workspaces/paths.ts";
 
 type PathKind = "file" | "directory" | "write";
 
@@ -58,12 +38,11 @@ function checkedLocalPath(
   create = false,
 ): string {
   const target = resolveLocalPath(root, rel);
-  const explicit = isAbsolute(rel) || rel === "~" || rel.startsWith("~/");
-  if (explicit) {
+  if (explicitLocalPath(rel)) {
     checkLocalAbsolute(target);
     if (kind === "write") {
       ensure(
-        within(root, target),
+        target !== root && containsPath(root, target),
         "Only files inside the active workspace may be modified",
         403,
       );
@@ -87,7 +66,7 @@ function checkedLocalPath(
     else ensure(stat.isFile() && stat.nlink === 1, "Path does not exist or its type is not allowed", 403);
     return target;
   }
-  const parts = checkRelative(rel);
+  const parts = checkLocalRelative(rel);
   if (!parts.length) {
     const stat = lstatSync(root, { throwIfNoEntry: false });
     ensure(
@@ -217,34 +196,19 @@ export const localHost: Host = {
   kind: "local",
   capabilities: hostCapabilities(false),
   async inspect(folder) {
+    checkLocalAbsolute(folder);
+    const info = inspectDirectory(folder);
+    checkLocalAbsolute(info.directory);
     ensure(
-      typeof folder === "string" &&
-        folder.startsWith("/") &&
-        !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(folder),
-      "Enter an absolute path to a dedicated directory",
+      dirname(info.directory) !== info.directory &&
+        !containsPath(info.directory, realpathSync(homedir())),
+      "This directory is protected; choose an independent working directory",
       403,
     );
-    try {
-      checkSshFolder(folder);
-      const directory = realpathSync(folder);
-      checkSshFolder(directory);
-      const home = realpathSync(homedir());
-      ensure(
-        directory !== home &&
-          !home.startsWith(directory.replace(/\/+$/, "") + "/"),
-        "This directory is protected; choose an independent working directory",
-        403,
-      );
-      const stat = statSync(directory, { bigint: true });
-      ensure(stat.isDirectory(), "Choose a directory");
-      return { directory, identity: `${stat.dev}:${stat.ino}` };
-    } catch (error) {
-      if (error instanceof Problem) throw error;
-      throw new Problem("Check that the directory exists and is accessible");
-    }
+    return info;
   },
   async lstat(root, rel): Promise<HostStat> {
-    checkRelative(rel);
+    checkLocalRelative(rel);
     const stat = lstatSync(resolveLocalPath(root, rel), {
       throwIfNoEntry: false,
     });
@@ -297,12 +261,17 @@ export const localHost: Host = {
         403,
       );
     else ensure(!current, "File already exists; read it first", 409);
-    const tmp = join(dirname(path), "." + uid("suo"));
-    writeFileSync(tmp, content, {
-      flag: "wx",
+    const options = {
+      flag: "wx" as const,
       mode: prior?.mode ?? 0o600,
       flush: true,
-    });
+    };
+    if (!prior && process.platform === "win32") {
+      writeFileSync(path, content, options);
+      return { hash: digest(content), bytes };
+    }
+    const tmp = join(dirname(path), "." + uid("suo"));
+    writeFileSync(tmp, content, options);
     try {
       if (prior) {
         ensure(
@@ -330,63 +299,5 @@ export const localHost: Host = {
     }
     return items;
   },
-  exec(root, command, seconds, signal, isolated = false): HostJob {
-    const [program, ...args] = invocation(root, command, isolated);
-    const child = spawn(program, args, {
-      cwd: root,
-      detached: process.platform !== "win32",
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env },
-    });
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const state: HostJob["state"] = {
-      status: "running",
-      exitCode: null,
-      output: "",
-      truncated: false,
-    };
-    let buffer = Buffer.alloc(0);
-    const cancel = () => {
-      if (state.status !== "running") return;
-      state.status = "cancelled";
-      killTree(child);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    const timer = setTimeout(() => {
-      if (state.status !== "running") return;
-      state.status = "timeout";
-      killTree(child);
-    }, seconds * 1000);
-    let size = 0;
-    const append = (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > HOST_LIMITS.outputBytes) {
-        if (state.status === "running") {
-          state.status = "output_limit";
-          killTree(child);
-        }
-        return;
-      }
-      buffer = Buffer.concat([buffer, chunk]).subarray(-HOST_LIMITS.outputTailBytes);
-      state.output = buffer.toString("utf8");
-      state.truncated = size > buffer.length;
-    };
-    child.stdout!.on("data", append);
-    child.stderr!.on("data", append);
-    child.once("error", (err) => {
-      state.status = "failed";
-      append(Buffer.from(err.message));
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", cancel);
-      state.exitCode = code;
-      if (state.status === "running")
-        state.status = code === 0 ? "completed" : "failed";
-      if (process.platform !== "win32") killTree(child);
-      resolve();
-    });
-    return { state, done: promise, cancel };
-  },
+  exec: localJob,
 };

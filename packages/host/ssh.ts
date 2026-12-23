@@ -357,7 +357,7 @@ export class SshHosts {
       "-o",
       `UserKnownHostsFile=${knownHosts}`,
       "-o",
-      "GlobalKnownHostsFile=/dev/null",
+      "GlobalKnownHostsFile=none",
       "-p",
       String(ssh.port),
       ...(ssh.user ? ["-l", ssh.user] : []),

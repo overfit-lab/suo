@@ -1,4 +1,5 @@
 import { accessSync, constants, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import {
   defaultProjectFields,
   defaultProjectId,
@@ -52,7 +53,7 @@ function sameProjectDirectory(project: Item, target: Directory) {
 }
 
 function defaultRoot(store: Store, input: unknown) {
-  const builtIn = canonical(store.home) + "/" + defaultProjectSettings.folder;
+  const builtIn = join(canonical(store.home), defaultProjectSettings.folder);
   const directory =
     input === "" || input === undefined ? builtIn : directoryPath(input);
   ensure(
@@ -307,7 +308,7 @@ export function workspaceUsage(directory: string, stopAfter = Infinity) {
     while (pending.length) {
       const path = pending.pop()!;
       for (const name of readdirSync(path)) {
-        const child = joinPath(path, name);
+        const child = join(path, name);
         const stat = lstatSync(child);
         if (stat.isDirectory()) pending.push(child);
         else if (stat.isFile()) {
@@ -320,10 +321,6 @@ export function workspaceUsage(directory: string, stopAfter = Infinity) {
     throw new Problem("Check read permissions for files and directories in the default project");
   }
   return bytes;
-}
-
-function joinPath(root: string, name: string) {
-  return root.replace(/[\\/]+$/, "") + "/" + name;
 }
 
 export function checkWorkspaceGrowth(

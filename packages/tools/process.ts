@@ -6,7 +6,8 @@ import type { WorkspaceRef } from "../workspaces/types.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
-import { runPiBash } from "./piCoding.ts";
+import { runPiShell } from "../host/piCoding.ts";
+import { localExecution, workspaceShell } from "../host/sandbox.ts";
 import type { Life } from "../core/life.ts";
 import type { RunContext } from "../contracts/run.ts";
 
@@ -37,6 +38,7 @@ export function processTools(
   ) => Promise<unknown>,
 ) {
   const workspace = run.workspace as WorkspaceRef;
+  const shell = workspaceShell(!!workspace.ssh);
   const conversationId = run.conversationId ?? "main";
   const jobs = new Map<string, HostJob>();
   const foreground = new Set<AbortController>();
@@ -77,8 +79,8 @@ export function processTools(
     work.s.events.on("event", revoke);
   };
   expose(
-    "bash",
-    "Run a Bash command in the workspace. background=true returns a process ID immediately; background processes end with this turn.",
+    shell,
+    `Run a ${shell === "powershell" ? "PowerShell" : "Bash"} command in the workspace. background=true returns a process ID immediately; background processes end with this turn.`,
     {
       command,
       timeout,
@@ -102,7 +104,8 @@ export function processTools(
         let completed = false;
         try {
           const env = createWorkspaceEnv(work.s, workspace, host, root);
-          const result = await runPiBash(
+          const result = await runPiShell(
+            shell,
             { command: a.command, timeout: a.timeout },
             env,
             callAbort.signal,
@@ -138,7 +141,7 @@ export function processTools(
           a.command,
           a.timeout,
           active,
-          workspace.git ?? workspace.isolated,
+          workspace.ssh ? { mode: "native" } : localExecution(workspace.git),
         );
       } catch (error) {
         finish?.(false);

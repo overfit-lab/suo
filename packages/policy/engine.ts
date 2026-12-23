@@ -5,6 +5,8 @@ import { credentialPath, effectTitles, strongestEffect, type Effect } from "./ef
 import { operationRequires } from "../contracts/operations.ts";
 import type { Store } from "../storage/index.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
+import { resolveLocalPath } from "./paths.ts";
+import { commandTargets } from "./command.ts";
 
 const mutating: Record<string, true> = {
   change: true,
@@ -26,7 +28,7 @@ export function projectAt(store: Store, namespace: string | undefined, path: str
         (project.namespace ?? undefined) === (namespace ?? undefined),
     )
     .sort((left, right) => String(right.directory).length - String(left.directory).length)
-    .find((project) => containsPath(String(project.directory), target));
+    .find((project) => containsPath(String(project.directory), target, namespace));
 }
 
 export function inWorkspace(run: RunContext, path: string, namespace?: string): boolean {
@@ -42,7 +44,7 @@ export function inWorkspace(run: RunContext, path: string, namespace?: string): 
       !path.split(/[\\/]/).includes("..")
     )
       return true;
-    return containsPath(workspace.root, path);
+    return containsPath(workspace.root, path, workspace.namespace);
   }
   return containsPath(canonical(workspace.root), canonical(path));
 }
@@ -206,7 +208,7 @@ export function classifyPaths(
       const path = namespace
         ? value
         : workspaceRoot
-          ? canonical(resolveAgainst(workspaceRoot, value))
+          ? canonical(resolveLocalPath(workspaceRoot, value))
           : canonical(value);
       return {
         kind: "path" as const,
@@ -216,17 +218,13 @@ export function classifyPaths(
     });
 }
 
-function resolveAgainst(root: string, value: string): string {
-  if (value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value)) return value;
-  return `${root.replace(/[\\/]+$/, "")}/${value}`;
-}
-
 export function shellIntent(
   command: string,
   workspaceRoot: string,
   namespace?: string,
+  tool = "bash",
 ): { effect: Effect; targets: ActionIntent["targets"] } {
-  const raw = shellTargets(command, workspaceRoot);
+  const raw = commandTargets(tool, command, workspaceRoot, namespace);
   const targets = raw.map((target) => ({
     kind: "path" as const,
     value: namespace ? target.path : canonical(target.path),
@@ -234,5 +232,3 @@ export function shellIntent(
   }));
   return { effect: strongestEffect(raw.map((target) => target.effect)), targets };
 }
-
-import { shellTargets } from "./shell.ts";

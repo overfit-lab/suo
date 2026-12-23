@@ -5,7 +5,7 @@ import { digest, ensure, type Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { effectTitles, type Effect } from "./effects.ts";
 import { projectAt } from "./engine.ts";
-import { shellTargets } from "./shell.ts";
+import { commandTargets } from "./command.ts";
 import { containsPath, canonical } from "../workspaces/paths.ts";
 
 function signature(s: Store, project: Item, effect: Effect, approval: string) {
@@ -113,7 +113,7 @@ export function actionScope(
       details.args && typeof details.args === "object" && "command" in details.args
         ? String((details.args as { command?: unknown }).command ?? "")
         : "";
-    const targets = shellTargets(command, directory, programs);
+    const targets = commandTargets(String(details.name), command, directory, namespace, programs);
     const levels = [...programs].map(
       (name) =>
         owner.programs?.find((rule: { glob: string }) =>
@@ -134,6 +134,7 @@ export function actionScope(
         containsPath(
           directory,
           namespace ? target.path : canonical(target.path),
+          namespace,
         ),
     );
   }

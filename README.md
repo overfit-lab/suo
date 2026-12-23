@@ -38,7 +38,9 @@
 
 ## 快速开始
 
-环境要求：**Node.js 24+**、npm、Git（推荐 Linux、macOS 或 WSL2）。
+环境要求：**Node.js 24+**、npm、Git。Windows 本机命令使用 PowerShell，macOS、Linux 和 WSL2 使用 Bash。
+
+默认以当前用户权限运行本机命令，隔离副本用于分开代码改动。需要限制命令的文件和网络访问时，可在 Linux 上[启用命令沙箱](docs/model.md#命令执行策略)。
 
 ```bash
 npm install -g github:overfit-lab/suo

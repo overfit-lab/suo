@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import { ensure } from "../storage/index.ts";
 import {
   invalidPathCharacters,
@@ -50,12 +50,25 @@ export function checkRelative(path: string): string[] {
   return parts;
 }
 
+export function localSlashes(path: string) {
+  return sep === "\\" ? path.replaceAll("\\", "/") : path;
+}
+
+export function explicitLocalPath(path: string) {
+  return isAbsolute(path) || path === "~" || localSlashes(path).startsWith("~/");
+}
+
+export function checkLocalRelative(path: string) {
+  const value = localSlashes(path);
+  return checkRelative(value.startsWith("./") ? value.slice(2) : value);
+}
+
 export function resolveLocalPath(root: string, path: string): string {
   checkPathText(path);
   if (path === ".") return root;
   if (path === "~") return homedir();
-  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2));
-  return isAbsolute(path) ? resolve(path) : resolve(root, path);
+  if (localSlashes(path).startsWith("~/")) return resolve(homedir(), path.slice(2));
+  return resolve(root, path);
 }
 
 export function checkLocalAbsolute(path: string): string {

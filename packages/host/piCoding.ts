@@ -13,6 +13,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import {
   createBashTool,
+  createPowerShellTool,
   createEditTool,
   createReadTool,
   createWriteTool,
@@ -40,7 +41,7 @@ function getReadTool() {
 
 const writeTool = createWriteTool();
 const editTool = createEditTool();
-const bashTool = createBashTool();
+const shells = { bash: createBashTool(), powershell: createPowerShellTool() };
 
 export type PiToolRun = {
   result: ToolExecutionResult;
@@ -53,6 +54,7 @@ export async function runPiTool(
   args: unknown,
   env: ExecutionEnv,
   signal: AbortSignal,
+  onOutput?: (chunk: string | Uint8Array) => void,
 ): Promise<PiToolRun> {
   const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
   const buffer = new OutputBuffer({
@@ -66,6 +68,7 @@ export async function runPiTool(
     agent: async () => ({ model: undefined }),
     models: { getModel: () => undefined },
     output: (chunk: string | Uint8Array, skipped?: any) => {
+      onOutput?.(chunk);
       buffer.push(chunk, skipped);
     },
     outputWindow: undefined,
@@ -173,12 +176,14 @@ export async function runPiEdit(
   };
 }
 
-export async function runPiBash(
+export async function runPiShell(
+  shell: keyof typeof shells,
   args: { command: string; timeout?: number },
   env: ExecutionEnv,
   signal: AbortSignal,
+  onOutput?: (chunk: string | Uint8Array) => void,
 ) {
-  const { result } = await runPiTool(bashTool, args, env, signal);
+  const { result } = await runPiTool(shells[shell], args, env, signal, onOutput);
   const data = result.structuredOutput as ShellStructuredOutput | undefined;
   const exitCode = data?.exitCode ?? (result.isError ? 1 : 0);
   return {

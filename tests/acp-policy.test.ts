@@ -36,6 +36,7 @@ test("local ACP omits duplicate basic file/shell tools and workspace AGENTS.md w
     "find",
     "grep",
     "bash",
+    "powershell",
     "process",
     "workspace_guide",
     "workspace_skill",
@@ -61,7 +62,7 @@ test("local ACP omits duplicate basic file/shell tools and workspace AGENTS.md w
   });
   assert.ok(piTools.read);
   assert.ok(piTools.write);
-  assert.ok(piTools.bash);
+  assert.ok(process.platform === "win32" ? piTools.powershell : piTools.bash);
   assert.ok(piTools.workspace_guide);
   assert.ok(piTools.workspace_skill);
 

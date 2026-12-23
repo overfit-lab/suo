@@ -45,10 +45,9 @@ test("chats share a persistent file workspace while tasks receive only their req
   assert.equal(core.s.need(defaultProjectId).quotaMB, 1024);
   assert.equal(core.s.need("main").projectId, defaultProjectId);
   const direct = tools(core);
-  assert.equal(
-    (await direct.bash.call({ command: "pwd" })).output.trim(),
-    join(home, "workspace"),
-  );
+  const shell = process.platform === "win32" ? "powershell" : "bash";
+  const location = await direct[shell].call({ command: "pwd" });
+  assert.ok(location.output.includes(join(home, "workspace")), location.output);
   const path = "计划.md";
   const worker = await direct.create_task.call({
     title: "起草",
@@ -57,7 +56,7 @@ test("chats share a persistent file workspace while tasks receive only their req
     capability: { workspace: "write" },
   });
   const assigned = tools(core, { worker });
-  assert.equal(assigned.bash, undefined);
+  assert.equal(assigned[shell], undefined);
   await assigned.write.call({ path, content: "第一版" });
   assert.equal((await direct.read.call({ path })).text, "第一版");
   const isolated = core.task("main", "独立任务");

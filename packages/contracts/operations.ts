@@ -41,6 +41,13 @@ const taskChange = change({ requires: ["tasks"] });
 const identityChange = change({ requires: ["identity"] });
 const conversationChange = change({ requires: ["conversations"] });
 const subagentChange = change({ requires: ["subagents"] });
+const shellCommand = change({
+  primary: true,
+  requires: ["workspace"],
+  shell: true,
+  dynamicEffect: true,
+  receipt: "process",
+});
 
 const entries = {
   // Task board and follow-up
@@ -190,13 +197,8 @@ const entries = {
   }),
   workspace_guide: read({ primary: true, requires: ["workspace"] }),
   workspace_skill: read({ primary: true, requires: ["workspace"] }),
-  bash: spec("change", false, {
-    primary: true,
-    requires: ["workspace"],
-    shell: true,
-    dynamicEffect: true,
-    receipt: "process",
-  }),
+  bash: shellCommand,
+  powershell: shellCommand,
   process: spec("read", true, {
     primary: true,
     requires: ["workspace"],

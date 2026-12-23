@@ -1,5 +1,5 @@
 import { HOST_LIMITS } from "./limits.ts";
-import type { GitView } from "./sandbox.ts";
+import type { ExecutionPolicy } from "./sandbox.ts";
 
 export type HostFile = {
   content: string;
@@ -96,6 +96,6 @@ export interface Host {
     command: string,
     seconds: number,
     signal: AbortSignal,
-    isolated?: boolean | GitView,
+    policy?: ExecutionPolicy,
   ): HostJob;
 }

@@ -1,12 +1,13 @@
 import { fileTracker, type Track } from "../policy/snapshots.ts";
 import { credentialPath } from "../policy/effects.ts";
+import { explicitLocalPath } from "../policy/paths.ts";
 import { processTools } from "./process.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import { openWorkspaceHost } from "../host/open.ts";
 import { locate, resolveLocalPath } from "../host/paths.ts";
 import { canonical, containsPath } from "../workspaces/paths.ts";
 import type { Host } from "../host/types.ts";
-import { isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
@@ -16,11 +17,15 @@ import type { WorkspaceRef } from "../workspaces/types.ts";
 import type { Expose } from "./index.ts";
 import { readOffset } from "../contracts/memory.ts";
 import { filePath } from "./fields.ts";
-import { runPiEdit, runPiRead, runPiWrite } from "./piCoding.ts";
+import { runPiEdit, runPiRead, runPiWrite } from "../host/piCoding.ts";
 import { WorkspaceGuidance } from "./workspaceGuidance.ts";
 
 const file = filePath;
 const folder = file.default(".");
+const systemDirectories =
+  process.platform === "win32"
+    ? [process.env.SystemRoot ?? process.env.windir]
+    : ["/etc", "/proc", "/sys", "/dev", "/root"];
 
 async function* entries(
   host: Host,
@@ -32,7 +37,7 @@ async function* entries(
   const initial = local
     ? path === "."
       ? "."
-      : path.startsWith("~/") || path === "~" || isAbsolute(path)
+      : explicitLocalPath(path)
         ? resolveLocalPath(root, path)
         : path
     : path;
@@ -156,7 +161,7 @@ export function workspaceTools(
             }
           } else if (
             name === "ls" ||
-            entry.path.split("/").at(-1)!.includes(a.query)
+            basename(entry.path).includes(a.query)
           ) {
             if (offset > 0) {
               offset--;
@@ -208,8 +213,8 @@ export function workspaceTools(
           403,
         );
         ensure(
-          !["/etc", "/proc", "/sys", "/dev", "/root"].some((dir) =>
-            containsPath(canonical(dir), real),
+          !systemDirectories.some(
+            (dir) => dir && containsPath(canonical(dir), real),
           ),
           "System files are not accessible",
           403,
@@ -286,9 +291,8 @@ export function workspaceTools(
     let trackPath: string | undefined;
     if (host.kind === "local") {
       const target = resolveLocalPath(root, path);
-      if (target.startsWith(root.replace(/[\\/]+$/, "") + "/"))
+      if (containsPath(root, target))
         trackPath = relative(root, target);
-      else if (target === root) trackPath = undefined;
     }
     const finish = track && trackPath ? track(trackPath) : undefined;
     let completed = false;

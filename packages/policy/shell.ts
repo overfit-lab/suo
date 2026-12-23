@@ -1,5 +1,5 @@
 import { parse, forEachChild, type Command, type SyntaxNode } from "unbash";
-import { basename, resolve } from "node:path";
+import path from "node:path";
 import { strongestEffect, type Effect } from "./effects.ts";
 import { credentialPath } from "./paths.ts";
 
@@ -157,7 +157,7 @@ programRules.yq = yqEffect;
 programRules.curl = curlEffect;
 programRules.wget = wgetEffect;
 
-function programEffect(program: string, args: string[]): Effect {
+export function programEffect(program: string, args: string[]): Effect {
   if (program.startsWith("mkfs")) return "irreversible";
   const rule = programRules[program];
   if (rule === undefined) return "change";
@@ -281,7 +281,9 @@ export function shellTargets(
   command: string,
   root: string,
   programs?: Set<string>,
+  remote = false,
 ): ShellTarget[] {
+  const { basename, resolve } = remote ? path.posix : path;
   const targets: ShellTarget[] = [];
   const add = (effect: Effect, path: string) => targets.push({ effect, path });
   function scan(source: string, base: string, depth: number) {

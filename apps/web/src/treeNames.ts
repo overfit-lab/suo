@@ -147,6 +147,7 @@ export const operationNames = {
   grep: "检索文件内容",
   codemode: "执行程序",
   bash: "运行命令",
+  powershell: "运行命令",
   process: "查看进程",
   tool_search: "查找可用工具",
   web_fetch: "阅读网页",

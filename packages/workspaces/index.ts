@@ -138,9 +138,10 @@ export class Workspaces {
   }
 
   private managedRoot(root: string) {
+    const home = realpathSync(this.s.home);
     return (
-      containsPath(join(this.s.home, "copies"), root) ||
-      containsPath(join(this.s.home, "workspaces"), root)
+      containsPath(join(home, "copies"), root) ||
+      containsPath(join(home, "workspaces"), root)
     );
   }
 
@@ -197,12 +198,12 @@ export class Workspaces {
           cpSync(sourceRoot, folder, { recursive: true, filter: copyFilter });
           const common = source.git?.common ?? join(sourceRoot, ".git");
           if (
-            git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir") ===
+            resolve(git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")) ===
             common
           )
             gitView = {
               common,
-              worktree: git(folder, "rev-parse", "--absolute-git-dir"),
+              worktree: resolve(git(folder, "rev-parse", "--absolute-git-dir")),
             };
         }
       }

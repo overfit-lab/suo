@@ -1,6 +1,7 @@
 import type { Host } from "./types.ts";
+import { join } from "node:path";
 import { ensure } from "../storage/index.ts";
-import { checkRelative, resolveLocalPath } from "../policy/paths.ts";
+import { checkLocalRelative, checkRelative } from "../policy/paths.ts";
 
 export {
   checkRelative,
@@ -20,7 +21,7 @@ export async function locate(
   path: string,
   create = false,
 ) {
-  const parts = checkRelative(path);
+  const parts = host.kind === "local" ? checkLocalRelative(path) : checkRelative(path);
   let current = "";
   for (const part of parts) {
     current = current ? current + "/" + part : part;
@@ -34,5 +35,5 @@ export async function locate(
       403,
     );
   }
-  return joined(root, current || ".");
+  return host.kind === "local" ? join(root, current) : joined(root, current || ".");
 }

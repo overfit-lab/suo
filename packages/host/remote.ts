@@ -1,5 +1,4 @@
-import type { GitView } from "./sandbox.ts";
-import { invocation } from "./sandbox.ts";
+import { sandboxInvocation, type ExecutionPolicy } from "./sandbox.ts";
 import type { ChildProcess } from "node:child_process";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import { sshConnectionError } from "./errors.ts";
@@ -202,7 +201,7 @@ export class RemoteHost implements Host {
     command: string,
     seconds: number,
     signal: AbortSignal,
-    isolated: boolean | GitView = false,
+    policy: ExecutionPolicy = { mode: "native" },
   ): HostJob {
     const token = uid("exec");
     const state: HostJob["state"] = {
@@ -231,7 +230,7 @@ export class RemoteHost implements Host {
         command,
         timeout: seconds,
         token,
-        argv: isolated ? invocation(root, command, true, true) : undefined,
+        argv: policy.mode === "sandbox" ? sandboxInvocation(root, command, undefined, true) : undefined,
       })
       .then((result) => {
         state.status = result.status;

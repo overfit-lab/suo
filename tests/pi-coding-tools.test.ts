@@ -215,25 +215,27 @@ test("edit applies multiple non-overlapping replacements in one call and returns
   );
 });
 
-test("foreground bash runs via Pi createBashTool with exit code, output, and timeout", async (t) => {
+test("foreground shell reports output, exit code and timeout", async (t) => {
   const { core } = fixture(t);
   const ctrl = new AbortController();
   t.after(() => ctrl.abort());
   const tools = fullTools(core, ctrl);
 
-  const ok = await tools.bash.call({ command: "printf 'hello pi'" });
+  const windows = process.platform === "win32";
+  const shell = windows ? tools.powershell : tools.bash;
+  const ok = await shell.call({ command: windows ? "[Console]::Write('hello pi')" : "printf 'hello pi'" });
   assert.equal(ok.status, "completed");
   assert.equal(ok.exitCode, 0);
   assert.equal(ok.output, "hello pi");
   assert.equal(ok.truncated, false);
 
-  const failed = await tools.bash.call({ command: "echo oops; exit 3" });
+  const failed = await shell.call({ command: "echo oops; exit 3" });
   assert.equal(failed.status, "failed");
   assert.equal(failed.exitCode, 3);
   assert.equal(failed.output.trim(), "oops");
 
   await assert.rejects(
-    tools.bash.call({ command: "sleep 5", timeout: 1 }),
+    shell.call({ command: windows ? "Start-Sleep 5" : "sleep 5", timeout: 1 }),
     /timed out/i,
   );
 });

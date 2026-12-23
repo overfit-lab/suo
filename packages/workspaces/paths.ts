@@ -1,12 +1,12 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import {
+import nativePath, {
   basename,
   dirname,
   isAbsolute,
   join,
   parse,
-  relative,
+  posix,
   resolve,
   sep,
 } from "node:path";
@@ -17,6 +17,7 @@ import {
   workspaceDirectory,
 } from "../contracts/workspace.ts";
 import type { Directory } from "./types.ts";
+import { localSlashes } from "../policy/paths.ts";
 
 export function sameDirectory(current: Directory, target: Directory) {
   return (
@@ -25,9 +26,10 @@ export function sameDirectory(current: Directory, target: Directory) {
   );
 }
 
-export function containsPath(parent: string, path: string) {
-  const child = relative(parent, path);
-  return !isAbsolute(child) && child !== ".." && !child.startsWith(".." + sep);
+export function containsPath(parent: string, path: string, namespace?: string) {
+  const paths = namespace ? posix : nativePath;
+  const child = paths.relative(parent, path);
+  return !paths.isAbsolute(child) && child !== ".." && !child.startsWith(".." + paths.sep);
 }
 
 export function overlaps(left: string, right: string) {
@@ -40,7 +42,7 @@ export function directoryPath(input: unknown) {
     parsed.success && !invalidPathCharacters.test(parsed.data),
     "Enter a valid directory path",
   );
-  const raw = parsed.data;
+  const raw = localSlashes(parsed.data);
   const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
   ensure(isAbsolute(path), "Enter an absolute path or a path starting with ~/");
   return resolve(path);

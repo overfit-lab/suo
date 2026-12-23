@@ -154,6 +154,7 @@ export const modelOperationNames = {
   grep: "Search file contents",
   codemode: "Run program",
   bash: "Run command",
+  powershell: "Run command",
   process: "Manage process",
   tool_search: "Find available tools",
   web_fetch: "Read web page",

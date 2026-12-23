@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { isAbsolute, posix } from "node:path";
+import { posix, relative } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import {
   ExecutionError,
@@ -23,11 +23,13 @@ import type { WorkspaceRef } from "../workspaces/types.ts";
 import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
   checkRelative,
+  checkLocalRelative,
+  explicitLocalPath,
   credentialPath,
   pathHasSensitiveSegment,
   resolveLocalPath,
 } from "../policy/paths.ts";
-import type { GitView } from "./sandbox.ts";
+import { localExecution, type ExecutionPolicy } from "./sandbox.ts";
 import { HOST_LIMITS } from "./limits.ts";
 import { joined, locate } from "./paths.ts";
 import type { Host } from "./types.ts";
@@ -53,13 +55,12 @@ async function runHostExec(
   command: string | readonly string[],
   options: ShellExecOptions | undefined,
   ctx: Context,
-  isolated: boolean | GitView,
+  policy: ExecutionPolicy,
 ): Promise<Result<ShellExecResult, ExecutionError>> {
-  const cmd =
-    typeof command === "string" ? command : command.map(String).join(" ");
+  ensure(typeof command === "string", "Expected a Bash command");
   const timeout = options?.timeout ?? 300;
   const signal = ctx.abortSignal ?? new AbortController().signal;
-  const job = host.exec(root, cmd, timeout, signal, isolated);
+  const job = host.exec(root, command, timeout, signal, policy);
   await job.done;
   if (job.state.output && options?.onOutput)
     options.onOutput(job.state.output, ctx, { stream: "stdout" });
@@ -79,11 +80,9 @@ function assertHidden(path: string) {
 }
 
 function checkLocalInput(root: string, path: string) {
-  const relativeInput =
-    path !== "~" && !path.startsWith("~/") && !isAbsolute(path);
-  if (relativeInput) checkRelative(path);
+  if (!explicitLocalPath(path)) checkLocalRelative(path);
   const target = resolveLocalPath(root, path);
-  assertHidden(target);
+  assertHidden(containsPath(root, target) ? relative(root, target) : target);
   return target;
 }
 
@@ -131,7 +130,6 @@ function createLocalWorkspaceEnv(
   root: string,
 ): ExecutionEnv {
   const base = new NodeExecutionEnv({ cwd: root });
-  const isolated = workspace.git ?? workspace.isolated ?? false;
   const enforcedQuota =
     workspace.projectId === defaultProjectId && !workspace.isolated;
   const overrides: Partial<ExecutionEnv> = {
@@ -214,8 +212,9 @@ function createLocalWorkspaceEnv(
       options: ShellExecOptions | undefined,
       ctx: Context,
     ): Promise<Result<ShellExecResult, ExecutionError>> {
-      if (!isolated) return base.exec(command, options, ctx);
-      return runHostExec(host, root, command, options, ctx, isolated);
+      const policy = localExecution(workspace.git);
+      if (policy.mode === "native") return base.exec(command, options, ctx);
+      return runHostExec(host, root, command, options, ctx, policy);
     },
   };
   return new Proxy(base, {
@@ -246,7 +245,6 @@ function createRemoteWorkspaceEnv(
     Promise.resolve(
       err(new FileError("not_supported", "Not supported on SSH workspace", path)),
     );
-  const isolated = workspace.git ?? workspace.isolated ?? false;
   const env: ExecutionEnv = {
     id: `ssh:${workspace.identity}`,
     cwd: root,
@@ -348,7 +346,7 @@ function createRemoteWorkspaceEnv(
       return ok(undefined);
     },
     exec(command, options, ctx) {
-      return runHostExec(host, root, command, options, ctx, isolated);
+      return runHostExec(host, root, command, options, ctx, { mode: "native" });
     },
     openTextLineReader: (path) => unsupported(path),
     readTextLines: (path) => unsupported(path),
