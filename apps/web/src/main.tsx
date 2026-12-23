@@ -13,6 +13,7 @@ import { api, query, flash, type Item, type ShellSnapshot } from "./api";
 import { Chat } from "./Chat";
 import { DecisionHost } from "./components/Decision";
 import "./styles.css";
+import "./projects.css";
 import { navigation } from "./Navigation";
 import { TopBar } from "./TopBar";
 import { useResolvedTheme, type ResolvedTheme } from "./theme";
