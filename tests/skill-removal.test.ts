@@ -5,66 +5,60 @@ import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 
-const draft = { title: "笔记", description: "整理笔记" };
+const draft = {
+  title: "笔记",
+  description: "整理笔记",
+  program: "export function main(){return {status:'ok',data:'ok'}}",
+  test: "export function main(){return true}",
+};
 
-test("skill deletion across chats respects revisions, current version and rule references", async (t) => {
+test("skill deletion requires the current revision and disables referencing rules", async (t) => {
   const { core } = fixture(t);
-  const first = core.skills.learn("main", {
-    ...draft,
-    program: "export function main(){}",
-    test: "export function main(){return true}",
-  });
-  const second = core.skills.learn("main", draft, first.id);
-  const other = core.skills.learn("main", draft);
-  const ref = { id: second.id, expectedRevision: second.revision };
-  const peer = core.conversations.new({ title: "另一个聊天" });
+  const first = await core.skills.learn("main", draft);
+  await core.skills.learn("main", { ...draft, description: "整理笔记和标签" }, first.id);
   await assert.rejects(
     action(core, "main", "skill.delete", {
       id: first.id,
       expectedRevision: first.revision,
     }),
-    /changed/,
+    /updated|refresh/i,
   );
-  await assert.rejects(
-    action(core, "main", "skill.delete", { id: second.id }),
-    /changed/,
-  );
+  const current = core.s.need(first.id);
+  assert.equal(current.versions.length, 2);
   const rule = core.tree.save("main", "整理规则", {
     on: "message.received",
     root: {
       type: "sequence",
-      children: [{ type: "skill", skillId: first.skillId }],
+      children: [{ type: "skill", skillId: first.id }],
     },
   });
-  await assert.rejects(action(core, "main", "skill.delete", ref), /整理规则/);
-  core.tree.remove("main", rule.id, rule.revision, true);
-  await action(core, peer.id, "skill.delete", ref);
-  assert.deepEqual(
-    core.s.all("skill").map((row) => row.id),
-    [other.id],
-  );
+  await action(core, "main", "skill.delete", {
+    id: first.id,
+    expectedRevision: current.revision,
+  });
+  assert.equal(core.s.get(first.id), undefined);
+  assert.equal(core.s.need(rule.id).enabled, false);
+  assert.equal(core.s.all("skill").length, 0);
 });
 
-test("agent approval covers all skill versions and expires on a new version", async (t) => {
+test("agent skill removal is approval-gated and deletes the whole skill", async (t) => {
   const { core } = fixture(t);
   const tools = registry(core, "main", uid(), AbortSignal.timeout(10000));
-  const first = core.skills.learn("main", draft);
-  const remove = ({ id, revision }: typeof first) =>
-    tools.skill_remove.call({ id, revision });
-  const decide = (allow: boolean) => {
-    const [approval] = core.s.byStatus("approval", "pending");
-    assert.match(approval.title, /笔记/);
-    return core.decide(approval.id, allow, approval.hash, approval.revision);
-  };
-  const denied = remove(first);
-  await decide(false);
-  await assert.rejects(denied, /[Aa]uthoriz/);
-  const stale = remove(first);
-  const next = core.skills.learn("main", draft, first.id);
-  await decide(true);
-  await assert.rejects(stale, /changed/);
-  const allowed = remove(next);
-  await decide(true);
+  const skill = await core.skills.learn("main", draft);
+  const remove = tools.skill_remove.call({ id: skill.id });
+  const [deniedApproval] = core.s.byStatus("approval", "pending");
+  assert.match(deniedApproval.title, /笔记/);
+  await core.decide(
+    deniedApproval.id,
+    false,
+    deniedApproval.hash,
+    deniedApproval.revision,
+  );
+  await assert.rejects(remove);
+  assert.ok(core.s.get(skill.id));
+  const allowed = tools.skill_remove.call({ id: skill.id });
+  const [approval] = core.s.byStatus("approval", "pending");
+  await core.decide(approval.id, true, approval.hash, approval.revision);
   await allowed;
-  assert.equal(core.s.all("skill").length, 0);
+  assert.equal(core.s.get(skill.id), undefined);
 });

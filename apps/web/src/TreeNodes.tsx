@@ -265,7 +265,7 @@ export function NodeFields({
               value={value}
               onChange={(event) => {
                 const next = event.target.value;
-                if (next) patch({ skillId: next, version: undefined });
+                if (next) patch({ skillId: next });
               }}
             >
               <NativeSelectOption disabled value="">
@@ -286,11 +286,11 @@ export function NodeFields({
           {unavailable && (
             <p role="alert">
               {bound
-                ? `技能「${bound.title}」当前未启用任何版本，请先在技能页启用一个版本。`
+                ? `技能「${bound.title}」当前未启用，请先在技能页批准或启用。`
                 : "当前绑定的技能不可用，请重新选择已启用的技能并保存。"}
             </p>
           )}
-          <p>运行时自动执行该技能当前启用的版本。</p>
+          <p>运行时自动执行该已启用的技能。</p>
           {!selectable.length && <p>在左侧「技能」启用技能后即可选择。</p>}
         </>
       );

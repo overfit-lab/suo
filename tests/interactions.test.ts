@@ -97,28 +97,50 @@ test("sorting notices by arrival keeps pagination stable when they are read and 
   assert.equal(nextCore.s.need(approve.id).status, "pending");
 });
 
-test("skill binding groups by skillId, resolves legacy row ids, and summarizes active status without versions", () => {
-  const mk = (id: string, version: number, enabled: boolean, title = "同步天气") => ({
-    id, kind: "skill", conversationId: "main", skillId: "pkg_demo", title,
-    version, enabled, status: "effective", kindName: "program", created: 0, updated: 0, revision: 1,
+test("skill binding selects one stable skill identity and summarizes active status", () => {
+  const mk = (enabled: boolean, status: string) => ({
+    id: "skill_demo",
+    kind: "skill",
+    conversationId: "main",
+    title: "同步天气",
+    enabled,
+    status,
+    kindName: "program",
+    tested: { ok: true },
+    created: 0,
+    updated: 0,
+    revision: 1,
   });
-  const [v1, v2] = [mk("skill_v1", 1, false, "旧标题"), mk("skill_v2", 2, true, "同步天气")];
-  const upgraded = describeSkillBinding({ skillId: "pkg_demo" }, [v1, v2]);
-  assert.equal(upgraded.value, "pkg_demo");
-  assert.equal(upgraded.unavailable, false);
-  assert.deepEqual(upgraded.selectable.map((s) => s.skillId), ["pkg_demo"]);
-  assert.equal(upgraded.selectable[0].title, "同步天气");
-  assert.equal(formatSkillSummary({ skillId: "pkg_demo" }, [v1, v2]), "同步天气");
-  const legacy = describeSkillBinding({ skillId: v1.id, version: 1 }, [v1, v2]);
-  assert.equal(legacy.value, "pkg_demo");
-  assert.equal(legacy.unavailable, false);
-  const disabled = describeSkillBinding({ skillId: "pkg_demo" }, [v1]);
+  const active = describeSkillBinding(
+    { skillId: "skill_demo" },
+    [mk(true, "effective")],
+  );
+  assert.equal(active.value, "skill_demo");
+  assert.equal(active.unavailable, false);
+  assert.deepEqual(active.selectable.map((s) => s.skillId), ["skill_demo"]);
+  assert.equal(active.selectable[0].title, "同步天气");
+  assert.equal(
+    formatSkillSummary({ skillId: "skill_demo" }, [mk(true, "effective")]),
+    "同步天气",
+  );
+  const disabled = describeSkillBinding(
+    { skillId: "skill_demo" },
+    [mk(false, "provisional")],
+  );
   assert.equal(disabled.unavailable, true);
-  assert.equal(formatSkillSummary({ skillId: "pkg_demo" }, [v1]), "旧标题（未启用）");
-  const deleted = describeSkillBinding({ skillId: "pkg_gone" }, [v2]);
+  assert.equal(
+    formatSkillSummary({ skillId: "skill_demo" }, [mk(false, "provisional")]),
+    "同步天气（未启用）",
+  );
+  const deleted = describeSkillBinding({ skillId: "skill_gone" }, [
+    mk(true, "effective"),
+  ]);
   assert.equal(deleted.unavailable, true);
   assert.equal(deleted.bound, undefined);
-  assert.equal(formatSkillSummary({ skillId: "pkg_gone" }, [v2]), "技能已移除");
+  assert.equal(
+    formatSkillSummary({ skillId: "skill_gone" }, [mk(true, "effective")]),
+    "技能已移除",
+  );
 });
 
 test("chat progress follows the message page and omits search terms, results and unrelated turns", async (ctx) => {

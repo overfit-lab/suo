@@ -7,6 +7,10 @@ import {
   quotaFields,
   type QuotaKey,
 } from "../../contracts/policies.ts";
+import {
+  skillTimeoutMax,
+  skillTimeoutPreferenceKeys,
+} from "../../contracts/skills.ts";
 import { ensure } from "../../storage/index.ts";
 import { effortValues } from "../../context/modelSettings.ts";
 import { validateQuota } from "../budget.ts";
@@ -28,6 +32,7 @@ const generalFields = [
   "language",
   "persona",
   "style",
+  ...Object.values(skillTimeoutPreferenceKeys),
 ];
 
 function validateSetting(context: ActionContext, key: string, value: unknown) {
@@ -47,6 +52,17 @@ function validateSetting(context: ActionContext, key: string, value: unknown) {
       typeof value === "string" &&
         (value === "" || (/^\d+$/.test(value) && Number(value) <= max)),
       `请填写 0 至 ${max} 的整数`,
+    );
+    return;
+  }
+  if (Object.values(skillTimeoutPreferenceKeys).includes(key)) {
+    ensure(
+      typeof value === "string" &&
+        (value === "" ||
+          (/^\d+$/.test(value) &&
+            Number(value) >= 1 &&
+            Number(value) <= skillTimeoutMax)),
+      `请填写 1 至 ${skillTimeoutMax} 秒的整数`,
     );
     return;
   }

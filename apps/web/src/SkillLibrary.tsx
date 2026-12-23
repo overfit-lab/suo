@@ -1,11 +1,17 @@
 import { useState } from "react";
 import { FileCode2, FileText, Search } from "lucide-react";
 import { type ConfigurationState } from "./useConfiguration";
+import type { Item } from "./api";
 import { Input } from "./components/ui/input";
 import { SkillDetail } from "./SkillDetail";
+import { stateLabels } from "../../../packages/contracts/labels";
 import "./skills.css";
 
 type FilterMode = "all" | "enabled" | "inactive";
+
+function activeSkill(skill: Item) {
+  return !!skill.enabled && skill.status !== "proposed";
+}
 
 export function SkillLibrary(state: ConfigurationState) {
   const [search, setSearch] = useState("");
@@ -14,28 +20,23 @@ export function SkillLibrary(state: ConfigurationState) {
 
   if (!state.rows.length) return null;
 
-  const groups = Map.groupBy(state.rows, (row) => row.skillId);
   const query = search.trim().toLowerCase();
-  const allGroups = [...groups.values()].map((group) =>
-    group.sort((left, right) => right.version - left.version),
+  const skills = [...state.rows].sort((left, right) =>
+    String(left.title).localeCompare(String(right.title)),
   );
-  const enabledCount = allGroups.filter((group) =>
-    group.some((skill) => skill.enabled),
-  ).length;
-  const matches = allGroups.filter((group) => {
-    const hasEnabled = group.some((skill) => skill.enabled);
-    if (filterMode === "enabled" && !hasEnabled) return false;
-    if (filterMode === "inactive" && hasEnabled) return false;
-    return group.some((skill) =>
-      (skill.title + " " + skill.description).toLowerCase().includes(query),
-    );
+  const enabledCount = skills.filter(activeSkill).length;
+  const matches = skills.filter((skill) => {
+    const active = activeSkill(skill);
+    if (filterMode === "enabled" && !active) return false;
+    if (filterMode === "inactive" && active) return false;
+    return (
+      String(skill.title) + " " + String(skill.description ?? "")
+    )
+      .toLowerCase()
+      .includes(query);
   });
-
-  const versions =
-    matches.find((group) => group.some((skill) => skill.id === selection)) ??
-    matches[0];
   const selected =
-    versions?.find((skill) => skill.id === selection) ?? versions?.[0];
+    matches.find((skill) => skill.id === selection) ?? matches[0];
 
   function choose(id?: string) {
     select(id);
@@ -62,9 +63,9 @@ export function SkillLibrary(state: ConfigurationState) {
         <div className="skill-filters" role="group" aria-label="按状态筛选技能">
           {(
             [
-              ["all", `全部 (${allGroups.length})`],
+              ["all", `全部 (${skills.length})`],
               ["enabled", `已启用 (${enabledCount})`],
-              ["inactive", `未启用 (${allGroups.length - enabledCount})`],
+              ["inactive", `未启用 (${skills.length - enabledCount})`],
             ] as const
           ).map(([mode, label]) => (
             <button
@@ -85,44 +86,32 @@ export function SkillLibrary(state: ConfigurationState) {
           {!matches.length ? (
             <p className="skill-catalog-empty">没有匹配的技能</p>
           ) : (
-            matches.map(([latest, ...older]) => {
-              const Icon = latest.kindName === "program" ? FileCode2 : FileText;
-              const active = [latest, ...older].filter(
-                (skill) => skill.enabled,
-              );
-              const pendingGrant =
-                !active.length &&
-                latest.kindName === "program" &&
-                !latest.executionGranted;
+            matches.map((skill) => {
+              const Icon = skill.kindName === "program" ? FileCode2 : FileText;
+              const active = activeSkill(skill);
+              const pending = skill.status === "proposed" || skill.pendingVersion != null;
               return (
                 <button
                   type="button"
-                  key={latest.skillId}
+                  key={skill.id}
                   className="skill-catalog-item"
                   disabled={state.busy}
-                  aria-pressed={latest.skillId === selected?.skillId}
-                  onClick={() => choose(latest.id)}
+                  aria-pressed={skill.id === selected?.id}
+                  onClick={() => choose(skill.id)}
                 >
                   <Icon aria-hidden="true" />
                   <span className="skill-catalog-copy">
-                    <span className="truncate">{latest.title}</span>
+                    <span className="truncate">{skill.title}</span>
                     <small>
                       <i
                         className="skill-dot"
-                        data-state={
-                          active.length
-                            ? "active"
-                            : pendingGrant
-                              ? "pending"
-                              : "idle"
-                        }
+                        data-state={active ? "active" : pending ? "pending" : "idle"}
                         aria-hidden="true"
                       />
-                      {active.length
-                        ? "已启用 · " +
-                          active.map((skill) => "v" + skill.version).join("、")
-                        : pendingGrant
-                          ? "待授权"
+                      {active
+                        ? `已启用 · ${stateLabels[skill.status] || skill.status}`
+                        : pending
+                          ? "待审核"
                           : "未启用"}
                     </small>
                   </span>
@@ -133,12 +122,7 @@ export function SkillLibrary(state: ConfigurationState) {
         </div>
       </aside>
       {selected ? (
-        <SkillDetail
-          state={state}
-          versions={versions}
-          skill={selected}
-          choose={choose}
-        />
+        <SkillDetail state={state} skill={selected} choose={choose} />
       ) : (
         <div className="skill-detail skill-detail-empty">
           <p className="skill-muted">没有匹配的技能</p>

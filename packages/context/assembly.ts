@@ -206,7 +206,12 @@ export type TurnContext = Partial<
     guide?: string;
     skills?: string;
   };
-  skills?: { id: string; title: string; description: string }[];
+  skills?: {
+    id: string;
+    title: string;
+    description: string;
+    hash?: string;
+  }[];
 };
 export type HistoryRow = NonNullable<TurnContext["history"]>[number];
 export type { Item };

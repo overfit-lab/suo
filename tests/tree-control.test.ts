@@ -397,7 +397,7 @@ test("in-flight clock.tick rules skip re-entry while independent sibling rules s
   const { core } = fixture(t);
   const wait = Promise.withResolvers<{ status: string; data: unknown }>();
   let slowRuns = 0;
-  const slowSkill = core.skills.learn(
+  const slowSkill = await core.skills.learn(
     "main",
     {
       title: "慢速巡检",
@@ -409,13 +409,6 @@ test("in-flight clock.tick rules skip re-entry while independent sibling rules s
     undefined,
     "owner",
   );
-  await action(core, "main", "skill.authorize", {
-    id: slowSkill.id,
-    hash: slowSkill.hash,
-    confirmed: true,
-  });
-  await core.skills.test("main", slowSkill.id);
-  await action(core, "main", "skill.enable", { id: slowSkill.id });
   const originalExecute = core.skills.execute.bind(core.skills);
   core.skills.execute = async (chat, skillId, inputData, signal) => {
     if (skillId === slowSkill.id) {
@@ -430,7 +423,7 @@ test("in-flight clock.tick rules skip re-entry while independent sibling rules s
     root: {
       type: "cooldown",
       seconds: 300,
-      children: [{ type: "skill", skillId: slowSkill.skillId }],
+      children: [{ type: "skill", skillId: slowSkill.id }],
     },
   });
   const siblingRule = core.tree.save("main", "整点播报", {

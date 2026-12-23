@@ -1,4 +1,3 @@
-import { authorizeSkill } from "./fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { personalSkill } from "./personalSkill.ts";
@@ -208,7 +207,7 @@ test("reminders and re-delivered events execute once without a model", async (ct
   );
   assert.equal(core.s.all("run").length, 0);
 });
-test("sandbox timeouts terminate execution, and a failed independent check pauses the affected version", async (ctx) => {
+test("sandbox timeouts terminate execution, and a failed independent check pauses a provisional skill", async (ctx) => {
   const { core } = fixture(ctx);
   await assert.rejects(
     runProgram(
@@ -223,7 +222,7 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
     ),
     /timed out/,
   );
-  const skill = core.skills.learn("main", {
+  const skill = await core.skills.learn("main", {
     title: "复核",
     description: "验证已知错误的计算结果",
     program: 'export function main(){return {status:"ok",data:{total:100}}}',
@@ -231,33 +230,35 @@ test("sandbox timeouts terminate execution, and a failed independent check pause
     check:
       "export function main({input,result}){return input.total===result.data.total}",
   });
-  await authorizeSkill(core, skill.id);
-  await core.skills.test("main", skill.id);
-  await action(core, "main", "skill.enable", { id: skill.id });
-  await core.skills.execute("main", skill.id, { total: 100 });
-  assert.equal(core.s.need(skill.id).history.length, 1);
-  for (const total of [200, 300, 400, 500])
+  assert.equal(skill.status, "provisional");
+  for (const total of [200, 300, 400])
     await assert.rejects(
       core.skills.execute("main", skill.id, { total }),
       /Result check failed/,
     );
   assert.equal(core.s.need(skill.id).enabled, false);
-  assert.equal(core.s.need(skill.id).history.length, 5);
+  assert.equal(core.s.need(skill.id).status, "proposed");
+  assert.equal(core.s.need(skill.id).history.length, 3);
   await assert.rejects(
     core.skills.execute("main", skill.id, { total: 100 }),
-    /disabled/,
+    /not passed|disabled/,
+  );
+  const approved = await core.skills.approve("main", skill.id);
+  assert.equal(approved.enabled, true);
+  assert.equal(approved.status, "provisional");
+  assert.deepEqual(
+    await core.skills.execute("main", skill.id, { total: 100 }),
+    { status: "ok", data: { total: 100 } },
   );
 });
 test("verified personal skills handle events once across restarts and flag missing input", async (ctx) => {
   const { core, restart } = fixture(ctx);
-  const skill = core.skills.learn("main", personalSkill);
-  await authorizeSkill(core, skill.id);
-  const tested = await core.skills.test("main", skill.id);
-  assert.equal(tested.tested.ok, true, tested.tested.reason);
-  await action(core, "main", "skill.enable", { id: skill.id });
+  const skill = await core.skills.learn("main", personalSkill);
+  assert.equal(skill.tested?.ok, true);
+  assert.equal(skill.enabled, true);
   core.tree.save("main", "整理到期事项", {
     on: "schedule.due",
-    root: { type: "skill", skillId: skill.skillId },
+    root: { type: "skill", skillId: skill.id },
   });
   const event = { kind: "schedule.due", id: uid(), title: " 还书 " };
   await core.fire("main", event);

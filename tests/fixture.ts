@@ -1,4 +1,3 @@
-import { action as userAction } from "../packages/core/commands.ts";
 import { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -38,12 +37,3 @@ export async function idle(core: Suo) {
   assert.fail("queue timed out");
 }
 export const input = (text: string) => ({ text, clientMessageId: uid() });
-
-export function authorizeSkill(core: Suo, id: string) {
-  const skill = core.s.need(id, "skill");
-  return userAction(core, "main", "skill.authorize", {
-    id,
-    hash: skill.hash,
-    confirmed: true,
-  });
-}

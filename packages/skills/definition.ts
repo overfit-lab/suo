@@ -1,20 +1,29 @@
 import { z } from "zod";
 import type { Item } from "../contracts/index.ts";
-import { ensure } from "../storage/index.ts";
+import { digest } from "../storage/index.ts";
 
 export const skillGuide = `Skills are shared across conversations. Each execution runs as an isolated Node.js ESM subprocess in the calling conversation's workspace directory (local workspaces only).
-For a program skill, supply JavaScript ESM strings program and test. Export main(input) in program returning {status:"ok",data} or {status:"escalate"|"needs_input"|"failed",reason}. Export main() in test returning true or {ok:true} after assertions. Optional check exports main({input,result}) returning true when the result passes. Optional examples are [{input, expected}].
-Program, test and check are saved as program.mjs, test.mjs and check.mjs in a temporary directory and run with standard Node.js APIs and fetch available. Test and check can import named exports from "./program.mjs", including main under an alias. Agent tools and MCP calls are handled outside skills by the conversation or behavior tree. Each program version requires user review before execution, including tests.`;
+An instruction skill has title and description only. A program skill must supply both program and test. Export main(input) in program returning {status:"ok",data} or {status:"escalate"|"needs_input"|"failed",reason}. Export main() in test returning true or {ok:true} after assertions. Optional check exports main({input,result}) returning true when the result passes. Optional examples are [{input, expected}].
+Program, test and check are saved as program.mjs, test.mjs and check.mjs in a temporary directory and run with standard Node.js APIs and fetch available. Test and check can import named exports from "./program.mjs", including main under an alias. Agent tools and MCP calls are handled outside skills by the conversation or behavior tree.
+When a skill is submitted, its test and examples run automatically before admission; a failed self-test leaves the current skill unchanged. Submitting an existing skill creates a new version. Under review_first the version waits for owner approval; under on it takes effect immediately and can be rolled back.`;
 
-export const skillSchema = z.object({
-  title: z.string().min(1).max(100).describe("Skill name"),
+const rawSkillSchema = z.object({
+  title: z.string().trim().min(1).max(100).describe("Skill name"),
   description: z
     .string()
     .min(1)
     .max(16384)
     .describe("When to use, steps, checks and limits"),
-  program: z.string().max(120000).optional().describe("JavaScript program source"),
-  test: z.string().max(64000).optional().describe("JavaScript test source"),
+  program: z
+    .string()
+    .max(120000)
+    .optional()
+    .describe("JavaScript program source; requires test"),
+  test: z
+    .string()
+    .max(64000)
+    .optional()
+    .describe("JavaScript test source; requires program"),
   check: z
     .string()
     .max(32000)
@@ -26,23 +35,169 @@ export const skillSchema = z.object({
     .default([])
     .describe("Optional [{input, expected}] examples"),
 });
-export function requireSkillGrant(skill: Item) {
-  if (skill.kindName === "program")
-    ensure(
-      skill.hash && skill.sharedToolsGrant === skill.hash,
-      "Authorize this version in the skill details first",
-      403,
-    );
+
+export const skillSchema = rawSkillSchema.superRefine((draft, ctx) => {
+  const hasProgram = !!draft.program?.trim();
+  const hasTest = !!draft.test?.trim();
+  if (hasProgram !== hasTest) {
+    ctx.addIssue({
+      code: "custom",
+      path: [hasProgram ? "test" : "program"],
+      message: "an executable skill needs both its program and its test",
+    });
+  }
+  if (draft.check?.trim() && !hasProgram) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["check"],
+      message: "a checker requires a program",
+    });
+  }
+});
+
+export type SkillDraft = z.infer<typeof skillSchema>;
+
+export type SkillTestResult = {
+  ok: boolean;
+  reason: string;
+  time: number;
+  samples: number;
+};
+
+export type SkillEvidence = {
+  passed: boolean;
+  proof: string;
+  at: number;
+};
+
+export type SkillStatus = "proposed" | "provisional" | "effective";
+
+export type SkillVersion = {
+  version: number;
+  hash: string;
+  title: string;
+  description: string;
+  kindName: "program" | "instructions";
+  program?: string;
+  test?: string;
+  check?: string;
+  examples: { input: unknown; expected: unknown }[];
+  status: SkillStatus;
+  tested?: SkillTestResult;
+  history: SkillEvidence[];
+  source?: string;
+  originConversationId: string;
+  created: number;
+};
+
+export function parseSkillDraft(input: unknown): SkillDraft {
+  const parsed = skillSchema.parse(input);
+  return {
+    title: parsed.title.trim(),
+    description: parsed.description,
+    ...(parsed.program?.trim() ? { program: parsed.program } : {}),
+    ...(parsed.test?.trim() ? { test: parsed.test } : {}),
+    ...(parsed.check?.trim() ? { check: parsed.check } : {}),
+    examples: parsed.examples ?? [],
+  };
+}
+
+export function skillKind(draft: Pick<SkillDraft, "program">) {
+  return draft.program ? ("program" as const) : ("instructions" as const);
+}
+
+export function skillContent(
+  draft: Pick<SkillDraft, "title" | "description" | "program" | "test" | "check" | "examples">,
+) {
+  return {
+    title: draft.title,
+    description: draft.description,
+    kindName: skillKind(draft),
+    ...(draft.program ? { program: draft.program } : {}),
+    ...(draft.test ? { test: draft.test } : {}),
+    ...(draft.check ? { check: draft.check } : {}),
+    examples: draft.examples ?? [],
+  };
+}
+
+export function versionContent(version: SkillVersion) {
+  return skillContent({
+    title: version.title,
+    description: version.description,
+    program: version.program,
+    test: version.test,
+    check: version.check,
+    examples: version.examples ?? [],
+  });
+}
+
+export function versionHash(draft: Pick<SkillDraft, "title" | "description" | "program" | "test" | "check" | "examples">) {
+  return digest(skillContent(draft));
+}
+
+export function activeVersion(skill: Item): SkillVersion | undefined {
+  if (skill.activeVersion == null) return undefined;
+  return (skill.versions ?? []).find(
+    (version: SkillVersion) => version.version === skill.activeVersion,
+  );
+}
+
+export function currentVersion(skill: Item): SkillVersion | undefined {
+  return (
+    activeVersion(skill) ??
+    (skill.pendingVersion == null
+      ? undefined
+      : (skill.versions ?? []).find(
+          (version: SkillVersion) =>
+            version.version === skill.pendingVersion,
+        ))
+  );
+}
+
+export function createVersion(
+  draft: SkillDraft,
+  conversationId: string,
+  source: string | undefined,
+  version: number,
+  status: SkillStatus,
+  tested?: SkillTestResult,
+): SkillVersion {
+  return {
+    version,
+    hash: versionHash(draft),
+    ...skillContent(draft),
+    status,
+    ...(tested ? { tested } : {}),
+    history: [],
+    ...(source ? { source } : {}),
+    originConversationId: conversationId,
+    created: Date.now(),
+  };
+}
+
+export function mirrorVersion(version: SkillVersion, skill: Item) {
+  return {
+    ...skillContent(version),
+    hash: version.hash,
+    tested: version.tested,
+    status: version.status,
+    history: version.history ?? [],
+    activeVersion: version.version,
+    version: Math.max(
+      version.version,
+      ...(skill.versions ?? []).map((row: SkillVersion) => row.version),
+    ),
+  };
 }
 
 export function readyProgram(skill: Item) {
+  const version = activeVersion(skill);
   return (
-    skill.kindName === "program" &&
+    version?.kindName === "program" &&
+    !!version.program &&
+    !!version.tested?.ok &&
     skill.enabled &&
-    skill.status === "effective" &&
-    skill.tested?.ok &&
     !skill.archived &&
-    skill.hash &&
-    skill.sharedToolsGrant === skill.hash
+    (skill.status === "provisional" || skill.status === "effective")
   );
 }

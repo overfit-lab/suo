@@ -67,7 +67,7 @@ export const ruleGuide = {
       agent:
         "Hand off to an assistant. reason sets the work request and agent selects an assistant ID from agent_list; omit agent to follow the conversation or task. Assistant and skill nodes can set output for later nodes to read from results.<name>.",
       skill:
-        "Run a program skill by skillId (executes its currently enabled version).",
+        "Run the currently enabled program skill by skillId.",
       nothing: "End and treat the work as handled.",
       stop:
         "In before_action, block the operation. In other phases, stop the current execution and cancel the turn or task that initiated the operation; set target to a stopTargets key (branch stops only the current top-level rule).",

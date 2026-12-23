@@ -1,120 +1,230 @@
-import { recentEvidence } from "./evidence.ts";
 import { referencesSkill } from "../behavior/skillReferences.ts";
-import { runProgram, type Entry } from "./program.ts";
-import type { Life } from "../core/life.ts";
-import { isReadOnly } from "../contracts/permissions.ts";
+import { setRuleState } from "../behavior/versions.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import { isDeepStrictEqual } from "node:util";
-import { readyProgram, requireSkillGrant, skillSchema } from "./definition.ts";
-import { ensure, Store, uid, digest } from "../storage/index.ts";
+import type { Item } from "../contracts/index.ts";
+import { ensure, Problem, digest, uid } from "../storage/index.ts";
+import {
+  activeVersion,
+  createVersion,
+  currentVersion,
+  mirrorVersion,
+  parseSkillDraft,
+  readyProgram,
+  skillContent,
+  skillKind,
+  versionHash,
+  type SkillVersion,
+} from "./definition.ts";
+import { recentEvidence } from "./evidence.ts";
+import { selfTest, runVersion } from "./execution.ts";
+import type { Entry } from "./program.ts";
+import type { Life } from "../core/life.ts";
 
 export class Skills {
   private work: Life;
-  store: Store;
+  private store;
   constructor(work: Life) {
     this.work = work;
     this.store = work.s;
   }
-  deletionTarget(id: string, revision: number) {
-    const skill = this.store.need(id, "skill");
-    const versions = this.store
-      .all("skill")
-      .filter((row) => row.skillId === skill.skillId);
-    ensure(
-      skill.revision === revision &&
-        versions.every((row) => row.version <= skill.version),
-      "Skill changed; select the latest version again",
-      409,
-    );
-    const ids = new Set(versions.map((row) => row.id));
-    const refIds = new Set([skill.skillId, ...ids]);
-    const rule = this.store
-      .all("rule")
-      .find((row) => referencesSkill(row.spec.root, refIds));
-    ensure(
-      !rule,
-      "Remove the reference to this skill from rule \"" + rule?.title + "\" first",
-      409,
-    );
-    return { skill, ids };
-  }
-  remove(id: string, revision: number) {
-    return this.store.tx(() => {
-      const { skill, ids } = this.deletionTarget(id, revision);
-      for (const version of ids) this.store.del(version);
-      return { id: skill.id, title: skill.title, removed: ids.size };
+
+  private recordTest(
+    skillId: string,
+    version: SkillVersion,
+    conversationId: string,
+  ) {
+    if (!version.tested) return;
+    this.store.put("skillTest", {
+      skill: skillId,
+      version: version.version,
+      hash: version.hash,
+      conversationId,
+      ...version.tested,
     });
   }
-  mergeDraft(id: string, into: string) {
-    return this.store.tx(() => {
-      const draft = this.store.need(id, "skill");
-      const kept = this.store.need(into, "skill");
-      // Only pristine, unreferenced proposals have no independent version or grant history.
-      if (
-        draft.id === kept.id ||
-        draft.skillId === kept.skillId ||
-        draft.originConversationId !== kept.originConversationId ||
-        draft.hash !== kept.hash ||
-        draft.version !== 1 ||
-        draft.revision !== 1 ||
-        draft.enabled ||
-        draft.status !== "proposed" ||
-        !draft.source ||
-        draft.source === "owner" ||
-        draft.sharedToolsGrant ||
-        this.store
-          .all("skill")
-          .some((row) => row.skillId === draft.skillId && row.id !== id) ||
-        this.store
-          .all("rule")
-          .some((row) =>
-            referencesSkill(row.spec.root, new Set([draft.skillId, id])),
-          )
-      )
-        return false;
-      this.store.patch(kept.id, {
-        mergedSources: [
-          ...(kept.mergedSources ?? []),
-          { id, source: draft.source },
-        ],
-      });
-      this.store.del(id);
-      return true;
-    });
-  }
-  learn(
+
+  async learn(
     conversationId: string,
     input: unknown,
-    priorId?: string,
+    existingId?: string,
     source?: string,
+    signal?: AbortSignal,
   ) {
-    const draft = skillSchema.parse(input);
+    const draft = parseSkillDraft(input);
     const mode = this.store.prefs()["learning.mode"];
     ensure(learningCapabilities(mode).author, "Learning is paused");
-    const previous = priorId ? this.store.need(priorId, "skill") : undefined;
-    const skillId = previous?.skillId || uid("package");
-    const version =
-      1 +
-      Math.max(
-        0,
-        ...this.store
-          .all("skill")
-          .filter((s) => s.skillId === skillId)
-          .map((s) => s.version),
+    const initial = this.store.all("skill");
+    let existing = existingId ? this.store.need(existingId, "skill") : undefined;
+    const byTitle = initial.find(
+      (row) =>
+        row.title.trim().toLowerCase() === draft.title.trim().toLowerCase(),
+    );
+    if (!existing && byTitle) existing = byTitle;
+    if (existing)
+      ensure(
+        !byTitle || byTitle.id === existing.id,
+        "A skill with this name already exists",
+        409,
       );
-    return this.store.put("skill", {
-      ...draft,
-      skillId,
-      version,
-      hash: digest(draft),
-      source,
-      originConversationId: conversationId,
-      status: "proposed",
-      history: [],
-      enabled: false,
-      kindName: draft.program ? "program" : "instructions",
+    const nextBefore = Math.max(
+      0,
+      ...((existing?.versions ?? []) as SkillVersion[]).map(
+        (row) => row.version,
+      ),
+    ) + 1;
+    const tested =
+      skillKind(draft) === "program"
+        ? await selfTest(this.work, conversationId, draft, signal)
+        : undefined;
+    if (tested && !tested.ok) {
+      if (existing)
+        this.store.put("skillTest", {
+          skill: existing.id,
+          version: nextBefore,
+          hash: versionHash(draft),
+          conversationId,
+          ...tested,
+        });
+      throw new Problem(`自测未通过：${tested.reason || "请检查测试用例"}`, 400);
+    }
+    const admitted = mode !== "review_first";
+    return this.store.tx(() => {
+      const current = existingId
+        ? this.store.need(existingId, "skill")
+        : byTitle
+          ? this.store.need(byTitle.id, "skill")
+          : undefined;
+      ensure(
+        !existingId || current,
+        "Skill not found or deleted",
+        404,
+      );
+      if (current) {
+        const versions: SkillVersion[] = [...(current.versions ?? [])];
+        const next = Math.max(0, ...versions.map((row) => row.version)) + 1;
+        const version = createVersion(
+          draft,
+          conversationId,
+          source,
+          next,
+          admitted ? "provisional" : "proposed",
+          tested,
+        );
+        versions.push(version);
+        const changes: Record<string, unknown> = {
+          versions,
+          version: next,
+          ...(admitted
+            ? mirrorVersion(version, { ...current, versions })
+            : current.activeVersion == null
+              ? {
+                  ...mirrorVersion(version, { ...current, versions }),
+                  activeVersion: null,
+                  pendingVersion: next,
+                  enabled: false,
+                  status: "proposed",
+                }
+              : { pendingVersion: next }),
+        };
+        if (admitted) {
+          changes.pendingVersion = null;
+          changes.enabled = true;
+          changes.originConversationId =
+            current.originConversationId ?? conversationId;
+          changes.source = source;
+        }
+        const updated = this.store.patch(current.id, changes);
+        this.recordTest(updated.id, version, conversationId);
+        return updated;
+      }
+      const version = createVersion(
+        draft,
+        conversationId,
+        source,
+        1,
+        admitted ? "provisional" : "proposed",
+        tested,
+      );
+      const created = this.store.put("skill", {
+        ...skillContent(draft),
+        hash: version.hash,
+        tested: version.tested,
+        version: 1,
+        versions: [version],
+        activeVersion: admitted ? 1 : null,
+        pendingVersion: admitted ? null : 1,
+        enabled: admitted,
+        status: version.status,
+        history: [],
+        ...(source ? { source } : {}),
+        originConversationId: conversationId,
+      });
+      this.recordTest(created.id, version, conversationId);
+      return created;
     });
   }
+
+  async approve(conversationId: string, id: string, signal?: AbortSignal) {
+    const skill = this.store.need(id, "skill");
+    const pending =
+      skill.pendingVersion == null
+        ? undefined
+        : (skill.versions ?? []).find(
+            (row: SkillVersion) => row.version === skill.pendingVersion,
+          );
+    const active = activeVersion(skill);
+    const target: SkillVersion | undefined =
+      pending ?? (skill.status === "proposed" ? active : undefined);
+    ensure(target, "This skill is not waiting for approval", 409);
+    let tested = target.tested;
+    if (target.kindName === "program") {
+      tested = await selfTest(
+        this.work,
+        conversationId,
+        parseSkillDraft({
+          title: target.title,
+          description: target.description,
+          program: target.program,
+          test: target.test,
+          check: target.check,
+          examples: target.examples ?? [],
+        }),
+        signal,
+      );
+      target.tested = tested;
+      if (!tested.ok) {
+        this.store.patch(id, {
+          versions: (skill.versions ?? []).map((row: SkillVersion) =>
+            row.version === target.version ? target : row,
+          ),
+          ...(skill.activeVersion == null ? { tested } : {}),
+        });
+        this.recordTest(id, target, conversationId);
+        throw new Problem(`自测未通过：${tested.reason || "请检查测试用例"}`, 400);
+      }
+    }
+    return this.store.tx(() => {
+      const latest = this.store.need(id, "skill");
+      const versions: SkillVersion[] = (latest.versions ?? []).map(
+        (row: SkillVersion) =>
+          row.version === target.version
+            ? { ...row, status: "provisional", tested }
+            : row,
+      );
+      const approved = versions.find(
+        (row) => row.version === target.version,
+      )!;
+      const updated = this.store.patch(id, {
+        ...mirrorVersion(approved, latest),
+        versions,
+        pendingVersion: null,
+        enabled: true,
+      });
+      this.recordTest(id, approved, conversationId);
+      return updated;
+    });
+  }
+
   async run(
     conversationId: string,
     id: string,
@@ -123,124 +233,57 @@ export class Skills {
     signal?: AbortSignal,
   ) {
     const skill = this.store.need(id, "skill");
-    ensure(
-      digest(skillSchema.parse(skill)) === skill.hash,
-      "Program version digest mismatch; execution stopped",
-    );
-    ensure(skill.kindName === "program", "Select a program skill");
-    const conversation = this.store.need(conversationId, "conversation");
-    const workspace = conversation.workspaceId
-      ? this.work.workspaces.get(String(conversation.workspaceId))
-      : undefined;
-    ensure(
-      !workspace?.ssh,
-      "Skill programs cannot run in an SSH workspace",
-      403,
-    );
-    const cwd = workspace?.root || this.store.home;
-    const controller = new AbortController();
-    const active = signal
-      ? AbortSignal.any([signal, controller.signal])
-      : controller.signal;
-    const checkExecution = () => {
-      const current = this.store.need(id, "skill");
-      const caller = this.store.need(conversationId, "conversation");
-      requireSkillGrant(current);
-      ensure(
-        current.hash === skill.hash &&
-          !caller.archived &&
-          caller.visibility !== "shared" &&
-          !isReadOnly(caller.permission) &&
-          learningCapabilities(this.store.prefs()["learning.mode"]).execute,
-        "Confirm that this conversation allows running commands",
-        403,
-      );
-    };
-    const changed = ({ ref }: { ref: string }) => {
-      if (![id, conversationId, "preferences"].includes(ref)) return;
-      try {
-        checkExecution();
-      } catch (error) {
-        controller.abort(error);
-      }
-    };
-    try {
-      checkExecution();
-      this.store.events.on("event", changed);
-      return await runProgram(skill, entry, value, cwd, active);
-    } finally {
-      this.store.events.off("event", changed);
-      controller.abort();
-    }
-  }
-  async test(conversationId: string, id: string, signal?: AbortSignal) {
-    const skill = this.store.need(id, "skill");
-    ensure(
-      learningCapabilities(this.store.prefs()["learning.mode"]).execute,
-      "Learning is disabled",
-    );
-    ensure(skill.program, "Instruction skills have no program to test");
-    requireSkillGrant(skill);
-    let ok = false;
-    let reason = "";
-    try {
-      const tested = await this.run(conversationId, id, "test", {}, signal);
-      ensure(
-        tested === true || tested?.ok === true,
-        "test main() must return true or {ok:true}",
-      );
-      for (const sample of skill.examples) {
-        const got = await this.run(
-          conversationId,
-          id,
-          "program",
-          sample.input,
-          signal,
-        );
-        ensure(isDeepStrictEqual(got, sample.expected), "Replay result does not match expected output");
-      }
-      ok = true;
-    } catch (error) {
-      reason = (error as Error).message;
-    }
-    const result = {
-      ok,
-      reason,
-      time: Date.now(),
-      samples: skill.examples.length,
-    };
-    this.store.put("skillTest", {
-      skill: id,
+    const version = currentVersion(skill);
+    ensure(version, "Skill has no version to run");
+    return runVersion(
+      this.work,
       conversationId,
-      ...result,
-    });
-    return this.store.patch(id, {
-      tested: result,
-      status: ok ? "effective" : "proposed",
-      enabled: ok && skill.enabled,
-    });
+      skill,
+      version,
+      entry,
+      value,
+      signal,
+    );
   }
-  private recordCheck(id: string, passed: boolean, proof: string) {
-    const skill = this.store.need(id, "skill");
-    requireSkillGrant(skill);
-    ensure(skill.tested?.ok, "Complete the self-test first");
-    const { history, demote } = recentEvidence(skill.history, {
+
+  private recordOutcome(
+    skillId: string,
+    versionNumber: number,
+    passed: boolean,
+    proof: string,
+  ) {
+    const skill = this.store.need(skillId, "skill");
+    const versions: SkillVersion[] = (skill.versions ?? []).map(
+      (row: SkillVersion) => ({ ...row }),
+    );
+    const version = versions.find((row) => row.version === versionNumber);
+    if (!version) return;
+    const { history, demote } = recentEvidence(version.history ?? [], {
       passed,
       proof,
       at: Date.now(),
     });
-    return this.store.patch(id, {
-      history,
-      ...(demote
+    version.history = history;
+    if (version.status === "provisional") {
+      const ratio =
+        history.filter((entry) => entry.passed).length / history.length;
+      if (demote) version.status = "proposed";
+      else if (history.length > 0 && ratio >= 0.8) version.status = "effective";
+    }
+    const active = skill.activeVersion === versionNumber;
+    this.store.patch(skillId, {
+      versions,
+      ...(active
         ? {
-            enabled: false,
-            status: "proposed",
-            tested: null,
-            evidence: "proposed",
+            status: version.status,
+            history,
+            tested: version.tested,
+            ...(version.status === "proposed" ? { enabled: false } : {}),
           }
         : {}),
     });
   }
+
   async execute(
     conversationId: string,
     id: string,
@@ -250,45 +293,55 @@ export class Skills {
       trial = false,
       receipt = uid("skillRun"),
       runId,
-    }: {
-      trial?: boolean;
-      receipt?: string;
-      runId?: string;
-    } = {},
+    }: { trial?: boolean; receipt?: string; runId?: string } = {},
   ) {
     const skill = this.store.need(id, "skill");
+    const version = trial ? currentVersion(skill) : activeVersion(skill);
+    ensure(version, "This skill has no active version");
+    ensure(version.kindName === "program" && version.program, "Select a program skill");
     ensure(
       learningCapabilities(this.store.prefs()["learning.mode"]).execute &&
-        (trial ? skill.tested?.ok : readyProgram(skill)),
-      "This version has not passed its test or is disabled",
+        (trial ? !!version.tested?.ok : readyProgram(skill)),
+      "This skill has not passed its test or is disabled",
     );
-    const result = await this.run(conversationId, id, "program", input, signal);
+    const result = await runVersion(
+      this.work,
+      conversationId,
+      skill,
+      version,
+      "program",
+      input,
+      signal,
+    );
     ensure(
-      result &&
-        ["ok", "escalate", "needs_input", "failed"].includes(result.status),
+      result && ["ok", "escalate", "needs_input", "failed"].includes(result.status),
       "Skill output does not match the contract",
     );
     const completed = result.status === "ok";
     let checked: boolean | undefined;
-    if (skill.check && completed) {
-      const verdict = await this.run(
+    if (version.check && completed) {
+      const verdict = await runVersion(
+        this.work,
         conversationId,
-        id,
+        skill,
+        version,
         "check",
         { input, result },
         signal,
       );
       checked = verdict === true || verdict?.ok === true;
     }
+    const passed = completed && checked !== false;
+    const counted = !trial;
     this.store.tx(() => {
-      const counted = checked !== undefined && !trial;
       this.store.put(
         "skillRun",
         {
           conversationId,
-          skill: id,
+          skill: skill.id,
+          version: version.version,
           runId,
-          hash: skill.hash,
+          hash: version.hash,
           inputDigest: digest(input),
           resultDigest: digest(result),
           status: completed && checked !== false ? "completed" : "needs_review",
@@ -298,9 +351,89 @@ export class Skills {
         },
         receipt,
       );
-      if (counted) this.recordCheck(id, checked === true, receipt);
+      if (counted) this.recordOutcome(id, version.version, passed, receipt);
     });
     ensure(checked !== false, "Result check failed");
     return result;
+  }
+
+  rollback(id: string, versionNumber?: number) {
+    return this.store.tx(() => {
+      const skill = this.store.need(id, "skill");
+      const versions: SkillVersion[] = skill.versions ?? [];
+      const target =
+        versionNumber != null && versionNumber > 0
+          ? versions.find((row) => row.version === versionNumber)
+          : [...versions]
+              .filter(
+                (row) =>
+                  row.version !== skill.activeVersion &&
+                  row.status !== "proposed",
+              )
+              .sort((left, right) => right.version - left.version)[0];
+      ensure(
+        target && target.status !== "proposed",
+        "Select an approved previous version",
+      );
+      const restored = { ...target, status: target.status };
+      const updated = this.store.patch(id, {
+        ...mirrorVersion(restored, skill),
+        versions: versions.map((row) =>
+          row.version === restored.version ? restored : row,
+        ),
+        pendingVersion: null,
+        enabled: true,
+      });
+      return updated;
+    });
+  }
+
+  remove(id: string, revision?: number) {
+    return this.store.tx(() => {
+      const skill = this.store.need(id, "skill");
+      ensure(
+        revision === undefined || revision === skill.revision,
+        "Item updated; refresh and try again",
+        409,
+      );
+      for (const rule of this.store.all("rule")) {
+        if (
+          rule.enabled &&
+          referencesSkill(rule.spec.root, new Set([skill.id]))
+        )
+          setRuleState(this.store, rule, false, {
+            disabledReason: `技能「${skill.title}」已删除`,
+          });
+      }
+      this.store.del(id);
+      return { id: skill.id, title: skill.title, removed: 1 };
+    });
+  }
+
+  mergeDuplicate(id: string) {
+    return this.store.tx(() => {
+      const skill = this.store.need(id, "skill");
+      const earlier = this.store
+        .all("skill")
+        .filter(
+          (row) =>
+            row.id !== id &&
+            row.kindName === skill.kindName &&
+            (skill.kindName === "program"
+              ? row.program === skill.program
+              : row.hash === skill.hash) &&
+            row.created <= skill.created,
+        )
+        .sort((left, right) => left.created - right.created)[0];
+      if (!earlier) return false;
+      for (const rule of this.store.all("rule")) {
+        if (rule.enabled && referencesSkill(rule.spec.root, new Set([id])))
+          setRuleState(this.store, rule, false, {
+            disabledReason: "技能与已有技能重复",
+          });
+      }
+      this.store.del(id);
+      return true;
+    });
   }
 }

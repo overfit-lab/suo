@@ -6,6 +6,8 @@ const historyLength = 10;
 export function successfulCall(skill: Item, row: Item) {
   return (
     !row.trial &&
+    row.skill === skill.id &&
+    row.version === skill.activeVersion &&
     row.hash === skill.hash &&
     row.status === "completed" &&
     (!skill.check || row.checked === true)
@@ -24,7 +26,11 @@ export function runtimeEvidence(s: Store, conversationId: string) {
     ),
     summarize(skill: Item) {
       const rows = (bySkill.get(skill.id) ?? [])
-        .filter((r) => r.hash === skill.hash)
+        .filter(
+          (row) =>
+            row.hash === skill.hash &&
+            row.version === skill.activeVersion,
+        )
         .slice(0, historyLength);
       const successes = rows.filter((row) => successfulCall(skill, row)).length;
       return { uses: rows.length, successes };

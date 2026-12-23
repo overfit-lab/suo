@@ -48,16 +48,10 @@ export function useConfiguration({
         ...args,
       });
       set(op === "test" && kind === "rule" ? response : null);
-      if (
-        op === "trial" ||
-        (kind === "skill" && op === "test" && response.tested?.ok)
-      )
+      if (op === "trial" || (kind === "rule" && op === "test"))
         return response;
-      flash(
-        op === "test" && kind === "skill" && !response.tested?.ok
-          ? "技能自测未通过，请让梭检查这个技能。"
-          : "已完成",
-      );
+      flash("已完成");
+      return response;
     } finally {
       lock(false);
     }

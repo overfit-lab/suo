@@ -449,9 +449,9 @@ export function registerRoutes({
       .slice(0, 30);
   });
   route("GET", "/skills/:id/versions", (id) =>
-    s
-      .all("skill")
-      .filter((row) => row.skillId === s.need(id, "skill").skillId),
+    [...(s.need(id, "skill").versions ?? [])].sort(
+      (left: any, right: any) => right.version - left.version,
+    ),
   );
   for (const kind of ["task", "run", "skill", "approval"])
     route("GET", `/${kind}s/:id`, (id) => s.need(id, kind));

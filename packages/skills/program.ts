@@ -48,9 +48,13 @@ export async function runProgram(
   input: unknown,
   cwd: string,
   signal: AbortSignal,
-  timeout = 30_000,
+  timeout: number,
 ): Promise<any> {
   ensure(skill.program && skill[entry], "No executable program for this entry");
+  ensure(
+    Number.isFinite(timeout) && timeout > 0,
+    "Skill timeout must be positive",
+  );
   signal.throwIfAborted();
   const payload = JSON.stringify({ input });
   ensure(

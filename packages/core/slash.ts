@@ -297,7 +297,7 @@ export async function slash(
   const target = resolveId(kind === "mcp" ? "connector" : kind, first);
   if (verb === "show") return result(target);
   if (
-    ["bind", "forget", "test", "enable", "rollback"].includes(verb) &&
+    ["bind", "forget", "test", "enable", "approve", "rollback"].includes(verb) &&
     !confirmed
   )
     return {

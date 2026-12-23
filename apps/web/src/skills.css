@@ -356,3 +356,26 @@
     max-height: 26dvh;
   }
 }
+.skill-version-list {
+  display: grid;
+  gap: 6px;
+}
+.skill-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--side);
+  font-size: 13px;
+}
+.skill-version-row > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

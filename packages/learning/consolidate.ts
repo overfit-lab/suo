@@ -88,24 +88,33 @@ export function consolidate(
     }
     seen.add(key);
   }
-  const versions = new Map<string, string>();
-  for (const skill of s.all("skill").sort((left, right) => left.created - right.created)) {
+  const seenSkills = new Map<string, string>();
+  for (const skill of s
+    .all("skill")
+    .sort((left, right) => left.created - right.created)) {
     if (skill.originConversationId !== conversationId) continue;
-    const primary = versions.get(skill.hash);
-    if (primary) {
+    const key =
+      skill.kindName === "program"
+        ? "program:" + digest(skill.program ?? "")
+        : "skill:" + skill.hash;
+    if (seenSkills.has(key)) {
       if (
         apply &&
-        permitted(work, conversationId, "skill_learn", { priorId: primary }) &&
         permitted(work, conversationId, "skill_remove", { id: skill.id }) &&
-        work.skills.mergeDraft(skill.id, primary)
+        work.skills.mergeDuplicate(skill.id)
       )
         result.merged.push(skill.id);
       else result.duplicates.push(skill.id);
-    } else versions.set(skill.hash, skill.id);
-    if (!skill.enabled || skill.evidence === "verified") continue;
+    } else seenSkills.set(key, skill.id);
+    if (!skill.enabled || skill.status !== "provisional") continue;
     const { uses, successes } = stats.summarize(skill);
     if (apply && uses && successes / uses >= 0.8) {
-      s.patch(skill.id, { evidence: "verified" });
+      const versions = (skill.versions ?? []).map((version: any) =>
+        version.version === skill.activeVersion
+          ? { ...version, status: "effective" }
+          : version,
+      );
+      s.patch(skill.id, { versions, status: "effective" });
       result.promoted.push(skill.id);
     }
   }

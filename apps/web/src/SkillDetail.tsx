@@ -4,27 +4,17 @@ import {
   Code2,
   FileCode2,
   FileText,
-  Play,
-  ShieldCheck,
-  ShieldOff,
   Trash2,
 } from "lucide-react";
-import { api, refresh, timestamp, type Item } from "./api";
+import { api, flash, refresh, timestamp, type Item } from "./api";
 import { useAutomation } from "./queries";
 import { type ConfigurationState } from "./useConfiguration";
 import { Button } from "./components/ui/button";
-import { askValue, confirmChoice } from "./components/Decision";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./components/ui/select";
+import { confirmChoice } from "./components/Decision";
 import { referencesSkill } from "../../../packages/behavior/skillReferences";
 import { stateLabels } from "../../../packages/contracts/labels";
 import { SkillTrial } from "./SkillTrial";
-import { SkillAuthorizeDialog, skillParts } from "./SkillAuthorizeDialog";
+import { SkillEditorDialog, skillParts } from "./SkillEditorDialog";
 
 function SkillEvidence({ skill }: { skill: Item }) {
   const records = useQuery({
@@ -45,16 +35,11 @@ function SkillEvidence({ skill }: { skill: Item }) {
         <div className="skill-evidence-row" key={row.id}>
           <span>
             {row.kind === "skillTest"
-              ? "自测"
+              ? `自测 · ${row.ok ? "通过" : "失败"}`
               : row.trial
                 ? "试运行"
                 : "执行"}{" "}
-            ·{" "}
-            {row.kind === "skillTest"
-              ? row.ok
-                ? "通过"
-                : "失败"
-              : stateLabels[row.status] || "待核对"}
+            · {stateLabels[row.status] || (row.ok ? "通过" : "待核对")}
           </span>
           <time dateTime={new Date(row.created).toISOString()}>
             {timestamp(row.created)}
@@ -67,67 +52,95 @@ function SkillEvidence({ skill }: { skill: Item }) {
 
 export function SkillDetail({
   state,
-  versions,
   skill,
   choose,
 }: {
   state: ConfigurationState;
-  versions: Item[];
   skill: Item;
   choose: (id?: string) => void;
 }) {
   const [review, setReview] = useState(false);
-  const latest = versions[0];
-  const isProgram = skill.kindName === "program";
-  const ready = !!skill.tested?.ok;
-  const granted = !!skill.executionGranted;
   const automation = useAutomation();
+  const detail = useQuery({
+    queryKey: [
+      "skill",
+      skill.id,
+      skill.revision,
+      skill.hash,
+      skill.status,
+      skill.activeVersion,
+      skill.pendingVersion,
+    ],
+    queryFn: () => api<Item>("skills/" + skill.id),
+  });
+  const source = detail.data;
+  const versions = [...((source?.versions ?? []) as Item[])].sort(
+    (left, right) => Number(right.version) - Number(left.version),
+  );
+  const active = versions.find(
+    (version) => Number(version.version) === Number(skill.activeVersion),
+  );
+  const pending = versions.find(
+    (version) => Number(version.version) === Number(skill.pendingVersion),
+  );
+  const waiting =
+    pending ??
+    (skill.status === "proposed" &&
+    active?.status === "proposed" &&
+    Number(active.version) === Number(skill.activeVersion)
+      ? active
+      : undefined);
+  const isProgram = skill.kindName === "program";
+  const ready = !!skill.tested?.ok || !!active?.tested?.ok;
   const rules = (automation.data?.rules ?? []).filter(
     (rule) =>
       rule.spec?.root &&
-      referencesSkill(rule.spec.root, new Set([skill.skillId, skill.id])),
+      referencesSkill(rule.spec.root, new Set([skill.id])),
   );
-  const detail = useQuery({
-    queryKey: ["skill", skill.id, skill.hash],
-    queryFn: () => api<Item>("skills/" + skill.id),
-    enabled: isProgram,
-  });
+  const files = source ? skillParts.filter(([key]) => source[key]) : [];
+  const statusLabel =
+    skill.status === "proposed"
+      ? "待审核"
+      : !skill.enabled
+        ? "已停用"
+        : stateLabels[skill.status] || skill.status;
+  const statusAttr =
+    skill.status === "proposed"
+      ? "pending"
+      : skill.enabled
+        ? "active"
+        : undefined;
 
-  useEffect(() => setReview(false), [skill.id, skill.hash]);
+  useEffect(() => setReview(false), [skill.id, skill.hash, skill.pendingVersion]);
+
+  async function runAction(op: string, args?: Record<string, unknown>) {
+    try {
+      return await state.run(op, source ?? skill, args);
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "操作失败");
+      return undefined;
+    }
+  }
 
   async function remove() {
     const confirmed = await confirmChoice(
-      `将删除该技能的全部 ${versions.length} 个版本，保留历史执行记录。删除后无法恢复。`,
+      `将删除技能「${skill.title}」及其全部版本，保留历史运行记录。删除后无法恢复。`,
       {
-        title: `删除技能「${latest.title}」？`,
+        title: `删除技能「${skill.title}」？`,
         accept: "确认删除",
         destructive: true,
       },
     );
     if (!confirmed) return;
     try {
-      await state.run("delete", latest);
+      await state.run("delete", source ?? skill);
     } catch {
       refresh();
       return;
     }
-    if (versions.some((row) => row.id === state.draft?.id))
-      state.edit(undefined);
+    if (state.draft?.id === skill.id) state.edit(undefined);
     choose();
   }
-
-  const statusLabel = skill.enabled
-    ? "已启用"
-    : isProgram && !granted
-      ? "待授权"
-      : "未启用";
-  const statusAttr = skill.enabled
-    ? "active"
-    : skill.error
-      ? "failed"
-      : undefined;
-  const source = detail.data;
-  const files = source ? skillParts.filter(([key]) => source[key]) : [];
 
   return (
     <article className="skill-detail" data-suo-slot="skill-detail">
@@ -138,19 +151,12 @@ export function SkillDetail({
             <small data-suo-slot="row-status" data-status={statusAttr}>
               {statusLabel}
             </small>
+            {pending && skill.activeVersion != null && (
+              <small data-suo-slot="row-status" data-status="pending">
+                有待审核版本
+              </small>
+            )}
           </div>
-          <Select value={skill.id} disabled={state.busy} onValueChange={choose}>
-            <SelectTrigger aria-label="技能版本" className="skill-version-select">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {versions.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  版本 {item.version} · {item.enabled ? "已启用" : "未启用"}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
         </div>
         <div className="skill-meta">
           <span className="skill-kind">
@@ -174,112 +180,132 @@ export function SkillDetail({
       </header>
 
       <div className="skill-action-bar">
-        {isProgram ? (
-          !detail.data ? (
-            <p className="skill-muted">
-              {detail.isError ? "读取技能失败" : "加载中…"}
-            </p>
-          ) : (
-            <>
-              <div className="skill-primary">
-                {!granted ? (
-                  <Button
-                    disabled={state.busy}
-                    onClick={() => setReview(true)}
-                  >
-                    <ShieldCheck />
-                    审阅并授权运行
-                  </Button>
-                ) : (
-                  <>
-                    <Button
-                      disabled={state.busy || (!ready && !skill.enabled)}
-                      variant={skill.enabled ? "outline" : "default"}
-                      onClick={() =>
-                        state.run(skill.enabled ? "disable" : "enable", skill)
-                      }
-                    >
-                      {skill.enabled ? "停用" : "启用"}
-                    </Button>
-                    <Button
-                      disabled={state.busy}
-                      variant={ready ? "outline" : "default"}
-                      onClick={() => state.run("test", skill)}
-                    >
-                      <Play />
-                      {ready ? "重新自测" : "自测"}
-                    </Button>
-                    <Button
-                      disabled={state.busy}
-                      variant="ghost"
-                      onClick={() => setReview(true)}
-                    >
-                      <Code2 />
-                      查看源码
-                    </Button>
-                  </>
-                )}
-              </div>
-              <small className="skill-status-note">
-                {!granted
-                  ? "请先审阅程序、测试和检查器。"
-                  : ready
-                    ? "自测通过 · " + timestamp(skill.tested.time)
-                    : skill.tested
-                      ? "自测失败，请检查源码后重试。"
-                      : "已授权，通过自测后即可启用。"}
-              </small>
-              {skill.tested?.reason && (
-                <p className="skill-alert" role="alert">
-                  {skill.tested.reason}
-                </p>
-              )}
-            </>
-          )
-        ) : (
-          <div className="skill-primary">
+        <div className="skill-primary">
+          {waiting ? (
+            <Button
+              disabled={state.busy}
+              onClick={() => void runAction("approve")}
+            >
+              {skill.status === "proposed" ? "批准启用" : "批准更新"}
+            </Button>
+          ) : null}
+          {skill.activeVersion != null && skill.status !== "proposed" && (
             <Button
               disabled={state.busy}
               variant={skill.enabled ? "outline" : "default"}
               onClick={() =>
-                state.run(skill.enabled ? "disable" : "enable", skill)
+                void runAction(skill.enabled ? "disable" : "enable")
               }
             >
               {skill.enabled ? "停用" : "启用"}
             </Button>
-            <small className="skill-status-note">说明型技能，供助手参考</small>
-          </div>
+          )}
+          {isProgram && source && (
+            <Button
+              disabled={state.busy}
+              variant="ghost"
+              onClick={() => setReview(true)}
+            >
+              <Code2 />
+              查看源码
+            </Button>
+          )}
+        </div>
+        <small className="skill-status-note">
+          {isProgram
+            ? skill.tested?.ok
+              ? "提交时已自测通过 · " + timestamp(skill.tested.time)
+              : skill.tested
+                ? "自测失败：" + (skill.tested.reason || "请检查测试和程序")
+                : "程序技能提交时会自动运行自测。"
+            : "说明型技能，供助手参考"}
+        </small>
+        {skill.tested?.reason && skill.tested?.ok === false && (
+          <p className="skill-alert" role="alert">
+            {skill.tested.reason}
+          </p>
+        )}
+        {pending && (
+          <p className="skill-muted">
+            新版本等待审核，批准后才会替换当前版本。
+          </p>
         )}
       </div>
 
-      {isProgram && source && (
+      {source && (
         <div className="skill-sections">
-          {granted && ready && (
+          {isProgram && ready && (
             <SkillTrial
               state={state}
-              skill={skill}
+              skill={source}
               examples={source.examples}
             />
           )}
+          {isProgram && (
+            <details className="skill-fold">
+              <summary>关联规则（{rules.length}）</summary>
+              {rules.length ? (
+                <div className="skill-rule-list">
+                  {rules.map((rule) => (
+                    <div className="skill-rule-row" key={rule.id}>
+                      <span>{rule.title}</span>
+                      {!rule.enabled && <small>已停用</small>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="skill-muted">尚未关联规则</p>
+              )}
+            </details>
+          )}
           <details className="skill-fold">
-            <summary>关联规则（{rules.length}）</summary>
-            {rules.length ? (
-              <div className="skill-rule-list">
-                {rules.map((rule) => (
-                  <div className="skill-rule-row" key={rule.id}>
-                    <span>{rule.title}</span>
-                    {!rule.enabled && <small>已停用</small>}
+            <summary>版本记录（{versions.length}）</summary>
+            <div className="skill-version-list">
+              {versions.length ? (
+                versions.map((version) => (
+                  <div className="skill-version-row" key={version.version}>
+                    <span>
+                      版本 {version.version} ·{" "}
+                      {stateLabels[version.status] || version.status}
+                      {version.version === skill.activeVersion
+                        ? " · 当前"
+                        : version.version === skill.pendingVersion
+                          ? " · 待审核"
+                          : ""}
+                    </span>
+                    <span>
+                      <time dateTime={new Date(version.created).toISOString()}>
+                        {timestamp(version.created)}
+                      </time>
+                      {version.version !== skill.activeVersion &&
+                        version.status !== "proposed" && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={state.busy}
+                            onClick={() =>
+                              void runAction("rollback", {
+                                version: version.version,
+                              })
+                            }
+                          >
+                            恢复此版本
+                          </Button>
+                        )}
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="skill-muted">尚未关联规则</p>
-            )}
+                ))
+              ) : (
+                <p className="skill-muted">暂无历史记录</p>
+              )}
+            </div>
           </details>
-          <details className="skill-fold">
-            <summary>运行记录</summary>
-            <SkillEvidence skill={skill} />
-          </details>
+          {isProgram && (
+            <details className="skill-fold">
+              <summary>运行记录</summary>
+              <SkillEvidence skill={skill} />
+            </details>
+          )}
         </div>
       )}
 
@@ -295,43 +321,8 @@ export function SkillDetail({
               查看与编辑
             </Button>
           )}
-          {state.advanced && skill.version > 1 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={state.busy}
-              onClick={async () => {
-                const version = Number(
-                  await askValue("恢复到版本", String(skill.version - 1), {
-                    accept: "恢复",
-                  }),
-                );
-                if (version) void state.run("rollback", skill, { version });
-              }}
-            >
-              回滚
-            </Button>
-          )}
         </div>
         <div className="skill-danger-actions">
-          {isProgram && granted && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="red"
-              disabled={state.busy}
-              onClick={() =>
-                state.run("authorize", skill, {
-                  confirmed: true,
-                  hash: skill.hash,
-                  revoke: true,
-                })
-              }
-            >
-              <ShieldOff />
-              撤销授权
-            </Button>
-          )}
           <Button
             className="red"
             variant="ghost"
@@ -346,16 +337,13 @@ export function SkillDetail({
       </footer>
 
       {review && source && (
-        <SkillAuthorizeDialog
+        <SkillEditorDialog
           chat={state.chat.id}
           skill={skill}
           source={source}
           files={files}
           onClose={() => setReview(false)}
-          onDone={(saved) => {
-            setReview(false);
-            if (saved.id !== skill.id) choose(saved.id);
-          }}
+          onDone={() => setReview(false)}
         />
       )}
     </article>

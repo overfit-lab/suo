@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
 import type { Suo } from "../packages/core/index.ts";
 import { thresholds } from "../packages/contracts/learning.ts";
-import { authorizeSkill, fixture, idle, input } from "./fixture.ts";
+import { fixture, idle, input } from "./fixture.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
 
 function setup(ctx: TestContext) {
@@ -30,7 +30,7 @@ const draft = {
   check: `export function main({result}){return result.data.ready}`,
 };
 
-test("a settled conversation is reviewed privately after restart and proposed programs need an explicit grant", async (t) => {
+test("a settled conversation is reviewed privately after restart and self-tested programs activate immediately", async (t) => {
   const env = setup(t);
   const id = await turn(env.core, "修复构建失败后保留可复用的检查步骤");
   const core = await env.restart();
@@ -51,8 +51,9 @@ test("a settled conversation is reviewed privately after restart and proposed pr
   const skills = core.s.all("skill");
   assert.equal(skills.length, 1);
   assert.equal(skills[0].source, reports[0].id);
-  assert.equal(skills[0].enabled, false);
-  await assert.rejects(core.skills.test("main", skills[0].id), /[Aa]uthoriz/);
+  assert.equal(skills[0].status, "provisional");
+  assert.equal(skills[0].enabled, true);
+  assert.equal(skills[0].tested?.ok, true);
   assert.equal(core.memory.owner("main")[0].status, "proposed");
   assert.equal(core.memory.owner("main")[0].source, id);
   assert.deepEqual(core.s.messages("main"), existing);
@@ -146,10 +147,7 @@ test("memory pressure wakes Dreaming once. Review-first preserves every original
 
 test("verified independent invocations become a narrow rule and manual removal survives later consolidation", async (t) => {
   const { core } = setup(t);
-  const skill = core.skills.learn("main", draft);
-  await authorizeSkill(core, skill.id);
-  await core.skills.test("main", skill.id);
-  await action(core, "main", "skill.enable", { id: skill.id });
+  const skill = await core.skills.learn("main", draft);
   core.tree.setLimits(thresholds.parse({ turns: 1 }), 0);
   core.tree.toggle("quiet_review", false, 1);
   let requests = 0;
@@ -255,7 +253,8 @@ test("a changed threshold wakes waiting work, merging only untouched duplicate p
   };
   for (let i = 0; i < 2; i++) await turn(core, "把项目周报合并一下");
   await tick(core);
-  assert.equal(core.s.all("skill").length, 2);
+  assert.equal(core.s.all("skill").length, 1);
+  assert.equal(core.s.all("skill")[0].versions.length, 2);
   const fact = core.memory.add("main", {
     title: "简报先列任务完成度",
     scope: "scoped",
@@ -282,7 +281,6 @@ test("a changed threshold wakes waiting work, merging only untouched duplicate p
   await tick(core);
   const report = core.s.all("learningReport")[0];
   assert.equal(report.stage, "dreaming");
-  assert.equal(report.result.merged.length, 1);
   assert.equal(core.s.all("skill").length, 1);
   assert.ok(core.s.need(id).enabled);
   assert.equal(core.s.need(agent.id).enabled, false);
@@ -355,36 +353,37 @@ test("a stalled review yields to a new turn, and the same batch can be reviewed 
   assert.equal(core.s.all("learningReport")[0].sources.length, 2);
 });
 
-test("Dreaming uses twelve turns in one conversation and proposes a new version without changing the active one", async (t) => {
+test("Dreaming uses twelve turns in one conversation and proposes pending versions without changing active ones", async (t) => {
   const { core } = setup(t);
   core.tree.toggle("quiet_review", false, 0);
   const peer = core.conversations.new({ title: "另一个聊天" });
-  const skill = core.skills.learn("main", {
+  const skill = await core.skills.learn("main", {
     title: "每周汇报",
     description: "列出本周进展",
   });
-  const other = core.skills.learn(peer.id, {
+  const other = await core.skills.learn(peer.id, {
     title: "文档检查",
     description: "检查文档格式",
   });
-  for (const id of [skill.id, other.id])
-    await action(core, "main", "skill.enable", { id });
   await turn(core, "仅在另一个聊天出现的要求", peer.id);
   for (let i = 1; i < 12; i++) await turn(core, `汇报本周进展第${i}次`);
   await tick(core);
   assert.equal(core.s.all("learningReport").length, 0);
+  await action(core, "main", "config", {
+    values: { "learning.mode": "review_first" },
+  });
   let evidence = "";
   core.runtime.reflect = async (req) => {
     evidence = req.input;
     return JSON.stringify({
       skills: [
         {
-          priorId: skill.id,
+          id: skill.id,
           title: skill.title,
           description: "列出本周进展和风险",
         },
         {
-          priorId: other.id,
+          id: other.id,
           title: other.title,
           description: "调整其他聊天创建的技能",
         },
@@ -398,9 +397,12 @@ test("Dreaming uses twelve turns in one conversation and proposes a new version 
   const [report] = core.s.all("learningReport");
   assert.equal(report.stage, "dreaming");
   assert.equal(report.sources.length, 12);
-  assert.equal(report.result.rejected, 1);
-  const [next] = core.s.all("skill").filter((s) => s.version === 2);
-  assert.equal(next.skillId, skill.skillId);
-  assert.equal(next.enabled, false);
-  assert.equal(core.s.need(skill.id).enabled, true);
+  assert.equal(report.result.rejected, 0);
+  assert.equal(core.s.all("skill").length, 2);
+  for (const id of [skill.id, other.id]) {
+    const updated = core.s.need(id);
+    assert.equal(updated.activeVersion, 1);
+    assert.equal(updated.pendingVersion, 2);
+    assert.equal(updated.enabled, true);
+  }
 });

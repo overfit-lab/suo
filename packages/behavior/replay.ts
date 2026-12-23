@@ -8,7 +8,7 @@ import {
   type Node,
   type Facts,
 } from "./evaluator.ts";
-import { normalizeSkillNodes, validateSkills } from "./skillNodes.ts";
+import { validateSkills } from "./skillNodes.ts";
 import { rootOf, type Definition } from "./root.ts";
 import { evaluation } from "./program.ts";
 
@@ -20,7 +20,6 @@ function comparable(value: unknown) {
 function proposal(s: Store, definition: unknown, id?: string) {
   const spec = ruleSchema.parse(definition);
   validateTree(spec.root as Node, spec.phase);
-  normalizeSkillNodes(s, spec.root as Node);
   validateSkills(s, spec.root as Node);
   const rows = s.all("rule");
   const old = id

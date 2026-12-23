@@ -1,6 +1,6 @@
 import type { Item } from "../../../packages/contracts/index.ts";
 
-type SkillRef = { skillId?: string; version?: number; [key: string]: any };
+type SkillRef = { skillId?: string; [key: string]: any };
 
 export type SkillGroup = {
   skillId: string;
@@ -8,46 +8,30 @@ export type SkillGroup = {
   active?: Item;
 };
 
-function groupProgramSkills(skills: Item[]): SkillGroup[] {
-  const byFamily = new Map<string, Item[]>();
-  for (const row of skills) {
-    if (row.kindName !== "program" || row.archived) continue;
-    const key = row.skillId;
-    if (!key) continue;
-    const list = byFamily.get(key) ?? [];
-    list.push(row);
-    byFamily.set(key, list);
-  }
-  const groups: SkillGroup[] = [];
-  for (const [skillId, rows] of byFamily) {
-    const sorted = rows.sort((a, b) => b.version - a.version);
-    const active = sorted.find(
-      (row) => row.enabled && row.status === "effective",
-    );
-    groups.push({ skillId, title: sorted[0].title, active });
-  }
-  return groups;
+function skillGroups(skills: Item[]): SkillGroup[] {
+  return skills
+    .filter((row) => row.kindName === "program")
+    .map((row) => ({
+      skillId: row.id,
+      title: row.title,
+      active:
+        row.enabled &&
+        !row.archived &&
+        (row.status === "provisional" || row.status === "effective") &&
+        !!row.tested?.ok
+          ? row
+          : undefined,
+    }));
 }
 
 export function selectableSkills(skills: Item[]): SkillGroup[] {
-  return groupProgramSkills(skills).filter((group) => Boolean(group.active));
-}
-
-function resolveRef(
-  rawRef: string | undefined,
-  skills: Item[],
-  groups: SkillGroup[],
-) {
-  if (!rawRef) return "";
-  if (groups.some((group) => group.skillId === rawRef)) return rawRef;
-  const row = skills.find((item) => item.id === rawRef);
-  return row?.skillId || rawRef;
+  return skillGroups(skills).filter((group) => Boolean(group.active));
 }
 
 export function describeSkillBinding(node: SkillRef, skills: Item[]) {
-  const groups = groupProgramSkills(skills);
+  const groups = skillGroups(skills);
   const selectable = groups.filter((group) => Boolean(group.active));
-  const value = resolveRef(node.skillId, skills, groups);
+  const value = node.skillId ?? "";
   const bound = value
     ? groups.find((group) => group.skillId === value)
     : undefined;

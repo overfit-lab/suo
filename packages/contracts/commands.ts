@@ -99,10 +99,10 @@ const groups: Group[] = [
       ["/rule rollback", "<规则> <版本号>", "恢复指定版本的规则"],
       ["/skill list", "", "列出技能"],
       ["/skill show", "<技能>", "查看技能详情"],
+      ["/skill approve", "<技能>", "批准待审核的技能"],
       ["/skill enable", "<技能>", "启用技能"],
-      ["/skill test", "<技能>", "运行技能自测"],
       ["/skill disable", "<技能>", "停用技能"],
-      ["/skill rollback", "<技能> <版本号>", "恢复已通过自测的技能版本"],
+      ["/skill rollback", "<技能> [版本号]", "恢复到之前的技能版本"],
     ],
   },
   {

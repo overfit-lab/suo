@@ -22,6 +22,11 @@ import {
 import { action, api } from "./api";
 import { useAutomation } from "./queries";
 import type { Workspace } from "./main";
+import {
+  skillTimeoutDefaults,
+  skillTimeoutPreferenceKeys,
+  type SkillTimeoutEntry,
+} from "../../../packages/contracts/skills";
 import { AssistantSettings } from "./AssistantSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import {
@@ -63,10 +68,31 @@ const themes = [
   { value: "system", label: "跟随系统" },
 ];
 const learning = [
-  { value: "on", label: "允许学习" },
-  { value: "review_first", label: "先审核" },
-  { value: "frozen", label: "只使用已学会的做法" },
-  { value: "off", label: "关闭" },
+  { value: "on", label: "允许学习，自动生效" },
+  { value: "review_first", label: "先审核，批准后生效" },
+  { value: "frozen", label: "只使用已学会的技能" },
+  { value: "off", label: "关闭学习与技能" },
+];
+const skillTimeoutFields: {
+  entry: SkillTimeoutEntry;
+  title: string;
+  note: string;
+}[] = [
+  {
+    entry: "test",
+    title: "自测超时（秒）",
+    note: "提交程序技能时运行测试和示例回放的时限。留空使用默认值。",
+  },
+  {
+    entry: "check",
+    title: "检查器超时（秒）",
+    note: "每次程序执行后运行检查器的时限。留空使用默认值。",
+  },
+  {
+    entry: "program",
+    title: "运行超时（秒）",
+    note: "每次执行程序技能的时限。留空使用默认值。",
+  },
 ];
 const zones = Intl.supportedValuesOf("timeZone");
 function LearningHistory({ chat }: { chat: string }) {
@@ -292,7 +318,7 @@ export function Settings(work: Workspace) {
               <SettingsGroup title="学习偏好">
                 <SettingRow
                   title="学习新做法"
-                  note="空闲时复盘对话、整理经验。调用助手计入自动唤醒额度。"
+                  note="空闲时复盘对话、整理经验；程序技能提交时自动自测。允许学习时新版本立即生效，可回滚；先审核时等待批准。调用助手计入自动唤醒额度。"
                 >
                   <Choice
                     label="学习新做法"
@@ -301,6 +327,23 @@ export function Settings(work: Workspace) {
                     change={(value) => save("learning.mode", value)}
                   />
                 </SettingRow>
+              </SettingsGroup>
+              <SettingsGroup title="技能执行">
+                {skillTimeoutFields.map(({ entry, title, note }) => (
+                  <SettingRow key={entry} title={title} note={note}>
+                    <PreferenceInput
+                      label={title}
+                      value={
+                        data.preferences[skillTimeoutPreferenceKeys[entry]] ??
+                        ""
+                      }
+                      hint={String(skillTimeoutDefaults[entry])}
+                      save={(value) =>
+                        save(skillTimeoutPreferenceKeys[entry], value)
+                      }
+                    />
+                  </SettingRow>
+                ))}
               </SettingsGroup>
               <SettingsGroup title="当前聊天">
                 <SettingLink

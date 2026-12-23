@@ -11,7 +11,7 @@ import { assignLeafIds, type TreeActivity } from "./activity.ts";
 import { validateTree, type Node } from "./evaluator.ts";
 import { entries, type Entry } from "./root.ts";
 import { seedNodeIds } from "./seed.ts";
-import { normalizeSkillNodes, validateSkills } from "./skillNodes.ts";
+import { validateSkills } from "./skillNodes.ts";
 import { recordTree } from "./versions.ts";
 
 export type TreeEditContext = {
@@ -265,7 +265,6 @@ function applyUpdate(
     ensure(item.type === "skill", "请选择技能节点");
     delete item.builtin;
     item.skillId = edit.skillId;
-    delete item.version;
   }
   if (edit.output !== undefined) {
     ensure(["skill", "agent"].includes(item.type), "请选择技能或助手节点");
@@ -298,10 +297,7 @@ function applyUpdate(
       typeof item.skillId === "string" && item.skillId.trim(),
       "请为技能节点选择技能",
     );
-    if (ctx) {
-      normalizeSkillNodes(ctx.store, item);
-      validateSkills(ctx.store, item);
-    }
+    if (ctx) validateSkills(ctx.store, item);
   }
   if (item.type === "remind" || item.type === "message")
     ensure(typeof item.template === "string", "缺少内容模板");
@@ -350,7 +346,6 @@ export function editTree(
     if (ctx) {
       for (const agent of agents)
         ctx.requireAgent(agent, on !== "message.received");
-      normalizeSkillNodes(ctx.store, clone);
       validateSkills(ctx.store, clone);
       bindMemories(clone, ctx.resolveMemory);
     }

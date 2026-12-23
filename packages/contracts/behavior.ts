@@ -107,8 +107,6 @@ export const operationIds = [
   "commitment_close",
   "tree_get",
   "rule_simulate",
-  "skill_check",
-  "skill_test",
   "skill_remove",
   "skill_learn",
   "progress_report",

@@ -126,8 +126,6 @@ export const modelOperationNames = {
   commitment_close: "Complete commitment",
   tree_get: "View behavior tree",
   rule_simulate: "Simulate rule",
-  skill_check: "Check skill",
-  skill_test: "Test skill",
   skill_remove: "Delete skill",
   skill_learn: "Learn skill",
   progress_report: "Update progress",

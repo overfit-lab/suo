@@ -4,6 +4,10 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import type { Message, Item } from "../contracts/index.ts";
 import { defaultTimezone } from "../context/time.ts";
+import {
+  skillTimeoutDefaults,
+  skillTimeoutPreferenceKeys,
+} from "../contracts/skills.ts";
 import { digest, ensure, Problem, uid } from "./primitives.ts";
 
 export * from "./primitives.ts";
@@ -126,6 +130,15 @@ export class Store {
             "web.fetch": "on",
             "web.browser": "on",
             "learning.mode": "on",
+            [skillTimeoutPreferenceKeys.program]: String(
+              skillTimeoutDefaults.program,
+            ),
+            [skillTimeoutPreferenceKeys.test]: String(
+              skillTimeoutDefaults.test,
+            ),
+            [skillTimeoutPreferenceKeys.check]: String(
+              skillTimeoutDefaults.check,
+            ),
             theme: "system",
             quiet: "22:00-08:00",
           },

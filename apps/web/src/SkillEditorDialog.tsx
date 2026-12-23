@@ -22,39 +22,49 @@ export const skillParts: Part[] = [
 
 function skillPayload(source: Item, edits: Edits) {
   const value = (key: PartKey) =>
-    edits[key] !== undefined ? edits[key] : source[key];
+    edits[key] !== undefined ? edits[key] : String(source[key] ?? "");
+  const program = value("program");
+  const test = value("test");
+  const check = value("check");
   return {
     title: source.title,
     description: source.description,
-    program: value("program"),
-    test: value("test"),
-    ...(value("check") !== undefined ? { check: value("check") } : {}),
+    ...(program.trim() ? { program } : {}),
+    ...(test.trim() ? { test } : {}),
+    ...(check.trim() ? { check } : {}),
     examples: source.examples ?? [],
   };
 }
 
-function useSkillDraft(chat: string, skill: Item, source?: Item) {
+function useSkillDraft(chat: string, skill: Item, source: Item) {
   const [edits, setEdits] = useState<Edits>({});
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => setEdits({}), [skill.id, skill.hash]);
+  useEffect(() => {
+    setEdits({});
+    setIssue("");
+  }, [skill.id, source.revision]);
   useEffect(() => setIssue(""), [edits]);
-  const value = (key: PartKey) => edits[key] ?? String(source?.[key] ?? "");
+  const value = (key: PartKey) =>
+    edits[key] ?? String(source[key] ?? "");
   const changed = skillParts.some(
-    ([key]) => value(key) !== String(source?.[key] ?? ""),
+    ([key]) => value(key) !== String(source[key] ?? ""),
   );
   async function submit(done: (target: Item) => void | Promise<void>) {
-    if (!source || busy) return;
+    if (busy || !changed) return;
     setBusy(true);
     try {
-      const target = changed
-        ? await action(chat, "skill.add", {
-            id: skill.id,
-            expectedRevision: skill.revision,
-            title: source.title,
-            skill: skillPayload(source, edits),
-          })
-        : skill;
+      const target = await action(chat, "skill.add", {
+        id: skill.id,
+        expectedRevision: source.revision,
+        title: source.title,
+        skill: skillPayload(source, edits),
+      });
+      flash(
+        target.pendingVersion != null
+          ? "已保存新版本，等待审核"
+          : "已保存新版本",
+      );
       await done(target);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
@@ -66,7 +76,7 @@ function useSkillDraft(chat: string, skill: Item, source?: Item) {
   return { busy, issue, submit, value, changed, setEdits };
 }
 
-export function SkillAuthorizeDialog({
+export function SkillEditorDialog({
   chat,
   skill,
   source,
@@ -82,25 +92,9 @@ export function SkillAuthorizeDialog({
   onDone: (skill: Item) => void;
 }) {
   const [tab, select] = useState(files[0]?.[1] ?? "程序");
-  const { busy, issue, submit, value, changed, setEdits } = useSkillDraft(
-    chat,
-    skill,
-    source,
-  );
+  const { busy, issue, submit, value, changed, setEdits } =
+    useSkillDraft(chat, skill, source);
   const file = files.find(([, label]) => label === tab) ?? files[0];
-  function confirm() {
-    if (skill.executionGranted) return submit(onDone);
-    return submit(async (target) => {
-      await action(chat, "skill.authorize", {
-        id: target.id,
-        expectedRevision: target.revision,
-        hash: target.hash,
-        confirmed: true,
-      });
-      if (changed) flash("已保存为版本 v" + target.version + " 并授权运行");
-      onDone(target);
-    });
-  }
   return (
     <Dialog
       open
@@ -110,23 +104,18 @@ export function SkillAuthorizeDialog({
     >
       <DialogContent className="modal decision wide" showCloseButton={false}>
         <header>
-          <DialogTitle>
-            {(skill.executionGranted ? "查看源码 · " : "授权运行 · ") +
-              skill.title +
-              " · 版本 " +
-              skill.version}
-          </DialogTitle>
+          <DialogTitle>查看源码 · {skill.title}</DialogTitle>
         </header>
         <form
           className="modal-body"
           onSubmit={(event) => {
             event.preventDefault();
-            void confirm();
+            void submit(onDone);
           }}
         >
           <DialogDescription>
             {commandWarning +
-              " 程序、测试和检查器均可调用工具，读写文件、联网、访问记忆和调用其他技能。授权对所有场景及自动运行生效，请核对全部源码。"}
+              " 程序在独立 Node.js 子进程中运行，可读写工作区文件和联网。修改保存为新版本；程序型技能提交程序和测试后会自动自测，通过后按学习模式生效或等待审核。"}
           </DialogDescription>
           {issue && <p role="alert">{issue}</p>}
           <div className="skill-tabs">
@@ -157,7 +146,7 @@ export function SkillAuthorizeDialog({
           )}
           {changed && (
             <small className="skill-dirty">
-              修改将保存为新版本，原版本保持不变。
+              修改将保存为新版本，当前版本保持不变。
             </small>
           )}
           <div className="flex items-center justify-end gap-2 mt-2">
@@ -167,30 +156,22 @@ export function SkillAuthorizeDialog({
               disabled={busy}
               onClick={onClose}
             >
-              取消
+              关闭
             </Button>
             {changed && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setEdits({})}
-              >
-                还原
-              </Button>
-            )}
-            {(!skill.executionGranted || changed) && (
-              <Button
-                type="submit"
-                variant={skill.executionGranted ? "default" : "destructive"}
-                disabled={busy}
-              >
-                {skill.executionGranted
-                  ? "保存修改"
-                  : changed
-                    ? "保存并授权新版本"
-                    : "仅授权此版本"}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setEdits({})}
+                >
+                  还原
+                </Button>
+                <Button type="submit" disabled={busy}>
+                  保存为新版本
+                </Button>
+              </>
             )}
           </div>
         </form>

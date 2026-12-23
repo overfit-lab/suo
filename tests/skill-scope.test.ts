@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { authorizeSkill, fixture } from "./fixture.ts";
+import { fixture } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
 import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
@@ -18,7 +18,8 @@ const spec = (id: string) => ({
   on: "schedule.due",
   root: { type: "skill", skillId: id },
 });
-test("shared skills follow the calling project, including discovery, receipts and revisions", async (t) => {
+
+test("shared skills follow the calling project, including discovery, receipts and versions", async (t) => {
   const { core } = fixture(t);
   const folder = mkdtempSync(join(tmpdir(), "skill-project-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
@@ -33,40 +34,35 @@ test("shared skills follow the calling project, including discovery, receipts an
   });
   const chat = core.conversations.new({ projectId: project.id }).id;
   const origin = core.conversations.new({});
-  const skill = core.skills.learn(origin.id, draft);
+  const skill = await core.skills.learn(origin.id, draft);
   core.s.patch(origin.id, { archived: true });
   const tools = registry(core, chat, uid(), t.signal);
-  assert.ok(
-    (await tools.skill_list.call({})).some(
-      (row: { id: string }) => row.id === skill.id,
-    ),
+  const listed = (await tools.skill_list.call({})).filter(
+    (row: { id: string }) => row.id === skill.id,
   );
+  assert.equal(listed.length, 1);
+  assert.equal(core.s.need(skill.id).enabled, true);
   assert.equal(
     (await tools.skill_get.call({ id: skill.id })).program,
     draft.program,
   );
-  await authorizeSkill(core, skill.id);
-  await tools.skill_test.call({ id: skill.id });
-  const result = await action(core, chat, "skill.trial", {
-    id: skill.id,
-    input: {},
-  });
+  const result = await tools.skill_run.call({ id: skill.id, input: {} });
   assert.equal(result.data, "project-only");
-  assert.equal(core.s.all("skillRun")[0].conversationId, chat);
-  assert.equal(core.s.all("skillTest")[0].conversationId, chat);
-  assert.equal(core.s.need(skill.id).enabled, false);
-  const revised = await tools.skill_learn.call({ ...draft, priorId: skill.id });
-  assert.equal(core.s.need(revised.id).skillId, skill.skillId);
-  assert.equal(revised.version, 2);
-  await assert.rejects(
-    core.skills.run(chat, revised.id, "program", {}),
-    /[Aa]uthoriz/,
+  assert.equal(
+    core.s.all("skillRun").find((row) => row.skill === skill.id)?.conversationId,
+    chat,
   );
+  assert.equal(core.s.all("skillTest")[0].conversationId, origin.id);
+  const revised = await tools.skill_learn.call({ ...draft, id: skill.id });
+  assert.equal(revised.id, skill.id);
+  assert.equal(core.s.need(skill.id).versions.length, 2);
+  assert.equal(core.s.need(skill.id).activeVersion, 2);
+  assert.equal(core.s.all("skill").length, 1);
 });
 
 test("preview, save, enable and runtime reject broken references while owner rules stay under user control", async (t) => {
   const { core, restart } = fixture(t);
-  const instructions = core.skills.learn("main", {
+  const instructions = await core.skills.learn("main", {
     title: "说明",
     description: "提示",
   });
@@ -81,16 +77,17 @@ test("preview, save, enable and runtime reject broken references while owner rul
     /程序技能/,
   );
   assert.throws(() => core.tree.save("main", "说明", invalid), /程序技能/);
-  const skill = core.skills.learn("main", draft);
+  const skill = await core.skills.learn("main", draft);
   const learned = core.tree.save(
     "main",
     "自动",
-    spec(skill.skillId),
+    spec(skill.id),
     undefined,
     undefined,
     false,
   );
-  const owner = core.tree.save("main", "手动", spec(skill.skillId));
+  assert.equal(learned.origin, "agent");
+  const owner = core.tree.save("main", "手动", spec(skill.id));
   core.s.del(skill.id);
   await core.fire("main", { kind: "schedule.due", id: uid(), title: "触发" });
   assert.equal(core.s.need(learned.id).enabled, false);
@@ -99,15 +96,19 @@ test("preview, save, enable and runtime reject broken references while owner rul
     action(core, "main", "rule.enable", { id: learned.id }),
     /程序技能/,
   );
-  const another = core.skills.learn("main", draft);
+  const another = await core.skills.learn("main", {
+    ...draft,
+    title: "另一个",
+  });
   const broken = core.tree.save(
     "main",
     "启动检查",
-    spec(another.skillId),
+    spec(another.id),
     undefined,
     undefined,
     false,
   );
+  assert.equal(broken.origin, "agent");
   core.s.patch(another.id, { archived: true });
   const next = await restart();
   assert.equal(next.s.need(broken.id).enabled, false);
@@ -116,11 +117,11 @@ test("preview, save, enable and runtime reject broken references while owner rul
 
 test("temporary refusal counts against the learned rule only after repeated failures", async (t) => {
   const { core } = fixture(t);
-  const skill = core.skills.learn("main", draft);
+  const skill = await core.skills.learn("main", draft);
   const rule = core.tree.save(
     "main",
     "自动",
-    spec(skill.skillId),
+    spec(skill.id),
     undefined,
     undefined,
     false,
@@ -131,19 +132,16 @@ test("temporary refusal counts against the learned rule only after repeated fail
   }
 });
 
-test("skill nodes track the active version across upgrades, rollbacks, migration, and hit counters keep rule revision stable", async (t) => {
+test("skill nodes follow the active version across updates and rollbacks", async (t) => {
   const { core, restart } = fixture(t);
-  const v1 = core.skills.learn("main", {
+  const v1 = await core.skills.learn("main", {
     title: "版本测试",
     description: "返回版本号",
     program: `export async function main(){return {status:"ok",data:1}}`,
     test: "export function main(){return true}",
   });
-  await authorizeSkill(core, v1.id);
-  await core.skills.test("main", v1.id);
-  await action(core, "main", "skill.enable", { id: v1.id });
-  const rule = core.tree.save("main", "跑技能", spec(v1.skillId));
-  assert.equal(rule.spec.root.skillId, v1.skillId);
+  const rule = core.tree.save("main", "跑技能", spec(v1.id));
+  assert.equal(rule.spec.root.skillId, v1.id);
   assert.equal("version" in rule.spec.root, false);
 
   const seenRuns = new Set<string>();
@@ -156,13 +154,9 @@ test("skill nodes track the active version across upgrades, rollbacks, migration
 
   const initialRevision = rule.revision;
   await core.fire("main", { kind: "schedule.due", id: uid(), title: "跑v1" });
-  assert.deepEqual(
-    latestRun(core.s).map((row) => row.skill),
-    [v1.id],
-  );
+  assert.equal(latestRun(core.s)[0].version, 1);
   assert.equal(core.s.need(rule.id).hits, 1);
   assert.equal(core.s.need(rule.id).revision, initialRevision);
-  // Saving with the pre-hit expectedRevision still succeeds.
   const updated = core.tree.save(
     "main",
     "跑技能（改名）",
@@ -172,7 +166,7 @@ test("skill nodes track the active version across upgrades, rollbacks, migration
   );
   assert.equal(updated.revision, initialRevision + 1);
 
-  const v2 = core.skills.learn(
+  await core.skills.learn(
     "main",
     {
       title: "版本测试",
@@ -182,47 +176,23 @@ test("skill nodes track the active version across upgrades, rollbacks, migration
     },
     v1.id,
   );
-  await authorizeSkill(core, v2.id);
-  await core.skills.test("main", v2.id);
-  await action(core, "main", "skill.enable", { id: v2.id });
-  assert.equal(core.s.need(v1.id).enabled, false);
-  assert.equal(core.s.need(v2.id).enabled, true);
-
+  const upgraded = core.s.need(v1.id);
+  assert.equal(upgraded.activeVersion, 2);
+  assert.equal(upgraded.enabled, true);
   await core.fire("main", { kind: "schedule.due", id: uid(), title: "跑v2" });
-  assert.deepEqual(
-    latestRun(core.s).map((row) => row.skill),
-    [v2.id],
-  );
+  assert.equal(latestRun(core.s)[0].version, 2);
 
-  await action(core, "main", "skill.rollback", { id: v2.id, version: 1 });
-  assert.equal(core.s.need(v1.id).enabled, true);
-  assert.equal(core.s.need(v2.id).enabled, false);
+  await action(core, "main", "skill.rollback", { id: v1.id, version: 1 });
+  assert.equal(core.s.need(v1.id).activeVersion, 1);
   await core.fire("main", { kind: "schedule.due", id: uid(), title: "回退跑v1" });
-  assert.deepEqual(
-    latestRun(core.s).map((row) => row.skill),
-    [v1.id],
-  );
+  assert.equal(latestRun(core.s)[0].version, 1);
 
-  await action(core, "main", "skill.enable", { id: v2.id });
-  const legacy = core.s.put("rule", {
-    title: "旧版绑定规则",
-    enabled: true,
-    origin: "owner",
-    version: 1,
-    spec: {
-      on: "schedule.due",
-      phase: "event",
-      parent: "dispatch",
-      order: 100,
-      root: { type: "skill", skillId: v1.id, version: 1 },
-    },
-  });
+  await action(core, "main", "skill.rollback", { id: v1.id, version: 2 });
   const next = await restart();
-  const migrated = next.s.need(legacy.id);
-  assert.equal(migrated.spec.root.skillId, v1.skillId);
-  assert.equal("version" in migrated.spec.root, false);
-  await next.fire("main", { kind: "schedule.due", id: uid(), title: "迁移后跑v2" });
-  const afterMigrate = latestRun(next.s);
-  assert.ok(afterMigrate.length >= 1);
-  assert.ok(afterMigrate.every((row) => row.skill === v2.id));
+  await next.fire("main", { kind: "schedule.due", id: uid(), title: "恢复跑v2" });
+  const afterRestart = next.s
+    .all("skillRun")
+    .filter((row) => !seenRuns.has(row.id));
+  assert.ok(afterRestart.length >= 1);
+  assert.ok(afterRestart.every((row) => row.skill === v1.id && row.version === 2));
 });

@@ -5,85 +5,22 @@ import type { Item } from "../contracts/index.ts";
 import { ensure, type Store } from "../storage/index.ts";
 import type { Node } from "./evaluator.ts";
 
-function familyId(store: Store, ref: string | undefined): string | undefined {
+function skillRow(store: Store, ref: string | undefined) {
   if (!ref) return undefined;
-  if (store.all("skill").some((row) => row.skillId === ref)) return ref;
   const row = store.get(ref);
-  return row?.kind === "skill" ? row.skillId : undefined;
-}
-
-function programVersions(store: Store, ref: string | undefined): Item[] {
-  const family = familyId(store, ref);
-  if (!family) return [];
-  return store
-    .all("skill")
-    .filter(
-      (row) =>
-        row.skillId === family &&
-        row.kindName === "program" &&
-        row.program &&
-        !row.archived,
-    );
-}
-
-function activeProgram(
-  store: Store,
-  ref: string | undefined,
-): Item | undefined {
-  return programVersions(store, ref)
-    .filter((row) => row.enabled)
-    .sort((a, b) => b.version - a.version)[0];
-}
-
-export function normalizeSkillNodes(store: Store, root: Node): boolean {
-  let changed = false;
-  if (root.type === "skill" && !root.builtin) {
-    const row =
-      typeof root.skillId === "string" ? store.get(root.skillId) : undefined;
-    if (row?.kind === "skill" && row.skillId !== root.skillId) {
-      root.skillId = row.skillId;
-      changed = true;
-    }
-    if ("version" in root) {
-      delete root.version;
-      changed = true;
-    }
-  }
-  for (const child of root.children ?? []) {
-    if (normalizeSkillNodes(store, child)) changed = true;
-  }
-  return changed;
-}
-
-export function migrateSkillNodes(store: Store) {
-  for (const rule of store.all("rule")) {
-    if (!rule.spec?.root) continue;
-    const spec = structuredClone(rule.spec);
-    if (normalizeSkillNodes(store, spec.root as Node)) {
-      store.patch(rule.id, { spec });
-    }
-  }
-  const tree = store.get("bot_tree");
-  if (tree?.root) {
-    const root = structuredClone(tree.root);
-    if (normalizeSkillNodes(store, root as Node)) {
-      store.patch("bot_tree", { root });
-    }
-  }
+  return row?.kind === "skill" ? row : undefined;
 }
 
 function broken(store: Store, node: Node, requireReady = false): boolean {
   if (node.type === "skill" && !node.builtin) {
-    if (requireReady) {
-      const active = activeProgram(store, node.skillId);
-      return !active || !readyProgram(active);
-    }
-    return programVersions(store, node.skillId).length === 0;
+    const skill = skillRow(store, node.skillId);
+    if (!skill || skill.kindName !== "program" || skill.archived) return true;
+    return requireReady && !readyProgram(skill);
   }
   return !!node.children?.some((child) => broken(store, child, requireReady));
 }
 
-// A compiled shortcut may only replace the assistant while its active version is usable.
+// A compiled shortcut may only replace the assistant while its active skill is usable.
 export function shortcutAvailable(store: Store, rule: Item) {
   if (!rule.source || rule.origin !== "agent" || rule.spec.phase !== "event")
     return true;
@@ -126,16 +63,16 @@ export function auditSkills(store: Store, rules = store.all("rule")) {
 }
 
 export function resolveSkill(store: Store, rule: Item | undefined, node: Node) {
-  const versions = programVersions(store, node.skillId);
-  if (!versions.length) {
+  const skill = skillRow(store, node.skillId);
+  if (!skill || skill.kindName !== "program") {
     if (rule) demote(store, rule);
     ensure(false, reason);
   }
-  const active = versions
-    .filter((row) => row.enabled)
-    .sort((a, b) => b.version - a.version)[0];
-  ensure(active, "该技能当前未启用任何版本，请先在技能页启用一个版本。");
-  return active;
+  ensure(
+    readyProgram(skill),
+    "该技能当前不可用，请先在技能页批准并启用该技能。",
+  );
+  return skill;
 }
 
 export function countSkill(
@@ -152,7 +89,7 @@ export function countSkill(
     { passed },
   );
   if (failed) {
-    demote(store, rule, "技能近期多次运行失败，请检查规则和技能版本。");
+    demote(store, rule, "技能近期多次运行失败，请检查规则和技能。");
     return;
   }
   store.patch(rule.id, {

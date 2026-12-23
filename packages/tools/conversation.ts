@@ -18,6 +18,7 @@ import { intend, intentionInput, cancelIntention } from "../autonomy/index.ts";
 import { memoryInput, queryInput } from "../memory/index.ts";
 import { includeArchive } from "./fields.ts";
 import { taskView } from "../tasks/index.ts";
+import { learningCapabilities } from "../contracts/policies.ts";
 
 export function conversationTools(
   work: Life,
@@ -66,6 +67,11 @@ export function conversationTools(
     skill: ["skills", "skill"],
   } as const;
   for (const kind of conversationListIds) {
+    if (
+      kind === "skill" &&
+      !learningCapabilities(s.prefs()["learning.mode"]).execute
+    )
+      continue;
     const [plural, singular] = listTitles[kind];
     expose(
       kind + "_list",

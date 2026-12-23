@@ -1,4 +1,5 @@
 import type { Item, Message } from "../contracts/index.ts";
+import { activeVersion, currentVersion } from "../skills/definition.ts";
 import {
   formatAgo,
   formatRunningFor,
@@ -12,28 +13,28 @@ export function testedForAgent(tested: any) {
 }
 
 export function skillSummaryForAgent(skill: Item) {
+  const active = activeVersion(skill);
+  const version = active ?? currentVersion(skill);
   return {
     id: skill.id,
     title: skill.title,
     description: skill.description,
     kindName: skill.kindName,
-    version: skill.version,
-    revision: skill.revision,
-    status: skill.status,
+    status: active?.status ?? skill.status,
     enabled: !!skill.enabled,
-    executionGranted:
-      !!skill.sharedToolsGrant && skill.sharedToolsGrant === skill.hash,
-    tested: testedForAgent(skill.tested),
+    ...(skill.pendingVersion != null ? { pendingReview: true } : {}),
+    tested: testedForAgent(version?.tested ?? skill.tested),
   };
 }
 
 export function skillForAgent(skill: Item) {
+  const version = activeVersion(skill) ?? currentVersion(skill);
   return {
     ...skillSummaryForAgent(skill),
-    ...(skill.program !== undefined ? { program: skill.program } : {}),
-    ...(skill.test !== undefined ? { test: skill.test } : {}),
-    ...(skill.check !== undefined ? { check: skill.check } : {}),
-    ...(skill.examples?.length ? { examples: skill.examples } : {}),
+    ...(version?.program !== undefined ? { program: version.program } : {}),
+    ...(version?.test !== undefined ? { test: version.test } : {}),
+    ...(version?.check !== undefined ? { check: version.check } : {}),
+    ...(version?.examples?.length ? { examples: version.examples } : {}),
   };
 }
 

@@ -1,4 +1,3 @@
-import { authorizeSkill } from "./fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { action, slash } from "../packages/core/commands.ts";
@@ -159,7 +158,7 @@ test("slash approval is tied to the exact preview revision", async (ctx) => {
   );
   assert.equal(core.s.need(item.id).status, "pending");
 });
-test("agent skill authoring preserves known-good version when revision fails", async (ctx) => {
+test("agent skill authoring admits self-tested skills and preserves known-good version when revision fails", async (ctx) => {
   const { core } = fixture(ctx);
   const tools = registry(core, "main", uid(), new AbortController().signal);
   const draft = {
@@ -169,36 +168,49 @@ test("agent skill authoring preserves known-good version when revision fails", a
       'export function main({number}){return {status:"ok",data:{square:number**2}}}',
     test: `import {main as run} from './program.mjs';export function main(){return run({number:4}).data.square===16}`,
   };
-  const { id } = await tools.skill_learn.call(draft);
-  await authorizeSkill(core, id);
-  const tested = await tools.skill_test.call({ id });
-  assert.equal(tested.status, "effective");
-  assert.equal(tested.enabled, false);
-  await action(core, "main", "skill.enable", { id });
+  const initial = await tools.skill_learn.call(draft);
+  assert.equal(initial.id, (await tools.skill_list.call({}))[0].id);
+  const admitted = core.s.need(initial.id, "skill");
+  assert.equal(admitted.status, "provisional");
+  assert.equal(admitted.enabled, true);
+  assert.equal(admitted.tested?.ok, true);
+  await assert.rejects(
+    tools.skill_learn.call({
+      ...draft,
+      id: initial.id,
+      test: "export function main(){return false}",
+    }),
+    /自测未通过/,
+  );
+  const unchanged = core.s.need(initial.id, "skill");
+  assert.equal(unchanged.versions.length, 1);
+  assert.equal(unchanged.enabled, true);
+  assert.equal(unchanged.hash, admitted.hash);
   const revised = await tools.skill_learn.call({
     ...draft,
-    priorId: id,
-    test: "export function main(){return false}",
+    id: initial.id,
+    description: "平方值",
   });
-  assert.equal(revised.version, 2);
-  await authorizeSkill(core, revised.id);
-  assert.equal(
-    (await tools.skill_test.call({ id: revised.id })).tested.ok,
-    false,
-  );
-  assert.equal(core.s.need(id).enabled, true);
+  assert.equal(revised.id, initial.id);
+  assert.equal(revised.pendingReview, undefined);
+  assert.equal(core.s.need(initial.id, "skill").pendingVersion, null);
+  const updated = core.s.need(initial.id, "skill");
+  assert.equal(updated.versions.length, 2);
+  assert.equal(updated.activeVersion, 2);
+  assert.equal(updated.enabled, true);
   await action(core, "main", "config", {
     values: { "learning.mode": "frozen" },
   });
-  await assert.rejects(tools.skill_learn.call(draft));
-  assert.deepEqual(
-    (await core.skills.execute("main", id, { number: 3 })).data,
-    {
-      square: 9,
-    },
+  await assert.rejects(
+    tools.skill_learn.call({ ...draft, title: "另一个" }),
+    /Learning is paused/,
   );
-  await action(core, "main", "skill.disable", { id });
-  await assert.rejects(core.skills.execute("main", id, { number: 2 }));
+  assert.deepEqual(
+    (await core.skills.execute("main", initial.id, { number: 3 })).data,
+    { square: 9 },
+  );
+  await action(core, "main", "skill.disable", { id: initial.id });
+  await assert.rejects(core.skills.execute("main", initial.id, { number: 2 }));
 });
 test("an agent-authored message rule consumes just its matching input with the backend disabled", async (ctx) => {
   const { core } = fixture(ctx);

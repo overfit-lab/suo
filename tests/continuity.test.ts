@@ -331,7 +331,7 @@ test("attachment pages preserve escaped text and give a usable continuation offs
 
 test("learning settings govern both tool discovery and access to previously verified skills", async (ctx) => {
   const { core, send } = conversation(ctx);
-  for (const mode of ["on", "frozen", "off"]) {
+  for (const mode of ["on", "review_first", "frozen", "off"]) {
     core.s.patch("preferences", {
       values: { ...core.s.prefs(), "learning.mode": mode },
     });
@@ -340,15 +340,21 @@ test("learning settings govern both tool discovery and access to previously veri
       reply([
         {
           name: "tool_search",
-          args: { query: "skill_run,skill_learn,tree_evolve" },
+          args: {
+            query: "skill_list,skill_get,skill_run,skill_learn,tree_evolve",
+          },
         },
       ]),
       reply("好"),
     );
     const names = payload.tools!.map((t) => t.function.name);
-    assert.equal(names.includes("skill_run"), mode !== "off");
-    assert.equal(names.includes("skill_learn"), mode === "on");
-    assert.equal(names.includes("tree_evolve"), mode === "on");
+    const canExecute = mode !== "off";
+    const canLearn = mode === "on" || mode === "review_first";
+    assert.equal(names.includes("skill_list"), canExecute);
+    assert.equal(names.includes("skill_get"), canExecute);
+    assert.equal(names.includes("skill_run"), canExecute);
+    assert.equal(names.includes("skill_learn"), canLearn);
+    assert.equal(names.includes("tree_evolve"), canLearn);
   }
 });
 

@@ -25,18 +25,11 @@ export function sanitize(row: Item): Item {
     test,
     check,
     examples,
-    sharedToolsGrant,
+    versions,
     config,
     ...publicFields
   } = row;
-  return {
-    ...publicFields,
-    ...(row.kind === "skill"
-      ? {
-          executionGranted: !!sharedToolsGrant && sharedToolsGrant === row.hash,
-        }
-      : {}),
-  };
+  return publicFields;
 }
 
 function forkSummary(s: Store, sourceConversationId: string, throughSeq: number) {

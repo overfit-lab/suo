@@ -209,71 +209,52 @@ export function learningTools(
     );
     expose(
       "skill_remove",
-      "Delete all versions of one shared skill. Use the latest version's id and revision from skill_list.",
-      { id, revision: z.number().int().positive() },
+      "Delete a shared skill by ID and disable rules that reference it.",
+      { id },
       (a) => {
         ensure(
           learningCapabilities(s.prefs()["learning.mode"]).author,
           "Learning is paused",
         );
-        return work.skills.remove(a.id, a.revision);
+        return work.skills.remove(a.id);
       },
       {
         effect: "delete",
         approval: (args) => {
-          const input = z
-            .object({ id: z.string(), revision: z.number() })
-            .parse(args);
-          const { skill, ids } = work.skills.deletionTarget(
-            input.id,
-            input.revision,
-          );
-          return `删除技能「${skill.title}」的全部 ${ids.size} 个版本`;
+          const input = z.object({ id: z.string() }).parse(args);
+          return `删除技能「${s.need(input.id, "skill").title}」`;
         },
       },
     );
     expose(
       "skill_learn",
-      `Submit an instruction or program skill. ${skillGuide} Use priorId to create a new version of an existing skill.`,
+      `Submit an instruction or program skill. ${skillGuide} Use id to add a new version of an existing skill; otherwise an existing skill with the same name is updated.`,
       {
         ...skillSchema.shape,
-        priorId: id
+        id: id
           .optional()
-          .describe("Existing skill version ID to create a new version for"),
+          .describe("Existing skill ID to update"),
       },
-      (a) =>
+      async (a, active) =>
         skillSummaryForAgent(
-          work.skills.learn(conversationId, a, a.priorId, run.runId),
+          await work.skills.learn(
+            conversationId,
+            a,
+            a.id,
+            run.runId,
+            active,
+          ),
         ),
     );
   }
   if (!learning.execute) return;
-  expose("skill_test", "Run a skill's test.", { id }, async (a, active) =>
-    skillSummaryForAgent(
-      await work.skills.test(conversationId, a.id, active),
-    ),
-  );
   expose(
     "skill_run",
-    "Run a program skill or trial a version pending verification.",
+    "Run a currently enabled program skill and verify it with its checker when present.",
     { id, input: obj },
     (a, active) =>
       work.skills.execute(conversationId, a.id, a.input, active, {
-        trial: !s.need(a.id, "skill").enabled,
         runId: run.runId,
       }),
-  );
-  expose(
-    "skill_check",
-    "Verify independently with this version's checker.",
-    { id, input: obj, result: obj },
-    (a, active) =>
-      work.skills.run(
-        conversationId,
-        a.id,
-        "check",
-        { input: a.input, result: a.result },
-        active,
-      ),
   );
 }

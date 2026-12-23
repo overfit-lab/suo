@@ -90,7 +90,7 @@ export function systemPrompt(
     );
   if (has("skill_learn"))
     lines.push(
-      `After verifying a reusable workflow, check ${name("skill_list")} and propose a general skill with ${name("skill_learn")} (exclude personal data and secrets).` +
+      `After verifying a reusable workflow, check ${name("skill_list")} and submit a general skill with ${name("skill_learn")} (exclude personal data and secrets). Program skills require both program and test; the self-test runs on submission and a failed test leaves the current skill unchanged. Use an existing skill ID to add a new version.` +
         discover("skill_list", "skill_learn"),
     );
   if (has("skill_run") && has("skill_get"))

@@ -1,10 +1,5 @@
 import { saveTreeCooldowns, ruleCooldownId } from "./cooldowns.ts";
-import {
-  auditSkills,
-  migrateSkillNodes,
-  normalizeSkillNodes,
-  validateSkills,
-} from "./skillNodes.ts";
+import { auditSkills, validateSkills } from "./skillNodes.ts";
 import { thresholds } from "../contracts/learning.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { decide, type evaluation } from "./program.ts";
@@ -39,7 +34,6 @@ export class Tree {
     this.requireAgent = requireAgent;
     this.activity = new TreeActivity(store);
     initializeTree(store);
-    migrateSkillNodes(store);
     auditSkills(store);
   }
   overview() {
@@ -190,7 +184,6 @@ export class Tree {
       }
       for (const child of node.children || []) bind(child);
     };
-    normalizeSkillNodes(this.store, spec.root as Node);
     validateSkills(this.store, spec.root as Node);
     bind(spec.root as Node);
     assignLeafIds(spec.root as Node, old?.spec.root);

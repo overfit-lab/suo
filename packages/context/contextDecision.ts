@@ -1,6 +1,7 @@
 import { saveRuleCooldowns } from "../behavior/cooldowns.ts";
 import type { Life } from "../core/life.ts";
 import type { Tools } from "../tools/index.ts";
+import { activeVersion } from "../skills/definition.ts";
 
 export function resolveContextDecision(
   work: Life,
@@ -26,13 +27,20 @@ export function resolveContextDecision(
     tools.skill_run &&
     !tools.skill_run.external
       ? s
-          .byStatus("skill", "effective")
-          .filter((skill) => skill.enabled)
+          .all("skill")
+          .filter(
+            (skill) =>
+              skill.enabled &&
+              !!activeVersion(skill) &&
+              (skill.status === "provisional" ||
+                skill.status === "effective"),
+          )
           .slice(-10)
-          .map(({ id, title, description }) => ({
+          .map(({ id, title, description, hash }) => ({
             id,
             title,
             description: String(description).slice(0, 80),
+            hash,
           }))
       : undefined;
   return {

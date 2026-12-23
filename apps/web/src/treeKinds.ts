@@ -57,7 +57,7 @@ const kinds = {
   force_success: kind("忽略失败", Check, "继续执行后续步骤"),
   condition: kind("条件判断", Filter, "根据输入选择分支"),
   agent: kind("交给助手", Bot, "选择处理这一步的助手"),
-  skill: kind(operationNames.skill_run, Blocks, "使用已保存的技能版本"),
+  skill: kind(operationNames.skill_run, Blocks, "使用已启用的技能"),
   remind: kind(operationNames.notify_owner, Bell, "把提醒发送到收件箱"),
   message: kind(
     operationNames.message_send,

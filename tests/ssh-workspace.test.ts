@@ -124,19 +124,13 @@ test("SSH projects require host key confirmation and share pooled remote tools",
     AbortSignal.timeout(150),
   );
   assert.equal(cancelled.status, "cancelled");
-  const sshSkill = core.skills.learn(projectChat, {
-    title: "远程拒绝",
-    description: "不应在 SSH 工作区运行",
-    program: "export function main(){return {status:'ok'}}",
-    test: "export function main(){return true}",
-  });
-  await action(core, projectChat, "skill.authorize", {
-    id: sshSkill.id,
-    hash: sshSkill.hash,
-    confirmed: true,
-  });
   await assert.rejects(
-    core.skills.run(projectChat, sshSkill.id, "program", {}),
+    core.skills.learn(projectChat, {
+      title: "远程拒绝",
+      description: "不应在 SSH 工作区运行",
+      program: "export function main(){return {status:'ok'}}",
+      test: "export function main(){return true}",
+    }),
     /Skill programs cannot run in an SSH workspace/,
   );
   assert.equal(ssh.calls().length, 1);

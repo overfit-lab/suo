@@ -142,7 +142,7 @@ function learning(work: Life, job: Job): Cycle {
     }
     s.events.off("event", cancel);
     if (input && proposals)
-      applyReview(
+      await applyReview(
         work,
         report,
         input,
