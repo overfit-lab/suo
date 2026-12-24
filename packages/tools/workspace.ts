@@ -1,7 +1,10 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { fileTracker, type Track } from "../policy/snapshots.ts";
 import { credentialPath } from "../policy/effects.ts";
-import { explicitLocalPath } from "../policy/paths.ts";
+import {
+  assertLocalPathAccessible,
+  explicitLocalPath,
+} from "../policy/paths.ts";
 import { processTools } from "./process.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import { openWorkspaceHost } from "../host/open.ts";
@@ -23,10 +26,6 @@ import { WorkspaceGuidance } from "./workspaceGuidance.ts";
 
 const file = filePath;
 const folder = file.default(".");
-const systemDirectories =
-  process.platform === "win32"
-    ? [process.env.SystemRoot ?? process.env.windir]
-    : ["/etc", "/proc", "/sys", "/dev", "/root"];
 
 async function* entries(
   host: Host,
@@ -122,6 +121,10 @@ export function workspaceTools(
           },
       async (a, active) => {
         let { host, root } = await open();
+        if (host.kind === "local") {
+          const target = resolveLocalPath(root, a.path);
+          assertLocalPathAccessible(s.home, root, target, canonical(target));
+        }
         const items = [];
         let skipped = 0;
         let bytes = 0;
@@ -204,28 +207,7 @@ export function workspaceTools(
       const { host, root } = await open();
       if (host.kind === "local") {
         const target = resolveLocalPath(root, a.path);
-        ensure(!credentialPath(target), "Credentials are not accessible", 403);
-        const real = canonical(target);
-        ensure(!credentialPath(real), "Credentials are not accessible", 403);
-        ensure(
-          !containsPath(canonical(s.home), real) ||
-            containsPath(canonical(root), real),
-          "Private assistant data is not accessible",
-          403,
-        );
-        ensure(
-          !systemDirectories.some(
-            (dir) => dir && containsPath(canonical(dir), real),
-          ),
-          "System files are not accessible",
-          403,
-        );
-        if (containsPath(root, target))
-          ensure(
-            containsPath(canonical(root), real),
-            "Only files inside the active workspace are accessible",
-            403,
-          );
+        assertLocalPathAccessible(s.home, root, target, canonical(target));
       }
       const env = createWorkspaceEnv(s, workspace, host, root);
       const result = await runPiRead(a, env, active);
@@ -284,10 +266,10 @@ export function workspaceTools(
     (a, active) => guidance.skill(a.name, a.file, a.offset, active),
   );
   if (!canWrite) return;
-  async function withWritableEnv<T>(
+  async function withWritableEnv<T extends Record<string, unknown>>(
     path: string,
     fn: (env: ReturnType<typeof createWorkspaceEnv>) => Promise<T>,
-  ): Promise<T> {
+  ): Promise<T & { warnings?: string[] }> {
     const { host, root } = await open();
     let trackPath: string | undefined;
     if (host.kind === "local") {
@@ -295,16 +277,21 @@ export function workspaceTools(
       if (containsPath(root, target))
         trackPath = relative(root, target);
     }
-    const finish = track && trackPath ? track(trackPath) : undefined;
-    let completed = false;
+    const warnings: string[] = [];
+    const finish =
+      track && trackPath
+        ? track(trackPath, (items) => warnings.push(...items))
+        : undefined;
+    let finished = false;
     try {
       const result = await fn(
         createWorkspaceEnv(s, ws, host, root),
       );
-      completed = true;
-      return result;
+      finished = true;
+      finish?.(true);
+      return warnings.length ? { ...result, warnings } : result;
     } finally {
-      finish?.(completed);
+      if (!finished) finish?.(false);
     }
   }
   const writeApproval = {

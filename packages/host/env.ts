@@ -22,6 +22,7 @@ import { ensure, type Store } from "../storage/index.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
 import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
+  assertLocalPathAccessible,
   checkRelative,
   checkLocalRelative,
   explicitLocalPath,
@@ -79,47 +80,50 @@ function assertHidden(path: string) {
   );
 }
 
-function checkLocalInput(root: string, path: string) {
+function checkLocalInput(home: string, root: string, path: string) {
   if (!explicitLocalPath(path)) checkLocalRelative(path);
   const target = resolveLocalPath(root, path);
   assertHidden(containsPath(root, target) ? relative(root, target) : target);
+  assertLocalPathAccessible(home, root, target, canonical(target));
   return target;
 }
 
-function localReadPath(root: string, path: string, limitSize = true) {
-  const target = checkLocalInput(root, path);
+function localReadPath(
+  home: string,
+  root: string,
+  path: string,
+  limitSize = true,
+) {
+  const target = checkLocalInput(home, root, path);
   const info = lstatSync(target, { throwIfNoEntry: false });
-  ensure(
-    !info ||
-      (!info.isSymbolicLink() &&
-        (info.isDirectory() ||
-          (info.isFile() &&
-            info.nlink === 1 &&
-            (!limitSize || info.size <= HOST_LIMITS.fileBytes)))),
-    "Path does not exist or its type is not allowed",
-    403,
-  );
+  if (!info) return target;
+  ensure(!info.isSymbolicLink(), `Symbolic links are not accessible: ${path}`, 403);
+  if (!info.isDirectory()) {
+    ensure(
+      info.isFile() && info.nlink === 1,
+      `Only regular files without hard links are supported: ${path}`,
+      403,
+    );
+    ensure(
+      !limitSize || info.size <= HOST_LIMITS.fileBytes,
+      `File exceeds the ${HOST_LIMITS.fileBytes}-byte limit: ${path}`,
+      403,
+    );
+  }
   return target;
 }
 
-function localWritePath(root: string, path: string) {
-  const target = checkLocalInput(root, path);
-  ensure(
-    containsPath(root, target),
-    "Only files inside the active workspace may be modified",
-    403,
-  );
-  ensure(
-    containsPath(canonical(root), canonical(target)),
-    "Only files inside the active workspace may be modified",
-    403,
-  );
+function localWritePath(home: string, root: string, path: string) {
+  const target = checkLocalInput(home, root, path);
   const info = lstatSync(target, { throwIfNoEntry: false });
-  ensure(
-    !info || (!info.isSymbolicLink() && info.nlink === 1),
-    "Path does not exist or its type is not allowed",
-    403,
-  );
+  if (info) {
+    ensure(!info.isSymbolicLink(), `Symbolic links cannot be modified: ${path}`, 403);
+    ensure(
+      info.isFile() && info.nlink === 1,
+      `Only regular files without hard links can be modified: ${path}`,
+      403,
+    );
+  }
   return target;
 }
 
@@ -135,7 +139,7 @@ function createLocalWorkspaceEnv(
   const overrides: Partial<ExecutionEnv> = {
     async exists(path, context) {
       try {
-        checkLocalInput(root, path);
+        checkLocalInput(store.home, root, path);
       } catch (error) {
         return err(
           new FileError(
@@ -148,35 +152,35 @@ function createLocalWorkspaceEnv(
       return base.exists(path, context);
     },
     async readTextFile(path, context) {
-      localReadPath(root, path);
+      localReadPath(store.home, root, path);
       return base.readTextFile(path, context);
     },
     async openBinaryReader(path, options, context) {
-      localReadPath(root, path, false);
+      localReadPath(store.home, root, path, false);
       return base.openBinaryReader(path, options, context);
     },
     async readBinaryFile(path, context) {
-      localReadPath(root, path);
+      localReadPath(store.home, root, path);
       return base.readBinaryFile(path, context);
     },
     async openTextLineReader(path, context) {
-      localReadPath(root, path, false);
+      localReadPath(store.home, root, path, false);
       return base.openTextLineReader(path, context);
     },
     async readTextLines(path, options, context) {
-      localReadPath(root, path, false);
+      localReadPath(store.home, root, path, false);
       return base.readTextLines(path, options, context);
     },
     async fileInfo(path, context) {
-      localReadPath(root, path, false);
+      localReadPath(store.home, root, path, false);
       return base.fileInfo(path, context);
     },
     async appendFile(path, content, context) {
-      localWritePath(root, path);
+      localWritePath(store.home, root, path);
       return base.appendFile(path, content, context);
     },
     async truncateFile(path, size, context) {
-      localWritePath(root, path);
+      localWritePath(store.home, root, path);
       return base.truncateFile(path, size, context);
     },
     async writeFile(
@@ -184,7 +188,7 @@ function createLocalWorkspaceEnv(
       content: string | Uint8Array,
       ctx: Context,
     ): Promise<Result<void, FileError>> {
-      const target = localWritePath(root, path);
+      const target = localWritePath(store.home, root, path);
       const newBytes =
         typeof content === "string"
           ? Buffer.byteLength(content)
@@ -195,7 +199,7 @@ function createLocalWorkspaceEnv(
         "File is too large or contains binary data",
       );
       const write = () => base.writeFile(path, content, ctx);
-      if (!enforcedQuota) return write();
+      if (!enforcedQuota || !containsPath(root, target)) return write();
       return withQuotaLock(workspace.root, async () => {
         let previousBytes = 0;
         try {

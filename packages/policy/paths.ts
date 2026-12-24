@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
 import { ensure } from "../storage/index.ts";
+import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
   invalidPathCharacters,
   sensitivePath,
@@ -81,6 +82,51 @@ export function checkLocalAbsolute(path: string): string {
     403,
   );
   return path;
+}
+
+export function localSystemDirectories(root: string): string[] {
+  const candidates =
+    process.platform === "win32"
+      ? [process.env.SystemRoot ?? process.env.windir]
+      : ["/etc", "/proc", "/sys", "/dev", "/root"];
+  const home = canonical(homedir());
+  const realRoot = canonical(root);
+  return candidates.filter((dir): dir is string => {
+    if (!dir) return false;
+    const realDir = canonical(dir);
+    return realDir !== home && !containsPath(realDir, realRoot);
+  });
+}
+
+export function assertLocalPathAccessible(
+  home: string,
+  root: string,
+  target: string,
+  real: string,
+) {
+  ensure(
+    !credentialPath(target) && !credentialPath(real),
+    `Credentials are not accessible: ${target}`,
+    403,
+  );
+  ensure(
+    !containsPath(canonical(home), real) || containsPath(canonical(root), real),
+    `Private assistant data is not accessible: ${target}`,
+    403,
+  );
+  ensure(
+    !localSystemDirectories(root).some((dir) =>
+      containsPath(canonical(dir), real),
+    ),
+    `System files are not accessible: ${target}`,
+    403,
+  );
+  if (containsPath(root, target))
+    ensure(
+      containsPath(canonical(root), real),
+      `Symbolic link escapes the active workspace: ${target}`,
+      403,
+    );
 }
 
 export function checkSshFolder(folder: string) {

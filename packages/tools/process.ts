@@ -15,14 +15,14 @@ import type { RunContext } from "../contracts/run.ts";
 const command = z.string().trim().min(1).max(16000);
 const timeout = z.number().int().min(1).max(300).default(60);
 
-function report(id: string, job: HostJob) {
-  const output = job.state.output;
+function report(id: string, job: HostJob, warnings?: string[]) {
   return {
     id,
     status: job.state.status,
     exitCode: job.state.exitCode,
-    output: output.slice(-14000),
-    truncated: job.state.truncated || output.length > 14000,
+    truncated: job.state.truncated,
+    ...(warnings?.length ? { warnings } : {}),
+    output: job.state.output,
   };
 }
 
@@ -95,14 +95,18 @@ export function processTools(
         "At most four processes can run at once",
       );
       ensureRevokeListener();
-      const finish = grant.effect === "read" ? undefined : track?.();
+      const warnings: string[] = [];
+      const finish =
+        grant.effect === "read"
+          ? undefined
+          : track?.(undefined, (items) => warnings.push(...items));
       if (!a.background) {
         const callAbort = new AbortController();
         const onAbort = () => callAbort.abort();
         active.addEventListener("abort", onAbort, { once: true });
         if (active.aborted) callAbort.abort();
         foreground.add(callAbort);
-        let completed = false;
+        let finished = false;
         try {
           const env = createWorkspaceEnv(work.s, workspace, host, root);
           const result = await runPiShell(
@@ -111,10 +115,14 @@ export function processTools(
             env,
             callAbort.signal,
           );
-          completed = true;
-          return attachGuide
-            ? attachGuide(result, a.command, active)
+          finished = true;
+          finish?.(true);
+          const withWarnings = warnings.length
+            ? { ...result, warnings }
             : result;
+          return attachGuide
+            ? attachGuide(withWarnings, a.command, active)
+            : withWarnings;
         } catch (error) {
           const isAbort =
             (error instanceof ExecutionError && error.code === "aborted") ||
@@ -123,15 +131,16 @@ export function processTools(
             return {
               status: "cancelled" as const,
               exitCode: null,
-              output: "",
               truncated: false,
+              ...(warnings.length ? { warnings } : {}),
+              output: "",
             };
           }
           throw error;
         } finally {
           foreground.delete(callAbort);
           active.removeEventListener("abort", onAbort);
-          finish?.(completed);
+          if (!finished) finish?.(false);
         }
       }
       const id = uid("process");
@@ -150,7 +159,7 @@ export function processTools(
       }
       if (finish) job.done = job.done.finally(finish);
       jobs.set(id, job);
-      return report(id, job);
+      return report(id, job, warnings);
     },
     { approval: "请求运行命令" },
   );

@@ -177,12 +177,27 @@ function workspaceBoundary(
         route: { type: "open_work", projectId: owner.id },
       };
     if (inWorkspace(run, target.value, intent.namespace)) return;
+    if (run.workspace?.isolated)
+      return {
+        verdict: "deny",
+        code: "workspace_boundary",
+        message: "Isolated work may only modify files inside its own copy",
+      };
+    if (run.mode === "plan")
+      return {
+        verdict: "deny",
+        code: "read_only_mode",
+        message: "Only reading and queries are allowed",
+      };
+    if (run.authority !== "owner")
+      return {
+        verdict: "deny",
+        code: "workspace_boundary",
+        message: "Only files inside the active workspace may be modified",
+      };
     return {
-      verdict: "deny",
-      code: "workspace_boundary",
-      message: run.workspace?.isolated
-        ? "Isolated work may only modify files inside its own copy"
-        : "Only files inside the active workspace may be modified",
+      verdict: "ask",
+      title: intent.approval || "修改工作区外文件",
     };
   }
   return;

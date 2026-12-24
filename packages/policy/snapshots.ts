@@ -43,25 +43,53 @@ function snapshotPath(root: string, path: string) {
   return file;
 }
 
+type ReadResult = Version | { skip: string };
+
 // Ignored folders and credential paths are excluded from capture and restore.
-// File type, link and size failures propagate to the caller.
-function readFile(root: string, path: string) {
+// In strict mode (restore/rewind), file type, link and size failures throw with path details.
+// In non-strict mode (capture for tracking), violations return a skip warning so writes proceed.
+function inspectFile(
+  root: string,
+  path: string,
+  strict: true,
+): Version | undefined;
+function inspectFile(
+  root: string,
+  path: string,
+  strict: false,
+): ReadResult | undefined;
+function inspectFile(
+  root: string,
+  path: string,
+  strict: boolean,
+): ReadResult | undefined {
   const file = snapshotPath(root, path);
   const info = lstatSync(file, { throwIfNoEntry: false });
   if (!info) return;
-  ensure(
-    info.isFile() &&
-      info.nlink === 1 &&
-      info.size <= SNAPSHOT_LIMITS.fileBytes,
-    "Check the file size and type",
-    409,
-  );
+  if (!info.isFile() || info.nlink !== 1) {
+    const message = strict
+      ? `Cannot snapshot ${path}: only regular files without hard links are supported`
+      : `Skipped ${path}: only regular files without hard links can be snapshotted`;
+    if (strict) ensure(false, message, 409);
+    return { skip: message };
+  }
+  if (info.size > SNAPSHOT_LIMITS.fileBytes) {
+    const message = strict
+      ? `Cannot snapshot ${path}: file size (${info.size} bytes) exceeds the ${SNAPSHOT_LIMITS.fileBytes}-byte snapshot limit`
+      : `Skipped ${path} (${info.size} bytes): exceeds ${SNAPSHOT_LIMITS.fileBytes}-byte snapshot limit`;
+    if (strict) ensure(false, message, 409);
+    return { skip: message };
+  }
   const data = readFileSync(file);
   return {
     mode: info.mode & 0o777,
     hash: digest([info.mode & 0o777, digest(data)]),
     data: data.toString("base64"),
   };
+}
+
+function readFile(root: string, path: string) {
+  return inspectFile(root, path, true);
 }
 
 function boundOwners(s: Store, namespace?: string) {
@@ -80,27 +108,42 @@ function capture(
   s: Store,
   workspace: WorkspaceRef,
   only?: string,
-) {
+  { strict = false }: { strict?: boolean } = {},
+): { files: Map<string, Version>; skipped: string[] } {
   const root = workspace.root;
   const versions = new Map<string, Version>();
+  const skipped: string[] = [];
   const owners = boundOwners(s, workspace.namespace);
   const owner = (path: string) => owners.find((project) => containsPath(String(project.directory), path));
   let size = 0;
+  let limitReached = false;
   function visit(path: string) {
-    if (credentialPath(path)) return;
-    const version = readFile(root, path);
+    if (limitReached || credentialPath(path)) return;
+    const version = strict
+      ? inspectFile(root, path, true)
+      : inspectFile(root, path, false);
     if (!version) return;
+    if ("skip" in version) {
+      skipped.push(version.skip);
+      return;
+    }
+    if (
+      size + version.data.length > SNAPSHOT_LIMITS.totalBase64Bytes ||
+      versions.size >= SNAPSHOT_LIMITS.files
+    ) {
+      const message = `Directory exceeds the snapshot limit (${SNAPSHOT_LIMITS.files} files, ${SNAPSHOT_LIMITS.totalBase64Bytes} bytes); narrow the project scope`;
+      if (strict) ensure(false, message, 413);
+      if (!limitReached) skipped.push(message);
+      limitReached = true;
+      return;
+    }
     size += version.data.length;
-    ensure(
-      size <= SNAPSHOT_LIMITS.totalBase64Bytes &&
-        versions.size < SNAPSHOT_LIMITS.files,
-      "Directory exceeds the snapshot limit; narrow the project scope",
-      413,
-    );
     versions.set(path, version);
   }
   function walk(dir: string) {
+    if (limitReached) return;
     for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (limitReached) return;
       if (ignored[file.name] || credentialPath(file.name)) continue;
       const path = join(dir, file.name);
       if (file.isDirectory()) {
@@ -110,7 +153,7 @@ function capture(
   }
   if (only) visit(only);
   else walk(root);
-  return versions;
+  return { files: versions, skipped };
 }
 
 function diff(before: Map<string, Version>, after: Map<string, Version>) {
@@ -216,7 +259,7 @@ export function checkpoint(s: Store, conversationId: string, project: Item) {
   const grant = workspaceRef(workspaceRow);
   ensure(!grant.ssh, "Select a connected local directory");
   new Workspaces(s).verify(grant);
-  const files = [...capture(s, grant)];
+  const files = [...capture(s, grant, undefined, { strict: true }).files];
   return s.put("snapshot", {
     conversationId,
     projectId: project.id,
@@ -237,7 +280,7 @@ export function restore(s: Store, row: Item) {
   const workspace = new Workspaces(s).require(String(row.workspaceId ?? row.grant?.id));
   ensure(!workspace.ssh, "Select a connected local directory");
   new Workspaces(s).verify(workspace);
-  const current = capture(s, workspace);
+  const current = capture(s, workspace, undefined, { strict: true }).files;
   const changes = diff(new Map(row.files), current);
   const backup = s.put("snapshot", {
     conversationId: row.conversationId,
@@ -272,7 +315,10 @@ function synchronize(target: Observation, source: Observation) {
 }
 
 type Finish = (completed?: boolean) => void;
-export type Track = (path?: string) => Finish | undefined;
+export type Track = (
+  path?: string,
+  onWarning?: (warnings: string[]) => void,
+) => Finish | undefined;
 
 export function fileTracker(
   s: Store,
@@ -291,19 +337,33 @@ export function fileTracker(
   const running = active.get(s) ?? new Set<Observation>();
   active.set(s, running);
   if (!source || grant.ssh) return () => undefined;
-  return (path) => {
+  return (path, onWarning) => {
     if (path && (excluded(path) || credentialPath(path))) return;
+    const reported = new Set<string>();
+    const emitWarnings = (warnings: string[]) => {
+      if (!onWarning || !warnings.length) return;
+      const fresh = warnings.filter((warning) => !reported.has(warning));
+      if (!fresh.length) return;
+      for (const warning of fresh) reported.add(warning);
+      onWarning(fresh);
+    };
     const observation: Observation = { scope, path, files: new Map() };
     const covered = [...running].some(
       (other) =>
         other.scope === scope && (!other.path || other.path === path),
     );
-    if (!covered) observation.files = capture(s, grant, path);
+    if (!covered) {
+      const captured = capture(s, grant, path, { strict: false });
+      observation.files = captured.files;
+      emitWarnings(captured.skipped);
+    }
     for (const other of running) synchronize(observation, other);
     running.add(observation);
     return (completed = true) => {
       if (!running.delete(observation) || !completed) return;
-      const files = capture(s, grant, path);
+      const captured = capture(s, grant, path, { strict: false });
+      emitWarnings(captured.skipped);
+      const files = captured.files;
       const changes = diff(observation.files, files);
       if (changes.length)
         s.put("fileChange", {

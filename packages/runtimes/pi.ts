@@ -24,7 +24,6 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ensure } from "../storage/index.ts";
-import { resultLimit } from "../tools/pages.ts";
 import { webPolicy } from "../tools/web.ts";
 import { renderTurn, systemPrompt } from "./prompt.ts";
 import { replay, assistantText } from "./transcript.ts";
@@ -231,17 +230,42 @@ function toolsFor(req: Request) {
               };
             }
             const json = JSON.stringify(data) ?? "null";
-            const text =
-              json.length <= resultLimit
-                ? json
-                : JSON.stringify({
-                    truncated: true,
-                    preview: json.slice(0, 12000),
-                    hint: "Result truncated; narrow the query or filter the results in code",
-                  });
+            const diagnostics: Array<{
+              severity: "info" | "warn";
+              code: string;
+              message: string;
+            }> = [];
+            if (data && typeof data === "object" && !Array.isArray(data)) {
+              const record = data as Record<string, unknown>;
+              if (typeof record.note === "string" && record.note)
+                diagnostics.push({
+                  severity: "info",
+                  code: "note",
+                  message: record.note,
+                });
+              if (
+                typeof record.fullOutputPath === "string" &&
+                record.fullOutputPath
+              )
+                diagnostics.push({
+                  severity: "info",
+                  code: "full_output",
+                  message: `Full output: ${record.fullOutputPath}`,
+                });
+              if (Array.isArray(record.warnings)) {
+                for (const warning of record.warnings)
+                  if (typeof warning === "string" && warning)
+                    diagnostics.push({
+                      severity: "warn",
+                      code: "warning",
+                      message: warning,
+                    });
+              }
+            }
             return {
-              output: [{ type: "text", text }],
+              output: [{ type: "text", text: json }],
               structuredOutput: JSON.parse(json),
+              ...(diagnostics.length ? { diagnostics } : {}),
               control: { addTools: listed().map((item) => item.name) },
             };
           } catch (error) {
@@ -292,7 +316,9 @@ export async function runPi(runtime: Runtimes, req: Request) {
   const thinkingLevel = levels.find((level) => level === req.selection?.effort);
   ensure(
     !req.selection?.effort || thinkingLevel,
-    "The current model does not support this reasoning effort",
+    levels.length
+      ? `The current model does not support reasoning effort "${req.selection?.effort}"; supported levels: ${levels.join(", ")}`
+      : "The current model does not support reasoning effort",
   );
   const key = runtime.key(name);
   ensure(key, "Configure the model API key in settings");

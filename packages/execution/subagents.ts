@@ -177,8 +177,32 @@ export class Subagents {
       this.modelCarrier,
     );
     const model = resolved.model || undefined;
-    const effort = resolved.effort || undefined;
+    let effort = resolved.effort || undefined;
     const backend = selectModel(resolved.backend, model);
+    if (backend.startsWith("pi/")) {
+      let levels: string[];
+      try {
+        ({ levels } = this.work.runtime.piModel(backend));
+      } catch (error) {
+        if (request.model !== undefined) {
+          throw new Problem(
+            `Model "${backend}" is not registered; omit model to reuse the current session's model or choose an available model`,
+          );
+        }
+        throw error;
+      }
+      if (effort && !levels.includes(effort)) {
+        if (request.effort !== undefined) {
+          ensure(
+            false,
+            levels.length
+              ? `Model "${backend}" does not support reasoning effort "${effort}"; supported levels: ${levels.join(", ")}`
+              : `Model "${backend}" does not support reasoning effort`,
+          );
+        }
+        effort = undefined;
+      }
+    }
     const limits = availableBudget(s, [
       this.parent.taskId,
       this.parent.parentRunId,

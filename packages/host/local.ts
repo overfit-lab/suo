@@ -31,6 +31,23 @@ import { containsPath, inspectDirectory } from "../workspaces/paths.ts";
 
 type PathKind = "file" | "directory" | "write";
 
+function assertStatKind(
+  stat: ReturnType<typeof lstatSync>,
+  rel: string,
+  kind: PathKind,
+) {
+  ensure(stat, `Path does not exist: ${rel}`, 404);
+  ensure(!stat.isSymbolicLink(), `Symbolic links are not accessible: ${rel}`, 403);
+  if (kind === "directory")
+    ensure(stat.isDirectory(), `Path is not a directory: ${rel}`, 400);
+  else
+    ensure(
+      stat.isFile() && stat.nlink === 1,
+      `Only regular files without hard links are supported: ${rel}`,
+      403,
+    );
+}
+
 function checkedLocalPath(
   root: string,
   rel: string,
@@ -41,40 +58,21 @@ function checkedLocalPath(
   if (explicitLocalPath(rel)) {
     checkLocalAbsolute(target);
     if (kind === "write") {
-      ensure(
-        target !== root && containsPath(root, target),
-        "Only files inside the active workspace may be modified",
-        403,
-      );
+      ensure(target !== root, "Cannot overwrite the workspace root directory", 403);
       const stat = lstatSync(target, { throwIfNoEntry: false });
-      if (stat)
-        ensure(
-          !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1,
-          "Path does not exist or its type is not allowed",
-          403,
-        );
+      if (stat) assertStatKind(stat, rel, kind);
       else if (create) mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       return target;
     }
     const stat = lstatSync(target, { throwIfNoEntry: false });
-    ensure(
-      stat && !stat.isSymbolicLink(),
-      "Path does not exist or its type is not allowed",
-      403,
-    );
-    if (kind === "directory") ensure(stat.isDirectory(), "Path does not exist or its type is not allowed", 403);
-    else ensure(stat.isFile() && stat.nlink === 1, "Path does not exist or its type is not allowed", 403);
+    assertStatKind(stat, rel, kind);
     return target;
   }
   const parts = checkLocalRelative(rel);
   if (!parts.length) {
     const stat = lstatSync(root, { throwIfNoEntry: false });
-    ensure(
-      stat && !stat.isSymbolicLink() && stat.isDirectory(),
-      "Path does not exist or its type is not allowed",
-      403,
-    );
-    ensure(kind !== "file", "Path does not exist or its type is not allowed", 403);
+    assertStatKind(stat, rel, "directory");
+    ensure(kind !== "file", `Path is a directory, not a file: ${rel}`, 400);
     return root;
   }
   let current = root;
@@ -83,26 +81,18 @@ function checkedLocalPath(
     const last = index === parts.length - 1;
     const stat = lstatSync(current, { throwIfNoEntry: false });
     if (!stat) {
-      ensure(create, "Path does not exist or its type is not allowed", 403);
+      ensure(create, `Path does not exist: ${rel}`, 404);
       if (last) return current;
       mkdirSync(current, { mode: 0o700 });
       continue;
     }
     ensure(
       !stat.isSymbolicLink(),
-      "Path does not exist or its type is not allowed",
+      `Symbolic links are not accessible: ${rel}`,
       403,
     );
-    if (last) {
-      if (kind === "directory")
-        ensure(stat.isDirectory(), "Path does not exist or its type is not allowed", 403);
-      else
-        ensure(
-          stat.isFile() && stat.nlink === 1,
-          "Path does not exist or its type is not allowed",
-          403,
-        );
-    } else ensure(stat.isDirectory(), "Path does not exist or its type is not allowed", 403);
+    if (last) assertStatKind(stat, rel, kind);
+    else ensure(stat.isDirectory(), `Parent path is not a directory: ${rel}`, 400);
   }
   return current;
 }
