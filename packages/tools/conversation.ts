@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { saveEntry, removeEntry, recordOutcome } from "../scheduler/entries.ts";
 import { repeats, scheduleKinds } from "../contracts/calendar.ts";
 import { forkSelection } from "../contracts/conversation.ts";
@@ -33,7 +34,7 @@ export function conversationTools(
   own: (id: string, kind: string) => Item,
 ) {
   const { s, conversations } = work;
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   const conversation = s.need(conversationId, "conversation");
   const writable = run.capability.writeIdentity && run.authority !== "other";
 

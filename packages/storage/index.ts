@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { DatabaseSync } from "node:sqlite";
 import { installTimeline } from "./timeline.ts";
 import { join } from "node:path";
@@ -417,7 +418,7 @@ export class Store {
         lastSeq: seq,
         preview: text.slice(0, 96),
         activity: now,
-        ...(role === "user" && !conversation.named && conversationId !== "main"
+        ...(role === "user" && !conversation.named && conversationId !== mainConversationId
           ? {
               title: text.slice(0, 24) || "附件",
               named: true,

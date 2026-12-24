@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { expireApproval } from "./expire.ts";
 import type { Life } from "../core/life.ts";
 import type { Item } from "../contracts/index.ts";
@@ -78,7 +79,7 @@ export function waitForOwner(
   canPersist?: () => boolean,
 ) {
   signal.throwIfAborted();
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   const a = work.approval(conversationId, "native", title, details ?? {});
   return new Promise<Item>((resolve) => {
     const done = () => {

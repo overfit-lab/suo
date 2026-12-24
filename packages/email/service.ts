@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import type {
   EmailConfigureInput,
   EmailStatus,
@@ -419,7 +420,7 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
             120,
           );
           const snippet = String(msg.snippet || "").slice(0, 500);
-          enqueue(this.#s, "main", {
+          enqueue(this.#s, mainConversationId, {
             kind: "email.message",
             id: String(msg.id),
             source: "email",

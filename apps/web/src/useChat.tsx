@@ -3,7 +3,6 @@ import { commandTarget, pendingRow, slashSuggestions } from "./messaging";
 import { confirmRevision, type Revision } from "./confirmRevision";
 import { assistantName } from "../../../packages/contracts/profile";
 import {
-  rewindPayload,
   type CommandResult,
   type DeliveryMode,
   type Feed,
@@ -44,11 +43,6 @@ export function useChat({
   });
   const [past, history] =
     useState<Pick<Feed, "historyRevision" | "messages">>();
-  const [editing, setEditing] = useState<{
-    id: string;
-    text: string;
-    tail: string;
-  }>();
   const [away, setAway] = useState(false);
   const [text, write] = useState<string>(() => getDraft(chat.id));
   const [uploaded, setUploaded] = useState<Item[]>([]);
@@ -226,8 +220,6 @@ export function useChat({
   ]);
 
   useEffect(() => {
-    if (feed && editing && !messages.some((msg) => msg.id === editing.id))
-      setEditing(undefined);
     if (
       feed &&
       reply &&
@@ -366,24 +358,12 @@ export function useChat({
           ? messages.find((m) => m.id === row.meta.replyTo) ||
             (await api<MessageDetail>("messages/" + row.meta.replyTo)).msg
           : undefined;
-      const rewind = rewindPayload(
+      const { through } = await api<RewindResult>(base + "/rewind", {
         mode,
-        {
-          messageId: row.id,
-          clientMessageId: crypto.randomUUID(),
-          lastMessageId: mode === "edit" ? (editing?.tail ?? tail.id) : tail.id,
-        },
-        editing?.text ?? row.text,
-      );
-      const { through, conversationId } = await api<RewindResult>(
-        base + "/rewind",
-        rewind,
-      );
-      if (conversationId !== chat.id) {
-        refresh();
-        go(conversationId);
-        return;
-      }
+        messageId: row.id,
+        clientMessageId: crypto.randomUUID(),
+        lastMessageId: tail.id,
+      });
       pendingApi.clear();
       if (restore) {
         change(row.text);
@@ -398,7 +378,6 @@ export function useChat({
         );
         quote(original);
       } else if (reply && reply.seq > through) quote(undefined);
-      setEditing(undefined);
       follow.current = true;
       position.current = 0;
       setAway(false);
@@ -438,8 +417,6 @@ export function useChat({
     target,
     error,
     history,
-    editing,
-    setEditing,
     away,
     setAway,
     text,

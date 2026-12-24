@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { Problem, ensure } from "../storage/index.ts";
 import type { Suo } from "./index.ts";
 import { ruleActions } from "./actions/rule.ts";
@@ -48,7 +49,7 @@ export async function action<T = any>(
     globalActionPrefixes.some((prefix) =>
       prefix.endsWith(".") ? op.startsWith(prefix) : op === prefix,
     )
-      ? "main"
+      ? mainConversationId
       : conversationId;
   const conversation = core.s.need(effective, "conversation");
   const id = typeof args.id === "string" ? args.id : "";

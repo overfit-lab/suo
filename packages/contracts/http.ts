@@ -110,13 +110,3 @@ export function conversationPatchPayload(
     ? { ...changes, expectedAgentRevision: row.agentRevision ?? 0 }
     : { ...changes, expectedRevision: row.revision };
 }
-
-export function rewindPayload(
-  mode: RewindRequest["mode"],
-  base: { messageId: string; clientMessageId: string; lastMessageId: string },
-  text = "",
-): RewindRequest {
-  return mode === "edit"
-    ? { ...base, mode, text }
-    : { ...base, mode };
-}

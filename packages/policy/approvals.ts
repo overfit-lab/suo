@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { actionScope, allowed, sign } from "./norms.ts";
 import { evaluatePolicy } from "./engine.ts";
 import { expireApproval } from "./expire.ts";
@@ -151,7 +152,7 @@ export async function checkAction(
     scope.program !== "ask";
   if (policy.external) {
     if (!externalAllowed)
-      checkApproval(this, run.conversationId ?? "main", "mcp", action);
+      checkApproval(this, run.conversationId ?? mainConversationId, "mcp", action);
     return {
       effect,
       workspace,
@@ -207,7 +208,7 @@ export async function checkAction(
     verify();
   }
   if (policy.approval)
-    checkApproval(this, run.conversationId ?? "main", "native", action);
+    checkApproval(this, run.conversationId ?? mainConversationId, "native", action);
   return { effect, workspace, scope };
 }
 

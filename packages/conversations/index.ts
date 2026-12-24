@@ -1,9 +1,7 @@
-import { rmSync, readFileSync, writeFileSync } from "node:fs";
-import { join, basename } from "node:path";
 import {
   conversationChanges,
   createConversation,
-  postMessage,
+  mainConversationId,
   type Item,
   type Message,
 } from "../contracts/index.ts";
@@ -13,15 +11,16 @@ import {
   permissionValues,
 } from "../contracts/permissions.ts";
 import { defaultProjectId } from "../contracts/project.ts";
-import { isTerminalTaskStatus } from "../contracts/tasks.ts";
-import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import type { Memory } from "../memory/index.ts";
 import type { Workspaces } from "../workspaces/index.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
 import { Store, ensure, uid } from "../storage/index.ts";
-import { resolveConversationModel } from "../context/modelSettings.ts";
 import { forkContext, forkPoint } from "./fork.ts";
+import { newConversationRecord } from "./record.ts";
+import { artifactPath, copyFile, readFile, saveFile } from "./files.ts";
+import { sendMessage } from "./messaging.ts";
+import { removeConversation } from "./removal.ts";
 import { context, reference } from "../context/assembly.ts";
 import { rewind, trimHistory } from "../context/history.ts";
 
@@ -61,48 +60,30 @@ export class Conversations {
       (project.workspaceId
         ? this.workspaces.get(String(project.workspaceId))
         : undefined) ?? this.workspaces.ensureShared(project);
-    const existing = this.s.get("main");
-    if (!existing) {
-      const main = this.s.put(
+    const existing = this.s.get(mainConversationId);
+    if (!existing)
+      return this.s.put(
         "conversation",
-        {
+        newConversationRecord({
           title: "主对话",
           named: true,
           projectId: defaultProjectId,
           workspaceMode: "shared",
           workspaceId: workspace.id,
-          visibility: "private",
           permission: defaultPermission,
-          archived: false,
-          pinned: false,
-          lastSeq: 0,
-          read: 0,
-          preview: "",
-          activity: Date.now(),
-          historyRevision: 0,
-          agentRevision: 0,
-        },
-        "main",
+        }),
+        mainConversationId,
       );
-      this.s.patchQuiet(defaultProjectId, { conversationId: "main" });
-      return main;
-    }
-    const corrected = {
+    if (
+      existing.projectId === defaultProjectId &&
+      existing.workspaceId === workspace.id
+    )
+      return existing;
+    return this.s.patchQuiet(mainConversationId, {
       projectId: defaultProjectId,
       workspaceMode: "shared",
       workspaceId: workspace.id,
-    };
-    if (
-      existing.projectId !== defaultProjectId ||
-      existing.workspaceId !== workspace.id
-    ) {
-      const updated = this.s.patchQuiet("main", corrected);
-      this.s.patchQuiet(defaultProjectId, { conversationId: "main" });
-      return updated;
-    }
-    if (project.conversationId !== "main")
-      this.s.patchQuiet(defaultProjectId, { conversationId: "main" });
-    return existing;
+    });
   }
 
   new(input: unknown, by = "owner"): Item {
@@ -140,30 +121,21 @@ export class Conversations {
       const workspace = opts.workspaceMode === "isolated" ? undefined : shared;
       const conversation = this.s.put(
         "conversation",
-        {
+        newConversationRecord({
           title: opts.title || (source ? `分叉 · ${source.title}` : "新对话"),
           named: !!opts.title,
           projectId: project.id,
           workspaceMode: opts.workspaceMode,
           workspaceId: workspace?.id,
           parentId: source?.id,
-          visibility: "private",
           permission: source?.permission ?? defaultPermission,
-          archived: false,
-          pinned: false,
-          lastSeq: 0,
-          read: 0,
-          preview: "",
-          activity: Date.now(),
-          historyRevision: 0,
-          agentRevision: 0,
-          ...(opts.backend ? { backend: opts.backend } : {}),
+          backend: opts.backend,
           forkPoint:
             source && opts.forkFrom
               ? forkPoint(this.s, source, opts.forkFrom)
               : undefined,
           by,
-        },
+        }),
         id,
       );
       if (opts.workspaceMode === "isolated") {
@@ -207,7 +179,7 @@ export class Conversations {
     if ("model" in changes && changes.model !== conversation.model)
       changes.effort ??= null;
     ensure(
-      !(id === "main" && changes.archived),
+      !(id === mainConversationId && changes.archived),
       "The main conversation cannot be archived",
     );
     const scopeChanged =
@@ -229,58 +201,6 @@ export class Conversations {
     return updated;
   }
 
-  remove(id: string, rev?: number) {
-    const conversation = this.s.need(id, "conversation");
-    ensure(id !== "main", "This conversation cannot be deleted", 409);
-    ensure(!rev || rev === conversation.revision, "Item changed", 409);
-    ensure(
-      !this.s
-        .all("task", id)
-        .some((task) => !isTerminalTaskStatus(String(task.status))) &&
-        !this.s
-          .all("run", id)
-          .some((run) => ["queued", "running"].includes(String(run.status))) &&
-        !this.s.byStatus("compaction", "running", id).length &&
-        !this.s
-          .all("approval", id)
-          .some((approval) => approval.status === "pending") &&
-        !this.s
-          .all("operation", id)
-          .some((operation) => operation.status === "running") &&
-        ![...this.s.queue(), ...this.s.queue("running")].some(
-          (message) => message.conversationId === id,
-        ),
-      "There are unfinished tasks, approvals, operations or messages",
-      409,
-    );
-    const files = this.s.all("file", id);
-    const taskIds = this.s.all("task", id).map((task) => task.id);
-    const runIds = this.s.all("run", id).map((run) => run.id);
-    this.s.tx(() => {
-      for (const row of this.s.all("conversation")) {
-        if (row.parentId === id) {
-          invalidateSessions(this.s, row.id);
-          this.s.patch(row.id, {
-            parentId: null,
-            forkPoint: null,
-          });
-        }
-      }
-      if (conversation.workspaceId && conversation.workspaceMode === "isolated")
-        this.workspaces.release(conversation.workspaceId);
-      invalidateSessions(this.s, id);
-      this.s.db.prepare("DELETE FROM messages WHERE conversation=?").run(id);
-      this.s.db.prepare("DELETE FROM items WHERE conversation=?").run(id);
-      this.s.emit("conversation.deleted", id, id);
-    });
-    this.memory.removeConversation(id);
-    for (const taskId of taskIds)
-      finalizeOwnerWorkspaces(this, { type: "task", id: taskId });
-    for (const runId of runIds)
-      finalizeOwnerWorkspaces(this, { type: "run", id: runId });
-    for (const file of files) rmSync(this.path(file.id), { force: true });
-  }
-
   seed(id: string) {
     return forkContext(this.s, this.s.need(id, "conversation"));
   }
@@ -291,140 +211,12 @@ export class Conversations {
     return this.workspaces.require(String(conversation.workspaceId));
   }
 
-  path(id: string) {
-    return join(this.s.home, "artifacts", id);
-  }
-
-  file(conversationId: string, name: string, bytes: Buffer, generated = false) {
-    this.s.need(conversationId, "conversation");
-    ensure(
-      bytes.length <= 20 * 1024 * 1024,
-      "A single attachment cannot exceed 20 MiB",
-    );
-    const id = uid("file");
-    writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" });
-    return this.s.put(
-      "file",
-      {
-        conversationId,
-        title:
-          basename(name)
-            .replace(/[\x00-\x1f]/g, "")
-            .slice(0, 128) || "附件",
-        size: bytes.length,
-        generated,
-      },
-      id,
-    );
-  }
-
-  copyFile(id: string, from: string, to: string) {
-    const file = this.s.need(id, "file");
-    ensure(
-      file.conversationId === from,
-      "Attachment does not belong to this conversation",
-      403,
-    );
-    return this.file(
-      to,
-      file.title,
-      readFileSync(this.path(id)),
-      file.generated,
-    ).id;
-  }
-
-  readFile(id: string, conversationId: string) {
-    const file = this.s.need(id, "file");
-    ensure(
-      file.conversationId === conversationId,
-      "File does not belong to this conversation",
-      403,
-    );
-    ensure(
-      file.size <= 2 * 1024 * 1024,
-      "File is too large; split it into parts first",
-    );
-    return readFileSync(this.path(id), "utf8");
-  }
-
-  send(
-    id: string,
-    input: unknown,
-    source = "web",
-    origin?: {
-      cause: string;
-      correlationId?: string;
-      agent?: string;
-      model?: string;
-      effort?: string;
-      taskId?: string;
-      runId?: string;
-    },
-  ) {
-    const body = postMessage.parse(input);
-    return this.s.once("msg:" + id + ":" + body.clientMessageId, body, () => {
-      const conversation = this.s.need(id, "conversation");
-      ensure(
-        !conversation.archived,
-        "Restore the archived conversation first",
-        409,
-      );
-      ensure(
-        body.historyRevision === undefined ||
-          body.historyRevision === (conversation.historyRevision || 0),
-        "Conversation was rewound; check the context before sending",
-        409,
-      );
-      const quote = body.replyTo ? this.s.msg(body.replyTo) : null;
-      ensure(
-        !quote || quote.conversationId === id,
-        "Quote does not belong to this conversation",
-      );
-      for (const file of body.attachmentIds)
-        ensure(
-          this.s.need(file, "file").conversationId === id,
-          "Attachment does not belong to this conversation",
-        );
-      const target = resolveConversationModel(
-        this.s.prefs(),
-        conversation,
-        origin?.agent,
-      );
-      const parentId = conversation.parentId;
-      const parent =
-        source === "delegate" && parentId ? this.s.get(parentId) : undefined;
-      const message = this.s.add(
-        id,
-        "user",
-        body.text,
-        {
-          target: {
-            ...target,
-            model: origin?.model ?? target.model,
-            effort: origin?.effort ?? target.effort,
-          },
-          returnTo: parent && {
-            id: parent.id,
-            historyRevision: parent.historyRevision,
-            permission: parent.permission,
-          },
-          files: body.attachmentIds,
-          replyTo: body.replyTo,
-          clientMessageId: body.clientMessageId,
-          ...origin,
-        },
-        source,
-        "queued",
-      );
-      return {
-        messageId: message.id,
-        seq: message.seq,
-        conversationId: id,
-        eventCursor: this.s.cursor(),
-      };
-    });
-  }
-
+  path = artifactPath;
+  file = saveFile;
+  copyFile = copyFile;
+  readFile = readFile;
+  remove = removeConversation;
+  send = sendMessage;
   reference = reference;
   context = context;
   rewind = rewind;

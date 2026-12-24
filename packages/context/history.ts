@@ -11,7 +11,7 @@ import {
   type Item,
   type Message,
 } from "../contracts/index.ts";
-import { ensure, uid, type Store } from "../storage/index.ts";
+import { ensure, type Store } from "../storage/index.ts";
 import { bindingKey } from "../runtimes/conversationSession.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { timelineEnd } from "./timeline.ts";
@@ -82,54 +82,27 @@ export function rewind(this: Conversations, id: string, input: unknown) {
       "请选择清空上下文之后的消息",
       409,
     );
-    if (body.mode !== "rewind") {
+    if (body.mode === "retry") {
       const run = selected.meta.runId ? s.get(selected.meta.runId) : undefined;
-      if (
-        body.mode === "retry" &&
-        ["failed", "interrupted"].includes(anchor.status) &&
-        (run?.delivery === "unsent" || (!run && anchor.status === "failed"))
-      ) {
-        s.updateMessage(anchor.id, "queued");
-        return {
-          conversationId: id,
-          through: conversation.lastSeq,
-          historyRevision: conversation.historyRevision,
-          messageId: anchor.id,
-        };
-      }
       ensure(
-        body.mode === "edit" ||
-          (run?.delivery !== "unknown" &&
-            (anchor.status !== "interrupted" || !!run)),
+        run?.delivery !== "unknown" &&
+          (anchor.status !== "interrupted" || !!run),
         "请先核实上一次请求的执行结果",
         409,
       );
-      const fork = this.new({
-        forkFrom: {
-          conversationId: id,
-          throughSeq:
-            through > (conversation.contextStart ?? 0) ? through : undefined,
-        },
-        workspaceMode: conversation.workspaceMode,
-        backend: conversation.backend || undefined,
-      });
-      this.change(fork.id, {
-        model: conversation.model ?? null,
-        effort: conversation.effort ?? null,
-        permission: conversation.permission,
-      });
-      const replacement = this.send(fork.id, {
-        clientMessageId: uid(),
-        text: body.mode === "edit" ? body.text : anchor.text,
-        attachmentIds: (anchor.meta.files ?? []).map((file: string) =>
-          this.copyFile(file, id, fork.id),
-        ),
-      });
+      ensure(
+        ["failed", "interrupted"].includes(anchor.status) &&
+          (run?.delivery === "unsent" ||
+            (!run && anchor.status === "failed")),
+        "仅未送达的提问可以直接重发，其余请回退到提问后修改再发送",
+        409,
+      );
+      s.updateMessage(anchor.id, "queued");
       return {
-        conversationId: fork.id,
-        through,
-        historyRevision: fork.historyRevision,
-        messageId: replacement.messageId,
+        conversationId: id,
+        through: conversation.lastSeq,
+        historyRevision: conversation.historyRevision,
+        messageId: anchor.id,
       };
     }
     ensure(through < conversation.lastSeq, "已在对话末尾");

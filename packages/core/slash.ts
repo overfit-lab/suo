@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { defaultProject } from "../projects/index.ts";
 import {
   permissions,
@@ -227,7 +228,7 @@ export async function slash(
       if (!confirmed)
         return { confirm: true, text: `删除「${row.title}」及对话记录？` };
       core.conversations.remove(row.id);
-      return result("已删除", "main");
+      return result("已删除", mainConversationId);
     }
     const changes: Record<string, unknown> = {
       rename: { title: rest.join(" ") },
@@ -239,7 +240,7 @@ export async function slash(
     core.conversations.change(row.id, changes[verb] as Record<string, unknown>);
     return result(
       "已更新",
-      verb === "archive" && conversationId === row.id ? "main" : undefined,
+      verb === "archive" && conversationId === row.id ? mainConversationId : undefined,
     );
   }
   if (cmd === "/project default") {

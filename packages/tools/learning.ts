@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { preview } from "../behavior/replay.ts";
 import { treeEdit } from "../contracts/tree.ts";
 import { validateSkills } from "../behavior/skillNodes.ts";
@@ -30,7 +31,7 @@ export function learningTools(
   expose: Expose,
 ) {
   const { s } = work;
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   expose(
     "tree_get",
     "View the behavior tree, built-in events and rules visible to this conversation.",
@@ -97,7 +98,7 @@ export function learningTools(
         },
         { approval: "更改全局行为树分支或触发条件" },
       );
-    if (conversationId === "main")
+    if (conversationId === mainConversationId)
       expose(
       "tree_set_learning",
       "Set shared learning thresholds using all limits and the root revision from tree_get.",
@@ -112,7 +113,7 @@ export function learningTools(
       },
       { approval: "更改全局记忆整合和技能与规则演化条件" },
     );
-    if (learning.execute && conversationId === "main")
+    if (learning.execute && conversationId === mainConversationId)
       expose(
         "tree_set_agent",
         "Set the built-in assistant node shared by all conversations.",
@@ -164,7 +165,7 @@ export function learningTools(
           effect: (args) => {
             const definition = obj.parse(args.definition);
             const agents = validateTree(definition.root, "simulation");
-            return agents.size || conversationId !== "main"
+            return agents.size || conversationId !== mainConversationId
               ? "send"
               : "change";
           },
@@ -175,7 +176,7 @@ export function learningTools(
             const title = String(args.title ?? "");
             if (agents.size)
               return `允许规则「${title}」将相关内容交给 ${[...agents].join("、")}？`;
-            if (conversationId !== "main")
+            if (conversationId !== mainConversationId)
               return `允许修改全局行为树规则「${title}」？`;
           },
         },

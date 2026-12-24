@@ -1,3 +1,4 @@
+import { mainConversationId } from "../../contracts/conversation.ts";
 import {
   saveEntry,
   removeEntry,
@@ -56,7 +57,7 @@ export const taskActions: Record<string, ActionHandler> = {
     const row = need("schedule");
     return saveEntry(
       core.s,
-      String(row.conversationId ?? "main"),
+      String(row.conversationId ?? mainConversationId),
       args,
       "owner",
       row,

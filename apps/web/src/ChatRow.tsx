@@ -6,7 +6,6 @@ import {
   MessageFooter,
 } from "./components/ui/message";
 import { Bubble, BubbleContent } from "./components/ui/bubble";
-import { Textarea } from "./components/ui/textarea";
 import {
   Forward,
   Pencil,
@@ -38,8 +37,6 @@ export function renderMessage(
     go,
     create,
     target,
-    editing,
-    setEditing,
     quote,
     busy,
     textarea,
@@ -67,14 +64,13 @@ export function renderMessage(
   const source = !user && messages.find((msg) => msg.id === row.meta.replyTo);
   const inContext = row.seq > (chat.contextStart ?? 0);
   const canFork = chat.visibility === "private" && !chat.archived && inContext;
-  const canRetry =
+  const canResend =
     !user &&
-    row.meta.replyTo &&
-    (row.role === "assistant" || row.meta.runId || row.meta.error) &&
-    (!source ||
-      (["web", "cli", "qq"].includes(source.source) &&
-        !source.meta.suppressed));
-  const editHere = editing?.id === row.id;
+    row.meta.error &&
+    source &&
+    ["failed", "interrupted"].includes(source.status) &&
+    ["web", "cli", "qq"].includes(source.source) &&
+    !source.meta.suppressed;
   const quoted =
     row.role === "user" && messages.find((msg) => msg.id === row.meta.replyTo);
   return (
@@ -113,7 +109,6 @@ export function renderMessage(
                     ? "muted"
                     : "ghost"
             }
-            className={editHere ? "edit-turn" : undefined}
           >
             <BubbleContent>
               {row.activity && (
@@ -146,71 +141,7 @@ export function renderMessage(
                     "下载附件"}
                 </a>
               ))}
-              {editHere && editing ? (
-                <form
-                  className="edit-message"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void revise(row, "edit");
-                  }}
-                >
-                  <Textarea
-                    autoFocus
-                    aria-label="修改消息"
-                    maxLength={65536}
-                    value={editing.text}
-                    readOnly={busy}
-                    onFocus={(event) => {
-                      event.currentTarget.setSelectionRange(
-                        editing.text.length,
-                        editing.text.length,
-                      );
-                      event.currentTarget.scrollIntoView({
-                        block: "nearest",
-                      });
-                    }}
-                    onValueChange={(nextValue) =>
-                      setEditing({ ...editing, text: nextValue })
-                    }
-                    onKeyDown={(event) => {
-                      if (event.nativeEvent.isComposing) return;
-                      if (event.key === "Escape" && !busy)
-                        setEditing(undefined);
-                      if (
-                        event.key === "Enter" &&
-                        (event.ctrlKey || event.metaKey)
-                      )
-                        event.currentTarget.form?.requestSubmit();
-                    }}
-                  />
-                  <small>
-                    {editing.tail !== tail?.id
-                      ? "聊天有新消息，请取消修改并核对后重试。"
-                      : "修改后将在分叉中发送，原对话保留。"}
-                  </small>
-                  <div className="edit-buttons">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setEditing(undefined)}
-                    >
-                      取消
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={
-                        !revisable ||
-                        editing.tail !== tail?.id ||
-                        (!editing.text.trim() && !row.meta.files?.length)
-                      }
-                    >
-                      保存并重发
-                    </Button>
-                  </div>
-                </form>
-              ) : user ? (
+              {user ? (
                 <div className="user-text">{row.text}</div>
               ) : (
                 <Reply text={text} error={row.meta.error} />
@@ -303,8 +234,7 @@ export function renderMessage(
               )}
             </BubbleContent>
           </Bubble>
-          {!editHere &&
-            !optimistic &&
+          {!optimistic &&
             (() => {
               const timeEl = (
                 <time
@@ -323,16 +253,9 @@ export function renderMessage(
                   <div className="message-actions-primary">
                     {own && writable && canFork && (
                       <IconButton
-                        label="修改"
-                        disabled={!revisable || !!editing}
-                        onClick={() => {
-                          follow.current = false;
-                          setEditing({
-                            id: row.id,
-                            text: row.text,
-                            tail: tail!.id,
-                          });
-                        }}
+                        label="修改并重发"
+                        disabled={!revisable}
+                        onClick={() => revise(row, "rewind")}
                       >
                         <Pencil />
                       </IconButton>
@@ -346,10 +269,10 @@ export function renderMessage(
                     >
                       <Copy />
                     </IconButton>
-                    {canRetry && writable && canFork && (
+                    {canResend && writable && canFork && (
                       <IconButton
-                        label="重新生成"
-                        disabled={!revisable || !!editing}
+                        label="重新发送"
+                        disabled={!revisable}
                         onClick={() => revise(row, "retry")}
                       >
                         <RotateCcw />
@@ -416,7 +339,7 @@ export function renderMessage(
                         (row.role === "assistant" && row.id !== tail?.id)) && (
                         <IconButton
                           label="回退到这里"
-                          disabled={!revisable || !!editing}
+                          disabled={!revisable}
                           onClick={() => revise(row, "rewind")}
                         >
                           <Undo2 />

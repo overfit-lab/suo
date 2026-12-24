@@ -1,3 +1,4 @@
+import { mainConversationId } from "../../contracts/conversation.ts";
 import { checkpoint, restore } from "../../policy/snapshots.ts";
 import { z } from "zod";
 import { sshTargetSchema } from "../../contracts/workspace.ts";
@@ -33,7 +34,7 @@ function syncSharedConversations(
   for (const conversation of core.s.all("conversation")) {
     if (conversation.projectId !== projectId) continue;
     if (
-      conversation.id === "main" ||
+      conversation.id === mainConversationId ||
       conversation.workspaceMode === "shared" ||
       (previousWorkspaceId && conversation.workspaceId === previousWorkspaceId)
     ) {

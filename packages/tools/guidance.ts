@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { workspaceInstructionBundle } from "../context/workspaceSkills.ts";
 import { openWorkspaceHost } from "../host/open.ts";
 import type { Life } from "../core/life.ts";
@@ -10,7 +11,7 @@ export async function turnWorkspace(
 ) {
   const workspace = run.workspace;
   if (!workspace) return {};
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   const source = await openWorkspaceHost(work.s, workspace, conversationId);
   const bundle = await workspaceInstructionBundle(
     source,

@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { fileTracker, type Track } from "../policy/snapshots.ts";
 import { credentialPath } from "../policy/effects.ts";
 import { explicitLocalPath } from "../policy/paths.ts";
@@ -82,7 +83,7 @@ export function workspaceTools(
   if (!workspace) return;
   const ws: WorkspaceRef = workspace;
   const { s } = work;
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   const track =
     run.role === "primary" && run.messageId
       ? fileTracker(s, conversationId, run.messageId, workspace)

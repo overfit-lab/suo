@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { defaultProjectSettings } from "../contracts/project.ts";
 import { profileFiles } from "../contracts/profile.ts";
 import { restoredPreferences } from "../contracts/settings.ts";
@@ -283,7 +284,7 @@ export async function restoreHome(src: string, dest: string, pass: string) {
           values: { ...store.prefs(), ...restoredPreferences() },
         });
         store.inbox(
-          "main",
+          mainConversationId,
           "已从备份恢复",
           "已暂停自动化并撤销目录、外部工具与待批授权。请核对任务和模型设置。",
         );

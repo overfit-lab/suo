@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import type {
   FeedArticleResult,
   FeedItem,
@@ -118,7 +119,7 @@ export class FeedService {
 
     const host = new URL(cleanUrl).host || cleanUrl;
     const row = this.#s.put("feed", {
-      conversationId: "main",
+      conversationId: mainConversationId,
       url: cleanUrl,
       title: customTitle || host.slice(0, 120),
       sourceType: null,
@@ -361,7 +362,7 @@ export class FeedService {
         });
         for (const delta of applied.deltas) {
           deltas.push(delta);
-          enqueue(this.#s, "main", {
+          enqueue(this.#s, mainConversationId, {
             kind: "feed.new_item",
             id: `${delta.feedId}:${delta.id}`,
             source: "feed",

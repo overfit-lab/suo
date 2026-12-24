@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { reportTools, taskArtifact } from "./reports.ts";
 import { createTaskTool, workspaceAccessTools } from "./access.ts";
 import { delegateTools } from "./delegate.ts";
@@ -81,7 +82,7 @@ export function registry(
   scope: ToolScope = {},
 ) {
   const { s, conversations } = work;
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   const conversation = run.conversationId
     ? s.need(run.conversationId, "conversation")
     : undefined;

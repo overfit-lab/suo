@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { taskTarget } from "../contracts/tasks.ts";
 import { z } from "zod";
 import { capabilityRequest, type Item } from "../contracts/index.ts";
@@ -56,7 +57,7 @@ export function createTaskTool(
       budget: delegationBudget.optional(),
     },
     (args) => {
-      const conversationId = run.conversationId ?? "main";
+      const conversationId = run.conversationId ?? mainConversationId;
       const task = work.tasks.create(conversationId, args, {
         run,
         messageId: run.messageId,

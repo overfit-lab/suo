@@ -272,40 +272,6 @@ blockquote {
     opacity: 1;
   }
 }
-.log .user [data-suo-slot="bubble"].edit-turn,
-.log .edit-turn [data-suo-slot="bubble-content"] {
-  width: 100%;
-  max-width: 100%;
-}
-.log .user .edit-turn [data-suo-slot="bubble-content"] {
-  border: 1px solid var(--control-line);
-  border-radius: 16px;
-  background: var(--paper);
-  padding: 14px;
-}
-.edit-message {
-  margin: 0;
-  display: grid;
-  min-width: 0;
-  gap: 10px;
-}
-.edit-message textarea {
-  background: var(--surface);
-  font-size: 15.5px;
-  line-height: 1.7;
-  min-height: 84px;
-  max-height: min(32dvh, 300px);
-  resize: vertical;
-  overflow: auto;
-}
-.edit-buttons {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-.edit-buttons button[type="submit"] {
-  background: var(--brand);
-}
 button.to-latest {
   position: absolute;
   top: -46px;

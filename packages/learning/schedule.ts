@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { entries } from "../behavior/root.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Stage } from "../contracts/learning.ts";
@@ -94,7 +95,7 @@ export function prepare(
     !active.some((row) => row.stage === "tree_evolution");
   const exclude = new Set(
     nodes
-      .filter((node) => conversation.id !== "main" && node.rule)
+      .filter((node) => conversation.id !== mainConversationId && node.rule)
       .map((node) => node.id),
   );
   const learning = {

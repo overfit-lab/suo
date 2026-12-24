@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { addAbortListener } from "node:events";
 import { setImmediate as yieldToForeground } from "node:timers/promises";
 import { clockTick } from "../behavior/clock.ts";
@@ -201,12 +202,12 @@ export async function learningTick(work: Life, now: number) {
   const { s } = work;
   const pending = s.byStatus("learningState", "pending");
   const chats = new Set<string>([
-    "main",
+    mainConversationId,
     ...pending.map((row) => row.conversationId),
   ]);
   const idle = idleSeconds(work, now);
   for (const id of chats) {
-    if (id !== "main") await yieldToForeground();
+    if (id !== mainConversationId) await yieldToForeground();
     if (work.closed) return;
     const conversation = s.get(id);
     if (!conversation) continue;
@@ -219,7 +220,7 @@ export async function learningTick(work: Life, now: number) {
           facts: idleFacts(work, conversation, idle),
           actions: {},
         };
-    if (!job && id !== "main") continue;
+    if (!job && id !== mainConversationId) continue;
     await clockTick(work, now, cycle, id);
   }
 }

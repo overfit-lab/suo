@@ -5,17 +5,14 @@ import { uid } from "../packages/storage/index.ts";
 import { registry } from "./tools.ts";
 import { testModel } from "./assistant.ts";
 import { fixture, idle, input } from "./fixture.ts";
-test("editing a turn forks its prefix and keeps the original history and references", async (ctx) => {
+test("revising a turn rewinds the same conversation and keeps forks independent", async (ctx) => {
   const { core, restart } = fixture(ctx);
   const { conversations: chats, s } = core;
   const { id } = chats.new({ title: "周会" });
   chats.send(id, input("项目 A，周一讨论"));
   await idle(core);
   const prefix = s.messages(id);
-  const original = chats.send(id, {
-    ...input("废弃会议内容"),
-    replyTo: prefix[1].id,
-  });
+  const original = chats.send(id, input("废弃会议内容"));
   await idle(core);
   chats.send(id, input("项目 B，废弃分支内容"));
   await idle(core);
@@ -23,46 +20,33 @@ test("editing a turn forks its prefix and keeps the original history and referen
   const fork = chats.new({
     forkFrom: { conversationId: id, throughSeq: last.seq },
   });
-  await assert.rejects(slash(core, id, "/compact"));
-  const ref = await action(core, id, "conversation.reference", {
-    messageId: original.messageId,
-    id: "main",
-  });
   const body = {
-    mode: "edit",
+    mode: "rewind",
     messageId: original.messageId,
     clientMessageId: uid(),
     lastMessageId: last.id,
-    text: "重新安排",
   };
   const before = s.cursor();
-  assert.throws(() => chats.rewind(id, { ...body, text: "   " }));
+  assert.throws(
+    () => chats.rewind(id, { ...body, lastMessageId: prefix[0].id }),
+    /新消息/,
+  );
   assert.equal(s.cursor(), before);
-  assert.equal(s.messages(id).at(-1)?.id, last.id);
-  const replaced = chats.rewind(id, body);
-  assert.deepEqual(chats.rewind(id, body), replaced);
-  assert.equal(s.queue().length, 1);
-  assert.equal(chats.reference(ref)?.id, original.messageId);
-  assert.deepEqual(s.messages(id).slice(0, 2), prefix);
+  const rewound = chats.rewind(id, body);
+  assert.equal(chats.rewind(id, body).historyRevision, 1);
+  assert.equal(rewound.conversationId, id);
+  assert.equal(rewound.messageId, undefined);
+  assert.equal(s.queue().length, 0);
+  assert.deepEqual(s.messages(id), prefix);
   assert.equal(s.need(id).title, "周会");
-  assert.equal(s.need(id).historyRevision ?? 0, 0);
-  const seed = chats.seed(fork.id)!;
-  assert.equal(seed.sourceConversationId, id);
-  assert.equal(seed.throughSeq, last.seq);
-  assert.match(seed.text, /废弃/);
-  const next = s.msg(replaced.messageId!);
-  const prompt = chats.context(next);
-  assert.notEqual(replaced.conversationId, id);
-  assert.equal(next.conversationId, replaced.conversationId);
-  assert.match(prompt.seed!, /项目 A/);
-  assert.equal(next.seq, 1);
-  assert.equal(next.text, body.text);
-  assert.doesNotMatch(JSON.stringify(prompt), /废弃|项目 B/);
-  assert.ok(s.search("废弃会议内容").length);
-  await idle(core);
-  const reopened = await restart();
-  assert.equal(reopened.s.messages(id).length, 6);
-  assert.equal(reopened.s.messages(replaced.conversationId).length, 2);
+  assert.equal(s.need(id).historyRevision, 1);
+  assert.equal(s.messages(fork.id).length, 0);
+  assert.equal(
+    s.all("conversation").filter((row) => row.parentId === id).length,
+    1,
+  );
+  assert.equal(s.search("废弃会议内容").length, 0);
+  await restart();
 });
 test("rewind guards pending and stale writes, keeps the selected answer, and can resend a failed attachment", async (ctx) => {
   const { core } = fixture(ctx);
@@ -99,6 +83,16 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
         messageId: foreign.id,
       }),
     /不属于/,
+  );
+  assert.throws(
+    () =>
+      chats.rewind(id, {
+        ...rollback,
+        lastMessageId: failed.id,
+        messageId: response.id,
+        mode: "retry",
+      }),
+    /仅未送达/,
   );
   const retry = chats.rewind(id, {
     ...rollback,

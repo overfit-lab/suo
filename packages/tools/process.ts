@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { ExecutionError } from "@earendil-works/pi-durable/env";
 import type { Track } from "../policy/snapshots.ts";
 import { z } from "zod";
@@ -39,7 +40,7 @@ export function processTools(
 ) {
   const workspace = run.workspace as WorkspaceRef;
   const shell = workspaceShell(!!workspace.ssh);
-  const conversationId = run.conversationId ?? "main";
+  const conversationId = run.conversationId ?? mainConversationId;
   const jobs = new Map<string, HostJob>();
   const foreground = new Set<AbortController>();
   let listening = false;

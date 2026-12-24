@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import type { Life } from "../core/life.ts";
 import { queueDue } from "./entries.ts";
 import { expireApproval } from "../policy/expire.ts";
@@ -32,7 +33,7 @@ export async function poll(this: Life, now = Date.now()) {
         title: intention.title,
         cause: intention.cause,
       };
-      const conversationId = String(intention.conversationId ?? "main");
+      const conversationId = String(intention.conversationId ?? mainConversationId);
       await this.post(conversationId, input);
       const outcome = this.s
         .decisions(conversationId, "intention.due", "event")
@@ -53,7 +54,7 @@ export async function poll(this: Life, now = Date.now()) {
       const repeat = row.repeat ?? entry?.repeat;
       const scheduleKind = entry?.scheduleKind ?? "reminder";
       const reminder = scheduleKind === "reminder";
-      await this.post(String(row.conversationId ?? "main"), {
+      await this.post(String(row.conversationId ?? mainConversationId), {
         id: row.id,
         kind: "schedule.due",
         occurredAt: now,

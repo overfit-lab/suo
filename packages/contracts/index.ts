@@ -7,7 +7,11 @@ import type { FeedSubscription } from "./feed.ts";
 import type { EmailStatus } from "./email.ts";
 import { idSchema } from "./ids.ts";
 import { capabilityRequest } from "./capability.ts";
-import { createConversation, conversationChanges } from "./conversation.ts";
+import {
+  createConversation,
+  conversationChanges,
+  mainConversationId,
+} from "./conversation.ts";
 
 export type { QqUnauthorizedOpenid } from "./qq.ts";
 export type {
@@ -27,6 +31,7 @@ export {
   capabilityRequest,
   createConversation,
   conversationChanges,
+  mainConversationId,
 };
 export type {
   Capability,
@@ -39,6 +44,7 @@ export type {
 export type {
   WorkspaceMode,
   ConversationVisibility,
+  ConversationRecord,
   CreateConversationInput,
 } from "./conversation.ts";
 export {
@@ -173,9 +179,6 @@ const rewindTarget = z.object({
 export const rewindMessage = z.discriminatedUnion("mode", [
   rewindTarget.extend({ mode: z.literal("rewind") }).strict(),
   rewindTarget.extend({ mode: z.literal("retry") }).strict(),
-  rewindTarget
-    .extend({ mode: z.literal("edit"), text: z.string().trim().max(65536) })
-    .strict(),
 ]);
 
 export const createTaskInput = z

@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { idSchema } from "./ids.ts";
 
+/** Stable id of the always-present main conversation. */
+export const mainConversationId = "main";
+
 export const workspaceModes = ["shared", "isolated"] as const;
 export type WorkspaceMode = (typeof workspaceModes)[number];
 export const workspaceModeLabels: Record<WorkspaceMode, string> = {
@@ -69,3 +72,33 @@ export const conversationChanges = z
   })
   .partial()
   .strict();
+
+export type ForkPoint = {
+  throughSeq?: number;
+  messageIds?: string[];
+  position: number;
+  after: number;
+};
+
+/** Persisted fields of a conversation item. */
+export type ConversationRecord = {
+  title: string;
+  named: boolean;
+  projectId: string;
+  workspaceMode: WorkspaceMode;
+  workspaceId?: string;
+  parentId?: string;
+  visibility: ConversationVisibility;
+  permission: string;
+  archived: boolean;
+  pinned: boolean;
+  lastSeq: number;
+  read: number;
+  preview: string;
+  activity: number;
+  historyRevision: number;
+  agentRevision: number;
+  backend?: string;
+  forkPoint?: ForkPoint;
+  by?: string;
+};

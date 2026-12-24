@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import { snapshotList } from "../policy/snapshots.ts";
 import { visibleNorms } from "../policy/norms.ts";
 import { timeline, heartbeat } from "../scheduler/timeline.ts";
@@ -76,7 +77,7 @@ export class Suo extends Life {
       .map(sanitize)
       .sort(
         (left, right) =>
-          Number(right.id === "main") - Number(left.id === "main") ||
+          Number(right.id === mainConversationId) - Number(left.id === mainConversationId) ||
           Number(!!right.pinned) - Number(!!left.pinned) ||
           (right.activity || right.created) - (left.activity || left.created),
       );

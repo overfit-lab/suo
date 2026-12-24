@@ -6,7 +6,7 @@ import { enqueue } from "../events/index.ts";
 import { openWorkspaceHost } from "../host/open.ts";
 import type { Life } from "../core/life.ts";
 import { quiet } from "../autonomy/index.ts";
-import type { Item } from "../contracts/index.ts";
+import { mainConversationId, type Item } from "../contracts/index.ts";
 import { err } from "../core/problem.ts";
 
 const remoteFingerprint = `python3 -I - <<'PY'
@@ -80,9 +80,7 @@ export class ProjectWatcher {
           .catch(() => {
             if (!state!.controller.signal.aborted) {
               state!.due = now + 60000;
-              const conversationId =
-                work.s.get(String(project.conversationId))?.id ?? "main";
-              enqueue(work.s, conversationId, {
+              enqueue(work.s, mainConversationId, {
                 kind: "project.check_failed",
                 id: `${project.id}_${now}`,
                 source: "project",
@@ -117,13 +115,11 @@ export class ProjectWatcher {
     const signal = state.controller.signal;
     const grant = work.projects.workspace(project.id);
     if (!grant) return;
-    const conversationId =
-      s.get(String(project.conversationId))?.id ?? "main";
     const run = async (command: string, seconds: number) => {
       const { host, root } = await openWorkspaceHost(
         s,
         grant,
-        conversationId,
+        mainConversationId,
       );
       signal.throwIfAborted();
       const job = host.exec(root, command, seconds, signal, grant.ssh ? { mode: "sandbox" } : undefined);
@@ -179,7 +175,7 @@ export class ProjectWatcher {
       quiet(s, Date.now())
     )
       return;
-    enqueue(s, conversationId, {
+    enqueue(s, mainConversationId, {
       kind: "project.changed",
       source: "project",
       projectId: project.id,

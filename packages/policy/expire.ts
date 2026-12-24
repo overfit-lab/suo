@@ -1,3 +1,4 @@
+import { mainConversationId } from "../contracts/conversation.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
 import { enqueue } from "../events/index.ts";
@@ -12,7 +13,7 @@ export function expireApproval(store: Store, approval: Item) {
         : undefined;
     if (op?.approval === approval.id && op.status === "waiting_approval")
       store.patch(op.id, { status: "expired" });
-    enqueue(store, approval.conversationId || "main", {
+    enqueue(store, approval.conversationId || mainConversationId, {
       kind: "approval.expired",
       id: approval.id,
       source: "approval",
