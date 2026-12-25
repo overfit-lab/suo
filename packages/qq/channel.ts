@@ -14,19 +14,19 @@ import { pendingApproval } from "./approvals.ts";
 import { readQqConfig, saveQqConfig } from "./config.ts";
 import {
   QQ_DELIVERY_KIND,
+  buildQqOutgoing,
   completeQqDelivery,
   ensureQqDelivery,
   loadQqDeliveryPlan,
   markQqDeliveryError,
   markQqDeliveryProgress,
+  type QqDeliveryPart,
 } from "./outbox.ts";
 import { QqRateLimiter, type QqLimits } from "./limiter.ts";
 import { createSdkTransport } from "./sdk.ts";
 import type {
-  QqFormat,
   QqHost,
   QqIncoming,
-  QqOutgoing,
   QqStoredConfig,
   QqTransport,
   QqTransportFactory,
@@ -40,6 +40,7 @@ interface QqLogger {
 
 interface QqChannelOptions {
   transportFactory?: QqTransportFactory;
+  fetchImpl?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   logger?: QqLogger;
@@ -60,6 +61,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
   private core: QqHost;
   private s: QqHost["s"];
   private transportFactory: QqTransportFactory;
+  private fetchImpl?: typeof fetch;
   private now: () => number;
   private sleep: (ms: number) => Promise<void>;
   private log: QqLogger;
@@ -88,6 +90,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     };
     this.transportFactory =
       options.transportFactory ?? ((config) => createSdkTransport(config));
+    this.fetchImpl = options.fetchImpl;
     this.limiter = new QqRateLimiter({
       now: this.now,
       limits: options.limits,
@@ -303,7 +306,8 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
       return;
     }
     const text = message.text.trim();
-    if (!message.msgId || !text) return;
+    const attachments = message.attachments ?? [];
+    if (!message.msgId || (!text && !attachments.length)) return;
     try {
       const query = await acceptQqMessage(
         this.core,
@@ -311,11 +315,13 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         {
           openid,
           text,
+          ...(attachments.length ? { attachments } : {}),
           msgId: message.msgId,
           refMsgIdx: message.refMsgIdx,
           receivedAt: message.receivedAt || this.now(),
         },
         this.now(),
+        { fetchImpl: this.fetchImpl },
       );
       if (query) this.enqueue(query);
     } catch (error) {
@@ -397,10 +403,10 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     }
     const plan = loadQqDeliveryPlan(this.s, id, row, reply, delivery);
     if (!plan) return;
-    const { chunks, format } = plan;
+    const { parts } = plan;
     let nextChunk = Number(row.nextChunk || 0);
-    for (let index = nextChunk; index < chunks.length; index++) {
-      const receipt = await this.sendChunk(reply, delivery, chunks[index], format);
+    for (let index = nextChunk; index < parts.length; index++) {
+      const receipt = await this.sendPart(reply, delivery, parts[index]);
       if (!receipt.ok) {
         if (receipt.kind === "stopped") return;
         if (receipt.kind === "failed") {
@@ -413,15 +419,14 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
       nextChunk = index + 1;
       markQqDeliveryProgress(this.s, id, nextChunk, receipt.refMsgIdx);
     }
-    if (nextChunk < chunks.length) return;
+    if (nextChunk < parts.length) return;
     completeQqDelivery(this.s, id, delivery, reply, nextChunk);
   }
 
-  private async sendChunk(
+  private async sendPart(
     reply: QqReply,
     delivery: QqDelivery,
-    text: string,
-    format: QqFormat,
+    part: QqDeliveryPart,
   ): Promise<ChunkSend> {
     for (let guard = 0; guard < 120; guard++) {
       const transport = this.transport;
@@ -449,14 +454,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         continue;
       }
       const seq = nextQqSequence(this.s, reply);
-      const outgoing: QqOutgoing = {
-        openid: reply.openid,
-        text,
-        format,
-        msgId: plan.passive ? reply.msgId : undefined,
-        msgSeq: seq,
-        passive: plan.passive,
-      };
+      const outgoing = buildQqOutgoing(reply, part, plan.passive, seq);
       let lastError: unknown;
       for (let attempt = 0; attempt < this.sendAttempts; attempt++) {
         if (this.stopping || this.transport !== transport)

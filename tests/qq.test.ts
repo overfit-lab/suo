@@ -465,13 +465,13 @@ test("QQ channel resumes partially sent replies from the durable outbox after re
       succeeding.sent.length > 0 &&
       next.s.all("qqSent").length === 1,
   );
-  assert.equal(succeeding.sent[0].text, failed.chunks[1]);
+  assert.equal(succeeding.sent[0].text, failed.parts[1].text);
   assert.equal(
     failing.sent[0].text + succeeding.sent.map((message) => message.text).join(""),
     longReply,
   );
   const sent = next.s.all("qqSent")[0];
   assert.equal(sent.partial, false);
-  assert.equal(sent.chunks, failed.chunks.length);
+  assert.equal(sent.chunks, failed.parts.length);
   await resumed.stop();
 });

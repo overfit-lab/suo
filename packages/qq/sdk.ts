@@ -1,15 +1,24 @@
+import { stat } from "node:fs/promises";
 import type {
   QqIncoming,
+  QqOutgoing,
   QqStoredConfig,
   QqTransport,
   QqTransportHandlers,
 } from "./types.ts";
 import { qqApiBase, QqRestClient } from "./rest.ts";
+import {
+  normalizeSdkAttachments,
+  qqMaxUploadBytes,
+  sanitizeQqFileName,
+} from "./media.ts";
 
 /** 群与单聊事件共用权限位；群消息在进入处理前会被无条件丢弃。 */
 const QQ_INTENTS = 1 << 25;
 
-type SdkSender = Pick<QqTransport, "send">;
+type SdkSender = Pick<QqTransport, "send"> & {
+  sendMediaInfo?(message: QqOutgoing, fileInfo: string): Promise<string | void>;
+};
 
 interface SdkTransportDeps {
   load?: () => Promise<any>;
@@ -20,6 +29,13 @@ interface SdkBot {
   on(event: string, handler: (...args: any[]) => void): unknown;
   start(): Promise<void>;
   stop(): void | Promise<void>;
+  uploadMedia?(opts: {
+    target: { scope: "c2c"; targetId: string };
+    fileType: number;
+    localPath: string;
+    fileName?: string;
+    srvSendMsg?: boolean;
+  }): Promise<{ file_info?: string }>;
 }
 
 function pickString(...values: unknown[]) {
@@ -57,7 +73,10 @@ export function normalizeSdkMessage(
   ).trim();
   if (!openid) return null;
   const text = pickString(message.content).trim();
-  if (!text) return null;
+  const attachments = normalizeSdkAttachments(
+    message.attachments ?? message.raw?.attachments,
+  );
+  if (!text && !attachments.length) return null;
   const msgId = pickString(
     message.messageId,
     message.raw?.id,
@@ -71,6 +90,7 @@ export function normalizeSdkMessage(
     openid,
     msgId,
     text,
+    ...(attachments.length ? { attachments } : {}),
     ...(message.refMsgIdx && { refMsgIdx: message.refMsgIdx }),
     receivedAt: parseTime(message.timestamp ?? message.raw?.timestamp, now),
   };
@@ -197,6 +217,28 @@ export function createSdkTransport(
       await current.stop();
     },
     async send(message) {
+      if (message.media && bot?.uploadMedia && rest.sendMediaInfo) {
+        const { media } = message;
+        const maxBytes = qqMaxUploadBytes(media.fileType);
+        const info = await stat(media.filePath);
+        if (info.size > maxBytes)
+          throw new Error(
+            `发送附件超过 QQ 平台上限（${Math.round(maxBytes / (1024 * 1024))} MB）`,
+          );
+        const uploaded = await bot.uploadMedia({
+          target: { scope: "c2c", targetId: message.openid },
+          fileType: media.fileType,
+          localPath: media.filePath,
+          ...(media.fileType === 4
+            ? { fileName: sanitizeQqFileName(media.fileName, "file") }
+            : {}),
+          srvSendMsg: false,
+        });
+        const fileInfo =
+          typeof uploaded?.file_info === "string" ? uploaded.file_info : "";
+        if (!fileInfo) throw new Error("QQ 媒体上传未返回 file_info");
+        return rest.sendMediaInfo(message, fileInfo);
+      }
       return rest.send(message);
     },
   };

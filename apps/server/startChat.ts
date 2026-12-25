@@ -15,7 +15,7 @@ export function registerStartChat(api: Api, core: Suo) {
       let input: unknown = req.body;
       if (req.isMultipart()) {
         for await (const part of req.parts({
-          limits: { files: 12, fields: 1, fileSize: 20 * 1024 * 1024 },
+          limits: { files: 12, fields: 1 },
         })) {
           if (part.type === "file")
             files.push({ title: part.filename, bytes: await part.toBuffer() });

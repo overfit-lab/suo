@@ -36,7 +36,7 @@ export async function createServer(home: string, dev = false) {
   const prefix = "/api/v1";
   const ui = fileURLToPath(new URL("../web/dist/", import.meta.url));
   await app.register(multipart, {
-    limits: { files: 1, fileSize: 20 * 1024 * 1024 },
+    limits: { files: 1 },
   });
   app.addHook("onRequest", async (req, reply) => {
     const { localAddress, remoteAddress, localPort } = req.socket;

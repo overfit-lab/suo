@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { QqOutgoing, QqStoredConfig } from "./types.ts";
+import type { QqOutgoing, QqOutgoingMedia, QqStoredConfig } from "./types.ts";
+import { qqMaxUploadBytes, sanitizeQqFileName } from "./media.ts";
 
 export const QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
 const QQ_API_BASE = "https://api.sgroup.qq.com";
@@ -115,6 +117,7 @@ export class QqRestClient {
   }
 
   async send(message: QqOutgoing) {
+    if (message.media) return this.sendMedia(message, message.media);
     const markdown = message.format === "markdown" && !this.markdownDisabled;
     try {
       return await this.sendBody(message, markdown);
@@ -123,6 +126,41 @@ export class QqRestClient {
       if (isMarkdownDisabled(error)) this.markdownDisabled = true;
       return await this.sendBody(message, false);
     }
+  }
+
+  private async sendMedia(message: QqOutgoing, media: QqOutgoingMedia) {
+    const bytes = await readFile(media.filePath);
+    const maxBytes = qqMaxUploadBytes(media.fileType);
+    if (bytes.length > maxBytes)
+      throw new Error(
+        `发送附件超过 QQ 平台上限（${Math.round(maxBytes / (1024 * 1024))} MB）`,
+      );
+    const uploadPath = `/v2/users/${encodeURIComponent(message.openid)}/files`;
+    const uploadBody: Record<string, unknown> = {
+      file_type: media.fileType,
+      srv_send_msg: false,
+      file_data: bytes.toString("base64"),
+    };
+    if (media.fileType === 4 && media.fileName)
+      uploadBody.file_name = sanitizeQqFileName(media.fileName, "file");
+    const uploaded = await this.postJson(uploadPath, uploadBody);
+    const fileInfo =
+      typeof uploaded?.file_info === "string" ? uploaded.file_info : "";
+    if (!fileInfo) throw new Error("QQ 媒体上传未返回 file_info");
+    return this.sendMediaInfo(message, fileInfo);
+  }
+
+  async sendMediaInfo(message: QqOutgoing, fileInfo: string) {
+    const body: Record<string, unknown> = {
+      msg_type: 7,
+      media: { file_info: fileInfo },
+    };
+    if (message.passive && message.msgId) {
+      body.msg_id = message.msgId;
+      body.msg_seq = message.msgSeq;
+    }
+    const messagePath = `/v2/users/${encodeURIComponent(message.openid)}/messages`;
+    return this.postMessage(messagePath, body);
   }
 
   private body(message: QqOutgoing, markdown: boolean) {
@@ -139,21 +177,31 @@ export class QqRestClient {
   private async sendBody(message: QqOutgoing, markdown: boolean) {
     const body = this.body(message, markdown);
     const path = `/v2/users/${encodeURIComponent(message.openid)}/messages`;
+    return this.postMessage(path, body);
+  }
+
+  private async postMessage(path: string, body: Record<string, unknown>) {
+    const data = await this.postJson(path, body);
+    const index = data?.ext_info?.ref_idx;
+    return typeof index === "string" && index ? index : undefined;
+  }
+
+  private async postJson(path: string, body: Record<string, unknown>) {
     try {
-      return await this.sendOnce(path, body, false);
+      return await this.requestOnce(path, body, false);
     } catch (error) {
       if (error instanceof QqHttpError && error.status === 401) {
-        return this.sendOnce(path, body, true);
+        return this.requestOnce(path, body, true);
       }
       throw error;
     }
   }
 
-  private async sendOnce(
+  private async requestOnce(
     path: string,
     body: Record<string, unknown>,
     refreshToken: boolean,
-  ) {
+  ): Promise<any> {
     const token = await this.token(refreshToken);
     return this.retry(async () => {
       const response = await this.fetchImpl(
@@ -171,13 +219,11 @@ export class QqRestClient {
       if (!response.ok)
         throw new QqHttpError(response.status, await response.text());
       const text = await response.text();
-      if (text) {
-        try {
-          const index = JSON.parse(text)?.ext_info?.ref_idx;
-          if (typeof index === "string" && index) return index;
-        } catch {
-          // Optional ref_idx metadata; non-JSON success responses remain valid.
-        }
+      if (!text) return undefined;
+      try {
+        return JSON.parse(text);
+      } catch {
+        return undefined;
       }
     });
   }

@@ -9,10 +9,6 @@ export function artifactPath(this: Conversations, id: string) {
 
 export function saveFile(this: Conversations, conversationId: string, name: string, bytes: Buffer, generated = false) {
   this.s.need(conversationId, "conversation");
-  ensure(
-    bytes.length <= 20 * 1024 * 1024,
-    "A single attachment cannot exceed 20 MiB",
-  );
   const id = uid("file");
   writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" });
   return this.s.put(

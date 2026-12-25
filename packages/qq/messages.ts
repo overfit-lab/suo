@@ -1,11 +1,18 @@
+import { join } from "node:path";
 import { digest, type Store } from "../storage/index.ts";
-import type { QqHost, QqIncoming, QqStoredConfig } from "./types.ts";
+import type {
+  QqHost,
+  QqIncoming,
+  QqOutgoingMedia,
+  QqStoredConfig,
+} from "./types.ts";
 import {
   approvalList,
   approvalReminder,
   pendingApproval,
   QQ_APPROVAL_QUERY,
 } from "./approvals.ts";
+import { downloadQqAttachments, qqMediaFileType } from "./media.ts";
 
 // Every account belongs to the same person. Only the return address varies.
 export const QQ_CONVERSATION = "main";
@@ -20,18 +27,54 @@ export async function acceptQqMessage(
   config: QqStoredConfig,
   incoming: QqIncoming,
   now = incoming.receivedAt,
+  options: { fetchImpl?: typeof fetch } = {},
 ): Promise<QqDelivery | undefined> {
   const { appId, sandbox } = config;
   const { openid, msgId, text, receivedAt } = incoming;
+  const attachments = incoming.attachments ?? [];
   const clientMessageId = "qq_reply_" + digest([appId, sandbox, openid, msgId]);
   const { s } = core;
-  const decision = incoming.refMsgIdx && /^[yn]$/i.test(text);
-  const query = text === QQ_APPROVAL_QUERY || !!decision;
+  if (s.get(clientMessageId)) return;
+  const decision =
+    !attachments.length && incoming.refMsgIdx && /^[yn]$/i.test(text);
+  const query = (!attachments.length && text === QQ_APPROVAL_QUERY) || !!decision;
+  let attachmentIds: string[] = [];
+  let submitText = text;
+  if (!query && attachments.length) {
+    const { downloaded, failed } = await downloadQqAttachments(attachments, {
+      fetchImpl: options.fetchImpl,
+    });
+    if (s.get(clientMessageId)) return;
+    attachmentIds = downloaded.map(
+      (item) =>
+        core.conversations.file(
+          QQ_CONVERSATION,
+          item.filename,
+          item.bytes,
+          false,
+        ).id,
+    );
+    if (failed.length) {
+      const notes = failed.map(
+        (item) => `[附件下载失败：${item.filename}（${item.reason}）]`,
+      );
+      submitText = [submitText, ...notes].filter(Boolean).join("\n");
+    }
+    if (!submitText && !attachmentIds.length) return;
+  }
   const accepted = s.tx(() => {
     if (s.get(clientMessageId)) return;
     const messageId = query
       ? undefined
-      : core.submit(QQ_CONVERSATION, { text, clientMessageId }, "qq").messageId;
+      : core.submit(
+          QQ_CONVERSATION,
+          {
+            text: submitText,
+            ...(attachmentIds.length ? { attachmentIds } : {}),
+            clientMessageId,
+          },
+          "qq",
+        ).messageId;
     s.put(
       "qqReply",
       {
@@ -88,6 +131,27 @@ export async function acceptQqMessage(
   return delivery;
 }
 
+function resolveReplyMedia(s: Store, fileIds: unknown): QqOutgoingMedia[] {
+  if (!Array.isArray(fileIds)) return [];
+  const media: QqOutgoingMedia[] = [];
+  for (const id of fileIds) {
+    if (typeof id !== "string" || !id) continue;
+    const file = s.get(id);
+    if (file?.kind !== "file" || file.conversationId !== QQ_CONVERSATION)
+      continue;
+    const fileName =
+      typeof file.title === "string" && file.title.trim()
+        ? file.title.trim()
+        : "附件";
+    media.push({
+      fileType: qqMediaFileType(fileName),
+      filePath: join(s.home, "artifacts", file.id),
+      fileName,
+    });
+  }
+  return media;
+}
+
 function replyContent(
   s: Store,
   { type, ref, response }: QqDelivery,
@@ -108,7 +172,8 @@ function replyContent(
     !message.meta.replyTo
   )
     return;
-  return { messageId: String(message.meta.replyTo), text: message.text };
+  const media = resolveReplyMedia(s, message.meta.files);
+  return { messageId: String(message.meta.replyTo), text: message.text, media };
 }
 
 function taskOriginMessageId(s: Store, ref: unknown) {
@@ -161,7 +226,8 @@ export function prepareQqReply(
   now: number,
 ) {
   const content = replyContent(s, delivery, now);
-  if (!content?.text.trim()) return;
+  const media = content && "media" in content ? (content.media ?? []) : [];
+  if (!content || (!content.text.trim() && !media.length)) return;
   const { text } = content;
   const resolved = content.messageId
     ? taskReportOrigin(s, content.messageId)
@@ -211,6 +277,7 @@ export function prepareQqReply(
     receivedAt,
     messageId,
     text,
+    media,
     taskReport,
   };
 }
