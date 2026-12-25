@@ -211,7 +211,8 @@ export const modelComparisonNames = {
 export const modelLearningNodeNames = {
   experience_curation: "Experience curation",
   memory_consolidation: "Memory consolidation",
-  tree_evolution: "Skill and rule evolution",
+  skill_extraction: "Skill extraction",
+  tree_evolution: "Behavior tree evolution",
   distill: "Rule distillation",
 } satisfies Record<LearningNode, string>;
 

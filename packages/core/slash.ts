@@ -8,6 +8,8 @@ import {
 } from "../contracts/permissions.ts";
 import { compactConversation } from "./compaction.ts";
 import { clearContext } from "../conversations/history.ts";
+import { triggerReflection } from "../learning/index.ts";
+import type { Stage } from "../contracts/learning.ts";
 import { action, backend } from "./commands.ts";
 import { registry } from "../tools/index.ts";
 import { primaryRunContext } from "../tasks/context.ts";
@@ -51,6 +53,17 @@ export async function slash(
         .join("\n") || "暂无记录",
     );
   if (name === "/help") return result(slashHelp(audience));
+  if (name === "/evolve") {
+    const map: Record<string, Stage> = {
+      "": "memory_consolidation",
+      memory: "memory_consolidation",
+      skill: "skill_extraction",
+      tree: "tree_evolution",
+    };
+    const stage = map[verb.toLowerCase()];
+    ensure(stage, "用法：/evolve [memory|skill|tree]");
+    return result(await triggerReflection(core, conversationId, stage));
+  }
   const assistant = conversation.backend || s.prefs()["agent.default"];
   if (name === "/permissions" && verb) {
     const selected = permissions.find(

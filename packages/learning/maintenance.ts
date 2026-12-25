@@ -19,10 +19,19 @@ export class Maintenance {
     store.events.on("event", ({ type, conversationId, ref }) => {
       const task = this.tasks.get(conversationId);
       if (type === "message.queued" || type === "message.running") {
-        if (task?.queued) {
-          const message = store.findMessage(ref);
-          if (message?.role === "user" && isUserSource(message.source))
-            task.controller.abort("foreground");
+        const message = store.findMessage(ref);
+        if (message?.role === "user" && isUserSource(message.source)) {
+          for (const active of this.tasks.values()) {
+            if (!active.queued) continue;
+            const ownsChat =
+              active.report.conversationId === conversationId ||
+              (Array.isArray(active.report.consumedStates) &&
+                active.report.consumedStates.some(
+                  (slice: { conversationId?: string }) =>
+                    slice.conversationId === conversationId,
+                ));
+            if (ownsChat) active.controller.abort("foreground");
+          }
         }
       } else if (
         ref === "preferences" ||

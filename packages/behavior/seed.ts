@@ -89,9 +89,10 @@ function builtinSkill(
 
 const learningDescriptions: Record<LearningNode, string> = {
   experience_curation: "在本地归整新经历，汇总操作结果",
-  memory_consolidation: "对话静默后，集中提取长期记忆并整理重复内容",
-  tree_evolution: "空闲时从积累的经历中提炼可复用的技能和规则",
-  distill: "整理过程中，把多次成功的技能调用保存为规则",
+  memory_consolidation: "对话停顿或上下文压缩归档前，提取并更新长期记忆",
+  skill_extraction: "完成实质任务、多步工具操作或技能受挫后，总结与修复可复用技能",
+  tree_evolution: "全局空闲时跨对话复盘，演化行为树习惯与规则",
+  distill: "演化过程中，把多次成功的技能调用沉淀为规则",
 };
 
 function learn(id: LearningNode, when?: Guard) {
@@ -111,9 +112,9 @@ export function learningBranch() {
     failOnError: true,
     phase: "event",
     on: "clock.tick",
-    description: "先归整经历，再整合记忆，空闲时演化技能与规则",
+    description: "按各自节奏归整经历、总结记忆、总结技能并演化行为树",
     requires: eq("learning.allowed"),
-    when: all(idle, eq("quiet", false)),
+    when: idle,
     children: [
       learn(
         "experience_curation",
@@ -125,14 +126,18 @@ export function learningBranch() {
       {
         ...learn(
           "memory_consolidation",
-          all(
-            atLeast("learning.quietSeconds", 300),
-            any(
-              atLeast("learning.reviewTurns", 1),
-              atLeast("learning.memories", "limits.memories"),
-              all(
-                atLeast("learning.memories", 1),
-                atLeast("learning.pressure", "limits.pressure"),
+          any(
+            eq("learning.preLossPending"),
+            all(
+              atLeast("learning.quietSeconds", 300),
+              any(
+                atLeast("learning.reviewTurns", "limits.reviewTurns"),
+                eq("learning.reviewSubstantive"),
+                atLeast("learning.memories", "limits.memories"),
+                all(
+                  atLeast("learning.memories", 1),
+                  atLeast("learning.pressure", "limits.pressure"),
+                ),
               ),
             ),
           ),
@@ -143,12 +148,38 @@ export function learningBranch() {
           eq("learning.reviewAvailable"),
         ),
       },
+      {
+        ...learn(
+          "skill_extraction",
+          all(
+            eq("busy", false),
+            atLeast("learning.quietSeconds", 300),
+            any(
+              atLeast("learning.skillTasks", 1),
+              atLeast("learning.skillActions", "limits.skillActions"),
+              atLeast("learning.skillIssues", 1),
+            ),
+          ),
+        ),
+        requires: all(autonomous, eq("learning.skillAvailable")),
+      },
       node("consolidation", "sequence", {
-        description: "整理后从成功记录中提炼规则",
+        description: "全局空闲时跨对话演化行为树并提炼规则",
         requires: all(autonomous, eq("learning.evolutionAvailable")),
-        when: all(eq("busy", false), atLeast("learning.idleSeconds", 1800)),
+        when: all(
+          eq("busy", false),
+          atLeast("learning.idleSeconds", 1800),
+          atLeast("learning.sinceTreeEvolution", 43200),
+        ),
         children: [
-          learn("tree_evolution", atLeast("learning.turns", "limits.turns")),
+          learn(
+            "tree_evolution",
+            any(
+              atLeast("learning.globalTurns", "limits.turns"),
+              atLeast("learning.globalTasks", 3),
+              atLeast("learning.frictionCount", 2),
+            ),
+          ),
           {
             ...learn("distill"),
             optional: true,

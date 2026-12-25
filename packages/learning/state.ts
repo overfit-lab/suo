@@ -30,10 +30,14 @@ export function sources(
   return decision(context, "context").fields;
 }
 
-export function writable(s: Store, conversation: Item) {
+export function writable(
+  s: Store,
+  conversation: Item,
+  allowArchivedPreLoss = false,
+) {
   return (
     conversation.visibility !== "shared" &&
-    !conversation.archived &&
+    (allowArchivedPreLoss || !conversation.archived) &&
     !isReadOnly(conversation.permission) &&
     learningCapabilities(s.prefs()["learning.mode"]).author
   );
@@ -58,14 +62,28 @@ export function saveState(
   const state = {
     runs: [] as string[],
     reviewRuns: [] as string[],
+    skillRuns: [] as string[],
     changes: [] as string[],
+    skillTasks: [] as string[],
+    skillIssues: [] as Array<{ skillId: string; reason: string; at: number }>,
+    globalTasks: [] as string[],
+    frictions: [] as Array<{ kind: string; ref: string; at: number }>,
+    preLoss: false,
     ...s.get(id),
     ...changes,
     conversationId: conversation.id,
     project: conversation.projectId,
   };
   const pending =
-    state.runs.length || state.reviewRuns.length || state.changes.length;
+    state.runs.length ||
+    state.reviewRuns.length ||
+    state.skillRuns.length ||
+    state.changes.length ||
+    state.skillTasks.length ||
+    state.skillIssues.length ||
+    state.globalTasks.length ||
+    state.frictions.length ||
+    state.preLoss;
   return s.put(
     "learningState",
     { ...state, status: pending ? "pending" : "waiting" },
@@ -106,7 +124,9 @@ export function rememberTurn(s: Store, message: Message, run: Item) {
     settledAt: Date.now(),
     runs: mergeIds(old?.runs ?? [], [run.id], "turns"),
     reviewRuns: mergeIds(old?.reviewRuns ?? [], [run.id], "turns"),
+    skillRuns: mergeIds(old?.skillRuns ?? [], [run.id], "turns"),
     memory_consolidation: undefined,
+    skill_extraction: undefined,
     tree_evolution: undefined,
   });
 }
@@ -160,3 +180,37 @@ export function visibleTurns(s: Store, conversation: Item, ids: string[]) {
   });
 }
 export type Turns = ReturnType<typeof visibleTurns>;
+
+export function substantiveOperationCount(
+  s: Store,
+  conversationId: string,
+  runIds: string[],
+): number {
+  if (!runIds.length) return 0;
+  const row = s.db
+    .prepare(
+      `SELECT count(*) AS n FROM items
+       WHERE kind='operation' AND conversation=?
+         AND json_extract(payload,'$.runId') IN (SELECT value FROM json_each(?))
+         AND coalesce(json_extract(payload,'$.title'), '') NOT IN ('think', 'plan')`,
+    )
+    .get(conversationId, JSON.stringify(runIds)) as { n?: number } | undefined;
+  return Number(row?.n ?? 0);
+}
+
+export function isReviewSubstantive(
+  s: Store,
+  conversation: Item,
+  runIds: string[],
+  hasFriction = false,
+): boolean {
+  if (!runIds.length) return false;
+  if (hasFriction) return true;
+  if (substantiveOperationCount(s, conversation.id, runIds) > 0) return true;
+  let totalChars = 0;
+  for (const { input, answer } of visibleTurns(s, conversation, runIds)) {
+    totalChars += input.text.trim().length + answer.text.trim().length;
+    if (totalChars >= 600) return true;
+  }
+  return false;
+}

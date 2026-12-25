@@ -103,6 +103,7 @@ const groups: Group[] = [
       ["/skill enable", "<技能>", "启用技能"],
       ["/skill disable", "<技能>", "停用技能"],
       ["/skill rollback", "<技能> [版本号]", "恢复到之前的技能版本"],
+      ["/evolve", "[memory|skill|tree]", "立即总结记忆、提炼技能或演化行为树"],
     ],
   },
   {

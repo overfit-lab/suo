@@ -73,6 +73,7 @@ test("the last turn restarts the quiet window in a secondary chat", async (ctx) 
   const { core } = fixture(ctx);
   core.start();
   core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
+  core.tree.setLimits({ reviewTurns: 1 }, 0);
   const { id } = core.conversations.new({ title: "资料整理" });
   const first = await turn(core, "整理客户反馈的第一部分", id);
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -111,7 +112,7 @@ test("a parent controls real review, consolidation and distillation actions and 
   const { core } = fixture(t);
   const { tree, s } = core;
   s.patch("preferences", { values: { ...s.prefs(), quiet: "" } });
-  tree.setLimits({ turns: 1 }, 0);
+  tree.setLimits({ reviewTurns: 1, turns: 1 }, 0);
   tree.toggle("self_maintenance", false, 1);
   core.submit("main", input("请整理这次完成的工作"), "web");
   await idle(core);
@@ -147,6 +148,7 @@ test("a cooling-down root clock.tick rule yields to a queued review on the next 
   const { core } = fixture(t);
   const { tree, s } = core;
   s.patch("preferences", { values: { ...s.prefs(), quiet: "" } });
+  tree.setLimits({ reviewTurns: 1 }, 0);
   const rule = tree.save("main", "优先处理", {
     phase: "event",
     on: "clock.tick",
@@ -169,7 +171,8 @@ test("a cooling-down root clock.tick rule yields to a queued review on the next 
 test("changing the idle policy keeps a running batch exclusive", async (t) => {
   const { core } = fixture(t);
   core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
-  core.tree.edit("learning_evolution", { op: "guard", when: null }, 0);
+  core.tree.setLimits({ reviewTurns: 1 }, 0);
+  core.tree.edit("learning_evolution", { op: "guard", when: null }, 1);
   core.submit("main", input("复盘这个项目的本周进度"), "web");
   await idle(core);
   const wait = Promise.withResolvers<string>();

@@ -184,6 +184,8 @@ export class Conversations {
       expectedRevision,
     );
     if (updated.archived || scopeChanged) invalidateSessions(this.s, id);
+    if (!conversation.archived && updated.archived)
+      this.s.events.emit("conversation.archived", { conversationId: id });
     return updated;
   }
 

@@ -63,6 +63,7 @@ test("CLI reports and stops background learning separately from the service", as
   const { home, core } = await setup(ctx);
   installAssistant(core);
   core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
+  core.tree.setLimits({ reviewTurns: 1 }, 0);
   const held = Promise.withResolvers<string>();
   core.runtime.reflect = () => held.promise;
   const receipt = core.submit("main", input("检查构建任务的输出"), "web");

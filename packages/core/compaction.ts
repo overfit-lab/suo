@@ -5,6 +5,7 @@ import { currentSession } from "../runtimes/conversationSession.ts";
 import { compactPi } from "../runtimes/pi.ts";
 import { sessionRoot } from "../runtimes/session.ts";
 import { Budget } from "../autonomy/budget.ts";
+import { rememberPreLoss } from "../learning/signals.ts";
 import type { Life } from "./life.ts";
 import type { Item } from "../contracts/index.ts";
 
@@ -28,6 +29,7 @@ export async function compactConversation(work: Life, conversationId: string) {
     status: "queued",
     afterSeq: conversation.lastSeq,
   });
+  rememberPreLoss(store, conversationId);
   if (
     work.live.has(conversationId) ||
     store.queue().some((row) => row.conversationId === conversationId)

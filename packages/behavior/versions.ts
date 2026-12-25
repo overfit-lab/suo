@@ -3,7 +3,7 @@ import type { Item } from "../contracts/index.ts";
 import { ensure, Problem, type Store } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 
-export const treeFormat = 5;
+export const treeFormat = 6;
 
 export type CommitOperation = "save" | "delete" | "restore";
 export type CommitTarget = "rule" | "node";

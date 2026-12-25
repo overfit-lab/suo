@@ -25,6 +25,7 @@ import { Workspaces } from "../workspaces/index.ts";
 import { Conversations } from "../conversations/index.ts";
 import { Memory } from "../memory/index.ts";
 import { rememberChange } from "../learning/state.ts";
+import { attachLearningListeners } from "../learning/signals.ts";
 import { Tree } from "../behavior/index.ts";
 import { Skills } from "../skills/index.ts";
 import { Runtimes } from "../runtimes/index.ts";
@@ -74,6 +75,7 @@ export abstract class Life {
   constructor(home: string) {
     this.s = new Store(home);
     this.maintenance = new Maintenance(this.s);
+    attachLearningListeners(this.s);
     registerHostKeyApprovalGateway(this.s, {
       pending: (ssh) => defaultHostKeyApprovalGateway(this.s).pending(ssh),
       request: (input) => {

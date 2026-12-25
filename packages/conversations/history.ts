@@ -42,6 +42,7 @@ export function clearContext(store: Store, id: string) {
       contextAfter: timelineEnd(store, id),
       contextStart: marker.seq,
     });
+    store.events.emit("conversation.cleared", { conversationId: id });
     return { message: marker.text };
   });
 }
@@ -182,6 +183,10 @@ export async function rewind(
       for (const row of prepared.rows) {
         if (s.get(row.id)) s.del(row.id);
       }
+      s.events.emit("conversation.rewound", {
+        conversationId: id,
+        through: latestThrough,
+      });
       return {
         conversationId: id,
         historyRevision,

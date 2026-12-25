@@ -244,9 +244,11 @@ export const builtinSkillNames = {
 } satisfies Record<BuiltinSkill, string>;
 
 export const thresholdNames = {
-  turns: "有效对话轮数",
+  reviewTurns: "记忆整合对话轮数",
   memories: "变更的记忆条数",
   pressure: "记忆有变更且用量达到（%）",
+  skillActions: "技能总结工具操作数",
+  turns: "跨对话有效轮数",
   matches: "相同请求的成功次数",
 } satisfies Record<Threshold, string>;
 

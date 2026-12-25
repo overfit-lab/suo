@@ -1,3 +1,4 @@
+import { thresholds } from "../contracts/learning.ts";
 import type { Store } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 import { retiredSeedNodeIds, seed } from "./seed.ts";
@@ -30,7 +31,7 @@ function addMissing(root: Entry, fresh: Entry, tombstones: Set<string>) {
   const existing = new Set([...walk(root)].map((entry) => entry.id));
   let changed = false;
   for (const seedGroup of walk(fresh)) {
-    if (!seedGroup.mount) continue;
+    if (!seedGroup.mount && seedGroup.id !== "learning_evolution") continue;
     const group = [...walk(root)].find((entry) => entry.id === seedGroup.id);
     if (!group?.children) continue;
     const builtin = seedGroup.children ?? [];
@@ -78,7 +79,7 @@ export function syncSeedTree(s: Store, settings: Record<string, any>) {
     );
     return;
   }
-  const { limits } = settings;
+  const limits = thresholds.parse(settings.limits ?? {});
   const version = (settings.version ?? 0) + 1;
   s.tx(() => {
     const commit = recordTree(

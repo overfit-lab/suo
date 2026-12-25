@@ -14,6 +14,7 @@ import { distill } from "./compiler.ts";
 import { consolidate, consolidateMemories } from "./consolidate.ts";
 import { curate } from "./curation.ts";
 import { learningStateId } from "./identity.ts";
+import { LEARNING_GLOBAL_ID, recordTreeEvolution } from "./signals.ts";
 import {
   outcomes,
   parseReview,
@@ -21,19 +22,14 @@ import {
   reviewPrompt,
   type Outcomes,
 } from "./review.ts";
-import {
-  idleFacts,
-  idleSeconds,
-  prepare,
-  type Job,
-} from "./schedule.ts";
+import { idleFacts, idleSeconds, prepare, type Job } from "./schedule.ts";
 import { snapshot } from "./snapshot.ts";
 import { visibleTurns } from "./state.ts";
 
 function summarize(result: Outcomes) {
   const counts = [
     [result.skills.length, "项技能"],
-    [result.memories.length, "条记忆待确认"],
+    [result.memories.length, "条记忆"],
     [result.rules.length, "条规则"],
     [result.archived.length, "条记忆已归档"],
     [result.disabled.length, "条规则已暂停"],
@@ -64,7 +60,8 @@ function learning(work: LearningHost, job: Job, now: number): Cycle {
 
   const review = (stage: Stage, active: AbortSignal) => {
     ensure(!report, "请选择一项学习任务");
-    const evolution = stage === "tree_evolution";
+    const isMemory = stage === "memory_consolidation";
+    const isTree = stage === "tree_evolution";
     const { backend, model, effort } = job.select(stage);
     const row = claim(s, job, stage, backend);
     report = row;
@@ -94,16 +91,16 @@ function learning(work: LearningHost, job: Job, now: number): Cycle {
               runId: row.id,
               budget: new Budget(s, row.id, conversation.id, "autonomous"),
               selection: { model, effort, permission: "plan" },
-              instruction: reviewPrompt(evolution),
+              instruction: reviewPrompt(stage),
               input: JSON.stringify(input),
             }),
           ]);
-          proposals = parseReview(response, evolution);
+          proposals = parseReview(response, stage);
         } catch (error) {
-          if (!evolution || signal.aborted) throw error;
+          if (isMemory || signal.aborted) throw error;
           incomplete = true;
           reflectError = err(error);
-          console.error("[learning] tree_evolution reflect failed:", reflectError);
+          console.error(`[learning] ${stage} reflect failed:`, reflectError);
         } finally {
           listener[Symbol.dispose]();
         }
@@ -126,9 +123,11 @@ function learning(work: LearningHost, job: Job, now: number): Cycle {
       signal.throwIfAborted();
       commit = () => {
         apply?.();
-        if (!evolution)
+        if (isMemory)
           return consolidateMemories(work, conversation.id, memories, result);
+        if (!isTree) return;
         consolidate(work, conversation.id, result, stats);
+        recordTreeEvolution(s, now);
         if (includeDistill) {
           const prior = visibleTurns(s, conversation, state.evidence ?? []);
           const evidence = distill(
@@ -162,6 +161,7 @@ function learning(work: LearningHost, job: Job, now: number): Cycle {
     actions: {
       experience_curation: () => curate(s, state, job.turnIds, now),
       memory_consolidation: (signal) => review("memory_consolidation", signal),
+      skill_extraction: (signal) => review("skill_extraction", signal),
       tree_evolution: (signal) => review("tree_evolution", signal),
       distill: () => {
         ensure(report?.stage === "tree_evolution", "请先整理经验");
@@ -209,10 +209,12 @@ function learning(work: LearningHost, job: Job, now: number): Cycle {
 
 export async function learningTick(work: LearningHost, now: number) {
   const { s } = work;
-  const pending = s.byStatus("learningState", "pending");
+  const pending = s
+    .byStatus("learningState", "pending")
+    .filter((row) => row.id !== LEARNING_GLOBAL_ID && row.conversationId);
   const chats = new Set<string>([
     mainConversationId,
-    ...pending.map((row) => row.conversationId),
+    ...pending.map((row) => String(row.conversationId)),
   ]);
   const idle = idleSeconds(work, now);
   for (const id of chats) {
@@ -232,4 +234,32 @@ export async function learningTick(work: LearningHost, now: number) {
     if (!job && id !== mainConversationId) continue;
     await clockTick(work, now, cycle, id);
   }
+}
+
+export async function triggerReflection(
+  work: LearningHost,
+  conversationId: string,
+  stage: Stage,
+  now = Date.now(),
+) {
+  const { s } = work;
+  const conversation = s.need(conversationId, "conversation");
+  const state = s.get(learningStateId(conversationId, conversation.projectId));
+  ensure(state, "当前对话暂无可总结的新记录");
+  const job = prepare(work, now, state, idleSeconds(work, now));
+  ensure(job, "当前对话暂不满足总结条件，请先确认学习模式已开启且无待审批操作", 409);
+  const cycle = learning(work, job, now);
+  const action = cycle.actions[stage];
+  ensure(action, "未找到对应的学习阶段");
+  let failure: unknown;
+  try {
+    await action(cycle.controller.signal);
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    cycle.finish?.(failure);
+  }
+  const latest = s.all("learningReport", conversationId, 1)[0];
+  return latest?.summary || "已完成总结";
 }

@@ -10,6 +10,7 @@ function setup(ctx: TestContext) {
   const env = fixture(ctx);
   const { core } = env;
   core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
+  core.tree.setLimits({ reviewTurns: 1 }, 0);
   return env;
 }
 async function turn(core: Suo, text: string, chat = "main") {
@@ -32,7 +33,7 @@ const draft = {
 
 test("after restart memory consolidation only proposes memories and later evolution self-tests skills", async (t) => {
   const env = setup(t);
-  env.core.tree.setLimits({ turns: 2 }, 0);
+  env.core.tree.setLimits({ reviewTurns: 1, turns: 2 }, 1);
   await turn(env.core, "请检查项目构建状态");
   const id = await turn(env.core, "修复构建失败后保留可复用的检查步骤");
   const core = await env.restart();
@@ -154,8 +155,8 @@ test("memory pressure wakes consolidation once. Review-first preserves every ori
 test("verified independent invocations become a narrow rule and manual removal survives later consolidation", async (t) => {
   const { core } = setup(t);
   const skill = await core.skills.learn("main", draft);
-  core.tree.setLimits(thresholds.parse({ turns: 1 }), 0);
-  core.tree.toggle("memory_consolidation", false, 1);
+  core.tree.setLimits(thresholds.parse({ reviewTurns: 1, turns: 1 }), 1);
+  core.tree.toggle("memory_consolidation", false, 2);
   let requests = 0;
   const runSkill: typeof core.runtime.run = async (req) => {
     requests++;
@@ -163,11 +164,15 @@ test("verified independent invocations become a narrow rule and manual removal s
     return "已检查";
   };
   core.runtime.run = runSkill;
+  const t1 = Date.now() + 1_800_000;
   await turn(core, draft.title);
-  await tick(core, 1_800_000);
+  await core.poll(t1);
+  await idle(core);
   assert.equal(core.s.all("rule").length, 0);
   await turn(core, draft.title);
-  await tick(core, 1_800_000);
+  const t2 = t1 + 45_000_000;
+  await core.poll(t2);
+  await idle(core);
   const [rule] = core.s.all("rule");
   assert.ok(rule?.enabled);
   assert.ok(
@@ -190,11 +195,12 @@ test("verified independent invocations become a narrow rule and manual removal s
   core.tree.remove("main", rule.id, core.s.need(rule.id).revision, true);
   core.runtime.run = runSkill;
   for (let i = 0; i < 2; i++) await turn(core, draft.title);
-  await tick(core, 1_800_000);
+  await core.poll(t2 + 45_000_000);
+  await idle(core);
   assert.equal(core.s.all("rule").length, 0);
 });
 
-test("review respects shared, plan, frozen, quiet, suppressed history and cancellation while active", async (t) => {
+test("review respects shared, plan, frozen, suppressed history and cancellation while active, and allows silent quiet-hour learning", async (t) => {
   const { core } = setup(t);
   const send = () => turn(core, "请帮我处理这个任务");
   const config = (values: Record<string, string>) =>
@@ -213,9 +219,6 @@ test("review respects shared, plan, frozen, quiet, suppressed history and cancel
   assert.equal(core.s.all("learningReport").length, 0);
   await config({ quiet: "00:00-23:59", timezone: "UTC" });
   await send();
-  await core.poll(Date.UTC(2030, 1, 1, 12));
-  assert.equal(core.s.all("learningReport").length, 0);
-  await config({ quiet: "" });
   const pending = Promise.withResolvers<string>();
   core.runtime.reflect = () => pending.promise;
   await core.poll(Date.now() + 300_000);
@@ -236,7 +239,7 @@ test("an ACP review uses its own read-only session without a bridge or chat outp
     "--review",
   ];
   core.runtime.url = "http://127.0.0.1:1";
-  core.tree.setAgent("memory_consolidation", "reflector", 0);
+  core.tree.setAgent("memory_consolidation", "reflector", 1);
   await turn(core, "汇总测试结果并检查失败用例");
   await core.poll(Date.now() + 300_000);
   await t.waitFor(
@@ -251,7 +254,7 @@ test("an ACP review uses its own read-only session without a bridge or chat outp
 
 test("a changed threshold wakes waiting work, merging only untouched duplicate proposals and keeping rule and memory protections", async (t) => {
   const { core } = setup(t);
-  core.tree.toggle("memory_consolidation", false, 0);
+  core.tree.toggle("memory_consolidation", false, 1);
   const duplicate = { title: "统一周报", description: "按项目整理周报" };
   core.runtime.run = async (req) => {
     await req.tools.skill_learn.call(duplicate);
@@ -282,7 +285,7 @@ test("a changed threshold wakes waiting work, merging only untouched duplicate p
     undefined,
     false,
   );
-  core.tree.setLimits(thresholds.parse({ turns: 2 }), 1);
+  core.tree.setLimits(thresholds.parse({ reviewTurns: 1, turns: 2 }), 2);
   core.runtime.reflect = async () => "invalid response";
   await tick(core, 1_800_000);
   const report = core.s.all("learningReport")[0];
@@ -316,8 +319,8 @@ test("review reuses confirmed facts in scoped rules, respects review-first and d
       rules: [{ title: "周报时间", keyword: "周报", memoryId: fact.id }],
     });
   };
-  core.tree.toggle("memory_consolidation", false, 0);
-  core.tree.setLimits({ turns: 2 }, 1);
+  core.tree.toggle("memory_consolidation", false, 1);
+  core.tree.setLimits({ reviewTurns: 1, turns: 2 }, 2);
   await turn(core, "周报应该如何提交");
   await turn(core, "下周周报的时间是什么");
   await tick(core, 1_800_000);
@@ -380,9 +383,9 @@ test("a running review keeps its snapshot while foreground messages form a new b
   assert.equal(core.s.all("learningReport")[0].sources.length, 2);
 });
 
-test("evolution uses twelve turns in one conversation and proposes pending versions without changing active ones", async (t) => {
+test("evolution aggregates cross-conversation turns and proposes pending versions without changing active ones", async (t) => {
   const { core } = setup(t);
-  core.tree.toggle("memory_consolidation", false, 0);
+  core.tree.toggle("memory_consolidation", false, 1);
   const peer = core.conversations.new({ title: "另一个聊天" });
   const skill = await core.skills.learn("main", {
     title: "每周汇报",
@@ -393,7 +396,7 @@ test("evolution uses twelve turns in one conversation and proposes pending versi
     description: "检查文档格式",
   });
   await turn(core, "仅在另一个聊天出现的要求", peer.id);
-  for (let i = 1; i < 12; i++) await turn(core, `汇报本周进展第${i}次`);
+  for (let i = 1; i <= 10; i++) await turn(core, `汇报本周进展第${i}次`);
   await tick(core, 1_800_000);
   assert.equal(core.s.all("learningReport").length, 0);
   await action(core, "main", "config", {
@@ -419,11 +422,10 @@ test("evolution uses twelve turns in one conversation and proposes pending versi
   };
   await turn(core, "每周汇报也要列出风险");
   await tick(core, 1_800_000);
-  assert.doesNotMatch(evidence, /另一个聊天出现/);
+  assert.match(evidence, /另一个聊天出现/);
   assert.match(evidence, /每周汇报也要列出风险/);
   const [report] = core.s.all("learningReport");
   assert.equal(report.stage, "tree_evolution");
-  assert.equal(report.sources.length, 12);
   assert.equal(report.result.rejected, 0);
   assert.equal(core.s.all("skill").length, 2);
   for (const id of [skill.id, other.id]) {

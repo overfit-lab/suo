@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-const modelStages = ["memory_consolidation", "tree_evolution"] as const;
+const modelStages = [
+  "memory_consolidation",
+  "skill_extraction",
+  "tree_evolution",
+] as const;
 export type Stage = (typeof modelStages)[number];
 export const isModelStage = (id: unknown): id is Stage =>
   modelStages.some((stage) => stage === id);
@@ -13,16 +17,17 @@ export type LearningNode = (typeof learningNodeIds)[number];
 export const learningNodeNames = {
   experience_curation: "经历归整",
   memory_consolidation: "记忆整合",
-  tree_evolution: "技能与规则演化",
+  skill_extraction: "技能总结",
+  tree_evolution: "行为树演化",
   distill: "提炼规则",
 } satisfies Record<LearningNode, string>;
 export const isLearningNodeId = (id: string): id is LearningNode =>
   (learningNodeIds as readonly string[]).includes(id);
 
 export const thresholdFields = {
-  turns: {
-    describe: "Effective conversation turns",
-    initial: 12,
+  reviewTurns: {
+    describe: "Effective turns before memory consolidation",
+    initial: 3,
     min: 1,
     max: 100,
   },
@@ -38,6 +43,18 @@ export const thresholdFields = {
     min: 1,
     max: 100,
   },
+  skillActions: {
+    describe: "Substantive tool operations before skill extraction",
+    initial: 4,
+    min: 1,
+    max: 100,
+  },
+  turns: {
+    describe: "Cross-conversation effective turns before tree evolution",
+    initial: 12,
+    min: 1,
+    max: 100,
+  },
   matches: {
     describe: "Successful repetitions of the same request",
     initial: 2,
@@ -49,7 +66,8 @@ export type Threshold = keyof typeof thresholdFields;
 export const thresholdIds = Object.keys(thresholdFields) as Threshold[];
 export const thresholdsByNode = {
   experience_curation: [],
-  memory_consolidation: ["memories", "pressure"],
+  memory_consolidation: ["reviewTurns", "memories", "pressure"],
+  skill_extraction: ["skillActions"],
   tree_evolution: ["turns"],
   distill: ["matches"],
 } satisfies Record<LearningNode, Threshold[]>;

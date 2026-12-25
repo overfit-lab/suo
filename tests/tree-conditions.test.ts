@@ -51,7 +51,7 @@ test("nested alternatives retain their grouping and show the selected thresholds
   const text = describeGuard(consolidation.when!, limits);
   assert.equal(
     text,
-    "会话静默时长（秒） 至少 300 且 （待整合轮数 至少 1 或 变更的记忆条数 至少 7 或 （变更的记忆条数 至少 1 且 记忆用量 至少 83%））",
+    "压缩或归档前待抢救记忆 或 （会话静默时长（秒） 至少 300 且 （待整合轮数 至少 3 或 对话包含实质内容 或 变更的记忆条数 至少 7 或 （变更的记忆条数 至少 1 且 记忆用量 至少 83%）））",
   );
   assert.equal(
     describeGuard({ path: "hour", op: "gte", value: 6 }),

@@ -10,6 +10,7 @@ import { digest } from "../packages/storage/index.ts";
 
 function enable(core: Suo) {
   core.s.patch("preferences", { values: { ...core.s.prefs(), quiet: "" } });
+  core.tree.setLimits({ reviewTurns: 1 }, core.s.need("bot_tree").version);
 }
 
 async function send(ctx: TestContext, core: Suo, chat: string, text: string) {
@@ -31,7 +32,7 @@ async function ready(ctx: TestContext, external = false) {
       resolve("tests/acp.mjs"),
       "--review",
     ];
-    core.tree.setAgent("memory_consolidation", "reflector", 0);
+    core.tree.setAgent("memory_consolidation", "reflector", core.s.need("bot_tree").version);
   }
   const peer = core.conversations.new({ title: "文档检查" }).id;
   await send(ctx, core, "main", "请检查构建结果");
@@ -99,7 +100,7 @@ test("an isolated ACP process can wait while the same chat completes another for
     "--review-gate",
     gate,
   ];
-  core.tree.setAgent("memory_consolidation", "reflector", 0);
+  core.tree.setAgent("memory_consolidation", "reflector", core.s.need("bot_tree").version);
   await send(ctx, core, "main", "请整理今天的测试结果");
   await core.poll(Date.now() + 300_000);
   try {
@@ -125,9 +126,9 @@ test("a queued evolution yields to new chat activity and retains its evidence", 
     resolve("tests/acp.mjs"),
     "--review",
   ];
-  core.tree.setAgent("memory_consolidation", "reflector", 0);
-  core.tree.setAgent("tree_evolution", "reflector", 1);
-  core.tree.setLimits({ turns: 2 }, 2);
+  core.tree.setAgent("memory_consolidation", "reflector", core.s.need("bot_tree").version);
+  core.tree.setAgent("tree_evolution", "reflector", core.s.need("bot_tree").version);
+  core.tree.setLimits({ reviewTurns: 1, turns: 2 }, core.s.need("bot_tree").version);
   const peer = core.conversations.new({ title: "项目资料" }).id;
   await send(ctx, core, peer, "整理本周的项目工作");
   await send(ctx, core, peer, "请列出下周计划");
@@ -139,7 +140,7 @@ test("a queued evolution yields to new chat activity and retains its evidence", 
   core.runtime.reflect = () => held.promise;
   try {
     await core.poll(Date.now() + 1_800_000);
-    const queued = core.s.all("learningReport", peer)[0];
+    const queued = core.s.all("learningReport").find((row) => row.stage === "tree_evolution")!;
     assert.equal(queued.stage, "tree_evolution");
     assert.equal(queued.status, "queued");
     await send(ctx, core, peer, "下次汇报还要加上风险");
@@ -148,13 +149,15 @@ test("a queued evolution yields to new chat activity and retains its evidence", 
     held.resolve("{}");
     await idle(core);
   }
-  for (const delay of [300_000, 1_800_000]) {
-    await core.poll(Date.now() + delay);
-    await idle(core);
-  }
-  const result = core.s.all("learningReport", peer)[0];
+  const later = Date.now() + 300_000;
+  await core.poll(later);
+  await idle(core);
+  await core.poll(later + 1_800_000);
+  await idle(core);
+  const result = core.s.all("learningReport").find((row) => row.stage === "tree_evolution" && row.status === "completed")!;
   assert.equal(result.stage, "tree_evolution");
-  assert.equal(result.sources.length, 3);
+  const peerSlice = result.consumedStates.find((slice: { conversationId: string }) => slice.conversationId === peer);
+  assert.equal(peerSlice.runs.length, 3);
 });
 
 test("stopping the ACP lane discards queued work and ignores late completions", async (ctx) => {
@@ -182,7 +185,7 @@ test("review delay comes entirely from the tree and measures the last settled tu
       op: "guard",
       when: { path: "learning.quietSeconds", op: "gte", value: 45 },
     },
-    0,
+    core.s.need("bot_tree").version,
   );
   await send(ctx, core, "main", "请列出完整的测试结果");
   const now = Date.now();
@@ -220,7 +223,7 @@ test("a failed review retries once with its original sources and never reports s
 test("an unrelated foreground turn keeps consolidation idle while another chat can review", async (ctx) => {
   const { core } = fixture(ctx);
   enable(core);
-  core.tree.setLimits({ turns: 1 }, 0);
+  core.tree.setLimits({ reviewTurns: 1, turns: 1 }, core.s.need("bot_tree").version);
   const peer = core.conversations.new({ title: "另一个聊天" });
   await send(ctx, core, peer.id, "请检查这份文档的格式");
   const wait = Promise.withResolvers<string>();
@@ -248,8 +251,8 @@ test("an unrelated foreground turn keeps consolidation idle while another chat c
 test("a skill edited during consolidation keeps the owner's version", async (ctx) => {
   const { core } = fixture(ctx);
   enable(core);
-  core.tree.setLimits({ turns: 2 }, 0);
-  core.tree.toggle("memory_consolidation", false, 1);
+  core.tree.setLimits({ reviewTurns: 1, turns: 2 }, core.s.need("bot_tree").version);
+  core.tree.toggle("memory_consolidation", false, core.s.need("bot_tree").version);
   const title = "按项目汇总周报";
   const skill = await core.skills.learn("main", {
     title,
@@ -278,26 +281,28 @@ test("a skill edited during consolidation keeps the owner's version", async (ctx
 test("consolidation consumes only its own batch and preserves pending reviews and later turns", async (ctx) => {
   const { core } = fixture(ctx);
   enable(core);
-  core.tree.setLimits({ turns: 2 }, 0);
-  core.tree.toggle("memory_consolidation", false, 1);
+  core.tree.setLimits({ reviewTurns: 1, turns: 2 }, core.s.need("bot_tree").version);
+  core.tree.toggle("memory_consolidation", false, core.s.need("bot_tree").version);
   await send(ctx, core, "main", "请检查第一份报告");
   await send(ctx, core, "main", "请检查第二份报告");
   const held = Promise.withResolvers<string>();
   core.runtime.reflect = () => held.promise;
-  await core.poll(Date.now() + 1_800_000);
+  const firstRunAt = Date.now() + 1_800_000;
+  await core.poll(firstRunAt);
   const third = await send(ctx, core, "main", "请检查第三份报告");
   held.resolve("{}");
   await idle(core);
   assert.equal(core.s.all("learningReport")[0].sources.length, 2);
-  core.tree.toggle("memory_consolidation", true, 2);
-  await core.poll(Date.now() + 1_800_000);
+  core.tree.toggle("memory_consolidation", true, core.s.need("bot_tree").version);
+  await core.poll(firstRunAt + 1_800_000);
   await idle(core);
   const review = core.s.all("learningReport")[0];
   assert.equal(review.stage, "memory_consolidation");
   assert.equal(review.sources.length, 3);
   await send(ctx, core, "main", "请检查第四份报告");
+  const secondRunAt = firstRunAt + 45_000_000;
   for (const step of [1, 2]) {
-    await core.poll(Date.now() + 1_800_000 + step);
+    await core.poll(secondRunAt + step);
     await idle(core);
   }
   const dream = core.s.all("learningReport")[0];
