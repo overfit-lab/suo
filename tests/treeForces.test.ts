@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { treeLayout, type Placement } from "../apps/web/src/treeLayout.ts";
-import { treeSimulation, forceBounds } from "../apps/web/src/treeForces.ts";
+import { treeLayout, type Placement } from "../apps/web/src/tree/treeLayout.ts";
+import { treeSimulation, forceBounds } from "../apps/web/src/tree/treeForces.ts";
 
 function distance(
   nodes: Map<string, Placement>,

@@ -2,7 +2,39 @@ import { excerpt as shorten } from "./excerpt.ts";
 import type { Store } from "../storage/index.ts";
 import type { TurnContext, HistoryRow } from "./assembly.ts";
 import { journalLimits } from "./timeline.ts";
-import { historyText } from "../runtimes/prompt.ts";
+import { formatTime } from "./time.ts";
+
+export function messageOrigin(source?: string) {
+  switch (source) {
+    case "automation":
+      return "Automation event";
+    case "delegate":
+      return "Chat handoff";
+    case "worker":
+      return "Background task";
+    default:
+      return "User";
+  }
+}
+
+export function historyText(row: HistoryRow, timezone?: string) {
+  const label =
+    row.role === "system"
+      ? "Notice, reference only"
+      : row.role === "assistant"
+        ? ""
+        : messageOrigin(row.source);
+  const header =
+    label &&
+    [label, formatTime(row.created, timezone)].filter(Boolean).join(" · ");
+  const notes = [
+    row.files?.length && `Attachments ${row.files.join(", ")}`,
+    row.reference && `Quote ${JSON.stringify(row.reference)}`,
+  ].filter(Boolean);
+  return [header && `【${header}】`, row.text, ...notes]
+    .filter(Boolean)
+    .join("\n");
+}
 
 const limits = {
   total: 36_000,

@@ -13,7 +13,7 @@ import { createApi } from "./http.ts";
 import { oauthPage } from "./oauthPage.ts";
 import { err } from "../../packages/core/life.ts";
 import { ensure, Problem } from "../../packages/storage/index.ts";
-import { QqChannel } from "./qq-channel.ts";
+import { QqChannel } from "../../packages/qq/channel.ts";
 
 export const secret = () => randomBytes(32).toString("base64url");
 

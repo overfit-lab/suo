@@ -1,13 +1,13 @@
 import { successfulCall, type Evidence } from "../skills/evidence.ts";
 import { readyProgram } from "../skills/definition.ts";
 import type { Item } from "../contracts/index.ts";
-import type { Life } from "../core/life.ts";
-import { replay } from "../events/index.ts";
+import type { LearningHost } from "./types.ts";
+import { replay } from "../behavior/replay.ts";
 import { digest } from "../storage/index.ts";
 import { type Outcomes, permitted } from "./review.ts";
 import type { Turns } from "./state.ts";
 
-function verifiedCall(work: Life, row: Item) {
+function verifiedCall(work: LearningHost, row: Item) {
   const skill = work.s.get(row.skill);
   if (!skill || !readyProgram(skill) || !successfulCall(skill, row)) return;
   const input = [
@@ -19,7 +19,7 @@ function verifiedCall(work: Life, row: Item) {
 }
 
 export function distill(
-  work: Life,
+  work: LearningHost,
   report: Item,
   turns: Turns,
   minimum: number,

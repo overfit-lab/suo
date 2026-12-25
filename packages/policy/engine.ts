@@ -20,7 +20,7 @@ import {
 import { operationRequires } from "../contracts/operations.ts";
 import type { Store } from "../storage/index.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
-import { resolveLocalPath } from "./paths.ts";
+import { resolveLocalPath } from "../shared/paths.ts";
 import { commandTargets } from "./command.ts";
 
 const mutating: Record<string, true> = {

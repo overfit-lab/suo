@@ -1,8 +1,8 @@
-import type { Life } from "../core/life.ts";
+import type { SchedulerHost } from "./types.ts";
 import { saveEntry } from "./entries.ts";
 
 export function schedule(
-  this: Life,
+  this: SchedulerHost,
   conversationId: string,
   title: string,
   when: string | number,

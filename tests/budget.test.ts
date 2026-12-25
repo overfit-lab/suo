@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
-import { Budget } from "../packages/core/budget.ts";
-import { replay } from "../packages/events/index.ts";
+import { Budget } from "../packages/autonomy/budget.ts";
+import { replay } from "../packages/behavior/replay.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture, input } from "./fixture.ts";
 

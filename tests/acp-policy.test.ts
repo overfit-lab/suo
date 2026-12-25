@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, input } from "./fixture.ts";
 import { registry, runContext } from "./tools.ts";
-import { turnWorkspace } from "../packages/tools/guidance.ts";
+import { turnWorkspace } from "../packages/context/guidance.ts";
 import { uid } from "../packages/storage/index.ts";
 
 function put(root: string, rel: string, text: string) {

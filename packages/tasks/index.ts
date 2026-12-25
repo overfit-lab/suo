@@ -13,7 +13,7 @@ import { defaultProjectId } from "../contracts/project.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { resolveTaskModel } from "../context/modelSettings.ts";
 import { sourceAuthority } from "../policy/authority.ts";
-import { finishTask } from "../events/outcomes.ts";
+import { finishTask } from "./outcomes.ts";
 import {
   beginBudget,
   checkContinuation,
@@ -21,7 +21,7 @@ import {
   newTurn,
   selectModel,
   TaskLimit,
-} from "./limits.ts";
+} from "../autonomy/limits.ts";
 import {
   canCancelTask,
   canContinueTask,
@@ -30,10 +30,10 @@ import {
   isLimitTaskStatus,
   isRetryableTaskStatus,
 } from "../contracts/tasks.ts";
-import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
-import type { FollowUpEntry } from "../execution/subagents.ts";
+import { finalizeOwnerWorkspaces } from "./runs.ts";
+import type { FollowUpEntry } from "./subagents.ts";
 import { ensure, Problem, uid } from "../storage/index.ts";
-import type { Life } from "../core/life.ts";
+import type { TaskHost } from "./types.ts";
 import { controlTriggeredTask, targetConversation } from "./triggers.ts";
 import { runWorker } from "./worker.ts";
 
@@ -54,7 +54,7 @@ export interface CreateTaskOptions {
   files?: string[];
 }
 
-function ownerCapability(work: Life) {
+function ownerCapability(work: TaskHost) {
   const connectors = work.s
     .all("connector")
     .filter((connector) => connector.enabled)
@@ -77,9 +77,9 @@ function resolveWorkspaceMode(input: unknown) {
 }
 
 export class Tasks {
-  private work: Life;
+  private work: TaskHost;
 
-  constructor(work: Life) {
+  constructor(work: TaskHost) {
     this.work = work;
   }
 

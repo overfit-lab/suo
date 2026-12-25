@@ -3,7 +3,7 @@ import {
   type Tools as TestTools,
   type ToolScope as BaseToolScope,
 } from "../packages/tools/index.ts";
-import { primaryRunContext } from "../packages/execution/context.ts";
+import { primaryRunContext } from "../packages/tasks/context.ts";
 import type { Suo } from "../packages/core/index.ts";
 import type { Item } from "../packages/contracts/index.ts";
 import type { RunContext } from "../packages/contracts/run.ts";
@@ -18,7 +18,7 @@ import type { Effect } from "../packages/policy/effects.ts";
 import { Problem, type Store } from "../packages/storage/index.ts";
 import { Workspaces } from "../packages/workspaces/index.ts";
 import { defaultProjectId } from "../packages/contracts/project.ts";
-import { Subagents } from "../packages/execution/subagents.ts";
+import { Subagents } from "../packages/tasks/subagents.ts";
 
 export type ToolScope = BaseToolScope & { worker?: Item };
 

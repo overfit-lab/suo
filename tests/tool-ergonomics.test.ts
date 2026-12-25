@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { action } from "../packages/core/commands.ts";
-import { checkpoint, restore } from "../packages/policy/snapshots.ts";
+import { checkpoint, restore } from "../packages/workspaces/snapshots.ts";
 import { runPi } from "../packages/runtimes/pi.ts";
 import { uid } from "../packages/storage/index.ts";
 import { testModel } from "./assistant.ts";

@@ -3,7 +3,7 @@ import { entries } from "../behavior/root.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Stage } from "../contracts/learning.ts";
 import { experiences } from "./curation.ts";
-import type { Life } from "../core/life.ts";
+import type { LearningHost } from "./types.ts";
 import { outstanding } from "./batches.ts";
 import { learningStateId } from "./identity.ts";
 import { permitted } from "./review.ts";
@@ -15,7 +15,7 @@ function elapsed(now: number, since: number) {
   return Math.max(0, now - since) / 1000;
 }
 
-export function idleSeconds(work: Life, now: number) {
+export function idleSeconds(work: LearningHost, now: number) {
   const last = work.s.db
     .prepare(
       `SELECT max(CASE kind WHEN 'conversation' THEN json_extract(payload,'$.activity')
@@ -26,7 +26,7 @@ export function idleSeconds(work: Life, now: number) {
   return elapsed(now, Number(last?.activity ?? now));
 }
 
-export function eligible(work: Life, conversation: Item, project: string) {
+export function eligible(work: LearningHost, conversation: Item, project: string) {
   const { s } = work;
   return (
     !work.closed &&
@@ -38,7 +38,7 @@ export function eligible(work: Life, conversation: Item, project: string) {
 }
 
 export function prepare(
-  work: Life,
+  work: LearningHost,
   now: number,
   state: Item,
   idle = idleSeconds(work, now),
@@ -136,7 +136,7 @@ export function prepare(
   };
 }
 
-function busy(work: Life) {
+function busy(work: LearningHost) {
   return (
     !!work.live.size ||
     [...work.active.values()].some(
@@ -145,7 +145,7 @@ function busy(work: Life) {
   );
 }
 
-export function idleFacts(work: Life, conversation: Item, idle: number) {
+export function idleFacts(work: LearningHost, conversation: Item, idle: number) {
   return {
     busy: busy(work),
     learning: {
@@ -166,7 +166,7 @@ export function idleFacts(work: Life, conversation: Item, idle: number) {
   };
 }
 
-export function learningFacts(work: Life, now: number, conversationId: string) {
+export function learningFacts(work: LearningHost, now: number, conversationId: string) {
   const conversation = work.s.need(conversationId, "conversation");
   const state = work.s.get(
     learningStateId(conversationId, conversation.projectId),

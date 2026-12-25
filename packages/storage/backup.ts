@@ -3,7 +3,7 @@ import { defaultProjectSettings } from "../contracts/project.ts";
 import { profileFiles } from "../contracts/profile.ts";
 import { restoredPreferences } from "../contracts/settings.ts";
 import { userInstructionFiles } from "../contracts/workspace.ts";
-import { canonical, containsPath } from "../workspaces/paths.ts";
+import { canonical, containsPath } from "../shared/paths.ts";
 import {
   createCipheriv,
   createDecipheriv,

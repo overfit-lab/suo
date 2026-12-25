@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { ensure, type Store } from "../storage/index.ts";
-import { allowance } from "../core/budget.ts";
+import { allowance } from "./budget.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
 import { quietPattern } from "../contracts/settings.ts";
 

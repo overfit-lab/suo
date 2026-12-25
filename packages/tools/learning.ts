@@ -20,13 +20,13 @@ import { ruleForAgent } from "../behavior/root.ts";
 import { skillSummaryForAgent } from "../context/agentView.ts";
 import { skillGuide, skillSchema } from "../skills/definition.ts";
 import { z } from "zod";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 import { ensure } from "../storage/index.ts";
 import { type Expose, text, id, obj } from "./index.ts";
 
 export function learningTools(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   expose: Expose,
 ) {
@@ -143,7 +143,7 @@ export function learningTools(
       );
     expose(
       "tree_evolve",
-      "Create or replace a Life-level behavior tree rule; definition structure is in the guide from tree_get. Updating needs id, revision and the full definition.",
+      "Create or replace a ToolHost-level behavior tree rule; definition structure is in the guide from tree_get. Updating needs id, revision and the full definition.",
       {
         title: text,
         definition: obj.describe("See guide from tree_get"),

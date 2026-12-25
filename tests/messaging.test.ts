@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Message } from "../packages/contracts/index.ts";
 import type { Feed } from "../packages/contracts/http.ts";
-import { invalidationKeys } from "../apps/web/src/eventRouting.ts";
-import { ALL_QUERY_KEYS } from "../apps/web/src/queryKeys.ts";
+import { invalidationKeys } from "../apps/web/src/api/eventRouting.ts";
+import { ALL_QUERY_KEYS } from "../apps/web/src/api/queryKeys.ts";
 import {
   applyDelta,
   mergeMessage,
   pendingMessages,
   type PendingMessage,
-} from "../apps/web/src/messaging.ts";
+} from "../apps/web/src/chat/messaging.ts";
 
 function message(
   id: string,

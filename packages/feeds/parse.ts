@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { DOMParser, parseHTML } from "linkedom";
 import type { FeedEnclosure, FeedSourceType } from "../contracts/feed.ts";
+import { decodeHtmlEntities, stripHtml } from "../shared/html.ts";
 import { decodeTextBytes, pruneWebDocument } from "./webExtract.ts";
+
+export { stripHtml };
 
 export const MAX_ITEMS_PER_FEED = 40;
 
@@ -43,43 +46,7 @@ function collapseWs(text: string, limit?: number) {
 }
 
 function decodeEntities(raw: string) {
-  return raw
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : "";
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : "";
-    })
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&");
-}
-
-export function stripHtml(raw: string, limit = 400) {
-  const text = String(raw || "");
-  if (!text) return "";
-  if (!text.includes("<")) return collapseWs(decodeEntities(text), limit);
-  const { document } = parseHTML(`<div>${text}</div>`);
-  for (const el of document.querySelectorAll(
-    "script,style,noscript,svg,template",
-  ))
-    el.remove();
-  for (const el of document.querySelectorAll(
-    "p,div,br,li,tr,h1,h2,h3,h4,h5,h6,blockquote,hr",
-  ))
-    el.append(" ");
-  return collapseWs(document.documentElement?.textContent ?? "", limit);
+  return decodeHtmlEntities(raw);
 }
 
 function normalizeFingerprint(text: string) {

@@ -19,7 +19,7 @@ import {
 import type { Request, Runtimes } from "./index.ts";
 import { replyOutput } from "./replyOutput.ts";
 import type { ProgressUpdate } from "./progress.ts";
-import type { Budget } from "../core/budget.ts";
+import type { Budget } from "../autonomy/budget.ts";
 
 const STARTUP_MS = 20_000;
 const CANCEL_MS = 15_000;

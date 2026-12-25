@@ -1,5 +1,5 @@
 import { mainConversationId } from "../contracts/conversation.ts";
-import { snapshotList } from "../policy/snapshots.ts";
+import { snapshotList } from "../workspaces/snapshots.ts";
 import { visibleNorms } from "../policy/norms.ts";
 import { timeline } from "../scheduler/timeline.ts";
 import { inboxCounts } from "./inbox.ts";

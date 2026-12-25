@@ -1,0 +1,14 @@
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+@import "tw-animate-css";
+@import "./controls.css";
+@import "./base.css";
+@import "../shell/navigation.css";
+@import "../shell/topbar.css";
+@import "../chat/conversation.css";
+@import "../chat/composer.css";
+@import "../shell/welcome.css";
+@import "./content.css";
+@import "./pages.css";
+@import "./responsive.css";

@@ -1,14 +1,14 @@
 import type { Host } from "./types.ts";
 import { join } from "node:path";
 import { ensure } from "../storage/index.ts";
-import { checkLocalRelative, checkRelative } from "../policy/paths.ts";
+import { checkLocalRelative, checkRelative } from "../shared/paths.ts";
 
 export {
   checkRelative,
   checkSshFolder,
   relativeParts,
   resolveLocalPath,
-} from "../policy/paths.ts";
+} from "../shared/paths.ts";
 
 export function joined(root: string, rel: string) {
   if (rel === ".") return root;

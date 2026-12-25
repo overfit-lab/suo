@@ -12,8 +12,11 @@ import { schedule } from "../scheduler/calendar.ts";
 import { TaskSlots } from "../tasks/slots.ts";
 import { Tasks } from "../tasks/index.ts";
 import { fire, post } from "../behavior/execute.ts";
+import { referencesSkill } from "../behavior/skillReferences.ts";
+import { setRuleState } from "../behavior/versions.ts";
 import { recover } from "./recovery.ts";
-import { Search } from "../tools/web.ts";
+import { automatedReply, canQueueAgent } from "./agent.ts";
+import { Search } from "../shared/net.ts";
 import { FeedService } from "../feeds/service.ts";
 import { EmailService } from "../email/service.ts";
 import { Store } from "../storage/index.ts";
@@ -21,11 +24,13 @@ import { Projects } from "../projects/index.ts";
 import { Workspaces } from "../workspaces/index.ts";
 import { Conversations } from "../conversations/index.ts";
 import { Memory } from "../memory/index.ts";
+import { rememberChange } from "../learning/state.ts";
 import { Tree } from "../behavior/index.ts";
 import { Skills } from "../skills/index.ts";
 import { Runtimes } from "../runtimes/index.ts";
-import type { RunStream } from "../execution/runs.ts";
-import { Connectors } from "../tools/mcp.ts";
+import type { RunStream } from "../tasks/runs.ts";
+import { Connectors } from "../mcp/index.ts";
+import { registry } from "../tools/index.ts";
 import { ProjectWatcher } from "../scheduler/watch.ts";
 import {
   defaultHostKeyApprovalGateway,
@@ -33,7 +38,7 @@ import {
   hostKeyApprovalTitle,
   registerHostKeyApprovalGateway,
 } from "../host/ssh.ts";
-export { err } from "./problem.ts";
+export { err } from "../shared/primitives.ts";
 
 export abstract class Life {
   abstract scheduleDrain(): void;
@@ -82,7 +87,7 @@ export abstract class Life {
     });
     this.workspaces = new Workspaces(this.s);
     this.projects = new Projects(this.s, this.workspaces);
-    this.memory = new Memory(this.s);
+    this.memory = new Memory(this.s, undefined, rememberChange);
     this.conversations = new Conversations(
       this.s,
       this.memory,
@@ -91,7 +96,12 @@ export abstract class Life {
     this.projects.bootstrap();
     this.conversations.bootstrap();
     this.tasks = new Tasks(this);
-    this.skills = new Skills(this);
+    this.skills = new Skills(this, (skillId, reason) => {
+      for (const rule of this.s.all("rule")) {
+        if (rule.enabled && referencesSkill(rule.spec.root, new Set([skillId])))
+          setRuleState(this.s, rule, false, { disabledReason: reason });
+      }
+    });
     this.runtime = new Runtimes(home, this.s);
     this.tree = new Tree(this.s, this.memory, (name, background) =>
       this.runtime.requireAgent(name, background),
@@ -114,4 +124,7 @@ export abstract class Life {
   fire = fire;
   post = post;
   recover = recover;
+  buildTools = registry;
+  automatedReply = automatedReply;
+  canQueueAgent = canQueueAgent;
 }

@@ -2,10 +2,12 @@ import { renderContext } from "../context/sections.ts";
 import { capabilities } from "./capabilities.ts";
 import { assistantName } from "../contracts/profile.ts";
 import { toolNames } from "../contracts/toolNames.ts";
-import { type HistoryRow, type TurnContext } from "../context/assembly.ts";
-import { formatTime } from "../context/time.ts";
-import type { Tools } from "../tools/index.ts";
-import type { webPolicy } from "../tools/web.ts";
+import { type TurnContext } from "../context/assembly.ts";
+import { historyText, messageOrigin } from "../context/handoff.ts";
+import type { Tools } from "../contracts/tools.ts";
+import type { webPolicy } from "../shared/net.ts";
+
+export { historyText };
 
 const method = `How to work
 Understand the goal and existing constraints first; use the conversation to resolve follow-ups, omissions and corrections, and keep agreed decisions. Answer questions directly; do requested work within current authorization.
@@ -150,37 +152,6 @@ export function systemPrompt(
   return lines.filter(Boolean).join("\n");
 }
 
-function origin(source?: string) {
-  switch (source) {
-    case "automation":
-      return "Automation event";
-    case "delegate":
-      return "Chat handoff";
-    case "worker":
-      return "Background task";
-    default:
-      return "User";
-  }
-}
-export function historyText(row: HistoryRow, timezone?: string) {
-  const label =
-    row.role === "system"
-      ? "Notice, reference only"
-      : row.role === "assistant"
-        ? ""
-        : origin(row.source);
-  const header =
-    label &&
-    [label, formatTime(row.created, timezone)].filter(Boolean).join(" · ");
-  const notes = [
-    row.files?.length && `Attachments ${row.files.join(", ")}`,
-    row.reference && `Quote ${JSON.stringify(row.reference)}`,
-  ].filter(Boolean);
-  return [header && `【${header}】`, row.text, ...notes]
-    .filter(Boolean)
-    .join("\n");
-}
-
 export function renderTurn(
   context: TurnContext,
   input: string,
@@ -201,7 +172,7 @@ export function externalTurn(
         ? "Assistant"
         : row.role === "system"
           ? "Notice"
-          : origin(row.source),
+          : messageOrigin(row.source),
     text: historyText(row, context.timezone),
   }));
   return [

@@ -2,7 +2,7 @@ import { namedEffect, strongestEffect } from "../policy/effects.ts";
 import type { Browser, Page, ElementHandle } from "playwright";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
-import { publicUrl, requestPage } from "./web.ts";
+import { publicUrl, requestPage } from "../shared/net.ts";
 import type { Expose } from "./index.ts";
 import { readOffset } from "../contracts/memory.ts";
 

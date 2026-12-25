@@ -1,5 +1,5 @@
 import { win32 } from "node:path";
-import { credentialPath } from "./paths.ts";
+import { credentialPath } from "../shared/paths.ts";
 import { programEffect } from "./programs.ts";
 import { shellTargets } from "./shell.ts";
 import { strongestEffect, type Effect } from "./effects.ts";

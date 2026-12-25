@@ -1,11 +1,11 @@
 import { applicationEffect } from "../policy/effects.ts";
 import { ensure } from "../storage/index.ts";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { Expose } from "./index.ts";
 
 export function applicationTools(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   expose: Expose,
 ) {

@@ -1,5 +1,5 @@
 import type { Item } from "../contracts/index.ts";
-import type { Life } from "../core/life.ts";
+import type { LearningHost } from "./types.ts";
 import { runtimeEvidence } from "../skills/evidence.ts";
 import { digest } from "../storage/index.ts";
 import { material } from "./review.ts";
@@ -7,7 +7,7 @@ import { experiences } from "./curation.ts";
 import { eligible, type Job } from "./schedule.ts";
 import { visibleTurns } from "./state.ts";
 
-export function snapshot(work: Life, job: Job, report: Item) {
+export function snapshot(work: LearningHost, job: Job, report: Item) {
   const { s } = work;
   const { conversation, state } = job;
   const evolution = report.stage === "tree_evolution";

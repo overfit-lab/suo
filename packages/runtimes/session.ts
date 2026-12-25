@@ -1,11 +1,32 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { turnLimitReached } from "../contracts/policies.ts";
 import { digest, uid, type Store } from "../storage/index.ts";
+import {
+  SESSION_KIND,
+  discardSession,
+  invalidateProjectSessions,
+  invalidateSessions,
+  isOwnedSessionFolder,
+  pruneSessions,
+  recordFolder,
+  removeSessionDirectory,
+  sessionRoot,
+} from "../storage/sessions.ts";
 import type { Item } from "../contracts/index.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import type { RunContext } from "../contracts/run.ts";
-import type { Tools } from "../tools/index.ts";
+import type { Tools } from "../contracts/tools.ts";
+
+export {
+  discardSession,
+  invalidateProjectSessions,
+  invalidateSessions,
+  pruneSessions,
+  recordFolder,
+  removeSessionDirectory,
+  sessionRoot,
+};
 
 export interface SessionBinding {
   directory: string;
@@ -84,95 +105,12 @@ type SessionSaveFields = Omit<
   "sessionId" | "folder" | "policy" | "fingerprint"
 >;
 
-const SESSION_KIND = "runtimeSession";
-const owned = /^session_[a-f0-9]{20}$/;
-
-export function sessionRoot(store: Store) {
-  return join(store.home, "runtime-sessions");
-}
-
-function isOwnedFolder(folder: unknown): folder is string {
-  return typeof folder === "string" && owned.test(folder);
-}
-
-export function recordFolder(record: Item | undefined) {
-  return record && isOwnedFolder(record.folder) ? record.folder : undefined;
-}
-
 function recordSessionId(record: Item | undefined) {
   return record &&
     typeof record.sessionId === "string" &&
     record.sessionId.length > 0
     ? record.sessionId
     : undefined;
-}
-
-export function removeSessionDirectory(store: Store, folder: unknown) {
-  if (!isOwnedFolder(folder)) return;
-  const directory = join(sessionRoot(store), folder);
-  store.events.emit("session.discarded", directory);
-  rmSync(directory, { recursive: true, force: true });
-}
-
-export function discardSession(store: Store, record: Item) {
-  if (store.get(record.id)) store.del(record.id);
-  removeSessionDirectory(store, recordFolder(record));
-}
-
-export function pruneSessions(store: Store) {
-  const directory = sessionRoot(store);
-  if (!existsSync(directory)) return;
-  const retained = new Set(
-    store
-      .all(SESSION_KIND)
-      .map((item) => recordFolder(item))
-      .filter((folder): folder is string => !!folder),
-  );
-  for (const folder of readdirSync(directory)) {
-    if (!isOwnedFolder(folder) || retained.has(folder)) continue;
-    rmSync(join(directory, folder), { recursive: true, force: true });
-  }
-}
-
-export function invalidateSessions(
-  store: Store,
-  conversationId?: string,
-  taskId?: string,
-) {
-  const archived =
-    !!conversationId && !!store.get(conversationId)?.archived;
-  for (const record of store.all(SESSION_KIND)) {
-    if (taskId) {
-      if (record.taskId === taskId) discardSession(store, record);
-      continue;
-    }
-    if (!conversationId) {
-      discardSession(store, record);
-      continue;
-    }
-    if (record.conversationId !== conversationId) continue;
-    if (archived) discardSession(store, record);
-    else if (record.scopeType !== "task") discardSession(store, record);
-  }
-}
-
-export function invalidateProjectSessions(store: Store, projectId: string) {
-  for (const record of store.all(SESSION_KIND)) {
-    if (record.scopeType === "conversation") {
-      if (store.get(String(record.conversationId))?.projectId === projectId)
-        discardSession(store, record);
-      continue;
-    }
-    if (record.taskId) {
-      if (store.get(String(record.taskId))?.projectId === projectId)
-        discardSession(store, record);
-      continue;
-    }
-    if (record.scopeType === "run") {
-      if (store.get(String(record.scopeId))?.projectId === projectId)
-        discardSession(store, record);
-    }
-  }
 }
 
 function runtimeRecord(
@@ -182,7 +120,7 @@ function runtimeRecord(
   policy: string,
   fingerprint: string | undefined,
 ): RuntimeSessionRecord | undefined {
-  if (!handle || !isOwnedFolder(folder)) return undefined;
+  if (!handle || !isOwnedSessionFolder(folder)) return undefined;
   return {
     ...fields,
     sessionId: handle,

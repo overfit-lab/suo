@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { approvalList } from "../apps/server/qq-approvals.ts";
+import { approvalList } from "../packages/qq/approvals.ts";
 import { action, slash } from "../packages/core/commands.ts";
 import type { Suo } from "../packages/core/index.ts";
 import { uid } from "../packages/storage/index.ts";

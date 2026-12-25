@@ -1,10 +1,10 @@
-import { saveRuleCooldowns } from "../behavior/cooldowns.ts";
-import type { Life } from "../core/life.ts";
-import type { Tools } from "../tools/index.ts";
+import { saveRuleCooldowns } from "../autonomy/cooldowns.ts";
+import type { ContextHost } from "./types.ts";
+import type { Tools } from "../contracts/tools.ts";
 import { skillReadiness, skillView } from "../skills/definition.ts";
 
 export function resolveContextDecision(
-  work: Life,
+  work: ContextHost,
   conversationId: string,
   facts: Record<string, unknown>,
   tools: Tools,

@@ -3,7 +3,7 @@ import { expireApproval } from "../policy/expire.ts";
 import { recoverDelivery } from "../runtimes/conversationSession.ts";
 import { pruneSessions } from "../runtimes/session.ts";
 import { isTerminalTaskStatus } from "../contracts/tasks.ts";
-import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
+import { finalizeOwnerWorkspaces } from "../tasks/runs.ts";
 import type { Life } from "./life.ts";
 import { recoverLearning } from "../learning/batches.ts";
 

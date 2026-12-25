@@ -1,13 +1,13 @@
 import { blackboard } from "../autonomy/index.ts";
 import { resolveContextDecision } from "../context/contextDecision.ts";
 import { generatedFiles } from "./reports.ts";
-import { TaskLimit, beginBudget, newTurn } from "./limits.ts";
+import { TaskLimit, beginBudget, newTurn } from "../autonomy/limits.ts";
 import {
   RunLifecycle,
   finalizeOwnerWorkspaces,
   requestModelTurn,
   sessionSurvivesTurn,
-} from "../execution/runs.ts";
+} from "./runs.ts";
 import { nextTaskStatusAfterRun } from "../contracts/tasks.ts";
 import { workerSession } from "../runtimes/session.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
@@ -15,16 +15,15 @@ import { externalProgress } from "../runtimes/progress.ts";
 import { nativePermission } from "../policy/native.ts";
 import { clock, type TurnContext } from "../context/assembly.ts";
 import { checkpointForAgent } from "../context/agentView.ts";
-import { Budget } from "../core/budget.ts";
-import { registry } from "../tools/index.ts";
-import { turnWorkspace } from "../tools/guidance.ts";
-import { Subagents, type FollowUpEntry } from "../execution/subagents.ts";
-import { finishTask } from "../events/outcomes.ts";
+import { Budget } from "../autonomy/budget.ts";
+import { turnWorkspace } from "../context/guidance.ts";
+import { Subagents, type FollowUpEntry } from "./subagents.ts";
+import { finishTask } from "./outcomes.ts";
 import { ensure, uid } from "../storage/index.ts";
-import { err } from "../core/problem.ts";
+import { err } from "../shared/primitives.ts";
 import type { Item } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
-import type { Life } from "../core/life.ts";
+import type { TaskHost } from "./types.ts";
 
 export interface WorkerOutcome {
   submission?: { summary: string; files?: string[] };
@@ -48,7 +47,7 @@ interface AttemptRequest {
   attemptId: string;
 }
 
-export async function runWorker(work: Life, task: Item) {
+export async function runWorker(work: TaskHost, task: Item) {
   const { s } = work;
   const runId = uid("run");
   const attemptId = uid("attempt");
@@ -295,7 +294,7 @@ export async function runWorker(work: Life, task: Item) {
 }
 
 async function workerTurn(
-  work: Life,
+  work: TaskHost,
   task: Item,
   request: AttemptRequest,
 ): Promise<AttemptOutput> {
@@ -335,7 +334,7 @@ async function workerTurn(
       effort: task.effort,
     },
   });
-  const tools = registry(work, runContext, signal, {
+  const tools = work.buildTools(work, runContext, signal, {
     task,
     budget,
     outcome: (next) => {

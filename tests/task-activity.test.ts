@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.ts";
 import { registry } from "./tools.ts";
-import { activityFor, taskActivity } from "../packages/core/activity.ts";
+import { activityFor, taskActivity } from "../packages/conversations/activity.ts";
 
 test("worker activity exposes live steps to the owner while the task view stays private", async (ctx) => {
   const { core, restart } = fixture(ctx);

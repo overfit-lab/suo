@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { Expose } from "./index.ts";
 
-export function emailTools(work: Life, expose: Expose) {
+export function emailTools(work: ToolHost, expose: Expose) {
   const status = work.email.status();
   if (!status.enabled || !status.configured) return;
 

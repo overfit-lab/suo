@@ -1,37 +1,28 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
+import {
+  bindingKey,
+  discardSession,
+  hasActiveConversationSession,
+  recordFolder,
+  removeSessionDirectory,
+  sessionRoot,
+} from "../storage/sessions.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
-import { forkRevision } from "../conversations/fork.ts";
+import { forkRevision } from "../context/fork.ts";
 import { actionsFor } from "../context/actions.ts";
 import type { context as assemble, TurnContext } from "../context/assembly.ts";
 import { buildHandoff } from "../context/handoff.ts";
 import { timelineVersion } from "../context/timeline.ts";
-import type { Tools } from "../tools/index.ts";
-import {
-  discardSession,
-  recordFolder,
-  removeSessionDirectory,
-  sessionRoot,
-  type SessionBinding,
-} from "./session.ts";
+import type { Tools } from "../contracts/tools.ts";
+import type { SessionBinding } from "./session.ts";
 
-export const bindingKey = (id: string) => `binding_${id}`;
+export { bindingKey };
 
 export function currentSession(store: Store, id: string) {
-  const state = store.get(bindingKey(id));
-  const saved = state?.nativeId && store.get(state.nativeId);
-  if (
-    state?.uncertain ||
-    !saved ||
-    saved.boundary !== state.boundary ||
-    saved.revisionAtOpen !== timelineVersion(store, id)
-  )
-    return;
-  const folder = recordFolder(saved);
-  if (folder && existsSync(join(sessionRoot(store), folder)))
-    return saved as Item;
+  return hasActiveConversationSession(store, id, timelineVersion(store, id));
 }
 
 export function recoverDelivery(store: Store, run: Item) {

@@ -1,50 +1,34 @@
-import { invalidateSessions } from "../runtimes/session.ts";
+import { invalidateSessions } from "../storage/sessions.ts";
 import { Store, digest, ensure, uid } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
-import {
-  memoryAddSchema,
-  memoryPageSchema,
-  memoryRecallSchema,
-} from "../contracts/memory.ts";
-import {
-  Files,
-  address,
-  bodySchema,
-  keySchema,
-  scopes,
-  type Entry,
-  type Head,
-} from "./files.ts";
+import { memoryAddSchema, memoryPageSchema, memoryRecallSchema } from "../contracts/memory.ts";
+import { Files, address, bodySchema, keySchema, scopes, type Entry, type Head } from "./files.ts";
 import { SearchIndex } from "./search.ts";
-import {
-  queryStatus,
-  queryVisible,
-  queryVisibleEntries,
-  selectMemoryEntries,
-} from "./query.ts";
+import { queryStatus, queryVisible, queryVisibleEntries, selectMemoryEntries } from "./query.ts";
 import { enqueue } from "../events/index.ts";
-import {
-  storeConversationProjection,
-  type MemoryConversationProjection,
-} from "./retract.ts";
-import { rememberChange } from "../learning/state.ts";
+import { storeConversationProjection, type MemoryConversationProjection } from "./retract.ts";
 import { hotView, type MemoryUsage } from "./context.ts";
 import { clock, priority } from "./constants.ts";
+
+export type MemoryChangeListener = (store: Store, conversationId: string, memoryId: string) => void;
 
 export class Memory {
   files: Files;
   store: Store;
   index: SearchIndex;
   projection: MemoryConversationProjection;
+  private onChange?: MemoryChangeListener;
 
   constructor(
     store: Store,
     projection: MemoryConversationProjection = storeConversationProjection(store),
+    onChange?: MemoryChangeListener,
   ) {
     this.store = store;
     this.files = new Files(store.home, store);
     this.index = new SearchIndex(store);
     this.projection = projection;
+    this.onChange = onChange;
   }
 
   private conversation(conversationId: string) {
@@ -319,7 +303,7 @@ export class Memory {
     this.store.tx(() => {
       this.store.emit("memory.updated", conversationId, row.id);
       if (row.status === "confirmed" && !row.archived)
-        rememberChange(this.store, conversationId, row.id);
+        this.onChange?.(this.store, conversationId, row.id);
       if (confirmed && row.status === "confirmed" && !row.archived)
         enqueue(this.store, conversationId, {
           kind: "memory.confirmed",

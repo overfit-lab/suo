@@ -1,12 +1,11 @@
 import { saveRuleCooldowns } from "./cooldowns.ts";
 import { resolveSkill } from "./skillNodes.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import { automatedReply, canQueueAgent } from "../core/agent.ts";
-import { primaryRunContext } from "../execution/context.ts";
+import { primaryRunContext } from "../tasks/context.ts";
 import { dispatchTask, triggerFor } from "../tasks/triggers.ts";
 import { queueReport } from "../tasks/reports.ts";
-import type { Life } from "../core/life.ts";
-import { err } from "../core/problem.ts";
+import type { BehaviorHost } from "./types.ts";
+import { err } from "../shared/primitives.ts";
 import { ensure, Problem, digest } from "../storage/index.ts";
 import { type Node } from "./index.ts";
 import type { Item } from "../contracts/index.ts";
@@ -57,7 +56,7 @@ export type Inbound = {
 };
 
 function eventRun(
-  work: Life,
+  work: BehaviorHost,
   conversationId: string,
   event: AgentEvent,
   runId?: string,
@@ -74,7 +73,7 @@ function eventRun(
 }
 
 export async function post(
-  this: Life,
+  this: BehaviorHost,
   conversationId: string,
   input: EventInput,
   phase = "event",
@@ -98,7 +97,7 @@ export async function post(
 }
 
 export async function fire(
-  this: Life,
+  this: BehaviorHost,
   conversationId: string,
   input: EventInput,
   phase = "event",
@@ -213,7 +212,7 @@ export async function fire(
           "跟进";
         if (!rule)
           return queueAgent(this, conversationId, text, event, agent, model, effort);
-        return automatedReply(
+        return this.automatedReply(
           this,
           conversationId,
           text,
@@ -354,7 +353,7 @@ export async function fire(
 }
 
 async function executeAction(
-  work: Life,
+  work: BehaviorHost,
   conversationId: string,
   entry: Entry,
   node: Node,
@@ -463,7 +462,7 @@ async function executeAction(
 }
 
 function queueAgent(
-  work: Life,
+  work: BehaviorHost,
   conversationId: string,
   text: string,
   event: AgentEvent,
@@ -473,7 +472,7 @@ function queueAgent(
 ) {
   const s = work.s;
   const id = "agent_" + digest([event.kind, event.id, conversationId]);
-  if (!canQueueAgent(work, conversationId, agent)) {
+  if (!work.canQueueAgent(work, conversationId, agent)) {
     s.once(id, { conversationId, text }, () =>
       s.inbox(conversationId, "需要处理", text),
     );

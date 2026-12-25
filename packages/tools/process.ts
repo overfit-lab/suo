@@ -1,15 +1,15 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { ExecutionError } from "@earendil-works/pi-durable/env";
-import type { Track } from "../policy/snapshots.ts";
+import type { Track } from "../workspaces/snapshots.ts";
 import { z } from "zod";
 import { ensure, uid } from "../storage/index.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "../contracts/workspace.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
 import { runPiShell } from "../host/piCoding.ts";
 import { localExecution, workspaceShell } from "../host/sandbox.ts";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 
 const command = z.string().trim().min(1).max(16000);
@@ -27,7 +27,7 @@ function report(id: string, job: HostJob) {
 
 export function processTools(
   expose: Expose,
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   turnSignal: AbortSignal,
   open: () => Promise<{ host: Host; root: string }>,

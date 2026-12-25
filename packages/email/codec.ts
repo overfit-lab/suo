@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { simpleParser, type AddressObject } from "mailparser";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { ensure } from "../storage/index.ts";
-import { stripHtml } from "../feeds/parse.ts";
+import { stripHtml } from "../shared/html.ts";
 
 const MAX_ATTACHMENTS = 20;
 const SINGLE_ADDR_RE =

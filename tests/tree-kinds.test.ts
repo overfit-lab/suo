@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { nodeKinds } from "../apps/web/src/treeKinds.ts";
+import { nodeKinds } from "../apps/web/src/tree/treeKinds.ts";
 import { entries } from "../packages/behavior/root.ts";
 import { seed } from "../packages/behavior/seed.ts";
 import {
@@ -10,7 +10,7 @@ import {
   branches,
   modifiers,
 } from "../packages/contracts/behavior.ts";
-import { operationNames } from "../apps/web/src/treeNames.ts";
+import { operationNames } from "../apps/web/src/tree/treeNames.ts";
 
 test("each built-in and editable behavior node type has a distinct symbol", () => {
   const types = new Set([

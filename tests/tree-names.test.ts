@@ -28,7 +28,7 @@ import { ruleGuide } from "../packages/behavior/guide.ts";
 import {
   builtinNodeNames,
   uiNames,
-} from "../apps/web/src/treeNames.ts";
+} from "../apps/web/src/tree/treeNames.ts";
 import { registry } from "./tools.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";

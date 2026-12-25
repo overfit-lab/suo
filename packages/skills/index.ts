@@ -1,5 +1,3 @@
-import { referencesSkill } from "../behavior/skillReferences.ts";
-import { setRuleState } from "../behavior/versions.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import type { Item } from "../contracts/index.ts";
 import { ensure, Problem, digest, uid } from "../storage/index.ts";
@@ -19,14 +17,21 @@ import {
 import { nextSkillStatus, recentEvidence } from "./evidence.ts";
 import { selfTest, runVersion } from "./execution.ts";
 import type { Entry } from "./program.ts";
-import type { Life } from "../core/life.ts";
+import type { SkillHost } from "./types.ts";
+
+export type SkillRemovalHandler = (
+  skillId: string,
+  reason: string,
+) => void;
 
 export class Skills {
-  private work: Life;
+  private work: SkillHost;
   private store;
-  constructor(work: Life) {
+  private onRemoved?: SkillRemovalHandler;
+  constructor(work: SkillHost, onRemoved?: SkillRemovalHandler) {
     this.work = work;
     this.store = work.s;
+    this.onRemoved = onRemoved;
   }
 
   private recordTest(
@@ -451,15 +456,7 @@ export class Skills {
         "Item updated; refresh and try again",
         409,
       );
-      for (const rule of this.store.all("rule")) {
-        if (
-          rule.enabled &&
-          referencesSkill(rule.spec.root, new Set([skill.id]))
-        )
-          setRuleState(this.store, rule, false, {
-            disabledReason: `技能「${skill.title}」已删除`,
-          });
-      }
+      this.onRemoved?.(skill.id, `技能「${skill.title}」已删除`);
       this.store.del(id);
       return { id: skill.id, title: skill.title, removed: 1 };
     });
@@ -481,12 +478,7 @@ export class Skills {
         )
         .sort((left, right) => left.created - right.created)[0];
       if (!earlier) return false;
-      for (const rule of this.store.all("rule")) {
-        if (rule.enabled && referencesSkill(rule.spec.root, new Set([id])))
-          setRuleState(this.store, rule, false, {
-            disabledReason: "技能与已有技能重复",
-          });
-      }
+      this.onRemoved?.(id, "技能与已有技能重复");
       this.store.del(id);
       return true;
     });

@@ -3,7 +3,7 @@ import { approvalScopes } from "../../packages/contracts/approvals.ts";
 import { existsSync, createReadStream } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import type { Suo } from "../../packages/core/index.ts";
-import type { QqChannel } from "./qq-channel.ts";
+import type { QqChannel } from "../../packages/qq/channel.ts";
 import { createApi, type Api } from "./http.ts";
 import {
   conversationFeed,
@@ -12,7 +12,7 @@ import {
   messageThread,
   taskActivity,
 } from "../../packages/conversations/view.ts";
-import { simulateTree, previewImport } from "../../packages/behavior/simulate.ts";
+import { simulateTree, previewImport } from "../../packages/core/simulate.ts";
 import { treeCommits, treeDiff } from "../../packages/behavior/versions.ts";
 import { defaultProject, workspaceUsageAsync } from "../../packages/projects/index.ts";
 import { inboxItem, inboxPage } from "../../packages/core/inbox.ts";

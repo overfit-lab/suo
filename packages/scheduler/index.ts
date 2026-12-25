@@ -1,12 +1,12 @@
 import { mainConversationId } from "../contracts/conversation.ts";
-import type { Life } from "../core/life.ts";
+import type { SchedulerHost } from "./types.ts";
 import { queueDue } from "./entries.ts";
 import { expireApproval } from "../policy/expire.ts";
 import { approvalIsLive } from "../contracts/approvals.ts";
 import { deliver } from "../events/index.ts";
 import { learningTick } from "../learning/index.ts";
 import { quiet } from "../autonomy/index.ts";
-import { canQueueWake } from "../core/budget.ts";
+import { canQueueWake } from "../autonomy/budget.ts";
 
 const INTENTION_DEFER_MS = 60_000;
 const IMMEDIATE_POLL_DELAY_MS = 50;
@@ -19,11 +19,11 @@ interface DeferredIntention {
 }
 
 const deferredByStore = new WeakMap<
-  Life["s"],
+  SchedulerHost["s"],
   Map<string, DeferredIntention>
 >();
 
-function deferredMap(store: Life["s"]) {
+function deferredMap(store: SchedulerHost["s"]) {
   let map = deferredByStore.get(store);
   if (!map) {
     map = new Map();
@@ -32,13 +32,13 @@ function deferredMap(store: Life["s"]) {
   return map;
 }
 
-function intentionEnvironmentFingerprint(work: Life, now: number) {
+function intentionEnvironmentFingerprint(work: SchedulerHost, now: number) {
   const prefsRow = work.s.get("preferences");
   const treeRow = work.s.get("bot_tree");
   return `${prefsRow?.revision ?? 0}:${treeRow?.revision ?? 0}:${quiet(work.s, now) ? 1 : 0}:${canQueueWake(work.s, now) ? 1 : 0}:${work.live.size}`;
 }
 
-export function nextPollDelay(work: Life, now = Date.now()): number {
+export function nextPollDelay(work: SchedulerHost, now = Date.now()): number {
   const s = work.s;
   let next = now + MAX_POLL_DELAY_MS;
   const consider = (at: unknown) => {
@@ -67,7 +67,7 @@ export function nextPollDelay(work: Life, now = Date.now()): number {
   return Math.max(MIN_POLL_DELAY_MS, Math.min(MAX_POLL_DELAY_MS, next - now));
 }
 
-export async function poll(this: Life, now = Date.now()) {
+export async function poll(this: SchedulerHost, now = Date.now()) {
   if (this.busy || this.closed) return;
   this.busy = true;
   try {

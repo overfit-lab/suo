@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import type { Draft } from "../apps/web/src/treeDraft.ts";
-import type { TreeItem } from "../apps/web/src/treeModel.ts";
-import { deriveProbeForItem } from "../apps/web/src/treeProbe.ts";
+import type { Draft } from "../apps/web/src/tree/treeDraft.ts";
+import type { TreeItem } from "../apps/web/src/tree/treeModel.ts";
+import { deriveProbeForItem } from "../apps/web/src/tree/treeProbe.ts";
 import { entries, type Entry } from "../packages/behavior/root.ts";
 import { thresholds } from "../packages/contracts/learning.ts";
 import {

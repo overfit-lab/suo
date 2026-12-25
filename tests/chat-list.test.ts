@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildChatTree } from "../apps/web/src/chatList.ts";
-import type { Item } from "../apps/web/src/api.ts";
+import { buildChatTree } from "../apps/web/src/chat/chatList.ts";
+import type { Item } from "../apps/web/src/api/api.ts";
 
 function makeChat(
   fields: Partial<Item> & { id: string; title: string },

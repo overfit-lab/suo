@@ -1,5 +1,5 @@
 import { mainConversationId } from "../../contracts/conversation.ts";
-import { checkpoint, restore } from "../../policy/snapshots.ts";
+import { checkpoint, restore } from "../../workspaces/snapshots.ts";
 import { z } from "zod";
 import { sshTargetSchema } from "../../contracts/workspace.ts";
 import { projectKinds, defaultProjectId } from "../../contracts/project.ts";

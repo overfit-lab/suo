@@ -2,14 +2,14 @@ import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Suo } from "../packages/core/index.ts";
-import { QqChannel } from "../apps/server/qq-channel.ts";
-import { saveQqConfig } from "../apps/server/qq-config.ts";
+import { QqChannel } from "../packages/qq/channel.ts";
+import { saveQqConfig } from "../packages/qq/config.ts";
 import type {
   QqIncoming,
   QqOutgoing,
   QqTransport,
   QqTransportHandlers,
-} from "../apps/server/qq-types.ts";
+} from "../packages/qq/types.ts";
 
 export const silent = { info() {}, error() {} };
 

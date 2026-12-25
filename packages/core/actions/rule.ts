@@ -3,7 +3,7 @@ import { validateSkills } from "../../behavior/skillNodes.ts";
 import { blackboard } from "../../autonomy/index.ts";
 import { preview as simulate } from "../../behavior/replay.ts";
 import { ruleSchema } from "../../behavior/index.ts";
-import { replay } from "../../events/index.ts";
+import { replay } from "../../behavior/replay.ts";
 import { ensure } from "../../storage/index.ts";
 import type { ActionContext, ActionHandler } from "./types.ts";
 

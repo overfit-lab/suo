@@ -1,11 +1,21 @@
-export { replay } from "../behavior/replay.ts";
 import { z } from "zod";
-import { reportSchema } from "../tasks/reports.ts";
-import { repetition } from "../core/repetition.ts";
+import { reportSchema } from "../contracts/tasks.ts";
+import { readFact } from "../contracts/facts.ts";
+import { repetition } from "../shared/repetition.ts";
 import { Store, digest, uid } from "../storage/index.ts";
 import { blackboard, observe } from "../autonomy/index.ts";
-import type { Life } from "../core/life.ts";
-import { read } from "../behavior/evaluator.ts";
+
+export interface EventHost {
+  s: Store;
+  live: Map<string, any>;
+  unhandled: Map<string, (key: string) => number | undefined>;
+  post(
+    conversationId: string,
+    input: EventInput,
+    phase?: string,
+    owner?: AbortController,
+  ): Promise<unknown>;
+}
 
 export const noticeLinkSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -61,7 +71,7 @@ const schema = z
 export type EventInput = z.input<typeof schema>;
 export type AgentEvent = z.output<typeof schema>;
 
-export function eventFacts(work: Life, conversationId: string, input: EventInput) {
+export function eventFacts(work: EventHost, conversationId: string, input: EventInput) {
   const event = schema.parse(input);
   event.correlationId ??= event.id;
   const facts = {
@@ -82,7 +92,7 @@ export function enqueue(s: Store, conversationId: string, input: EventInput) {
   }
 }
 
-export async function deliver(work: Life) {
+export async function deliver(work: EventHost) {
   for (const row of work.s.byStatus("delivery", "queued")) {
     try {
       await work.post(row.conversationId, row.event);
@@ -94,7 +104,7 @@ export async function deliver(work: Life) {
 }
 
 export function repeatedEvent(
-  work: Life,
+  work: EventHost,
   conversationId: string,
   event: AgentEvent,
   route: string,
@@ -114,7 +124,7 @@ export function repeatedEvent(
 }
 
 export function record(
-  work: Life,
+  work: EventHost,
   conversationId: string,
   facts: ReturnType<typeof eventFacts>,
   route: string,
@@ -154,8 +164,28 @@ export function dedupeKey(
   paths: string[] | undefined,
   facts: ReturnType<typeof eventFacts>,
 ) {
-  const fields = paths?.map((path) => read(facts, path));
+  const fields = paths?.map((path) => readFact(facts, path));
   return fields?.length && fields.every((value) => value !== undefined)
     ? fields
     : facts.event.id;
+}
+
+export function finishAction(
+  s: Store,
+  operation: { id: string; conversationId: string; publish?: boolean; title?: string; runId?: string },
+  status: string,
+  fields: Record<string, unknown> = {},
+) {
+  return s.tx(() => {
+    const result = s.patch(operation.id, { ...fields, status });
+    if (operation.publish)
+      enqueue(s, operation.conversationId, {
+        kind: `action.${status}`,
+        id: operation.id,
+        source: "tool",
+        action: { name: String(operation.title ?? ""), status },
+        correlationId: operation.runId,
+      });
+    return result;
+  });
 }

@@ -3,17 +3,17 @@ import assert from "node:assert/strict";
 import { fixture } from "./fixture.ts";
 import { action } from "../packages/core/commands.ts";
 import { inboxPage } from "../packages/core/inbox.ts";
-import { activityFor } from "../packages/core/activity.ts";
+import { activityFor } from "../packages/conversations/activity.ts";
 import { registry } from "./tools.ts";
-import { anchorAt, treeLayout, zoomAt } from "../apps/web/src/treeLayout.ts";
-import { at, moveNode, prune, setNode } from "../apps/web/src/treeEdits.ts";
-import { summarizeTree } from "../apps/web/src/treeActivity.ts";
+import { anchorAt, treeLayout, zoomAt } from "../apps/web/src/tree/treeLayout.ts";
+import { at, moveNode, prune, setNode } from "../apps/web/src/tree/treeEdits.ts";
+import { summarizeTree } from "../apps/web/src/tree/treeActivity.ts";
 import {
   describeSkillBinding,
   formatSkillSummary,
-} from "../apps/web/src/treeSkillBinding.ts";
-import { buildUrl, parseLocation } from "../apps/web/src/routes.ts";
-import { resolveTheme } from "../apps/web/src/theme.ts";
+} from "../apps/web/src/tree/treeSkillBinding.ts";
+import { buildUrl, parseLocation } from "../apps/web/src/api/routes.ts";
+import { resolveTheme } from "../apps/web/src/styles/theme.ts";
 import {
   contextUsage,
   inferContextWindow,

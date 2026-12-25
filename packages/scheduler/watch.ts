@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { ignoredFolders } from "../contracts/workspace.ts";
 import { enqueue } from "../events/index.ts";
 import { openWorkspaceHost } from "../host/open.ts";
-import type { Life } from "../core/life.ts";
+import type { SchedulerHost } from "./types.ts";
 import { quiet } from "../autonomy/index.ts";
 import { mainConversationId, type Item } from "../contracts/index.ts";
-import { err } from "../core/problem.ts";
+import { err } from "../shared/primitives.ts";
 
 const LOCAL_DEBOUNCE_MS = 1500;
 const LOCAL_FALLBACK_POLL_MS = 30_000;
@@ -72,7 +72,7 @@ export class ProjectWatcher {
   private states = new Map<string, State>();
   private pending = new Set<Promise<void>>();
 
-  sync(work: Life, now: number) {
+  sync(work: SchedulerHost, now: number) {
     const active = new Set<string>();
     for (const project of work.s.all("project")) {
       if (!project.binding || !project.directory) continue;
@@ -120,7 +120,7 @@ export class ProjectWatcher {
       if (!active.has(id)) this.stop(id);
   }
 
-  private attachLocalWatcher(work: Life, project: Item, state: State) {
+  private attachLocalWatcher(work: SchedulerHost, project: Item, state: State) {
     try {
       const grant = work.projects.workspace(project.id);
       if (!grant || grant.ssh) return;
@@ -154,7 +154,7 @@ export class ProjectWatcher {
     }
   }
 
-  private launchScan(work: Life, project: Item, state: State) {
+  private launchScan(work: SchedulerHost, project: Item, state: State) {
     const running = this.scan(work, project, state)
       .then(() => {
         state.initialized = true;
@@ -213,7 +213,7 @@ export class ProjectWatcher {
     await Promise.all(this.pending);
   }
 
-  private async scan(work: Life, project: Item, state: State) {
+  private async scan(work: SchedulerHost, project: Item, state: State) {
     const { s } = work;
     const signal = state.controller.signal;
     const grant = work.projects.workspace(project.id);

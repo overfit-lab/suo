@@ -2,16 +2,16 @@ import { mainConversationId } from "../contracts/conversation.ts";
 import { taskTarget } from "../contracts/tasks.ts";
 import { z } from "zod";
 import { capabilityRequest, type Item } from "../contracts/index.ts";
-import { delegationBudget } from "../tasks/limits.ts";
+import { delegationBudget } from "../autonomy/limits.ts";
 import { taskView } from "../tasks/index.ts";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { Expose } from "./index.ts";
 import { id, text } from "./index.ts";
 import { workspaceTools } from "./workspace.ts";
 
 export function workspaceAccessTools(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   expose: Expose,
   signal: AbortSignal,
@@ -21,7 +21,7 @@ export function workspaceAccessTools(
 }
 
 export function createTaskTool(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   expose: Expose,
 ) {
@@ -69,6 +69,6 @@ export function createTaskTool(
   );
 }
 
-export function taskViewForAgent(work: Life, task: Item, now = Date.now()) {
+export function taskViewForAgent(work: ToolHost, task: Item, now = Date.now()) {
   return taskView(task, work.s.prefs().timezone, now);
 }

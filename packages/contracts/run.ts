@@ -1,6 +1,6 @@
 import type { Capability, AgentRole, Authority } from "./capability.ts";
 import type { PermissionMode } from "./permissions.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "./workspace.ts";
 import type { Effect } from "./effects.ts";
 
 export interface RunContext {

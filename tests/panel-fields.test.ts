@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { panelFields } from "../apps/web/src/panelFields.ts";
+import { panelFields } from "../apps/web/src/shell/panelFields.ts";
 
 const row = {
   body: "正文",

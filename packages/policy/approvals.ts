@@ -4,9 +4,9 @@ import { evaluatePolicy } from "./engine.ts";
 import { expireApproval } from "./expire.ts";
 import { waitForOwner } from "./native.ts";
 import { enqueue } from "../events/index.ts";
-import { finishAction } from "../events/outcomes.ts";
-import type { Life } from "../core/life.ts";
-import { err } from "../core/problem.ts";
+import { finishAction } from "../events/index.ts";
+import type { PolicyHost } from "./types.ts";
+import { err } from "../shared/primitives.ts";
 import { trustHostKey } from "../host/ssh.ts";
 import { ensure, Problem, digest } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
@@ -31,7 +31,7 @@ export {
 } from "./intent.ts";
 
 function checkApproval(
-  work: Life,
+  work: PolicyHost,
   conversationId: string,
   type: string,
   details: unknown,
@@ -45,7 +45,7 @@ function checkApproval(
 }
 
 export function approval(
-  this: Life,
+  this: PolicyHost,
   conversationId: string,
   type: string,
   title: string,
@@ -76,7 +76,7 @@ export function approval(
 }
 
 export async function checkAction(
-  this: Life,
+  this: PolicyHost,
   run: RunContext,
   name: string,
   details: Record<string, unknown>,
@@ -213,7 +213,7 @@ export async function checkAction(
 }
 
 export function requestMcp(
-  this: Life,
+  this: PolicyHost,
   op: Item,
   details: Record<string, unknown>,
   cell?: AbortSignal,
@@ -262,7 +262,7 @@ export function requestMcp(
 }
 
 export async function decide(
-  this: Life,
+  this: PolicyHost,
   id: string,
   allow: boolean,
   hash: string,
@@ -369,7 +369,7 @@ export async function decide(
 }
 
 export async function invokeMcp(
-  work: Life,
+  work: PolicyHost,
   op: Item,
   details: Record<string, unknown> & {
     name?: string;

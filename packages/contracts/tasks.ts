@@ -164,3 +164,20 @@ export function nextTaskStatusAfterRun(taskStatus: string): string {
       return "needs_review";
   }
 }
+
+export const reportEntrySchema = z.object({
+  id: z.string(),
+  attempt: z.number(),
+  status: z.string(),
+  conversationId: z.string().optional(),
+  title: z.string().optional(),
+  progress: z.string().optional(),
+  next: z.string().optional(),
+  question: z.string().nullable().optional(),
+  result: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+  artifacts: z.array(z.string()).optional(),
+});
+export const reportSchema = z.array(reportEntrySchema);
+export type TaskReportEntry = z.infer<typeof reportEntrySchema>;
+export type TaskReport = TaskReportEntry[];

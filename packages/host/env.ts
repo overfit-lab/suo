@@ -20,9 +20,9 @@ import { defaultProjectId } from "../contracts/project.ts";
 import {
   checkWorkspaceGrowthAsync,
   recordWorkspaceUsageDelta,
-} from "../projects/index.ts";
+} from "../workspaces/usage.ts";
 import { ensure, type Store } from "../storage/index.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "../contracts/workspace.ts";
 import { canonical, containsPath } from "../workspaces/paths.ts";
 import {
   assertLocalPathAccessible,
@@ -30,7 +30,7 @@ import {
   checkLocalRelative,
   explicitLocalPath,
   resolveLocalPath,
-} from "../policy/paths.ts";
+} from "../shared/paths.ts";
 import { localExecution, type ExecutionPolicy } from "./sandbox.ts";
 import { HOST_LIMITS } from "./limits.ts";
 import { joined, locate } from "./paths.ts";

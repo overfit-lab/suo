@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { checkpointForAgent } from "../context/agentView.ts";
 import { ensure, type Store } from "../storage/index.ts";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { Item } from "../contracts/index.ts";
 import { text, id, type Expose, type ToolScope } from "./index.ts";
@@ -30,7 +30,7 @@ export function taskArtifact(
 }
 
 export function reportTools(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   target: Item | undefined,
   scope: ToolScope,

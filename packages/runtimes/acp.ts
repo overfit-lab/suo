@@ -1,5 +1,5 @@
 import { ensure, digest } from "../storage/index.ts";
-import { webPolicy } from "../tools/web.ts";
+import { webPolicy } from "../shared/net.ts";
 import type { Controls } from "./options.ts";
 import { systemPrompt, externalTurn } from "./prompt.ts";
 import { inferContextWindow } from "../context/usage.ts";

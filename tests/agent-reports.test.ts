@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { action } from "../packages/core/commands.ts";
 import { fixture, input } from "./fixture.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
-import { chatTimeline } from "../apps/web/src/chatTimeline.ts";
+import { chatTimeline } from "../apps/web/src/chat/chatTimeline.ts";
 
 for (const lane of ["background", "chat"]) {
   test(

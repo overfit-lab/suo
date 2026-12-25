@@ -1,7 +1,7 @@
 import { parse, forEachChild, type Command, type SyntaxNode } from "unbash";
 import path from "node:path";
 import type { Effect } from "./effects.ts";
-import { credentialPath } from "./paths.ts";
+import { credentialPath } from "../shared/paths.ts";
 import { ShellState, unresolvedPath } from "./shellState.ts";
 import {
   programEffect,

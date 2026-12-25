@@ -1,18 +1,38 @@
-import type { Suo } from "../core/index.ts";
 import {
   activityFor,
   activityId,
   taskActivity as taskActivityRows,
-} from "../core/activity.ts";
+} from "./activity.ts";
 import { contextUsage } from "../context/usage.ts";
-import { bindingKey } from "../runtimes/conversationSession.ts";
+import { bindingKey } from "../storage/sessions.ts";
 import { resolveConversationModel } from "../context/modelSettings.ts";
 import { transport } from "../runtimes/capabilities.ts";
+import type { ReplyPart } from "../contracts/events.ts";
 import type { Message } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
+import type { Conversations } from "./index.ts";
+
+export interface ConversationViewHost {
+  s: Store;
+  live: Map<
+    string,
+    { id: string; text: string; parts?: ReplyPart[]; afterSeq?: number }
+  >;
+  conversations: Pick<Conversations, "s" | "reference">;
+  runtime: { window(backend?: string): number | undefined };
+  shell(): {
+    conversations: Array<{
+      id: string;
+      title: string;
+      archived?: boolean;
+      parentId?: string | null;
+      projectId?: string | null;
+    }>;
+  };
+}
 
 export function conversationFeed(
-  core: Suo,
+  core: ConversationViewHost,
   id: string,
   options: { beforeSeq?: number; limit?: number } = {},
 ) {
@@ -110,7 +130,7 @@ export function conversationSearch(s: Store, query: Record<string, unknown>) {
 }
 
 export function conversationList(
-  core: Suo,
+  core: ConversationViewHost,
   query: Record<string, unknown>,
 ): unknown[] {
   const s = core.s;

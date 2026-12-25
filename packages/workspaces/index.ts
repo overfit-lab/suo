@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Item } from "../contracts/index.ts";
 import { ignoredFolders, type SshTarget } from "../contracts/workspace.ts";
-import { credentialPath } from "../policy/paths.ts";
+import { credentialPath } from "../shared/paths.ts";
 import { ensure, uid, type Store } from "../storage/index.ts";
 import {
   canonical,
@@ -25,7 +25,7 @@ import type {
   WorkspaceKind,
   WorkspaceOwner,
   WorkspaceRef,
-} from "./types.ts";
+} from "../contracts/workspace.ts";
 
 const activeStatus = "active";
 
@@ -399,4 +399,4 @@ export class Workspaces {
 }
 
 export { canonical, containsPath, inspectDirectory, sameDirectory } from "./paths.ts";
-export type { Directory, WorkspaceKind, WorkspaceOwner, WorkspaceRef } from "./types.ts";
+export type { Directory, WorkspaceKind, WorkspaceOwner, WorkspaceRef } from "../contracts/workspace.ts";

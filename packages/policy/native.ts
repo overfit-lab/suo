@@ -1,11 +1,11 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { expireApproval } from "./expire.ts";
-import type { Life } from "../core/life.ts";
+import type { PolicyHost } from "./types.ts";
 import type { Item } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
 
 export function nativePermission(
-  work: Life,
+  work: PolicyHost,
   run: RunContext,
   signal: AbortSignal,
 ) {
@@ -58,7 +58,7 @@ export function nativePermission(
 }
 
 export async function nativeApproval(
-  this: Life,
+  this: PolicyHost,
   conversationId: string,
   title: string,
   details: unknown,
@@ -71,7 +71,7 @@ export async function nativeApproval(
 }
 
 export function waitForOwner(
-  work: Life,
+  work: PolicyHost,
   run: Pick<RunContext, "conversationId" | "runId" | "projectId" | "workspace" | "authority" | "mode">,
   title: string,
   details: unknown,
@@ -100,7 +100,7 @@ export function waitForOwner(
   });
 }
 
-export async function afterAction(this: Life, operation: Item) {
+export async function afterAction(this: PolicyHost, operation: Item) {
   try {
     await this.post(
       operation.conversationId,

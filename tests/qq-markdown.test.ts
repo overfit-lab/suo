@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chunkMarkdown, planQqMessage } from "../apps/server/qq-markdown.ts";
-import { QQ_TEXT_LIMIT } from "../apps/server/qq-chunk.ts";
+import { chunkMarkdown, planQqMessage } from "../packages/qq/markdown.ts";
+import { QQ_TEXT_LIMIT } from "../packages/qq/chunk.ts";
 import {
   QqHttpError,
   QqRestClient,
   QQ_TOKEN_URL,
-} from "../apps/server/qq-rest.ts";
-import { QqChannel } from "../apps/server/qq-channel.ts";
+} from "../packages/qq/rest.ts";
+import { QqChannel } from "../packages/qq/channel.ts";
 import { fixture, idle } from "./fixture.ts";
 import { FakeTransport, configureCore, silent, until } from "./qqFixture.ts";
 

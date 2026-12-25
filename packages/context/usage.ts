@@ -1,7 +1,8 @@
-import { forkContext } from "../conversations/fork.ts";
-import { currentSession } from "../runtimes/conversationSession.ts";
+import { forkContext } from "./fork.ts";
+import { hasActiveConversationSession } from "../storage/sessions.ts";
 import { transportOf } from "../contracts/models.ts";
-import { timelineRows, timelineEnd } from "./timeline.ts";
+import type { ContextSectionUsage, ContextUsage } from "../contracts/context.ts";
+import { timelineRows, timelineEnd, timelineVersion } from "./timeline.ts";
 import { type Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { messageForAgent, type AgentMessage } from "./agentView.ts";
@@ -13,27 +14,7 @@ import {
 } from "./sections.ts";
 import type { TurnContext } from "./assembly.ts";
 
-export interface ContextSectionUsage {
-  id: string;
-  tokens: number;
-  budget: number | null;
-}
-
-export interface ContextUsage {
-  used: number | null;
-  window: number | null;
-  remaining: number | null;
-  ratio: number | null;
-  cacheHitRate: number | null;
-  cacheRead: number;
-  cacheTotal: number;
-  source: "reported" | "estimated" | "unknown";
-  external: boolean;
-  messages: number;
-  canCompact: boolean;
-  compaction?: string;
-  sections: ContextSectionUsage[];
-}
+export type { ContextSectionUsage, ContextUsage };
 
 export interface ContextUsageOptions {
   window?: number;
@@ -88,7 +69,11 @@ export function contextUsage(
   const conversation = s.need(conversationId, "conversation");
   const reported = reportedContext(conversation);
   const external = !!options.external;
-  const session = currentSession(s, conversationId);
+  const session = hasActiveConversationSession(
+    s,
+    conversationId,
+    timelineVersion(s, conversationId),
+  );
   const operation = s.all("compaction", conversationId, 1)[0];
   const compaction =
     operation && operation.nativeId === session?.id

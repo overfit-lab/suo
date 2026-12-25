@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mainConversationId } from "../contracts/conversation.ts";
-import { fileTracker } from "../policy/snapshots.ts";
+import { fileTracker } from "../workspaces/snapshots.ts";
 import { credentialPath } from "../policy/effects.ts";
 import {
   assertLocalPathAccessible,
   explicitLocalPath,
-} from "../policy/paths.ts";
+} from "../shared/paths.ts";
 import { ignoredFolders } from "../contracts/workspace.ts";
 import { processTools } from "./process.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
@@ -18,14 +18,14 @@ import { basename, isAbsolute, join, relative } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "../contracts/workspace.ts";
 import type { Expose } from "./index.ts";
 import { readOffset } from "../contracts/memory.ts";
 import { filePath } from "./fields.ts";
 import { runPiEdit, runPiRead, runPiWrite } from "../host/piCoding.ts";
-import { WorkspaceGuidance } from "./workspaceGuidance.ts";
+import { WorkspaceGuidance } from "../context/workspaceGuidance.ts";
 
 const execFileAsync = promisify(execFile);
 const file = filePath;
@@ -152,7 +152,7 @@ async function* entries(
 
 export function workspaceTools(
   expose: Expose,
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   turnSignal: AbortSignal,
 ) {

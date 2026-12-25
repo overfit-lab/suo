@@ -6,7 +6,7 @@ import {
   type Transport,
 } from "../contracts/models.ts";
 import type { SessionBinding } from "./session.ts";
-import { webPolicy } from "../tools/web.ts";
+import { webPolicy } from "../shared/net.ts";
 import { permissionControl } from "../contracts/permissions.ts";
 import type { TurnContext } from "../context/assembly.ts";
 import { Providers } from "./providers.ts";
@@ -14,8 +14,8 @@ import type { Store } from "../storage/index.ts";
 import { type Controls, type Selection } from "./options.ts";
 import { discoverAdapters, discoverAdaptersAsync } from "./discovery.ts";
 import { digest, ensure, uid } from "../storage/index.ts";
-import type { Tools } from "../tools/index.ts";
-import type { Budget } from "../core/budget.ts";
+import type { Tools } from "../contracts/tools.ts";
+import type { Budget } from "../autonomy/budget.ts";
 import { runPi } from "./pi.ts";
 import { runAcp } from "./acp.ts";
 import { AcpPool } from "./acpPool.ts";

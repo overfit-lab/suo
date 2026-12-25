@@ -5,8 +5,9 @@ import { clockTick } from "../behavior/clock.ts";
 import type { Cycle } from "../behavior/execute.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Stage } from "../contracts/learning.ts";
-import { Budget } from "../core/budget.ts";
-import { err, type Life } from "../core/life.ts";
+import { Budget } from "../autonomy/budget.ts";
+import { err } from "../shared/primitives.ts";
+import type { LearningHost } from "./types.ts";
 import { ensure } from "../storage/index.ts";
 import { claim, restoreBatch } from "./batches.ts";
 import { distill } from "./compiler.ts";
@@ -49,7 +50,7 @@ function summarize(result: Outcomes) {
   );
 }
 
-function learning(work: Life, job: Job, now: number): Cycle {
+function learning(work: LearningHost, job: Job, now: number): Cycle {
   const { s, maintenance } = work;
   const { conversation, state } = job;
   const controller = new AbortController();
@@ -206,7 +207,7 @@ function learning(work: Life, job: Job, now: number): Cycle {
   };
 }
 
-export async function learningTick(work: Life, now: number) {
+export async function learningTick(work: LearningHost, now: number) {
   const { s } = work;
   const pending = s.byStatus("learningState", "pending");
   const chats = new Set<string>([

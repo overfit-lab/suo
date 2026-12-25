@@ -1,7 +1,7 @@
 import type { ActionIntent, RunContext } from "../contracts/run.ts";
 import { operationSpec } from "../contracts/operations.ts";
 import { ensure } from "../storage/index.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "../contracts/workspace.ts";
 import { strongestEffect, type Effect } from "./effects.ts";
 import { classifyPaths, shellIntent } from "./engine.ts";
 

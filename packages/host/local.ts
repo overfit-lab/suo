@@ -26,7 +26,7 @@ import {
   credentialPath,
   explicitLocalPath,
   resolveLocalPath,
-} from "../policy/paths.ts";
+} from "../shared/paths.ts";
 import { HOST_LIMITS } from "./limits.ts";
 import { locate } from "./paths.ts";
 import {

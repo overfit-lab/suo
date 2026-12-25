@@ -1,7 +1,7 @@
-import { useChatDraft } from "./useChatDraft";
-import { useNavigation } from "./useNavigation";
-import { useEvents } from "./useEvents";
-import { useShell } from "./queries";
+import { useChatDraft } from "./chat/useChatDraft";
+import { useNavigation } from "./shell/useNavigation";
+import { useEvents } from "./api/useEvents";
+import { useShell } from "./api/queries";
 import { Sheet, SheetContent, SheetTitle } from "./components/ui/sheet";
 import { Toaster } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -9,26 +9,26 @@ import { lazy, Suspense, useRef, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, query, flash, type Item, type ShellSnapshot } from "./api";
+import { api, query, flash, type Item, type ShellSnapshot } from "./api/api";
 import { conversationPatchPayload } from "../../../packages/contracts/http.ts";
 import type { ConversationPatch } from "../../../packages/contracts/http.ts";
-import { Chat } from "./Chat";
+import { Chat } from "./chat/Chat";
 import { DecisionHost } from "./components/Decision";
-import "./styles.css";
-import "./projects.css";
-import { navigation } from "./Navigation";
-import { TopBar } from "./TopBar";
-import { getSidebar, setSidebar } from "./storage";
-import { useResolvedTheme, type ResolvedTheme } from "./theme";
+import "./styles/styles.css";
+import "./settings/projects.css";
+import { navigation } from "./shell/Navigation";
+import { TopBar } from "./shell/TopBar";
+import { getSidebar, setSidebar } from "./api/storage";
+import { useResolvedTheme, type ResolvedTheme } from "./styles/theme";
 
 const loadPanel = () =>
-  import("./Panel").then((mod) => ({ default: mod.Panel }));
+  import("./shell/Panel").then((mod) => ({ default: mod.Panel }));
 const Panel = lazy(loadPanel);
 
 function preloadPages() {
   void loadPanel();
-  void import("./Settings");
-  void import("./BehaviorTree");
+  void import("./settings/Settings");
+  void import("./tree/BehaviorTree");
 }
 
 export interface Workspace extends Omit<

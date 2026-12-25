@@ -17,8 +17,8 @@ import { executeCompaction } from "./compaction.ts";
 import {
   createPrimaryRun,
   finalizeOwnerWorkspaces,
-} from "../execution/runs.ts";
-import { runSubagent } from "../execution/subagentRun.ts";
+} from "../tasks/runs.ts";
+import { runSubagent } from "../tasks/subagentRun.ts";
 import { eventFacts, record } from "../events/index.ts";
 import { type Inbound } from "../behavior/execute.ts";
 import { postMessage } from "../contracts/index.ts";

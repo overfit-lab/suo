@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { fixture, idle, input } from "./fixture.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
 import type { Suo } from "../packages/core/index.ts";
-import { chatTimeline } from "../apps/web/src/chatTimeline.ts";
+import { chatTimeline } from "../apps/web/src/chat/chatTimeline.ts";
 
 function connect(core: Suo, mode = "resume") {
   for (const name of ["codex", "claude"])

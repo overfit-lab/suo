@@ -1,5 +1,5 @@
 import { assistantName } from "../contracts/profile.ts";
-import { reportsFor } from "../tasks/reports.ts";
+import type { TaskReport, TaskReportEntry } from "../contracts/tasks.ts";
 import { readProfile } from "../storage/profile.ts";
 import { actionsFor } from "./actions.ts";
 import type { Store } from "../storage/index.ts";
@@ -11,12 +11,64 @@ import {
 } from "./agentView.ts";
 import { formatTime, resolveTimezone } from "./time.ts";
 import { contextLimits } from "./limits.ts";
-import type { Conversations } from "../conversations/index.ts";
 import type { Item, Message } from "../contracts/index.ts";
 
 export const short = (text: string) => text.slice(0, contextLimits.shortText);
 
-export function reference(this: Conversations, row: Message) {
+function reportRow(entry: TaskReportEntry) {
+  return {
+    id: entry.id,
+    title: entry.title ?? "",
+    status: entry.status,
+    progress: entry.progress || undefined,
+    next: entry.next || undefined,
+    question: entry.question ?? undefined,
+    result: entry.result?.slice(0, 8000) ?? "",
+    error: entry.error ?? undefined,
+    artifacts: entry.artifacts,
+  };
+}
+
+export function reportsFor(
+  store: Store,
+  conversationId: string,
+  report: TaskReport,
+) {
+  return report.flatMap((entry) => {
+    if (entry.title !== undefined) {
+      const task = store.get(entry.id);
+      if ((entry.conversationId ?? task?.conversationId) !== conversationId)
+        return [];
+      return [reportRow(entry)];
+    }
+    const task = store.get(entry.id);
+    if (
+      task?.kind !== "task" ||
+      task.conversationId !== conversationId ||
+      task.attempt !== entry.attempt ||
+      task.status !== entry.status ||
+      task.reportedAttempt === entry.attempt
+    )
+      return [];
+    return [
+      reportRow({
+        id: task.id,
+        attempt: task.attempt ?? 0,
+        status: task.status,
+        conversationId: task.conversationId,
+        title: task.title,
+        ...(task.progress ? { progress: task.progress } : {}),
+        ...(task.checkpoint?.next ? { next: task.checkpoint.next } : {}),
+        question: task.question ?? null,
+        result: task.result?.slice(0, 8000) ?? null,
+        error: task.error ?? null,
+        artifacts: task.artifacts ?? [],
+      }),
+    ];
+  });
+}
+
+export function reference(this: { s: Store }, row: Message) {
   if (!row.meta.reference) return;
   try {
     const source = this.s.msg(String(row.meta.reference));
@@ -53,8 +105,19 @@ export function clock(s: Store, now = Date.now()) {
   return { now: formatTime(now, timezone), timezone };
 }
 
+import type { forkContext } from "./fork.ts";
+import type { Memory } from "../memory/index.ts";
+
+export interface ContextConversationHost {
+  s: Store;
+  memory: Pick<Memory, "hot">;
+  seed(conversationId: string): ReturnType<typeof forkContext>;
+  reference(row: Message): { conversationId: string; id: string; text: string } | null | undefined;
+  readFile(id: string, conversationId: string): string;
+}
+
 export function context(
-  this: Conversations,
+  this: ContextConversationHost,
   message: Message,
   fields?: string[],
   refs: string[] = [],

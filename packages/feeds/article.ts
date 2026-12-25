@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FeedArticleResult, FeedItem } from "../contracts/feed.ts";
 import { ensure, Problem } from "../storage/index.ts";
-import { publicUrl, requestPage } from "../tools/web.ts";
+import { publicUrl, requestPage } from "../shared/net.ts";
 import { extractArticleText } from "./parse.ts";
 
 const MAX_ARTICLE_BYTES = 256 * 1024;

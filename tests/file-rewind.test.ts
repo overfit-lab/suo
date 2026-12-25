@@ -14,7 +14,7 @@ import {
   fileTracker,
   restore,
   rewindFiles,
-} from "../packages/policy/snapshots.ts";
+} from "../packages/workspaces/snapshots.ts";
 import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 

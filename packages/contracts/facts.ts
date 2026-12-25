@@ -401,3 +401,21 @@ export function factsInGroup(group: string): string[] {
     .filter((spec) => spec.group === group)
     .map((spec) => spec.path);
 }
+
+export type Facts = Record<string, any>;
+
+export type BehaviorNode = {
+  type: string;
+  children?: BehaviorNode[];
+  [key: string]: any;
+};
+
+export function readFact(facts: Facts, path: string): unknown {
+  return path
+    .split(".")
+    .reduce<any>(
+      (value, key) =>
+        value != null && Object.hasOwn(value, key) ? value[key] : undefined,
+      facts,
+    );
+}

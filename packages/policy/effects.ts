@@ -5,9 +5,9 @@ export {
   type Effect,
 } from "../contracts/effects.ts";
 import { strongestEffect, type Effect } from "../contracts/effects.ts";
-import { credentialPath } from "./paths.ts";
+import { credentialPath } from "../shared/paths.ts";
 
-export { credentialPath } from "./paths.ts";
+export { credentialPath } from "../shared/paths.ts";
 
 const LEADING_READ_VERB =
   /^(?:read|get|list|search|inspect|view|fetch|lookup|check|count|describe|show|query|find|stat)\b/i;

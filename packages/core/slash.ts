@@ -7,10 +7,10 @@ import {
   permissionNotice,
 } from "../contracts/permissions.ts";
 import { compactConversation } from "./compaction.ts";
-import { clearContext } from "../context/history.ts";
+import { clearContext } from "../conversations/history.ts";
 import { action, backend } from "./commands.ts";
 import { registry } from "../tools/index.ts";
-import { primaryRunContext } from "../execution/context.ts";
+import { primaryRunContext } from "../tasks/context.ts";
 import {
   commands,
   slashHelp,

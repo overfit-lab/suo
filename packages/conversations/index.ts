@@ -14,30 +14,16 @@ import { defaultProjectId } from "../contracts/project.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import type { Memory } from "../memory/index.ts";
 import type { Workspaces } from "../workspaces/index.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "../contracts/workspace.ts";
 import { Store, ensure, uid } from "../storage/index.ts";
-import { forkContext, forkPoint } from "./fork.ts";
+import { forkContext, forkPoint } from "../context/fork.ts";
 import { newConversationRecord } from "./record.ts";
 import { artifactPath, copyFile, readFile, saveFile } from "./files.ts";
 import { sendMessage } from "./messaging.ts";
 import { removeConversation } from "./removal.ts";
 import { context, reference } from "../context/assembly.ts";
-import { rewind, trimHistory } from "../context/history.ts";
-
-export function sanitize(row: Item): Item {
-  const {
-    savedCopies,
-    snapshot,
-    program,
-    test,
-    check,
-    examples,
-    versions,
-    config,
-    ...publicFields
-  } = row;
-  return publicFields;
-}
+import { rewind, trimHistory } from "./history.ts";
+export { sanitize } from "../shared/primitives.ts";
 
 export class Conversations {
   s: Store;

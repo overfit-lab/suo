@@ -7,40 +7,33 @@ import { learningTools } from "./learning.ts";
 import { applicationTools } from "./applications.ts";
 import { invokeMcp, normalizeActionPolicy } from "../policy/approvals.ts";
 import { isPrimaryOperation } from "../contracts/operations.ts";
-import { finishAction } from "../events/outcomes.ts";
+import { finishAction } from "../events/index.ts";
 import { commandOf, subjectOf } from "../runtimes/progress.ts";
 import { toolNames } from "../contracts/toolNames.ts";
-import { textPage } from "./pages.ts";
+import { textPage } from "../shared/pages.ts";
 import { readOffset } from "../contracts/memory.ts";
 import { clock } from "../context/assembly.ts";
 import { actionReceipt } from "../context/actions.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
-import { err } from "../core/problem.ts";
-import { repetition } from "../core/repetition.ts";
-import { webFetch, webPolicy } from "./web.ts";
+import { err } from "../shared/primitives.ts";
+import { repetition } from "../shared/repetition.ts";
+import { webFetch, webPolicy } from "../shared/net.ts";
 import { feedTools } from "./feed.ts";
 import { emailTools } from "./email.ts";
 import { browserTool } from "./browser.ts";
-import { Subagents, subagentReport } from "../execution/subagents.ts";
+import { Subagents, subagentReport } from "../tasks/subagents.ts";
 import { taskView } from "../tasks/index.ts";
 import { z } from "zod";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
-import type { WorkspaceRef } from "../workspaces/types.ts";
+import type { WorkspaceRef } from "../contracts/workspace.ts";
 import type { ActionGrant, ActionPolicy } from "../policy/approvals.ts";
 import { ensure } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 
-type Tool = {
-  listed: boolean;
-  external?: boolean;
-  description: string;
-  readonly parameters: ReturnType<typeof z.toJSONSchema<z.ZodObject>>;
-  call: (input: unknown, cell?: AbortSignal) => Promise<any>;
-};
-
-export type Tools = Record<string, Tool>;
+import type { Tool, Tools } from "../contracts/tools.ts";
+export type { Tool, Tools };
 
 export const text = z.string().min(1).max(16000),
   id = z.string().max(100),
@@ -76,7 +69,7 @@ export type ToolScope = {
 };
 
 export function registry(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   signal: AbortSignal,
   scope: ToolScope = {},

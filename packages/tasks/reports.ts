@@ -1,12 +1,16 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
-import { z } from "zod";
-import { quotaLimit } from "../core/budget.ts";
+import { quotaLimit } from "../autonomy/budget.ts";
 import {
   isActiveTaskStatus,
   isAttentionTaskStatus,
   isLimitTaskStatus,
+  reportSchema,
+  type TaskReport,
+  type TaskReportEntry,
 } from "../contracts/tasks.ts";
+
+export { reportSchema, type TaskReport, type TaskReportEntry };
 
 export function generatedFiles(store: Store, task: Item, runId?: string) {
   return store
@@ -19,23 +23,6 @@ export function generatedFiles(store: Store, task: Item, runId?: string) {
     )
     .map((file) => file.id);
 }
-
-const reportEntrySchema = z.object({
-  id: z.string(),
-  attempt: z.number(),
-  status: z.string(),
-  conversationId: z.string().optional(),
-  title: z.string().optional(),
-  progress: z.string().optional(),
-  next: z.string().optional(),
-  question: z.string().nullable().optional(),
-  result: z.string().nullable().optional(),
-  error: z.string().nullable().optional(),
-  artifacts: z.array(z.string()).optional(),
-});
-export const reportSchema = z.array(reportEntrySchema);
-export type TaskReportEntry = z.infer<typeof reportEntrySchema>;
-export type TaskReport = TaskReportEntry[];
 
 export function taskNotification(task: Item) {
   return task.notify ?? "on_done";
@@ -131,36 +118,7 @@ function currentTaskForRef(
   return task;
 }
 
-function reportRow(entry: TaskReportEntry) {
-  return {
-    id: entry.id,
-    title: entry.title ?? "",
-    status: entry.status,
-    progress: entry.progress || undefined,
-    next: entry.next || undefined,
-    question: entry.question ?? undefined,
-    result: entry.result?.slice(0, 8000) ?? "",
-    error: entry.error ?? undefined,
-    artifacts: entry.artifacts,
-  };
-}
-
-export function reportsFor(
-  store: Store,
-  conversationId: string,
-  report: TaskReport,
-) {
-  return report.flatMap((entry) => {
-    if (entry.title !== undefined) {
-      const task = store.get(entry.id);
-      if ((entry.conversationId ?? task?.conversationId) !== conversationId)
-        return [];
-      return [reportRow(entry)];
-    }
-    const task = currentTaskForRef(store, conversationId, entry);
-    return task ? [reportRow(snapshot(task))] : [];
-  });
-}
+export { reportsFor } from "../context/assembly.ts";
 
 /** Filter report refs to tasks still at the same attempt and status. */
 export function deliverableReport(

@@ -3,7 +3,7 @@ import type { Evidence } from "../skills/evidence.ts";
 import { z } from "zod";
 import { actionsFor } from "../context/actions.ts";
 import type { Item } from "../contracts/index.ts";
-import type { Life } from "../core/life.ts";
+import type { LearningHost } from "./types.ts";
 import { memoryInput } from "../contracts/memory.ts";
 import {
   parseSkillDraft,
@@ -53,7 +53,7 @@ Find repeated verified manual workflows, consolidate overlapping skills with a n
 }
 
 export function material(
-  work: Life,
+  work: LearningHost,
   conversationId: string,
   turns: Turns,
   memories: Item[],
@@ -180,7 +180,7 @@ export function outcomes() {
 export type Outcomes = ReturnType<typeof outcomes>;
 
 export function permitted(
-  work: Life,
+  work: LearningHost,
   conversationId: string,
   name: string,
   args: unknown,
@@ -209,7 +209,7 @@ export function permitted(
 }
 
 export async function prepareReview(
-  work: Life,
+  work: LearningHost,
   report: Item,
   input: ReturnType<typeof material>,
   memories: Item[],

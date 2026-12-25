@@ -7,8 +7,8 @@ import { Suo } from "../packages/core/index.ts";
 import { registry } from "./tools.ts";
 import { testCore } from "./testCore.ts";
 import { parseHTML } from "linkedom";
-import { webFetch, webPolicy } from "../packages/tools/web.ts";
-import { htmlToMarkdown } from "../packages/tools/webMarkdown.ts";
+import { webFetch, webPolicy } from "../packages/shared/net.ts";
+import { htmlToMarkdown } from "../packages/shared/html.ts";
 import { webFixture } from "./web-fixture.ts";
 
 test("Web access rejects private addresses, credentials, unsupported schemes and redirects to local resources", async (t) => {

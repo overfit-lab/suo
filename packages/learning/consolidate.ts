@@ -3,7 +3,7 @@ import { promotionEligible, type Evidence } from "../skills/evidence.ts";
 import { auditSkills } from "../behavior/skillNodes.ts";
 import type { Node } from "../behavior/evaluator.ts";
 import type { Item } from "../contracts/index.ts";
-import type { Life } from "../core/life.ts";
+import type { LearningHost } from "./types.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { digest } from "../storage/index.ts";
 import { type Outcomes, permitted } from "./review.ts";
@@ -19,7 +19,7 @@ function shape(node: Node): unknown {
 }
 
 export function consolidate(
-  work: Life,
+  work: LearningHost,
   conversationId: string,
   result: Outcomes,
   stats: Evidence,
@@ -83,7 +83,7 @@ export function consolidate(
 }
 
 export function consolidateMemories(
-  work: Life,
+  work: LearningHost,
   conversationId: string,
   memories: Item[],
   result: Outcomes,

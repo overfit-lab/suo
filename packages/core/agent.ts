@@ -3,18 +3,18 @@ import { resolveContextDecision } from "../context/contextDecision.ts";
 import type { Request } from "../runtimes/index.ts";
 import { capabilities } from "../runtimes/capabilities.ts";
 import { externalProgress } from "../runtimes/progress.ts";
-import { Subagents } from "../execution/subagents.ts";
+import { Subagents } from "../tasks/subagents.ts";
 import {
   replyPart,
   requestModelTurn,
   type RunStream,
   waitForStoreEvent,
-} from "../execution/runs.ts";
+} from "../tasks/runs.ts";
 import { conversationSession } from "../runtimes/conversationSession.ts";
 import { defaultPermission, isReadOnly } from "../contracts/permissions.ts";
 import { nativePermission } from "../policy/native.ts";
 import { blackboard } from "../autonomy/index.ts";
-import { Budget } from "./budget.ts";
+import { Budget } from "../autonomy/budget.ts";
 import {
   dispatchTask,
   triggerFor,
@@ -24,7 +24,7 @@ import {
 import { type AgentEvent } from "../events/index.ts";
 import type { Life } from "./life.ts";
 import { registry } from "../tools/index.ts";
-import { turnWorkspace } from "../tools/guidance.ts";
+import { turnWorkspace } from "../context/guidance.ts";
 import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
 import { replySeparator } from "../contracts/events.ts";

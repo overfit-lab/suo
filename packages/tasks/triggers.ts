@@ -1,6 +1,6 @@
 import type { Item } from "../contracts/index.ts";
 import { taskTarget, type TaskTarget } from "../contracts/tasks.ts";
-import type { Life } from "../core/life.ts";
+import type { TaskHost } from "./types.ts";
 import type { AgentEvent } from "../events/index.ts";
 import { enqueue } from "../events/index.ts";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
@@ -11,7 +11,7 @@ export type Trigger = {
 };
 
 export function targetConversation(
-  work: Life,
+  work: TaskHost,
   owner: string,
   title: string,
   target: TaskTarget,
@@ -64,7 +64,7 @@ interface Dispatch {
   source?: "automation" | "delegate";
 }
 
-export function dispatchTask(work: Life, owner: string, input: Dispatch) {
+export function dispatchTask(work: TaskHost, owner: string, input: Dispatch) {
   const { s: store } = work;
   const {
     trigger,
@@ -223,7 +223,7 @@ export function returnResult(
   });
 }
 
-export function cancelTriggeredRun(work: Life, id: string) {
+export function cancelTriggeredRun(work: TaskHost, id: string) {
   const run = work.s.need(id, "run");
   if (run.status === "running") work.active.get(run.id)?.abort();
   else if (run.status === "queued")
@@ -234,7 +234,7 @@ export function cancelTriggeredRun(work: Life, id: string) {
 }
 
 export function controlTriggeredTask(
-  work: Life,
+  work: TaskHost,
   task: Item,
   operation: string,
   patch: Record<string, unknown>,

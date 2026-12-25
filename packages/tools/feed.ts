@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import { id, type Expose } from "./index.ts";
 
-export function feedTools(work: Life, expose: Expose) {
+export function feedTools(work: ToolHost, expose: Expose) {
   expose(
     "feed_subscribe",
     "Subscribe to an HTTP/HTTPS RSS, Atom, JSON Feed, or webpage URL for zero-LLM delta polling.",

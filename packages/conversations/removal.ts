@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { mainConversationId } from "../contracts/conversation.ts";
-import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
+import { finalizeOwnerWorkspaces } from "../workspaces/ownership.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { ensure } from "../storage/index.ts";
 import type { Conversations } from "./index.ts";

@@ -2,16 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fixture, idle, input } from "./fixture.ts";
-import { QqChannel } from "../apps/server/qq-channel.ts";
+import { QqChannel } from "../packages/qq/channel.ts";
 import {
   readQqConfig,
   saveQqConfig,
   QQ_ALLOWED_USERS_ENV,
   QQ_APP_ID_ENV,
   QQ_APP_SECRET_ENV,
-} from "../apps/server/qq-config.ts";
-import { createSdkTransport } from "../apps/server/qq-sdk.ts";
-import type { QqOutgoing } from "../apps/server/qq-types.ts";
+} from "../packages/qq/config.ts";
+import { createSdkTransport } from "../packages/qq/sdk.ts";
+import type { QqOutgoing } from "../packages/qq/types.ts";
 import {
   FakeTransport,
   configureCore,

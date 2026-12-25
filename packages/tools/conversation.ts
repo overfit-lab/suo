@@ -6,7 +6,7 @@ import { taskTarget } from "../contracts/tasks.ts";
 import { dispatchTask } from "../tasks/triggers.ts";
 import { conversationListIds } from "../contracts/behavior.ts";
 import { z } from "zod";
-import type { Life } from "../core/life.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 import { ensure, uid } from "../storage/index.ts";
 import { sanitize } from "../conversations/index.ts";
@@ -28,7 +28,7 @@ import { taskView } from "../tasks/index.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 
 export function conversationTools(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   expose: Expose,
   own: (id: string, kind: string) => Item,

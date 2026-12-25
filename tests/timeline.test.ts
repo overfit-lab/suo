@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeTimelineIndex } from "../apps/web/src/timelineIndex.ts";
+import { activeTimelineIndex } from "../apps/web/src/chat/timelineIndex.ts";
 
 const viewport = {
   top: 0,

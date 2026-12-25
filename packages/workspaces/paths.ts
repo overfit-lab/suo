@@ -1,23 +1,22 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import nativePath, {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  parse,
-  posix,
-  resolve,
-  sep,
-} from "node:path";
+import { isAbsolute, join, parse, resolve } from "node:path";
 import { ensure, Problem, type Store } from "../storage/index.ts";
 import {
   invalidPathCharacters,
   workspaceDirectory,
+  type Directory,
 } from "../contracts/workspace.ts";
-import type { Directory } from "./types.ts";
-import { credentialPath, localSlashes } from "../policy/paths.ts";
+import {
+  canonical,
+  containsPath,
+  credentialPath,
+  localSlashes,
+  overlaps,
+} from "../shared/paths.ts";
 import { defaultProjectSettings } from "../contracts/project.ts";
+
+export { canonical, containsPath, overlaps };
 
 export function builtInWorkspace(store: Store) {
   return join(canonical(store.home), defaultProjectSettings.folder);
@@ -30,16 +29,6 @@ export function sameDirectory(current: Directory, target: Directory) {
   );
 }
 
-export function containsPath(parent: string, path: string, namespace?: string) {
-  const paths = namespace ? posix : nativePath;
-  const child = paths.relative(parent, path);
-  return !paths.isAbsolute(child) && child !== ".." && !child.startsWith(".." + paths.sep);
-}
-
-export function overlaps(left: string, right: string) {
-  return containsPath(left, right) || containsPath(right, left);
-}
-
 export function directoryPath(input: unknown) {
   const parsed = workspaceDirectory.safeParse(input);
   ensure(
@@ -50,20 +39,6 @@ export function directoryPath(input: unknown) {
   const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
   ensure(isAbsolute(path), "Enter an absolute path or a path starting with ~/");
   return resolve(path);
-}
-
-export function canonical(path: string) {
-  let parent = path;
-  const suffix: string[] = [];
-  for (;;) {
-    try {
-      return join(realpathSync(parent), ...suffix.reverse());
-    } catch {
-      if (parent === dirname(parent)) return path;
-      suffix.push(basename(parent));
-      parent = dirname(parent);
-    }
-  }
 }
 
 export function checkDirectory(store: Store, directory: string) {

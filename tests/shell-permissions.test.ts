@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { action } from "../packages/core/commands.ts";
-import { activityFor } from "../packages/core/activity.ts";
+import { activityFor } from "../packages/conversations/activity.ts";
 import { actionsFor } from "../packages/context/actions.ts";
 import { commandDecision, commandEffect, verdict } from "./tools.ts";
 import { expireApproval } from "../packages/policy/expire.ts";

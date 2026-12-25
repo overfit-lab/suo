@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatTimeline } from "../apps/web/src/chatTimeline.ts";
-import { applyDelta } from "../apps/web/src/messaging.ts";
+import { chatTimeline } from "../apps/web/src/chat/chatTimeline.ts";
+import { applyDelta } from "../apps/web/src/chat/messaging.ts";
 import type { DeltaEvent } from "../packages/contracts/events.ts";
 import type { Feed } from "../packages/contracts/http.ts";
 import { conversationFeed } from "../packages/conversations/view.ts";

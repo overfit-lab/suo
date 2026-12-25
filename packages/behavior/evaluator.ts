@@ -9,7 +9,12 @@ import {
   type Phase,
   type TriggerPhase,
 } from "../contracts/behavior.ts";
-import { isKnownFactPath } from "../contracts/facts.ts";
+import {
+  isKnownFactPath,
+  readFact,
+  type BehaviorNode,
+  type Facts,
+} from "../contracts/facts.ts";
 import {
   isNodeType,
   nodeAllowedInPhase,
@@ -30,17 +35,9 @@ import {
 } from "../contracts/tree.ts";
 import { z } from "zod";
 import { ensure } from "../storage/index.ts";
-export type Node = { type: string; children?: Node[]; [key: string]: any };
-export type Facts = Record<string, any>;
-export function read(facts: Facts, path: string): unknown {
-  return path
-    .split(".")
-    .reduce<any>(
-      (value, key) =>
-        value != null && Object.hasOwn(value, key) ? value[key] : undefined,
-      facts,
-    );
-}
+export type Node = BehaviorNode;
+export type { Facts };
+export const read = readFact;
 const operators: Record<Comparison, (left: any, right: any) => boolean> = {
   eq: (v, w) => v === w,
   ne: (v, w) => v !== w,

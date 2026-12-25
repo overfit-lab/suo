@@ -1,5 +1,5 @@
 import type { Item } from "../contracts/index.ts";
-import type { Node } from "../behavior/evaluator.ts";
+import type { BehaviorNode } from "../contracts/facts.ts";
 import type { Memory } from "./index.ts";
 
 export function ledger(
@@ -15,7 +15,7 @@ export function ledger(
     frequentUnmounted: string[] = [];
   memory.files.refresh();
   const mounted = new Set<string>();
-  function walk(node: Node, rule: Item) {
+  function walk(node: BehaviorNode, rule: Item) {
     if (node.type === "inject")
       for (const key of node.memory || []) {
         const r = memory.resolve(conversationId, key, true);

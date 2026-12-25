@@ -1,22 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture } from "./fixture.ts";
-import { QqRateLimiter } from "../apps/server/qq-limiter.ts";
-import { chunkText, QQ_TEXT_LIMIT } from "../apps/server/qq-chunk.ts";
+import { QqRateLimiter } from "../packages/qq/limiter.ts";
+import { chunkText, QQ_TEXT_LIMIT } from "../packages/qq/chunk.ts";
 import {
   QqRestClient,
   QQ_SANDBOX_API_BASE,
   QQ_TOKEN_URL,
-} from "../apps/server/qq-rest.ts";
+} from "../packages/qq/rest.ts";
 import {
   createSdkTransport,
   normalizeSdkMessage,
-} from "../apps/server/qq-sdk.ts";
+} from "../packages/qq/sdk.ts";
 import type {
   QqIncoming,
   QqOutgoing,
   QqStoredConfig,
-} from "../apps/server/qq-types.ts";
+} from "../packages/qq/types.ts";
 
 const config: QqStoredConfig = {
   enabled: true,

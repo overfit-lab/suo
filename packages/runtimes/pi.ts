@@ -1,4 +1,4 @@
-import { TaskLimit } from "../tasks/limits.ts";
+import { TaskLimit } from "../autonomy/limits.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -24,7 +24,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ensure } from "../storage/index.ts";
-import { webPolicy } from "../tools/web.ts";
+import { webPolicy } from "../shared/net.ts";
 import { renderTurn, systemPrompt } from "./prompt.ts";
 import { replay, assistantText } from "./transcript.ts";
 import { waitForPiInputs } from "./piSteering.ts";

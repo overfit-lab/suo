@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fixture, idle, input } from "./fixture.ts";
-import { enqueue, replay } from "../packages/events/index.ts";
+import { enqueue } from "../packages/events/index.ts";
+import { replay } from "../packages/behavior/replay.ts";
 import { action } from "../packages/core/commands.ts";
 import { tick } from "../packages/behavior/evaluator.ts";
 

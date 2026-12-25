@@ -3,7 +3,7 @@ import { learningCapabilities } from "../contracts/policies.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
 import { skillTimeoutSeconds } from "../contracts/skills.ts";
 import type { Item } from "../contracts/index.ts";
-import type { Life } from "../core/life.ts";
+import type { SkillHost } from "./types.ts";
 import { digest, ensure, uid } from "../storage/index.ts";
 import {
   currentVersion,
@@ -25,7 +25,7 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function skillCwd(work: Life, conversationId: string) {
+export function skillCwd(work: SkillHost, conversationId: string) {
   const store = work.s;
   const conversation = store.need(conversationId, "conversation");
   const workspace = conversation.workspaceId
@@ -36,7 +36,7 @@ export function skillCwd(work: Life, conversationId: string) {
 }
 
 function runEntry(
-  work: Life,
+  work: SkillHost,
   cwd: string,
   content: ProgramSource,
   entry: Entry,
@@ -62,7 +62,7 @@ export type SkillAttemptOptions = {
 };
 
 export async function selfTest(
-  work: Life,
+  work: SkillHost,
   conversationId: string,
   draft: SkillDraft,
   signal?: AbortSignal,
@@ -112,7 +112,7 @@ export async function selfTest(
 }
 
 export async function runVersion(
-  work: Life,
+  work: SkillHost,
   conversationId: string,
   skill: Item | undefined,
   version: SkillVersion,

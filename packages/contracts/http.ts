@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ContextUsage } from "../context/usage.ts";
+import type { ContextUsage } from "./context.ts";
 import type {
   CreateConversationInput,
   conversationChanges,

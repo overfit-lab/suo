@@ -1,6 +1,6 @@
 import type { Suo } from "../packages/core/index.ts";
 import type { Item } from "../packages/contracts/index.ts";
-import { runSubagent } from "../packages/execution/subagentRun.ts";
+import { runSubagent } from "../packages/tasks/subagentRun.ts";
 
 export type TestCore = Suo & {
   task(

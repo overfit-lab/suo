@@ -8,10 +8,10 @@ import {
   fieldOptions,
   fields,
   triggerTitle,
-} from "../apps/web/src/treeConditions.ts";
+} from "../apps/web/src/tree/treeConditions.ts";
 import { eventIds } from "../packages/contracts/behavior.ts";
-import type { Draft } from "../apps/web/src/treeDraft.ts";
-import type { TreeItem } from "../apps/web/src/treeModel.ts";
+import type { Draft } from "../apps/web/src/tree/treeDraft.ts";
+import type { TreeItem } from "../apps/web/src/tree/treeModel.ts";
 import { thresholds } from "../packages/contracts/learning.ts";
 import { entries } from "../packages/behavior/root.ts";
 import { seed } from "../packages/behavior/seed.ts";

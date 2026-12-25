@@ -4,7 +4,7 @@ import { digest, ensure } from "../storage/index.ts";
 import { currentSession } from "../runtimes/conversationSession.ts";
 import { compactPi } from "../runtimes/pi.ts";
 import { sessionRoot } from "../runtimes/session.ts";
-import { Budget } from "./budget.ts";
+import { Budget } from "../autonomy/budget.ts";
 import type { Life } from "./life.ts";
 import type { Item } from "../contracts/index.ts";
 

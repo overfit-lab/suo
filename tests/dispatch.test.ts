@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixture, idle, input } from "./fixture.ts";
 import { intend } from "../packages/autonomy/index.ts";
-import { replay } from "../packages/events/index.ts";
+import { replay } from "../packages/behavior/replay.ts";
 import { uid } from "../packages/storage/index.ts";
 import { registry, runContext } from "./tools.ts";
 

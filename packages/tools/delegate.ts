@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { subagentReport, type Subagents } from "../execution/subagents.ts";
-import type { Life } from "../core/life.ts";
+import { subagentReport, type Subagents } from "../tasks/subagents.ts";
+import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { Expose } from "./index.ts";
 
 export function delegateTools(
-  work: Life,
+  work: ToolHost,
   run: RunContext,
   expose: Expose,
   subagents: Subagents,

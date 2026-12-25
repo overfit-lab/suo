@@ -1,8 +1,9 @@
 import { join, dirname } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
+import type { GitView } from "../contracts/workspace.ts";
 import { ensure } from "../storage/index.ts";
 
-export type GitView = { common: string; worktree: string };
+export type { GitView };
 export type ExecutionPolicy =
   { mode: "native" } | { mode: "sandbox"; git?: GitView };
 

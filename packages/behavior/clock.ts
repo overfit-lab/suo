@@ -1,12 +1,12 @@
-import type { Life } from "../core/life.ts";
+import type { BehaviorHost } from "./types.ts";
 import { eventFacts } from "../events/index.ts";
 import type { Cycle } from "./execute.ts";
 import { program } from "./program.ts";
 
-const activeTicks = new WeakMap<Life, Map<string, Set<string>>>();
+const activeTicks = new WeakMap<BehaviorHost, Map<string, Set<string>>>();
 
 export async function clockTick(
-  work: Life,
+  work: BehaviorHost,
   now: number,
   cycle?: Cycle,
   conversationId = "main",

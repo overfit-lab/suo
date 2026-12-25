@@ -7,7 +7,7 @@ import type {
   FeedSubscription,
 } from "../contracts/feed.ts";
 import { ensure, type Store } from "../storage/index.ts";
-import { publicUrl } from "../tools/web.ts";
+import { publicUrl } from "../shared/net.ts";
 import {
   ArticleReader,
   ARTICLE_TRUST_NOTICE,
