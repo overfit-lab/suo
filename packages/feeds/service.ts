@@ -51,9 +51,26 @@ export class FeedService {
     this.fetcher =
       options.fetcher ??
       ((url, signal, conditionals) =>
-        defaultFeedFetch(url, signal, 512 * 1024, 12_000, conditionals));
+        defaultFeedFetch(
+          url,
+          signal,
+          512 * 1024,
+          12_000,
+          conditionals,
+          this.#s.prefs()["web.localAllowlist"],
+        ));
     this.#articles = new ArticleReader({
-      fetcher: options.articleFetcher,
+      fetcher:
+        options.articleFetcher ??
+        ((url, signal) =>
+          defaultFeedFetch(
+            url,
+            signal,
+            2 * 1024 * 1024,
+            8_000,
+            undefined,
+            this.#s.prefs()["web.localAllowlist"],
+          )),
       clock: () => this.clock(),
     });
   }

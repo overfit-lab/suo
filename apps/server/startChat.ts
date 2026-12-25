@@ -30,7 +30,11 @@ export function registerStartChat(api: Api, core: Suo) {
       }
       const body = startConversationInput.parse(input);
       if (body.conversation.backend) backend(core, body.conversation.backend);
+      const prepared = await core.conversations.prepareIsolated(
+        body.conversation,
+      );
       const created: string[] = [];
+      let usedPrepared = false;
       try {
         const result = core.s.once(
           "start:" + body.clientMessageId,
@@ -41,7 +45,12 @@ export function registerStartChat(api: Api, core: Suo) {
               clientMessageId: body.clientMessageId,
               attachmentIds: files.map((_, index) => String(index)),
             });
-            const conversation = core.conversations.new(body.conversation);
+            const conversation = core.conversations.new(
+              body.conversation,
+              "owner",
+              prepared,
+            );
+            usedPrepared = true;
             if (body.agent && Object.keys(body.agent).length)
               core.conversations.change(conversation.id, body.agent);
             for (const file of files)
@@ -58,9 +67,12 @@ export function registerStartChat(api: Api, core: Suo) {
             });
           },
         );
+        if (prepared && !usedPrepared)
+          core.workspaces.release(prepared.workspaceId);
         core.scheduleDrain();
         return result;
       } catch (error) {
+        if (prepared) core.workspaces.release(prepared.workspaceId);
         for (const id of created)
           rmSync(core.conversations.path(id), { force: true });
         throw error;

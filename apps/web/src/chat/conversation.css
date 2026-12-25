@@ -282,3 +282,39 @@ button.to-latest {
   box-shadow: var(--pill-shadow);
   border-radius: 999px;
 }
+@container (max-width: 760px) {
+  .log .thread {
+    padding-block: 18px 14px;
+    gap: 14px;
+  }
+  .log .user [data-suo-slot="bubble"] {
+    max-width: 90%;
+  }
+  .log .user [data-suo-slot="bubble-content"] {
+    padding: 8px 13px;
+  }
+  .thread .suo-avatar {
+    position: static;
+    min-width: 26px;
+    min-height: 26px;
+    width: 26px;
+    height: 26px;
+    aspect-ratio: 1;
+    border-radius: 999px;
+    margin-top: 3px;
+  }
+  .thread .suo-avatar img {
+    width: 14px;
+    height: 14px;
+  }
+  .thread [data-suo-slot="message"] {
+    gap: 9px;
+  }
+  .message-actions button {
+    width: 27px;
+    height: 29px;
+  }
+  .message-actions {
+    gap: 0;
+  }
+}

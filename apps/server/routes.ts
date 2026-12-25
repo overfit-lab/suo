@@ -182,10 +182,10 @@ export function registerRoutes({
   });
 
   route("GET", "/conversations", ({ query }) => conversationList(core, query));
-  route("POST", "/conversations", ({ body }) => {
+  route("POST", "/conversations", async ({ body }) => {
     const parsed = createConversation.parse(body);
     if (parsed.backend) backend(core, parsed.backend);
-    const conversation = core.conversations.new(parsed);
+    const conversation = await core.conversations.create(parsed);
     core.scheduleDrain();
     return {
       id: conversation.id,

@@ -30,7 +30,7 @@ test("only a chosen quota stops the next request, and clearing it allows the sam
   assert.throws(() => turn.request(), /每轮费用上限.*0.01/);
   await configure({ tokens: "0", cost: "0" });
   turn.request();
-  assert.equal(core.s.all("usage")[0].requests, 4);
+  assert.equal(core.s.usage.all()[0].requests, 4);
   for (const values of [
     { tokens: "-1" },
     { tokens: "1.5" },

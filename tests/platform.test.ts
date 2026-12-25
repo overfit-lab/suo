@@ -62,7 +62,7 @@ test("PowerShell uses conservative permissions and SSH keeps POSIX semantics", (
 test("native copies run local foreground and background commands in their own directory", async (ctx) => {
   mode(ctx, "native");
   const { core, home } = fixture(ctx);
-  const chat = core.conversations.new({ workspaceMode: "isolated" });
+  const chat = await core.conversations.create({ workspaceMode: "isolated" });
   core.conversations.change(chat.id, { permission: "full" });
   const tools = registry(core, chat.id, uid(), ctx.signal);
   const root = core.s.need(chat.workspaceId).root;

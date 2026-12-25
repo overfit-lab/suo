@@ -35,14 +35,12 @@ export function allowance(s: Store, lane: Lane, now = Date.now()) {
   const start = DateTime.fromMillis(now, { zone: prefs.timezone }).startOf(
     "day",
   );
-  const row = s.db
-    .prepare(
-      `SELECT count(*) AS n FROM items WHERE kind='usage' AND json_extract(payload,'$.lane')=? AND json_extract(payload,'$.created')>=? AND json_extract(payload,'$.created')<?`,
-    )
-    .get(lane, start.toMillis(), start.plus({ days: 1 }).toMillis()) as
-    | { n?: number }
-    | undefined;
-  return Math.max(0, limit - Number(row?.n ?? 0));
+  const count = s.usage.countByLane(
+    lane,
+    start.toMillis(),
+    start.plus({ days: 1 }).toMillis(),
+  );
+  return Math.max(0, limit - count);
 }
 
 export function canQueueWake(store: Store, now = Date.now()) {
@@ -61,7 +59,7 @@ function quotaMessage(key: QuotaKey, limit: number) {
 
 export class Budget {
   private store: Store;
-  private id: string;
+  private runId: string;
   private conversationId: string;
   private lane: Lane;
   private usage = {
@@ -89,40 +87,32 @@ export class Budget {
     this.store = s;
     this.conversationId = conversationId;
     this.lane = lane;
-    this.id = "usage_" + runId;
+    this.runId = runId;
     s.tx(() => {
-      const existing = s.get(this.id);
-      if (existing?.kind === "usage") {
+      const existing = s.usage.get(runId);
+      if (existing) {
         const current = this.usage as unknown as Record<
           string,
           number | boolean
         >;
+        const prev = existing as unknown as Record<string, number | boolean>;
         for (const key of Object.keys(current))
-          current[key] = existing[key] ?? current[key];
+          current[key] = prev[key] ?? current[key];
       } else if (lane !== "interactive" && allowance(s, lane) === 0) {
         const key = dailyKey[lane];
         throw new Problem(quotaMessage(key, quotaLimit(s.prefs(), key)), 429);
       }
-      s.put(
-        "usage",
-        {
-          conversationId,
-          runId,
-          lane,
-          ...this.usage,
-        },
-        this.id,
-      );
+      s.usage.upsert(runId, conversationId, lane, this.usage, true);
     });
   }
 
   tool() {
-    this.store.patchQuiet(this.id, { tools: ++this.usage.tools });
+    this.store.usage.patch(this.runId, { tools: ++this.usage.tools });
   }
 
   compact() {
     this.usage.compactions++;
-    this.store.patchQuiet(this.id, this.usage);
+    this.store.usage.patch(this.runId, this.usage);
   }
 
   request(kind: "reply" | "summary" = "reply") {
@@ -146,7 +136,7 @@ export class Budget {
       ? charge(this.store, this.taskId, 1, 0)
       : Infinity;
     if (kind === "summary") usage.summaryRequests++;
-    this.store.patchQuiet(this.id, {
+    this.store.usage.patch(this.runId, {
       requests: ++usage.requests,
       summaryRequests: usage.summaryRequests,
     });
@@ -166,7 +156,7 @@ export class Budget {
       charge(this.store, this.taskId, 0, usage.cost.total);
     this.usage.cost += usage.cost.total || 0;
     this.usage.reported = true;
-    this.store.patchQuiet(this.id, this.usage);
+    this.store.usage.patch(this.runId, this.usage);
   }
 
   recordContext(used?: number, window?: number) {
@@ -179,10 +169,14 @@ export class Budget {
         ? Math.round(window)
         : undefined;
     if (validUsed === undefined && validWindow === undefined) return;
-    this.store.patch(this.id, {
-      ...(validUsed !== undefined ? { contextTokens: validUsed } : {}),
-      ...(validWindow !== undefined ? { contextWindow: validWindow } : {}),
-    });
+    this.store.usage.patch(
+      this.runId,
+      {
+        ...(validUsed !== undefined ? { contextTokens: validUsed } : {}),
+        ...(validWindow !== undefined ? { contextWindow: validWindow } : {}),
+      },
+      true,
+    );
     if (this.lane !== "interactive") return;
     const current = this.store.get(this.conversationId);
     if (!current) return;

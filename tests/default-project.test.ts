@@ -278,7 +278,7 @@ test("the default project shares its memory only with its own chats and isolates
   assert.equal(current.current, true);
   assert.equal(current.title, "默认项目");
   assert.equal(current.directory, join(home, "workspace"));
-  const copy = core.conversations.new({ workspaceMode: "isolated" });
+  const copy = await core.conversations.create({ workspaceMode: "isolated" });
   assert.equal(core.memory.get(copy.id, memory.id).title, "先核对日期");
   const isolated = tools(core, {}, copy.id);
   assert.equal(isolated.workspace_request, undefined);

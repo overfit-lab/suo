@@ -72,7 +72,7 @@ export class Conversations {
     });
   }
 
-  new(input: unknown, by = "owner"): Item {
+  private validateNew(input: unknown) {
     const opts = createConversation.parse(input);
     const source = opts.forkFrom
       ? this.s.need(opts.forkFrom.conversationId, "conversation")
@@ -101,39 +101,80 @@ export class Conversations {
         403,
       );
     }
+    return { opts, source, project };
+  }
+
+  private insertConversation(
+    id: string,
+    opts: ReturnType<typeof createConversation.parse>,
+    source: Item | undefined,
+    project: Item,
+    workspaceId: string,
+    by: string,
+  ): Item {
+    return this.s.put(
+      "conversation",
+      newConversationRecord({
+        title: opts.title || (source ? `分叉 · ${source.title}` : "新对话"),
+        named: !!opts.title,
+        projectId: project.id,
+        workspaceMode: opts.workspaceMode,
+        workspaceId,
+        parentId: source?.id,
+        permission: source?.permission ?? defaultPermission,
+        backend: opts.backend,
+        forkPoint:
+          source && opts.forkFrom
+            ? forkPoint(this.s, source, opts.forkFrom)
+            : undefined,
+        by,
+      }),
+      id,
+    );
+  }
+
+  async prepareIsolated(
+    input: unknown,
+  ): Promise<{ id: string; workspaceId: string } | undefined> {
+    const { opts, project } = this.validateNew(input);
+    if (opts.workspaceMode !== "isolated") return undefined;
     const id = uid("conversation");
+    const shared = this.workspaces.ensureShared(project);
+    const workspace = await this.workspaces.createIsolated(
+      project,
+      { type: "conversation", id },
+      shared,
+    );
+    return { id, workspaceId: workspace.id };
+  }
+
+  new(
+    input: unknown,
+    by = "owner",
+    prepared?: { id: string; workspaceId: string },
+  ): Item {
+    const { opts, source, project } = this.validateNew(input);
+    ensure(
+      opts.workspaceMode !== "isolated" || prepared,
+      "Use conversations.create() for isolated workspaces",
+      500,
+    );
+    const id = prepared?.id ?? uid("conversation");
     return this.s.tx(() => {
-      const shared = this.workspaces.ensureShared(project);
-      const workspace = opts.workspaceMode === "isolated" ? undefined : shared;
-      const conversation = this.s.put(
-        "conversation",
-        newConversationRecord({
-          title: opts.title || (source ? `分叉 · ${source.title}` : "新对话"),
-          named: !!opts.title,
-          projectId: project.id,
-          workspaceMode: opts.workspaceMode,
-          workspaceId: workspace?.id,
-          parentId: source?.id,
-          permission: source?.permission ?? defaultPermission,
-          backend: opts.backend,
-          forkPoint:
-            source && opts.forkFrom
-              ? forkPoint(this.s, source, opts.forkFrom)
-              : undefined,
-          by,
-        }),
-        id,
-      );
-      if (opts.workspaceMode === "isolated") {
-        const isolated = this.workspaces.createIsolated(
-          project,
-          { type: "conversation", id },
-          shared,
-        );
-        this.s.patchQuiet(id, { workspaceId: isolated.id });
-      }
-      return this.s.need(id, "conversation");
+      const workspaceId =
+        prepared?.workspaceId ?? this.workspaces.ensureShared(project).id;
+      return this.insertConversation(id, opts, source, project, workspaceId, by);
     });
+  }
+
+  async create(input: unknown, by = "owner"): Promise<Item> {
+    const prepared = await this.prepareIsolated(input);
+    try {
+      return this.new(input, by, prepared);
+    } catch (error) {
+      if (prepared) this.workspaces.release(prepared.workspaceId);
+      throw error;
+    }
   }
 
   change(id: string, patch: unknown): Item {

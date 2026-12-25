@@ -351,7 +351,7 @@ test(
     await core.poll();
     await idle(core);
     assert.equal(
-      core.s.all("usage").filter((row) => row.lane === "autonomous").length,
+      core.s.usage.all().filter((row) => row.lane === "autonomous").length,
       0,
     );
   },

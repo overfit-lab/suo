@@ -193,17 +193,19 @@ export function PreferenceInput({
   value = "",
   hint,
   save,
+  maxLength = 159,
 }: {
   label: string;
   value?: string;
   hint: string;
   save: (value: string) => Promise<void>;
+  maxLength?: number;
 }) {
   return (
     <Input
       key={value}
       aria-label={label}
-      maxLength={159}
+      maxLength={maxLength}
       autoComplete="off"
       placeholder={hint}
       defaultValue={value}

@@ -96,7 +96,7 @@ test("review requests use a fresh tool-free provider call, respect quota, and ca
   assert.ok(!calls[1].tools?.length);
   assert.equal(core.s.all("skill").length, 0);
   assert.equal(core.s.all("rule").length, 0);
-  const usage = core.s.all("usage").find((u) => u.lane === "autonomous")!;
+  const usage = core.s.usage.all().find((u) => u.lane === "autonomous")!;
   assert.equal(usage.requests, 1);
   assert.ok(usage.output > 0);
   await turn(core, "再执行一轮检查并整理结果");

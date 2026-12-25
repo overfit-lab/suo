@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, api, query, type Message } from "../api/api";
 import type {
-  Feed,
   MessageDraft,
   MessageReceipt,
 } from "../../../../packages/contracts/http.ts";
@@ -10,6 +9,8 @@ import {
   createRequest,
   mergeMessage,
   pendingMessages,
+  updateLatestFeed,
+  type FeedPages,
   type PendingFailure,
   type PendingMessage,
 } from "./messaging";
@@ -37,10 +38,12 @@ export function usePendingMessages({
   }, [visible, items]);
 
   function accept(receipt: MessageReceipt, pending: PendingMessage) {
-    query.setQueryData<Feed>(
+    query.setQueryData<FeedPages>(
       queryKeys.messages(conversationId),
-      (feed) =>
-        feed ? mergeMessage(feed, receipt.message, receipt.runId) : feed,
+      (pages) =>
+        updateLatestFeed(pages, (feed) =>
+          mergeMessage(feed, receipt.message, receipt.runId),
+        ),
     );
     setItems((current) =>
       current.filter(

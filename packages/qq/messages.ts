@@ -52,24 +52,33 @@ export async function acceptQqMessage(
   const delivery: QqDelivery = { type: "query", ref: clientMessageId };
   if (!decision) return delivery;
   const allow = text.toLowerCase() === "y";
-  const matches = s.byStatus("approval", "pending").filter((a) => {
-    const sent = s.get("qq_sent_" + a.id);
-    return (
-      sent?.kind === "qqSent" &&
-      sent.refMsgIdx === incoming.refMsgIdx &&
-      sent.approvalHash === a.hash &&
-      sent.approvalRevision === a.revision &&
-      prepareQqReply(
+  const matches = s
+    .byStatus("approval", "pending")
+    .map((a) => {
+      const sent = s.get("qq_sent_" + a.id);
+      if (
+        sent?.kind !== "qqSent" ||
+        sent.refMsgIdx !== incoming.refMsgIdx ||
+        sent.approvalHash !== a.hash ||
+        sent.approvalRevision !== a.revision
+      )
+        return;
+      const target = prepareQqReply(
         s,
         { type: "approval.created", ref: a.id },
         config,
         now,
-      )?.openid === openid
-    );
-  });
+      );
+      if (target?.openid !== openid) return;
+      return { approval: a, originId: target.originId };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
   if (matches.length !== 1)
     return { ...delivery, response: "引用无效或申请已失效，请查看收件箱。" };
-  const [approval] = matches;
+  const [{ approval, originId }] = matches;
+  // The user's approval reply is a fresh inbound C2C message, granting a new
+  // 60-minute window and 4 passive replies for subsequent messages on this turn.
+  s.patch(originId, { activeReplyId: clientMessageId });
   try {
     await core.decide(approval.id, allow, approval.hash, approval.revision);
     delivery.response = allow ? "已批准本次操作。" : "已拒绝本次操作。";
@@ -182,8 +191,28 @@ export function prepareQqReply(
     !config.allowedUsers.includes(reply.openid)
   )
     return;
-  const { openid, msgId, receivedAt } = reply;
-  return { id, openid, msgId, receivedAt, messageId, text, taskReport };
+  const active =
+    typeof reply.activeReplyId === "string"
+      ? s.get(reply.activeReplyId)
+      : undefined;
+  const target =
+    active?.kind === "qqReply" &&
+    active.appId === reply.appId &&
+    active.sandbox === reply.sandbox &&
+    active.openid === reply.openid
+      ? active
+      : reply;
+  const { openid, msgId, receivedAt } = target;
+  return {
+    id: target.id,
+    originId: reply.id,
+    openid,
+    msgId,
+    receivedAt,
+    messageId,
+    text,
+    taskReport,
+  };
 }
 
 export type QqReply = NonNullable<ReturnType<typeof prepareQqReply>>;

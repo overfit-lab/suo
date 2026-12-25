@@ -49,7 +49,7 @@ export function testCore(core: Suo): TestCore {
       workspaceMode,
       auto: rest.auto ?? false,
     };
-    return core.tasks.create(conversationId, input, {
+    return core.tasks.createSync(conversationId, input, {
       ...(batchId ? { batchId } : {}),
     });
   };

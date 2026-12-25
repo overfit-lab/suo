@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
@@ -189,6 +190,74 @@ export class Files {
     });
   }
 
+  private applyScan(files: Map<string, Entry>, errors: string[]) {
+    const signature = digest([
+      [...files.values()].map((r) => r.stamp),
+      [...files.keys()],
+      errors,
+    ]);
+    if (signature === this.signature) return;
+    this.entries.clear();
+    this.byAddress.clear();
+    for (const row of files.values()) {
+      if (this.entries.has(row.id) || this.byAddress.has(row.address)) {
+        errors.push(row.file);
+        continue;
+      }
+      this.entries.set(row.id, row);
+      this.byAddress.set(row.address, row);
+    }
+    this.errors = errors;
+    this.signature = signature;
+    this.stamps = files;
+    this.persistCache(files);
+  }
+
+  async refreshAsync() {
+    const files = new Map<string, Entry>();
+    const errors: string[] = [];
+    for (const prefix of ["", "archive/"]) {
+      const dir = join(this.dir, prefix);
+      ensure((await lstat(dir)).isDirectory(), "Check the memory directory");
+      const names = (await readdir(dir)).sort();
+      for (const name of names) {
+        if (!name.endsWith(".md")) continue;
+        const file = prefix + name;
+        const path = join(this.dir, file);
+        try {
+          const stat = await lstat(path, { bigint: true });
+          ensure(stat.isFile() && stat.size < 1000000n, "Invalid memory file");
+          const stamp = [stat.ctimeNs, stat.mtimeNs, stat.size].join("-");
+          const cached = this.stamps.get(file);
+          if (cached?.stamp === stamp) {
+            files.set(file, cached);
+            continue;
+          }
+          const { head, body } = parse(await readFile(path, "utf8"));
+          const { sealed_payload, ...publicHead } = head;
+          files.set(file, {
+            ...publicHead,
+            visibility: sealed_payload ? "private" : head.visibility,
+            revision:
+              cached && cached.revision >= head.revision
+                ? cached.revision + 1
+                : head.revision,
+            updated: head.updated ?? Number(stat.mtimeMs) / 1000,
+            id: head.id || memoryId(address(head)),
+            address: address(head),
+            file,
+            archived: !!prefix,
+            preview: [...body].slice(0, 48).join(""),
+            stamp,
+          });
+        } catch {
+          errors.push(file);
+        }
+      }
+    }
+    this.applyScan(files, errors);
+  }
+
   refresh() {
     const files = new Map<string, Entry>();
     const errors: string[] = [];
@@ -230,26 +299,7 @@ export class Files {
         }
       }
     }
-    const signature = digest([
-      [...files.values()].map((r) => r.stamp),
-      [...files.keys()],
-      errors,
-    ]);
-    if (signature === this.signature) return;
-    this.entries.clear();
-    this.byAddress.clear();
-    for (const row of files.values()) {
-      if (this.entries.has(row.id) || this.byAddress.has(row.address)) {
-        errors.push(row.file);
-        continue;
-      }
-      this.entries.set(row.id, row);
-      this.byAddress.set(row.address, row);
-    }
-    this.errors = errors;
-    this.signature = signature;
-    this.stamps = files;
-    this.persistCache(files);
+    this.applyScan(files, errors);
   }
 
   read(row: Entry) {

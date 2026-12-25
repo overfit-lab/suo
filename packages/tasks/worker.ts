@@ -1,7 +1,12 @@
 import { blackboard } from "../autonomy/index.ts";
 import { resolveContextDecision } from "../context/contextDecision.ts";
 import { generatedFiles } from "./reports.ts";
-import { TaskLimit, beginBudget, newTurn } from "../autonomy/limits.ts";
+import {
+  TaskLimit,
+  beginBudget,
+  newTurn,
+  type BudgetTimer,
+} from "../autonomy/limits.ts";
 import {
   RunLifecycle,
   finalizeOwnerWorkspaces,
@@ -45,6 +50,7 @@ interface AttemptRequest {
   signal: AbortSignal;
   runId: string;
   attemptId: string;
+  budgetTimer?: BudgetTimer;
 }
 
 export async function runWorker(work: TaskHost, task: Item) {
@@ -122,9 +128,10 @@ export async function runWorker(work: TaskHost, task: Item) {
   });
   const ctrl = lifecycle.controller;
   const outputs: AttemptOutput[] = [];
-  let clearBudget: (() => void) | undefined;
+  let budgetTimer: BudgetTimer | undefined;
   try {
-    clearBudget = beginBudget(s, task, ctrl);
+    budgetTimer = beginBudget(s, task, ctrl);
+    lifecycle.onDispose(() => budgetTimer?.clear());
     work.tasks.verify(task);
     await work.fire(
       task.conversationId,
@@ -156,6 +163,7 @@ export async function runWorker(work: TaskHost, task: Item) {
             signal,
             runId,
             attemptId,
+            budgetTimer,
           });
           outputs.push(output);
           return output.text;
@@ -271,7 +279,6 @@ export async function runWorker(work: TaskHost, task: Item) {
       }
     }
   } finally {
-    clearBudget?.();
     const finalTask = s.get(task.id);
     const runRow = s.get(runId);
     if (
@@ -328,6 +335,7 @@ async function workerTurn(
   const subagents = new Subagents(work, runContext, {
     depth: task.depth ?? 0,
     task,
+    budgetTimer: request.budgetTimer,
     modelCarrier: {
       backend: task.backend,
       model: task.model,

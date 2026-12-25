@@ -9,7 +9,6 @@ export const internalItemKinds: ReadonlySet<string> = new Set([
   "delivery",
   "emailConfig",
   "emailCursor",
-  "feedSeen",
   "fileChange",
   "hostKey",
   "learningState",
@@ -23,7 +22,6 @@ export const internalItemKinds: ReadonlySet<string> = new Set([
   "runtimeSession",
   "sleep",
   "treeCooldown",
-  "treeTrace",
 ]);
 
 export function emitsDomainEvent(kind: string): boolean {

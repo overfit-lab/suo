@@ -15,7 +15,12 @@ import {
 import { api, flash, refresh, type ShellSnapshot, type WebSettingsSnapshot } from "../api/api";
 import { keysForDomains } from "../api/queryKeys";
 import { useWebSettings } from "../api/queries";
-import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
+import {
+  Choice,
+  PreferenceInput,
+  SettingsGroup,
+  SettingRow,
+} from "./SettingsParts";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Switch } from "../components/ui/switch";
@@ -155,6 +160,19 @@ export function WebSettings({
             aria-label="使用浏览器"
             checked={prefValue(prefs, "web.browser") === "on"}
             onCheckedChange={(v) => save("web.browser", v ? "on" : "off")}
+          />
+        </SettingRow>
+        <SettingRow
+          stack
+          title="允许访问本地与局域网地址"
+          note="默认只访问公网地址。填写主机或端口（逗号分隔，如 localhost, 127.0.0.1:3000, *.local）后，网页读取、浏览器和订阅会放行这些地址。"
+        >
+          <PreferenceInput
+            label="允许访问本地与局域网地址"
+            value={prefValue(prefs, "web.localAllowlist")}
+            hint="localhost, 127.0.0.1:3000, *.local"
+            maxLength={1000}
+            save={(v) => save("web.localAllowlist", v)}
           />
         </SettingRow>
       </SettingsGroup>

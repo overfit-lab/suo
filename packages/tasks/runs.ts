@@ -10,7 +10,7 @@ import { capabilities } from "../runtimes/capabilities.ts";
 import { TaskLimit } from "../autonomy/limits.ts";
 import { settleTriggeredTask } from "./triggers.ts";
 import { uid, ensure } from "../storage/index.ts";
-import type { WorkspaceOwner } from "../contracts/workspace.ts";
+import { RunScope } from "./scope.ts";
 
 export interface RunStream {
   id: string;
@@ -66,7 +66,7 @@ export class RunLifecycle {
   readonly runId: string;
   readonly conversationId: string;
   readonly messageId?: string;
-  readonly controller: AbortController;
+  readonly scope: RunScope;
   readonly stream?: RunStream;
   private cleaned = false;
 
@@ -75,7 +75,7 @@ export class RunLifecycle {
     this.runId = options.runId;
     this.conversationId = options.conversationId;
     this.messageId = options.messageId;
-    this.controller = new AbortController();
+    this.scope = new RunScope();
     this.stream = options.stream;
   }
 
@@ -87,8 +87,16 @@ export class RunLifecycle {
     return lifecycle;
   }
 
+  get controller() {
+    return this.scope.controller;
+  }
+
   get signal() {
-    return this.controller.signal;
+    return this.scope.signal;
+  }
+
+  onDispose(fn: () => void) {
+    return this.scope.onDispose(fn);
   }
 
   patch(changes: Record<string, unknown>) {
@@ -170,7 +178,7 @@ export class RunLifecycle {
     this.cleaned = true;
     const { work } = this;
     const { s } = work;
-    this.controller.abort();
+    this.scope.dispose();
     work.steering.delete(this.runId);
     for (const row of s.queue("steering"))
       if (row.meta.steerRun === this.runId)

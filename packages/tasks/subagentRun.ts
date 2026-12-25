@@ -53,10 +53,10 @@ export async function runSubagent(work: TaskHost, initial: Item) {
     error: null,
   });
   let output = "";
-  let clearBudget: (() => void) | undefined;
   let outcome: { submission?: { summary: string; files?: string[] }; question?: string } = {};
   try {
-    clearBudget = beginBudget(s, run, ctrl);
+    const budgetTimer = beginBudget(s, run, ctrl);
+    lifecycle.onDispose(() => budgetTimer.clear());
     const workspace = run.workspaceId
       ? work.workspaces.require(String(run.workspaceId))
       : undefined;
@@ -84,6 +84,7 @@ export async function runSubagent(work: TaskHost, initial: Item) {
     const children = new Subagents(work, runContext, {
       depth: run.depth ?? 0,
       task: run.taskId ? s.get(String(run.taskId)) : undefined,
+      budgetTimer,
       modelCarrier: {
         backend: run.backend,
         model: run.model,
@@ -262,7 +263,6 @@ export async function runSubagent(work: TaskHost, initial: Item) {
       s.patch(run.id, { status: "failed", error: err(error) });
     }
   } finally {
-    clearBudget?.();
     work.s.emit("run.updated", run.conversationId, run.id);
     lifecycle.cleanup();
     finalizeOwnerWorkspaces(work, { type: "run", id: run.id });

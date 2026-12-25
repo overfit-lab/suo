@@ -192,6 +192,37 @@ export function publicUrl(raw: string) {
   return url;
 }
 
+export function parseLocalAllowlist(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function matchesLocalAllowlist(
+  url: URL,
+  allowlist?: string | readonly string[],
+): boolean {
+  const entries =
+    typeof allowlist === "string"
+      ? parseLocalAllowlist(allowlist)
+      : (allowlist ?? []);
+  if (!entries.length) return false;
+  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const hostWithPort = url.port ? `${hostname}:${url.port}` : hostname;
+  for (const entry of entries) {
+    if (entry === "*" || entry === hostname || entry === hostWithPort)
+      return true;
+    if (entry.startsWith("*.")) {
+      const suffix = entry.slice(1);
+      if (hostname.endsWith(suffix) && hostname.length > suffix.length)
+        return true;
+    }
+  }
+  return false;
+}
+
 // Resolve once per hop. The socket uses the validated IP; the URL supplies Host and TLS SNI.
 export async function requestPage(
   url: URL,
@@ -201,13 +232,17 @@ export async function requestPage(
     headers?: Record<string, string>;
     body?: Buffer | string;
     allowPrivate?: boolean;
+    localAllowlist?: string | readonly string[];
   } = {},
 ) {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = await lookup(host, { all: true, verbatim: false });
+  const allowPrivate =
+    Boolean(options.allowPrivate) ||
+    matchesLocalAllowlist(url, options.localAllowlist);
   ensure(
     addresses.length &&
-      (options.allowPrivate ||
+      (allowPrivate ||
         addresses.every((row) => {
           const ip = ipaddr.parse(row.address);
           return (
@@ -264,11 +299,14 @@ export async function webFetch(
   raw: string,
   offset: number,
   signal: AbortSignal,
+  options: { localAllowlist?: string | readonly string[] } = {},
 ) {
   let url = publicUrl(raw);
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
   for (let hop = 0; hop <= 5; hop++) {
-    const { status, headers, body } = await requestPage(url, deadline);
+    const { status, headers, body } = await requestPage(url, deadline, {
+      localAllowlist: options.localAllowlist,
+    });
     if ([301, 302, 303, 307, 308].includes(status) && headers.location) {
       url = publicUrl(new URL(headers.location, url).href);
       continue;

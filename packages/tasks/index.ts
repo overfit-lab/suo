@@ -10,31 +10,19 @@ import {
 } from "../contracts/capability.ts";
 import type { RunContext } from "../contracts/run.ts";
 import { defaultProjectId } from "../contracts/project.ts";
-import { invalidateSessions } from "../runtimes/session.ts";
 import { resolveTaskModel } from "../context/modelSettings.ts";
 import { sourceAuthority } from "../policy/authority.ts";
 import { finishTask } from "./outcomes.ts";
 import {
-  beginBudget,
-  checkContinuation,
   limits,
-  newTurn,
   selectModel,
   TaskLimit,
 } from "../autonomy/limits.ts";
-import {
-  canCancelTask,
-  canContinueTask,
-  canSendTaskFollowUp,
-  isCompletableTaskStatus,
-  isLimitTaskStatus,
-  isRetryableTaskStatus,
-} from "../contracts/tasks.ts";
 import { finalizeOwnerWorkspaces } from "./runs.ts";
-import type { FollowUpEntry } from "./subagents.ts";
-import { ensure, Problem, uid } from "../storage/index.ts";
+import { ensure, uid } from "../storage/index.ts";
 import type { TaskHost } from "./types.ts";
-import { controlTriggeredTask, targetConversation } from "./triggers.ts";
+import { targetConversation } from "./triggers.ts";
+import { controlTask } from "./control.ts";
 import { runWorker } from "./worker.ts";
 
 export interface TaskOrigin {
@@ -83,11 +71,7 @@ export class Tasks {
     this.work = work;
   }
 
-  create(
-    conversationId: string,
-    rawInput: unknown,
-    options: CreateTaskOptions = {},
-  ): Item {
+  private parseCreateInput(rawInput: unknown) {
     const prefilled =
       rawInput && typeof rawInput === "object"
         ? {
@@ -95,16 +79,88 @@ export class Tasks {
             capability: (rawInput as Record<string, unknown>).capability ?? {},
           }
         : {};
-    const opts = createTaskInput.parse(prefilled);
+    return createTaskInput.parse(prefilled);
+  }
+
+  createSync(
+    conversationId: string,
+    rawInput: unknown,
+    options: CreateTaskOptions = {},
+    prepared?: { id: string; workspaceId: string },
+  ): Item {
+    const opts = this.parseCreateInput(rawInput);
+    const id = prepared?.id ?? uid("task");
     return this.work.s.tx(() =>
-      this.createAssignment(conversationId, opts, options),
+      this.createAssignment(
+        conversationId,
+        opts,
+        options,
+        id,
+        prepared?.workspaceId,
+      ),
     );
+  }
+
+  async create(
+    conversationId: string,
+    rawInput: unknown,
+    options: CreateTaskOptions = {},
+  ): Promise<Item> {
+    const opts = this.parseCreateInput(rawInput);
+    const id = uid("task");
+    let prepared: { id: string; workspaceId: string } | undefined;
+    const parentCapability =
+      options.run?.capability ?? ownerCapability(this.work);
+    const capability = workerCapability(parentCapability, opts.capability);
+    if (
+      opts.workspaceMode === "isolated" &&
+      capability.workspace !== "none"
+    ) {
+      const { s, workspaces } = this.work;
+      const conversation = s.need(conversationId, "conversation");
+      const projectId =
+        opts.projectId ?? conversation.projectId ?? defaultProjectId;
+      const project = s.get(projectId);
+      ensure(
+        project?.binding && project.directory,
+        "Select a connected project",
+        409,
+      );
+      ensure(
+        project.projectKind !== "ssh",
+        "Isolated workspaces are available for local projects",
+        409,
+      );
+      const shared = workspaces.ensureShared(project);
+      const workspace = await workspaces.createIsolated(
+        project,
+        { type: "task", id },
+        shared,
+      );
+      prepared = { id, workspaceId: workspace.id };
+    }
+    try {
+      return this.work.s.tx(() =>
+        this.createAssignment(
+          conversationId,
+          opts,
+          options,
+          id,
+          prepared?.workspaceId,
+        ),
+      );
+    } catch (error) {
+      if (prepared) this.work.workspaces.release(prepared.workspaceId);
+      throw error;
+    }
   }
 
   private createAssignment(
     owner: string,
     opts: ReturnType<typeof createTaskInput.parse>,
     options: CreateTaskOptions,
+    id: string,
+    preparedWorkspaceId?: string,
   ) {
     const { s, workspaces } = this.work;
     const conversation = targetConversation(
@@ -114,7 +170,6 @@ export class Tasks {
       opts.target,
     );
     const conversationId = conversation.id;
-    const id = uid("task");
     const origin: TaskOrigin = {
       type: "conversation",
       conversationId: owner,
@@ -168,12 +223,8 @@ export class Tasks {
       if (workspaceMode === "temp") {
         workspaceId = workspaces.createTemp({ type: "task", id }).id;
       } else if (workspaceMode === "isolated") {
-        const shared = workspaces.ensureShared(project!);
-        workspaceId = workspaces.createIsolated(
-          project!,
-          { type: "task", id },
-          shared,
-        ).id;
+        ensure(preparedWorkspaceId, "Failed to prepare isolated workspace", 500);
+        workspaceId = preparedWorkspaceId;
       } else if (
         projectId &&
         projectId === conversation.projectId &&
@@ -293,184 +344,7 @@ export class Tasks {
   }
 
   control(id: string, op: string, patch: Record<string, unknown> = {}): Item {
-    const { s, workspaces } = this.work;
-    const old = s.need(id, "task");
-    ensure(
-      patch.expectedRevision === undefined ||
-        patch.expectedRevision === old.revision,
-      "Task changed; refresh",
-      409,
-    );
-    ensure(!old.closed, "Task has ended", 409);
-    if (old.executor === "conversation")
-      return controlTriggeredTask(this.work, old, op, patch);
-    const changes: Record<string, unknown> = {};
-    if ((op === "retry" || op === "start") && isLimitTaskStatus(old.status))
-      op = "continue";
-    if (op === "send") {
-      const note = String(patch.note ?? "").trim();
-      ensure(
-        note && note.length <= 16000,
-        "Enter a follow-up requirement of up to 16000 characters",
-      );
-      if (canContinueTask(old.status, old.budget))
-        return this.control(id, "continue", {
-          note,
-          expectedRevision: old.revision,
-        });
-      ensure(
-        canSendTaskFollowUp(old.status),
-        "Select a task that can continue",
-        409,
-      );
-      const existingFollowUps: FollowUpEntry[] = Array.isArray(old.followUps)
-        ? old.followUps
-        : [];
-      const entry: FollowUpEntry = {
-        id: uid("followup"),
-        text: note,
-        created: Date.now(),
-        consumed: false,
-      };
-      const next = s.patch(id, {
-        goal: `${old.goal}\n\nFollow-up requirement: ${note}`,
-        followUps: [...existingFollowUps, entry],
-      });
-      if (old.status === "running" && old.runId) {
-        this.work.steering.get(String(old.runId))?.(note, () => {
-          const current = s.need(id, "task");
-          if (current.status === "running" && current.runId === old.runId) {
-            const list: FollowUpEntry[] = Array.isArray(current.followUps)
-              ? current.followUps
-              : [];
-            s.patch(id, {
-              followUps: list.map((item) =>
-                item.id === entry.id ? { ...item, consumed: true } : item,
-              ),
-              submission: null,
-              question: null,
-            });
-          }
-        });
-      }
-      return next;
-    }
-    if (
-      ["start", "resume", "retry", "continue"].includes(op) &&
-      old.workspaceId
-    ) {
-      const workspace = workspaces.require(String(old.workspaceId));
-      ensure(
-        workspace.binding === old.binding ||
-          (!old.projectId && workspace.kind === "temp"),
-        "Workspace authorization expired; assign the task again",
-        403,
-      );
-      workspaces.verify(workspace);
-    }
-    if (op === "continue") {
-      ensure(
-        canContinueTask(old.status, old.budget),
-        "Select a task that can continue",
-      );
-      checkContinuation(s, old);
-      const note =
-        String(patch.note ?? "").trim() ||
-        "Continue from the existing progress and report the result.";
-      ensure(
-        note.length <= 16000,
-        "Follow-up requirement must be at most 16000 characters",
-      );
-      changes.status = "queued";
-      changes.error = "";
-      changes.closed = false;
-      changes.previousGoal = old.goal;
-      changes.pendingInput = note;
-      changes.goal = `${old.goal}\n\n${note}`;
-      changes.followUps = (
-        Array.isArray(old.followUps) ? (old.followUps as FollowUpEntry[]) : []
-      ).map((item) => ({ ...item, consumed: true }));
-      changes.previousResult = old.question || old.result || old.previousResult;
-      changes.previousArtifacts = old.artifacts;
-      changes.files = [...new Set([...old.files, ...(old.artifacts ?? [])])];
-    } else if (op === "cancel") {
-      ensure(canCancelTask(old.status), "Cannot cancel in the current state");
-      if (old.runId) {
-        this.work.active.get(String(old.runId))?.abort();
-        for (const run of s.all("run", old.conversationId))
-          if (
-            run.parentRunId === old.runId &&
-            ["queued", "running"].includes(run.status)
-          )
-            this.work.active.get(run.id)?.abort();
-      }
-      invalidateSessions(s, old.conversationId, id);
-      if (old.status === "completed") {
-        changes.closed = true;
-        const updated = s.patch(
-          id,
-          changes,
-          patch.expectedRevision as number | undefined,
-        );
-        finalizeOwnerWorkspaces(this.work, { type: "task", id });
-        return updated;
-      }
-      changes.status = "cancelled";
-      changes.closed = true;
-      const updated = finishTask(s, id, "cancelled", changes);
-      finalizeOwnerWorkspaces(this.work, { type: "task", id });
-      return updated;
-    } else if (op === "complete") {
-      ensure(isCompletableTaskStatus(old.status), "Review the task first");
-      changes.status = "completed";
-      changes.result = "Confirmed complete by the user";
-    } else if (op === "resume") {
-      ensure(
-        old.status === "needs_review" && patch.confirmed === true,
-        "Review the executed operations first",
-      );
-      changes.status = "queued";
-      changes.error = "";
-    } else if (op === "retry" || op === "start") {
-      ensure(
-        isRetryableTaskStatus(old.status),
-        "Cannot dispatch in the current state",
-      );
-      changes.status = "queued";
-      changes.error = "";
-      changes.closed = false;
-      if (typeof patch.backend === "string") changes.backend = patch.backend;
-      if (Array.isArray(patch.files)) {
-        ensure(patch.files.length <= 12, "Invalid attachment count");
-        for (const fileId of patch.files)
-          ensure(
-            s.need(String(fileId), "file").conversationId ===
-              old.conversationId,
-            "Attachment does not belong to this task",
-          );
-        changes.files = patch.files;
-      }
-      if (typeof patch.note === "string" && patch.note.trim())
-        changes.goal = [old.goal, old.question, patch.note]
-          .filter(Boolean)
-          .join("\n");
-    } else if (op === "progress") {
-      ensure(old.status === "running", "Task has ended");
-      changes.progress = patch.progress;
-      changes.checkpoint = {
-        completed: patch.progress,
-        next: patch.next,
-        runId: old.runId,
-        at: Date.now(),
-      };
-    } else throw new Problem("Invalid task operation");
-    if (op === "complete") {
-      const updated = finishTask(s, id, String(changes.status), changes);
-      finalizeOwnerWorkspaces(this.work, { type: "task", id });
-      return updated;
-    }
-    if (changes.status === "queued") Object.assign(changes, newTurn(old));
-    return s.patch(id, changes, patch.expectedRevision as number | undefined);
+    return controlTask(this.work, id, op, patch);
   }
 }
 

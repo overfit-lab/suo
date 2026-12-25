@@ -377,31 +377,37 @@ export function conversationTools(
         fork: forkSelection.optional(),
         prompt: text.optional().describe("Initial prompt"),
       },
-      (args) =>
-        s.tx(() => {
-          ensure(related().length <= 8, "Conversation limit reached");
-          const created = conversations.new(
-            {
-              title: args.title,
-              workspaceMode: args.workspaceMode,
-              forkFrom: { conversationId, ...args.fork },
-              backend: conversation.backend,
-            },
-            "agent",
-          );
-          const assignment = args.prompt
-            ? delegate(created.id, args.prompt)
-            : undefined;
-          return {
-            ...assignment,
-            conversationId: created.id,
-            id: created.id,
-            title: created.title,
-            parentId: created.parentId,
-            projectId: created.projectId,
-            workspaceMode: created.workspaceMode,
-          };
-        }),
+      async (args) => {
+        ensure(related().length <= 8, "Conversation limit reached");
+        const input = {
+          title: args.title,
+          workspaceMode: args.workspaceMode,
+          forkFrom: { conversationId, ...args.fork },
+          backend: conversation.backend,
+        };
+        const prepared = await conversations.prepareIsolated(input);
+        try {
+          return s.tx(() => {
+            ensure(related().length <= 8, "Conversation limit reached");
+            const created = conversations.new(input, "agent", prepared);
+            const assignment = args.prompt
+              ? delegate(created.id, args.prompt)
+              : undefined;
+            return {
+              ...assignment,
+              conversationId: created.id,
+              id: created.id,
+              title: created.title,
+              parentId: created.parentId,
+              projectId: created.projectId,
+              workspaceMode: created.workspaceMode,
+            };
+          });
+        } catch (error) {
+          if (prepared) work.workspaces.release(prepared.workspaceId);
+          throw error;
+        }
+      },
     );
     for (const [name, description] of [
       [

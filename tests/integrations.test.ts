@@ -156,7 +156,7 @@ test("a long conversation delivers the final answer after repeated tool calls an
   const answer = core.s.messages("main").at(-1)!;
   assert.equal(answer.text, "已收到");
   assert.equal(answer.role, "assistant");
-  const [receipt] = core.s.all("usage");
+  const [receipt] = core.s.usage.all();
   assert.equal(receipt.requests, 37);
   assert.equal(receipt.tools, 36);
   assert.equal(receipt.input, 36 * 8000 + 4);
@@ -195,7 +195,7 @@ test("Pi handles further steering while answering a previous steer in the same t
   assert.match(inputs[1], /请改用表格/);
   assert.match(inputs[2], /请标注单位/);
   assert.equal(core.s.all("run").length, 1);
-  const usage = core.s.all("usage")[0];
+  const usage = core.s.usage.all()[0];
   assert.equal(usage.requests, 3);
   assert.equal(usage.output, 9);
 });

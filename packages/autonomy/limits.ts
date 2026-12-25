@@ -145,26 +145,89 @@ export function checkContinuation(s: Store, task: Item) {
   }
 }
 
-export function beginBudget(s: Store, task: Item, ctrl: AbortController) {
+export interface BudgetTimer {
+  clear(): void;
+  pause(): void;
+  resume(): void;
+}
+
+const noopBudgetTimer: BudgetTimer = {
+  clear() {},
+  pause() {},
+  resume() {},
+};
+
+export function beginBudget(
+  s: Store,
+  task: Item,
+  ctrl: AbortController,
+): BudgetTimer {
   const parentRun = task.parentRunId
     ? s.get(String(task.parentRunId))
     : undefined;
-  const deadline = Math.min(
+  let deadline = Math.min(
     task.deadline ?? Date.now() + (task.budget?.seconds ?? Infinity) * 1000,
     parentRun?.deadline ?? Infinity,
   );
-  if (!Number.isFinite(deadline)) return () => {};
+  if (!Number.isFinite(deadline)) return noopBudgetTimer;
   if (deadline <= Date.now())
     throw new TaskLimit("wall_time_exhausted", "Task time limit reached");
   s.patch(task.id, { deadline });
-  const timer = setTimeout(
-    () =>
-      ctrl.abort(
-        new TaskLimit("wall_time_exhausted", "Task time limit reached"),
-      ),
-    deadline - Date.now(),
-  );
-  const clear = () => clearTimeout(timer);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pauseCount = 0;
+  let remainingMs = Math.max(0, deadline - Date.now());
+  let cleared = false;
+
+  const fire = () => {
+    timer = undefined;
+    ctrl.abort(
+      new TaskLimit("wall_time_exhausted", "Task time limit reached"),
+    );
+  };
+
+  const arm = (ms: number) => {
+    if (cleared || ctrl.signal.aborted) return;
+    if (ms <= 0) {
+      fire();
+      return;
+    }
+    timer = setTimeout(fire, ms);
+  };
+
+  const clear = () => {
+    if (cleared) return;
+    cleared = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    ctrl.signal.removeEventListener("abort", clear);
+  };
+
+  const pause = () => {
+    if (cleared || ctrl.signal.aborted) return;
+    pauseCount++;
+    if (pauseCount > 1) return;
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    remainingMs = Math.max(0, deadline - Date.now());
+  };
+
+  const resume = () => {
+    if (cleared || ctrl.signal.aborted || pauseCount === 0) return;
+    pauseCount--;
+    if (pauseCount > 0) return;
+    deadline = Date.now() + remainingMs;
+    const current = s.get(task.id);
+    if (current && ["queued", "running"].includes(String(current.status)))
+      s.patchQuiet(task.id, { deadline });
+    arm(remainingMs);
+  };
+
   ctrl.signal.addEventListener("abort", clear, { once: true });
-  return clear;
+  arm(remainingMs);
+  return { clear, pause, resume };
 }

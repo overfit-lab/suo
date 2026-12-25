@@ -241,7 +241,15 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   assert.equal(readFileSync(join(directory, "result"), "utf8"), "ready\n");
   await r.bash.call({ command: "rm result" });
   assert.equal(existsSync(join(directory, "result")), false);
-  await assert.rejects(r.bash.call({ command: "npm login" }), /Complete login yourself/);
+  // Full Access permits login commands, while auto/ask keep login blocked.
+  const loginCheck = await r.bash.call({ command: "echo login && npm --version" });
+  assert.equal(loginCheck.status, "completed");
+  set("auto");
+  await assert.rejects(
+    tools().bash.call({ command: "npm login" }),
+    /Complete login yourself/,
+  );
+  set("full");
   core.tree.save(projectChat, "每次询问", {
     phase: "before_action",
     on: "bash",

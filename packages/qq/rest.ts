@@ -175,7 +175,9 @@ export class QqRestClient {
         try {
           const index = JSON.parse(text)?.ext_info?.ref_idx;
           if (typeof index === "string" && index) return index;
-        } catch {}
+        } catch {
+          // Optional ref_idx metadata; non-JSON success responses remain valid.
+        }
       }
     });
   }

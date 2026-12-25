@@ -7,11 +7,15 @@ import {
   canDelegate,
   selectModel,
   TaskLimit,
+  type BudgetTimer,
 } from "../autonomy/limits.ts";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import type { TaskHost } from "./types.ts";
 import type { WorkspaceRef } from "../contracts/workspace.ts";
 import { finalizeOwnerWorkspaces } from "./runs.ts";
+import { subagentReport, subagentReportText } from "./reports.ts";
+
+export { subagentReport };
 
 export interface SubagentRequest {
   task: string;
@@ -26,6 +30,7 @@ export interface SubagentOptions {
   depth: number;
   task?: Item;
   modelCarrier?: ModelCarrier;
+  budgetTimer?: BudgetTimer;
 }
 
 export interface FollowUpEntry {
@@ -43,38 +48,13 @@ function active(run: Item) {
 
 type Steer = (text: string, consumed: () => void) => void;
 
-export function subagentReport(s: TaskHost, run: Item) {
-  const usage = s.s.get("usage_" + run.id);
-  const end = run.updated;
-  return {
-    id: run.id,
-    title: run.title,
-    status: run.status,
-    closed: !!run.closed || run.status === "cancelled",
-    progress: run.progress || run.checkpoint?.completed || "",
-    checkpoint: run.checkpoint?.next,
-    capability: run.capability,
-    budget: run.budget ?? {},
-    workspaceId: run.workspaceId,
-    result: run.result,
-    error: run.error,
-    files: run.artifacts ?? [],
-    model_calls: Number(usage?.requests ?? 0),
-    cost_usd: Number(usage?.cost ?? 0),
-    seconds: run.created && end ? Math.max(0, (end - run.created) / 1000) : 0,
-  };
-}
-
-function reportText(reports: ReturnType<typeof subagentReport>[]) {
-  return `Subagent reports (reference only)\n${JSON.stringify(reports)}`;
-}
-
 export class Subagents {
   private work: TaskHost;
   private parent: RunContext;
   private depth: number;
   private task?: Item;
   private modelCarrier?: ModelCarrier;
+  private budgetTimer?: BudgetTimer;
   private _started = false;
   private steer?: Steer;
   private sent = new Map<string, number>();
@@ -87,6 +67,7 @@ export class Subagents {
     this.depth = options.depth;
     this.task = options.task;
     this.modelCarrier = options.modelCarrier;
+    this.budgetTimer = options.budgetTimer;
   }
 
   get started() {
@@ -137,7 +118,7 @@ export class Subagents {
     return this.children().length > 0;
   }
 
-  start(request: SubagentRequest): Item {
+  async start(request: SubagentRequest): Promise<Item> {
     const { s, workspaces } = this.work;
     ensure(
       this.parent.capability.spawnSubagents,
@@ -216,7 +197,7 @@ export class Subagents {
     ) {
       const project = s.need(projectId, "project");
       if (project.binding && project.directory) {
-        workspace = workspaces.createIsolated(
+        workspace = await workspaces.createIsolated(
           project,
           { type: "run", id },
           workspace,
@@ -275,7 +256,7 @@ export class Subagents {
     if (!run || !this.owns(run) || active(run)) return;
     if (this.sent.get(run.id) === run.revision) return;
     this.sent.set(run.id, run.revision);
-    this.steer?.(reportText([subagentReport(this.work, run)]), () => {});
+    this.steer?.(subagentReportText([subagentReport(this.work, run)]), () => {});
   };
 
   private subscribe() {
@@ -306,25 +287,39 @@ export class Subagents {
     signal.throwIfAborted();
     const remaining = runs().filter(active);
     if (remaining.length && timeout !== 0) {
-      const parentTask = this.task;
-      const slotToken = parentTask
-        ? this.work.taskSlots.suspend(parentTask.id)
+      const slotId =
+        this.parent.role === "subagent"
+          ? this.parent.runId
+          : this.task?.id;
+      this.budgetTimer?.pause();
+      const slotToken = slotId
+        ? this.work.taskSlots.suspend(slotId)
         : undefined;
       this.work.scheduleDrain();
+      let settled = false;
       try {
-        await this.waitUntilSettled(
+        settled = await this.waitUntilSettled(
           remaining.map((run) => run.id),
           signal,
           timeout,
         );
       } finally {
-        if (parentTask && slotToken)
-          await this.work.taskSlots.resume(
-            parentTask.id,
-            slotToken,
-            signal,
-            () => this.work.scheduleDrain(),
-          );
+        try {
+          if (slotId && slotToken) {
+            if (settled) {
+              await this.work.taskSlots.resume(
+                slotId,
+                slotToken,
+                signal,
+                () => this.work.scheduleDrain(),
+              );
+            } else {
+              this.work.taskSlots.unsuspend(slotId, slotToken);
+            }
+          }
+        } finally {
+          this.budgetTimer?.resume();
+        }
       }
     }
     signal.throwIfAborted();
@@ -341,9 +336,9 @@ export class Subagents {
     ids: string[],
     signal: AbortSignal,
     timeout?: number,
-  ) {
+  ): Promise<boolean> {
     const pending = new Set(ids);
-    const { promise, resolve } = Promise.withResolvers<void>();
+    const { promise, resolve } = Promise.withResolvers<boolean>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let finished = false;
     for (const id of pending) this.awaited.add(id);
@@ -355,18 +350,19 @@ export class Subagents {
       if (run && active(run)) return;
       if (run) this.sent.set(run.id, run.revision);
       pending.delete(event.ref);
-      if (!pending.size) finish();
+      if (!pending.size) finish(true);
     };
     const { events } = this.work.s;
-    const finish = () => {
+    const finish = (settled: boolean) => {
       if (finished) return;
       finished = true;
       if (timer) clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
+      signal.removeEventListener("abort", onAbort);
       events.off("event", listener);
       for (const id of ids) this.awaited.delete(id);
-      resolve();
+      resolve(settled);
     };
+    const onAbort = () => finish(false);
 
     // Subscribe BEFORE checking current state so no completion event can be missed.
     events.on("event", listener);
@@ -375,12 +371,12 @@ export class Subagents {
       if (!run || !active(run)) pending.delete(id);
     }
     if (!pending.size || signal.aborted) {
-      finish();
+      finish(!pending.size);
       return promise;
     }
     if (timeout !== undefined)
-      timer = setTimeout(finish, Math.max(0, timeout) * 1000);
-    signal.addEventListener("abort", finish, { once: true });
+      timer = setTimeout(() => finish(false), Math.max(0, timeout) * 1000);
+    signal.addEventListener("abort", onAbort, { once: true });
     return promise;
   }
 
@@ -466,7 +462,7 @@ export class Subagents {
 
   async followUp(signal: AbortSignal) {
     const states = await this.wait(signal, this.outstanding);
-    return `${reportText(Object.values(states))}\nContinue the assigned work using these reports. Resolve outstanding issues and report the final result.`;
+    return `${subagentReportText(Object.values(states))}\nContinue the assigned work using these reports. Resolve outstanding issues and report the final result.`;
   }
 
   async close() {

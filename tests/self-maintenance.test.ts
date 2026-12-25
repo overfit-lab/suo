@@ -40,7 +40,7 @@ test("six experiences are curated locally, then one quiet batch supplies memorie
   assert.equal(core.tree.activity.snapshot().experience_curation.uses, 1);
   assert.equal(s.all("learningReport").length, 0);
   assert.equal(
-    s.all("usage").filter((row) => row.lane === "autonomous").length,
+    s.usage.all().filter((row) => row.lane === "autonomous").length,
     0,
   );
   for (let index = 7; index <= 12; index++)

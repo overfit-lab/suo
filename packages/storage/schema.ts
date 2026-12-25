@@ -23,11 +23,57 @@ export function installSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS item_conversation ON items(kind,conversation,updated DESC);
     CREATE INDEX IF NOT EXISTS item_status ON items(kind,json_extract(payload,'$.status'),conversation);
     CREATE INDEX IF NOT EXISTS due_items ON items(kind,json_extract(payload,'$.status'),json_extract(payload,'$.at'));
-    CREATE INDEX IF NOT EXISTS item_run ON items(conversation,kind,json_extract(payload,'$.runId')) WHERE kind IN ('operation','usage','native_step');
+    CREATE INDEX IF NOT EXISTS item_run ON items(conversation,kind,json_extract(payload,'$.runId')) WHERE kind IN ('operation','native_step');
     CREATE INDEX IF NOT EXISTS item_task ON items(conversation,kind,json_extract(payload,'$.taskId')) WHERE kind IN ('run','attempt','operation');
     CREATE INDEX IF NOT EXISTS item_skill ON items(kind,json_extract(payload,'$.skill'),updated DESC) WHERE kind IN ('skillRun','skillTest');
     CREATE INDEX IF NOT EXISTS notice_time ON items(json_extract(payload,'$.created') DESC,id DESC) WHERE kind='inbox';
-    CREATE INDEX IF NOT EXISTS usage_time ON items(json_extract(payload,'$.lane'),json_extract(payload,'$.created')) WHERE kind='usage';
+
+    CREATE TABLE IF NOT EXISTS usage_records(
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL UNIQUE,
+      conversation TEXT NOT NULL,
+      lane TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL,
+      requests INTEGER NOT NULL DEFAULT 0,
+      tools INTEGER NOT NULL DEFAULT 0,
+      summary_requests INTEGER NOT NULL DEFAULT 0,
+      compactions INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read INTEGER NOT NULL DEFAULT 0,
+      cache_write INTEGER NOT NULL DEFAULT 0,
+      cost REAL NOT NULL DEFAULT 0,
+      reported INTEGER NOT NULL DEFAULT 0,
+      context_tokens INTEGER,
+      context_window INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS usage_records_lane_time ON usage_records(lane, created);
+    CREATE INDEX IF NOT EXISTS usage_records_conv_run ON usage_records(conversation, run_id);
+
+    CREATE TABLE IF NOT EXISTS tree_traces(
+      id TEXT PRIMARY KEY,
+      conversation TEXT NOT NULL,
+      phase TEXT NOT NULL,
+      tree_revision INTEGER NOT NULL,
+      updated INTEGER NOT NULL,
+      payload TEXT NOT NULL CHECK(json_valid(payload))
+    );
+
+    CREATE TABLE IF NOT EXISTS tree_activity(
+      leaf TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      uses INTEGER NOT NULL,
+      done INTEGER NOT NULL,
+      failed INTEGER NOT NULL,
+      last INTEGER NOT NULL
+    ) WITHOUT ROWID;
+
+    CREATE TABLE IF NOT EXISTS feed_seen(
+      feed_id TEXT PRIMARY KEY,
+      updated INTEGER NOT NULL,
+      ids_json TEXT NOT NULL CHECK(json_valid(ids_json))
+    );
 
     CREATE TABLE IF NOT EXISTS decisions(
       id TEXT PRIMARY KEY,

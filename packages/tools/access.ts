@@ -57,9 +57,9 @@ export function createTaskTool(
       files: z.array(id).optional().describe("Attached file IDs"),
       budget: delegationBudget.optional(),
     },
-    (args) => {
+    async (args) => {
       const conversationId = run.conversationId ?? mainConversationId;
-      const task = work.tasks.create(conversationId, args, {
+      const task = await work.tasks.create(conversationId, args, {
         run,
         messageId: run.messageId,
       });

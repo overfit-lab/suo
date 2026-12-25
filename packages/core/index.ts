@@ -72,6 +72,9 @@ export class Suo extends Life {
     this.s.events.on("event", this.onScheduleEvent);
     this.s.events.on("schedule.wakeup", this.onWakeup);
     this.drain();
+    void this.memory.files
+      .refreshAsync()
+      .catch((error) => console.error(err(error)));
     void this.poll()
       .catch((error) => console.error(err(error)))
       .finally(() => this.armPoll());
@@ -98,6 +101,7 @@ export class Suo extends Life {
     const deadline = Date.now() + 15_000;
     while ((this.active.size || this.busy) && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
+    await this.workspaces.drainCleanups();
     this.s.close();
   }
   shell() {
@@ -198,7 +202,8 @@ export class Suo extends Life {
     }
     for (const run of this.s.byStatus("run", "queued")) {
       if (run.role !== "subagent" || this.active.has(run.id)) continue;
-      void runSubagent(this, run).catch((error) => console.error(err(error)));
+      if (acquire(run))
+        void runSubagent(this, run).catch((error) => console.error(err(error)));
     }
   }
   turn(message: Message) {

@@ -118,15 +118,21 @@ export class RemoteConnection {
     this.fail(new Problem("SSH connection closed", 503));
     try {
       this.proc.stdin?.end();
-    } catch {}
+    } catch {
+      // Child stdin may already be closed during teardown.
+    }
     try {
       this.proc.kill("SIGTERM");
-    } catch {}
+    } catch {
+      // Child process may already have exited.
+    }
     setTimeout(() => {
       if (this.proc.exitCode === null) {
         try {
           this.proc.kill("SIGKILL");
-        } catch {}
+        } catch {
+          // Child process exited before SIGKILL fired.
+        }
       }
     }, 500).unref();
   }

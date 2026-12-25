@@ -252,5 +252,5 @@ test("a delegated task keeps its goal, checkpoint and generated file across tool
   assert.match(resumed, /编制报告/);
   assert.match(resumed, /写入已核实的结果/);
   assert.ok(resumed.includes(final.artifacts[0]));
-  assert.equal(core.s.all("usage")[0].lane, "background");
+  assert.equal(core.s.usage.all()[0].lane, "background");
 });

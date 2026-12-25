@@ -334,11 +334,10 @@ test("feed service keeps durable seen ids past the compatibility window and scop
     const deltas = await core.feeds.poll(a.id, { force: true });
     assert.equal(deltas.length, 40);
   }
-  const durable = core.s.get("feedSeen_" + a.id)!;
-  assert.equal(durable.kind, "feedSeen");
-  assert.equal(durable.ids.length, 321);
-  assert.equal(durable.ids.includes("1"), true);
-  assert.equal(durable.ids.includes("shared"), true);
+  const durable = core.s.feedSeen.get(a.id);
+  assert.equal(durable.length, 321);
+  assert.equal(durable.includes("1"), true);
+  assert.equal(durable.includes("shared"), true);
 
   bodies.set(a.url, rss(["1", "321"]));
   const resumed = await core.feeds.poll(a.id, { force: true });

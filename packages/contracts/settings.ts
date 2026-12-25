@@ -178,6 +178,7 @@ const specs = {
   "web.browser": choice(["on", "off"], { on: "开启", off: "关闭" }, "on", {
     page: "web",
   }),
+  "web.localAllowlist": text("", { page: "web" }),
   [skillTimeoutPreferenceKeys.program]: integer(
     1,
     skillTimeoutMax,
@@ -236,6 +237,7 @@ export function restoredPreferences(): Record<string, string> {
     "learning.mode": "frozen",
     "qq.enabled": "off",
     "email.enabled": "false",
+    "web.localAllowlist": "",
   };
 }
 
@@ -279,9 +281,11 @@ export function preferenceError(
   const maxLength =
     key === "persona" || key === "style"
       ? 2000
-      : key.startsWith("agent.")
-        ? 300
-        : 160;
+      : key === "web.localAllowlist"
+        ? 1000
+        : key.startsWith("agent.")
+          ? 300
+          : 160;
   if (value.length > maxLength) return "设置值过长";
 
   const webRoute = /^web\.(.+)\.(search|browser)$/.exec(key);

@@ -85,6 +85,7 @@ export async function defaultFeedFetch(
   maxBytes = 512 * 1024,
   timeoutMs = 12_000,
   conditionals?: FetchConditionals,
+  localAllowlist?: string | readonly string[],
 ): Promise<FetchResult> {
   let url = publicUrl(rawUrl);
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
@@ -99,6 +100,7 @@ export async function defaultFeedFetch(
       reqHeaders["if-modified-since"] = conditionals.lastModified;
     const { status, headers, body } = await requestPage(url, deadline, {
       headers: reqHeaders,
+      localAllowlist,
     });
     if (status === 304) {
       return {

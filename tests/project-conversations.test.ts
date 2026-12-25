@@ -273,7 +273,7 @@ test("a declared folder check records the first outcome and a new one on file ch
 test("an isolated chat keeps its own files across restart and shares them only with its delegates", async (t) => {
   const { core, open, tools, project, directory, restart } = await setup(t);
   writeFileSync(join(directory, "base"), "shared");
-  const chat = core.conversations.new({
+  const chat = await core.conversations.create({
     projectId: project.id,
     workspaceMode: "isolated",
   });

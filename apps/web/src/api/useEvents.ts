@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
 import { query, refresh, type ShellSnapshot } from "./api";
 import { invalidationKeys, type ServerEvent } from "./eventRouting";
-import { applyDelta } from "../chat/messaging";
+import { applyDelta, updateLatestFeed, type FeedPages } from "../chat/messaging";
 import { queryKeys } from "./queryKeys";
-import type { Feed } from "../../../../packages/contracts/http.ts";
 import type { DeltaEvent } from "../../../../packages/contracts/events.ts";
 
 export function useEvents(
@@ -78,14 +77,18 @@ export function useEvents(
       try {
         const row = JSON.parse((event as MessageEvent).data) as DeltaEvent;
         const queryKey = queryKeys.messages(row.conversationId);
-        const feed = query.getQueryData<Feed>(queryKey);
-        if (!feed) return;
-        const next = applyDelta(feed, row);
+        const pages = query.getQueryData<FeedPages>(queryKey);
+        const head = pages?.pages[0];
+        if (!pages || !head) return;
+        const next = applyDelta(head, row);
         if (!next) {
           scheduleDeltaReconcile(row.conversationId);
           return;
         }
-        if (next !== feed) query.setQueryData(queryKey, next);
+        if (next !== head)
+          query.setQueryData<FeedPages>(queryKey, (current) =>
+            updateLatestFeed(current, () => next),
+          );
       } catch {
         // Ignore malformed deltas; the next message event reconciles the feed.
       }

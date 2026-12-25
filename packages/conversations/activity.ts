@@ -95,9 +95,24 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
       steps: [],
     });
   }
+  for (const record of s.usage.byRunIds([...sources], ids)) {
+    const turn = turns.get(record.runId);
+    if (!turn) continue;
+    turn.usage = {
+      reported: record.reported,
+      input: record.input,
+      output: record.output,
+      cacheRead: record.cacheRead,
+      cacheWrite: record.cacheWrite,
+      cost: record.cost,
+      compactions: record.compactions,
+      summaryRequests: record.summaryRequests,
+      requests: record.requests,
+    };
+  }
   for (const raw of s.db
     .prepare(
-      `SELECT payload FROM items WHERE conversation IN (SELECT value FROM json_each(?)) AND kind IN ('operation','usage','native_step') AND json_extract(payload,'$.runId') IN (SELECT value FROM json_each(?)) ORDER BY json_extract(payload,'$.created'),rowid`,
+      `SELECT payload FROM items WHERE conversation IN (SELECT value FROM json_each(?)) AND kind IN ('operation','native_step') AND json_extract(payload,'$.runId') IN (SELECT value FROM json_each(?)) ORDER BY json_extract(payload,'$.created'),rowid`,
     )
     .all(JSON.stringify([...sources]), page)) {
     const parsed = (raw as { payload?: unknown }).payload;
@@ -115,54 +130,31 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
       error,
       repeated,
       receipt,
-      reported,
-      input,
-      output,
-      cacheRead,
-      cacheWrite,
-      cost,
-      compactions,
-      summaryRequests,
-      requests,
     } = JSON.parse(parsed) as Record<string, unknown>;
     const turn = turns.get(String(runId));
     if (!turn) continue;
-    if (kind === "usage")
-      turn.usage = {
-        reported: Boolean(reported),
-        input: Number(input ?? 0),
-        output: Number(output ?? 0),
-        cacheRead: Number(cacheRead ?? 0),
-        cacheWrite: Number(cacheWrite ?? 0),
-        cost: Number(cost ?? 0),
-        compactions: Number(compactions ?? 0),
-        summaryRequests: Number(summaryRequests ?? 0),
-        requests: Number(requests ?? 0),
-      };
-    else {
-      const native = kind === "native_step";
-      const interrupted =
-        native &&
-        turn.status !== "running" &&
-        ["running", "pending"].includes(String(status));
-      turn.steps.push({
-        id: String(id),
-        title: String(title ?? ""),
-        subject: typeof subject === "string" ? subject : undefined,
-        ...(typeof command === "string" ? { command } : {}),
-        created: Number(created ?? 0),
-        updated: Number(updated ?? 0),
-        status: interrupted
-          ? turn.status === "cancelled"
-            ? "cancelled"
-            : "unreported"
-          : String(status),
-        ...(typeof error === "string" ? { error } : {}),
-        native,
-        repeated: repeated ? Number(repeated) : undefined,
-        receipt: activityReceipt(receipt),
-      });
-    }
+    const native = kind === "native_step";
+    const interrupted =
+      native &&
+      turn.status !== "running" &&
+      ["running", "pending"].includes(String(status));
+    turn.steps.push({
+      id: String(id),
+      title: String(title ?? ""),
+      subject: typeof subject === "string" ? subject : undefined,
+      ...(typeof command === "string" ? { command } : {}),
+      created: Number(created ?? 0),
+      updated: Number(updated ?? 0),
+      status: interrupted
+        ? turn.status === "cancelled"
+          ? "cancelled"
+          : "unreported"
+        : String(status),
+      ...(typeof error === "string" ? { error } : {}),
+      native,
+      repeated: repeated ? Number(repeated) : undefined,
+      receipt: activityReceipt(receipt),
+    });
   }
   const receiptIds = new Set<string>();
   for (const turn of turns.values()) {

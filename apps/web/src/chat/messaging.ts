@@ -1,3 +1,4 @@
+import type { InfiniteData } from "@tanstack/react-query";
 import type { Item, Message } from "../api/api";
 import type { DeltaEvent } from "../../../../packages/contracts/events.ts";
 import type {
@@ -105,6 +106,19 @@ export function mergeMessage(
       (left, right) => left.seq - right.seq,
     ),
   };
+}
+
+export type FeedPages = InfiniteData<Feed, number | undefined>;
+
+export function updateLatestFeed(
+  data: FeedPages | undefined,
+  updater: (feed: Feed) => Feed,
+): FeedPages | undefined {
+  const head = data?.pages[0];
+  if (!data || !head) return data;
+  const next = updater(head);
+  if (next === head) return data;
+  return { ...data, pages: [next, ...data.pages.slice(1)] };
 }
 
 export function applyDelta(

@@ -44,10 +44,6 @@ export class TreeActivity {
   private pending = new Map<string, PendingLeaf>();
   constructor(store: Store) {
     this.store = store;
-    store.db.exec(`CREATE TABLE IF NOT EXISTS tree_activity(
-      leaf TEXT PRIMARY KEY, owner TEXT NOT NULL, uses INTEGER NOT NULL,
-      done INTEGER NOT NULL, failed INTEGER NOT NULL, last INTEGER NOT NULL
-    ) WITHOUT ROWID`);
     this.record = store.db
       .prepare(`INSERT INTO tree_activity VALUES(?,?,?,?,?,?)
       ON CONFLICT(leaf) DO UPDATE SET uses=uses+excluded.uses, done=done+excluded.done,

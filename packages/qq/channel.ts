@@ -151,7 +151,9 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
       this.transport = undefined;
       try {
         await old.stop();
-      } catch {}
+      } catch (error) {
+        this.log.error("[qq] 停止旧连接失败：" + errorText(error));
+      }
     }
     const config = this.config();
     if (!config.enabled) {
@@ -199,7 +201,9 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         this.emitStatus();
         try {
           await transport.stop();
-        } catch {}
+        } catch (stopError) {
+          this.log.error("[qq] 清理失败连接异常：" + errorText(stopError));
+        }
         this.scheduleRetry();
       }
     }

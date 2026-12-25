@@ -1,6 +1,14 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { DatabaseSync } from "node:sqlite";
 import { DecisionStore } from "./decisions.ts";
+import {
+  FeedSeenStore,
+  TreeTraceStore,
+  UsageStore,
+  type TreeTraceRecord,
+  type UsagePatch,
+  type UsageRecord,
+} from "./runtimeTables.ts";
 import { emitsDomainEvent } from "./eventKinds.ts";
 import {
   EVENTS_RETENTION_LIMIT,
@@ -19,6 +27,7 @@ import {
 import { digest, ensure, Problem, uid } from "./primitives.ts";
 
 export * from "./primitives.ts";
+export type { TreeTraceRecord, UsagePatch, UsageRecord };
 
 function record(row: unknown): Record<string, unknown> | undefined {
   return row && typeof row === "object"
@@ -54,6 +63,9 @@ export class Store {
   db: DatabaseSync;
   events = new EventEmitter();
   home: string;
+  readonly usage: UsageStore;
+  readonly traces: TreeTraceStore;
+  readonly feedSeen: FeedSeenStore;
   private decisionStore: DecisionStore;
   private emittedSincePrune = 0;
   pending: {
@@ -74,6 +86,11 @@ export class Store {
     this.events.setMaxListeners(0);
     installSchema(this.db);
     this.decisionStore = new DecisionStore(this.db);
+    this.usage = new UsageStore(this.db, (type, conversationId, ref) =>
+      this.emit(type, conversationId, ref),
+    );
+    this.traces = new TreeTraceStore(this.db);
+    this.feedSeen = new FeedSeenStore(this.db);
     this.tx(() => {
       installTimeline(this.db);
       pruneEvents(this.db, EVENTS_RETENTION_LIMIT);
@@ -221,7 +238,11 @@ export class Store {
     id = uid(kind),
     rev?: number,
   ): Item {
-    ensure(kind !== "decision", "Use putDecision for decision records", 500);
+    ensure(
+      !["decision", "usage", "treeTrace", "feedSeen"].includes(kind),
+      `Use the dedicated store table for ${kind}`,
+      500,
+    );
     const old = this.get(id);
     ensure(!old || kind === old.kind, "Item kind does not match", 409);
     ensure(

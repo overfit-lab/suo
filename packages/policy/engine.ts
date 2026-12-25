@@ -200,11 +200,11 @@ export function verdictFor(
   effect: Effect,
 ): PolicyDecision["verdict"] {
   const selected = mode || defaultPermission;
+  if (selected === "full") return "allow";
   if (effect === "login") return "deny";
   if (effect === "read") return "allow";
   if (selected === "plan") return "deny";
-  if (selected === "full" || (selected === "auto" && effect === "change"))
-    return "allow";
+  if (selected === "auto" && effect === "change") return "allow";
   return "ask";
 }
 
@@ -215,7 +215,7 @@ function evaluateTarget(
   target?: PolicyTarget,
 ): PolicyDecision {
   const effect = target?.effect ?? intent.effect;
-  if (effect === "login")
+  if (effect === "login" && run.mode !== "full")
     return {
       verdict: "deny",
       code: "login",

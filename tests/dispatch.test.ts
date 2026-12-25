@@ -207,7 +207,7 @@ test("quiet hours and the autonomous budget defer follow-ups while scheduled not
   await core.poll(now);
   await idle(core);
   assert.equal(s.need(follow.id).status, "fired");
-  assert.equal(s.all("usage").length, 1);
+  assert.equal(s.usage.all().length, 1);
 });
 
 test("due work survives more than 5000 newer schedules", async (ctx) => {

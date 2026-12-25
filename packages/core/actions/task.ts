@@ -27,9 +27,9 @@ export const taskActions: Record<string, ActionHandler> = {
       id,
       expectedRevision || undefined,
     ),
-  "task.add": ({ core, conversationId, args }) => {
+  "task.add": async ({ core, conversationId, args }) => {
     if (typeof args.backend === "string") backend(core, args.backend);
-    const task = core.tasks.create(conversationId, args, {
+    const task = await core.tasks.create(conversationId, args, {
       authority: "owner",
     });
     core.scheduleDrain();

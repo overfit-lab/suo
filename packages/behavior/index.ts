@@ -38,7 +38,7 @@ export class Tree {
   }
   overview() {
     const root = this.root();
-    const recent = this.store.get("last_tree_trace");
+    const recent = this.store.traces.latest();
     const lit: string[] =
       recent?.treeRevision === root.revision &&
       recent.trace &&
@@ -46,10 +46,8 @@ export class Tree {
         ([id, version]) => this.store.get(id)?.version === version,
       )
         ? recent.trace
-            .filter((step: { status: string }) =>
-              ["running", "success"].includes(step.status),
-            )
-            .map((step: { path: string }) => step.path)
+            .filter((step) => ["running", "success"].includes(step.status))
+            .map((step) => step.path)
         : [];
     return { ...root, lit, activity: this.activity.snapshot() };
   }
@@ -86,17 +84,13 @@ export class Tree {
       ),
     );
     saveTreeCooldowns(this.store, conversationId, revision, values);
-    this.store.put(
-      "treeTrace",
-      {
-        trace,
-        treeRevision: revision,
-        versions,
-        conversationId,
-        phase: run.facts.phase,
-      },
-      "last_tree_trace",
-    );
+    this.store.traces.save({
+      trace,
+      treeRevision: revision,
+      versions,
+      conversationId,
+      phase: run.facts.phase,
+    });
   }
   private checkEdit(
     origin: string,

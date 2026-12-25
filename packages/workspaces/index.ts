@@ -1,17 +1,17 @@
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { copyFile, cp, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Item } from "../contracts/index.ts";
-import { ignoredFolders, type SshTarget } from "../contracts/workspace.ts";
+import {
+  ignoredFolders,
+  type Directory,
+  type SshTarget,
+  type WorkspaceKind,
+  type WorkspaceOwner,
+  type WorkspaceRef,
+} from "../contracts/workspace.ts";
 import { credentialPath } from "../shared/paths.ts";
 import { ensure, uid, type Store } from "../storage/index.ts";
 import {
@@ -20,17 +20,12 @@ import {
   inspectDirectory,
   sameDirectory,
 } from "./paths.ts";
-import type {
-  Directory,
-  WorkspaceKind,
-  WorkspaceOwner,
-  WorkspaceRef,
-} from "../contracts/workspace.ts";
 
+const execFileAsync = promisify(execFile);
 const activeStatus = "active";
 
-function git(root: string, ...args: string[]) {
-  return execFileSync(
+async function gitAsync(root: string, ...args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync(
     "git",
     [
       "-c",
@@ -41,8 +36,9 @@ function git(root: string, ...args: string[]) {
       root,
       ...args,
     ],
-    { timeout: 30000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  ).trim();
+    { timeout: 30_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  return stdout.trim();
 }
 
 export function workspaceRef(row: Item): WorkspaceRef {
@@ -69,9 +65,21 @@ export function workspaceRef(row: Item): WorkspaceRef {
 
 export class Workspaces {
   private s: Store;
+  private cleanups = new Set<Promise<void>>();
 
   constructor(store: Store) {
     this.s = store;
+  }
+
+  private trackCleanup(task: Promise<void>) {
+    this.cleanups.add(task);
+    void task.finally(() => this.cleanups.delete(task));
+  }
+
+  async drainCleanups() {
+    while (this.cleanups.size) {
+      await Promise.allSettled([...this.cleanups]);
+    }
   }
 
   get(id: string): WorkspaceRef | undefined {
@@ -82,7 +90,11 @@ export class Workspaces {
 
   require(id: string): WorkspaceRef {
     const workspace = this.get(id);
-    ensure(workspace, "Workspace authorization expired; open the project again", 403);
+    ensure(
+      workspace,
+      "Workspace authorization expired; open the project again",
+      403,
+    );
     return workspace;
   }
 
@@ -100,7 +112,11 @@ export class Workspaces {
   }
 
   ensureShared(project: Item): WorkspaceRef {
-    ensure(project.directory && project.binding, "Connect the project directory first", 403);
+    ensure(
+      project.directory && project.binding,
+      "Connect the project directory first",
+      403,
+    );
     const existing = this.forProject(project.id);
     if (
       existing &&
@@ -146,25 +162,29 @@ export class Workspaces {
     );
   }
 
-  createIsolated(
+  async createIsolated(
     project: Item,
     owner: Extract<WorkspaceOwner, { type: "conversation" | "task" | "run" }>,
     source: WorkspaceRef,
-  ): WorkspaceRef {
-    ensure(!source.ssh, "Select a local project for an isolated workspace", 403);
+  ): Promise<WorkspaceRef> {
+    ensure(
+      !source.ssh,
+      "Select a local project for an isolated workspace",
+      403,
+    );
     this.verify(source);
     const base = join(this.s.home, "copies");
-    mkdirSync(base, { recursive: true, mode: 0o700 });
-    const folder = mkdtempSync(join(base, owner.id + "-"));
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    const folder = await mkdtemp(join(base, owner.id + "-"));
     const sourceRoot = source.root;
-    const copyFilter = (path: string) => {
+    const copyFilter = async (path: string) => {
       if (path === sourceRoot) return true;
       if (
         ignoredFolders.includes(basename(path)) ||
         credentialPath(relative(sourceRoot, path))
       )
         return false;
-      const stat = lstatSync(path);
+      const stat = await lstat(path);
       return stat.isDirectory() || (stat.isFile() && stat.nlink === 1);
     };
     let worktree = false;
@@ -173,17 +193,18 @@ export class Workspaces {
     try {
       if (
         existsSync(join(sourceRoot, ".git")) &&
-        resolve(git(sourceRoot, "rev-parse", "--show-toplevel")) === sourceRoot
+        resolve(await gitAsync(sourceRoot, "rev-parse", "--show-toplevel")) ===
+          sourceRoot
       ) {
         let head = "";
         try {
-          head = git(sourceRoot, "rev-parse", "--verify", "HEAD");
+          head = await gitAsync(sourceRoot, "rev-parse", "--verify", "HEAD");
         } catch {
           head = "";
         }
         if (head) {
           branch = "suo/" + owner.id;
-          git(
+          await gitAsync(
             sourceRoot,
             "worktree",
             "add",
@@ -194,9 +215,9 @@ export class Workspaces {
             head,
           );
           worktree = true;
-          git(folder, "read-tree", head);
-          git(folder, "checkout-index", "-a", "-f");
-          const rawStatus = execFileSync(
+          await gitAsync(folder, "read-tree", head);
+          await gitAsync(folder, "checkout-index", "-a", "-f");
+          const { stdout: rawStatus } = await execFileAsync(
             "git",
             [
               "-c",
@@ -210,11 +231,7 @@ export class Workspaces {
               "-z",
               "--untracked-files=all",
             ],
-            {
-              timeout: 30000,
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "pipe"],
-            },
+            { timeout: 30_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
           );
           const entries = rawStatus.split("\0");
           for (let i = 0; i < entries.length; i++) {
@@ -229,27 +246,35 @@ export class Workspaces {
             const src = join(sourceRoot, rel);
             const dst = join(folder, rel);
             if (code[1] === "D" || !existsSync(src)) {
-              rmSync(dst, { force: true, recursive: true });
+              await rm(dst, { force: true, recursive: true });
               continue;
             }
-            const stat = lstatSync(src);
+            const stat = await lstat(src);
             if (!stat.isFile()) continue;
-            mkdirSync(dirname(dst), { recursive: true });
-            copyFileSync(src, dst);
+            await mkdir(dirname(dst), { recursive: true });
+            await copyFile(src, dst);
           }
           const common = source.git?.common ?? join(sourceRoot, ".git");
           if (
-            resolve(git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")) ===
-            common
+            resolve(
+              await gitAsync(
+                folder,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+              ),
+            ) === common
           )
             gitView = {
               common,
-              worktree: resolve(git(folder, "rev-parse", "--absolute-git-dir")),
+              worktree: resolve(
+                await gitAsync(folder, "rev-parse", "--absolute-git-dir"),
+              ),
             };
         }
       }
       if (!worktree)
-        cpSync(sourceRoot, folder, { recursive: true, filter: copyFilter });
+        await cp(sourceRoot, folder, { recursive: true, filter: copyFilter });
       const info = inspectDirectory(folder);
       const row = this.s.put("workspace", {
         title: `${project.title} 隔离副本`,
@@ -274,12 +299,12 @@ export class Workspaces {
     } catch (error) {
       if (worktree) {
         try {
-          git(sourceRoot, "worktree", "remove", "--force", folder);
-          if (branch) git(sourceRoot, "branch", "-D", branch);
+          await gitAsync(sourceRoot, "worktree", "remove", "--force", folder);
+          if (branch) await gitAsync(sourceRoot, "branch", "-D", branch);
         } catch {
-          rmSync(folder, { recursive: true, force: true });
+          await rm(folder, { recursive: true, force: true });
         }
-      } else rmSync(folder, { recursive: true, force: true });
+      } else await rm(folder, { recursive: true, force: true });
       throw error;
     }
   }
@@ -327,7 +352,10 @@ export class Workspaces {
     if (workspace.ssh) return workspace.root;
     const info = inspectDirectory(workspace.root);
     ensure(
-      sameDirectory(info, { directory: workspace.root, identity: workspace.identity }),
+      sameDirectory(info, {
+        directory: workspace.root,
+        identity: workspace.identity,
+      }),
       "Workspace directory changed; confirm the directory again",
       409,
     );
@@ -361,21 +389,24 @@ export class Workspaces {
     const row = this.s.get(id);
     if (!row || row.kind !== "workspace" || row.status !== activeStatus) return;
     // Mark the grant unusable before touching the directory so no new tool call
-    // can start while teardown removes an isolated or temporary workspace.
+    // can start while async teardown removes an isolated or temporary workspace.
     this.s.patch(id, { status: "released", releasedAt: Date.now() });
     if (row.workspaceKind === "shared" || options.keepFiles) return;
     const root = String(row.root);
-    if (row.workspaceKind === "worktree" && row.sourceRoot && row.branch) {
-      if (!this.managedRoot(root)) return;
-      try {
-        git(String(row.sourceRoot), "worktree", "remove", "--force", root);
-        git(String(row.sourceRoot), "branch", "-D", String(row.branch));
-      } catch {
-        rmSync(root, { recursive: true, force: true });
+    if (!this.managedRoot(root)) return;
+    const cleanup = async () => {
+      if (row.workspaceKind === "worktree" && row.sourceRoot && row.branch) {
+        try {
+          await gitAsync(String(row.sourceRoot), "worktree", "remove", "--force", root);
+          await gitAsync(String(row.sourceRoot), "branch", "-D", String(row.branch));
+          return;
+        } catch {
+          // Fall back to removing the managed folder directly.
+        }
       }
-      return;
-    }
-    if (this.managedRoot(root)) rmSync(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true }).catch(() => {});
+    };
+    this.trackCleanup(cleanup());
   }
 
   releaseFor(
@@ -398,5 +429,15 @@ export class Workspaces {
   }
 }
 
-export { canonical, containsPath, inspectDirectory, sameDirectory } from "./paths.ts";
-export type { Directory, WorkspaceKind, WorkspaceOwner, WorkspaceRef } from "../contracts/workspace.ts";
+export {
+  canonical,
+  containsPath,
+  inspectDirectory,
+  sameDirectory,
+} from "./paths.ts";
+export type {
+  Directory,
+  WorkspaceKind,
+  WorkspaceOwner,
+  WorkspaceRef,
+} from "../contracts/workspace.ts";

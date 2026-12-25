@@ -27,6 +27,13 @@ export class TaskSlots {
     return token;
   }
 
+  unsuspend(id: string, token: symbol) {
+    const entry = this.suspended.get(id);
+    if (!entry) return;
+    entry.tokens.delete(token);
+    this.cleanupIfEmpty(id, entry);
+  }
+
   async resume(
     id: string,
     token: symbol,
@@ -73,29 +80,34 @@ export class TaskSlots {
 
   admission(s: Store) {
     const prefs = s.prefs();
-    const running = s.byStatus("task", "running");
+    const running = [
+      ...s.byStatus("task", "running"),
+      ...s
+        .byStatus("run", "running")
+        .filter((run) => run.role === "subagent"),
+    ];
     const used: Record<Pool, number> = {
       projectWorkers: 0,
     };
-    const acquire = (task: Item) => {
-      const pool = poolFor(task);
+    const acquire = (workItem: Item) => {
+      const pool = poolFor(workItem);
       if (!pool) return true;
       const limit = Number(prefs[pool]);
       if (limit && used[pool] >= limit) return false;
       used[pool]++;
       return true;
     };
-    for (const task of running) {
-      if (this.suspended.has(task.id)) continue;
-      const pool = poolFor(task);
+    for (const item of running) {
+      if (this.suspended.has(item.id)) continue;
+      const pool = poolFor(item);
       if (pool) used[pool]++;
     }
-    for (const task of running) {
-      const entry = this.suspended.get(task.id);
+    for (const item of running) {
+      const entry = this.suspended.get(item.id);
       if (!entry?.wake.size || entry.tokens.size > 0) continue;
-      const pool = poolFor(task);
-      if (!pool || !Number(prefs[pool]) || acquire(task))
-        this.wakeAll(task.id);
+      const pool = poolFor(item);
+      if (!pool || !Number(prefs[pool]) || acquire(item))
+        this.wakeAll(item.id);
     }
     return acquire;
   }

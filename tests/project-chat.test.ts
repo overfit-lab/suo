@@ -31,7 +31,7 @@ async function project(t: TestContext, core: Suo, title: string) {
 test("conversations fix their project and workspace mode at creation", async (t) => {
   const { core } = fixture(t);
   const p = await project(t, core, "Documents");
-  const isolated = core.conversations.new({
+  const isolated = await core.conversations.create({
     projectId: p.id,
     workspaceMode: "isolated",
   });

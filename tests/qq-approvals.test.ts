@@ -24,10 +24,14 @@ async function setup(ctx: TestContext) {
   return { core, emit, pending, sent: transport.sent, qq };
 }
 
-test("QQ sends a safe reminder during a live approval, then replies to the same message after the decision", async (ctx) => {
+test("QQ sends an informative approval reminder during a live approval, then replies to the same message after the decision", async (ctx) => {
   const { core, emit, pending, sent } = await setup(ctx);
   core.runtime.run = async (request) =>
-    (await request.permission({ title: "私密标题", kind: "delete", rawInput: { token: "hidden" } }))
+    (await request.permission({
+      title: "删除旧日志",
+      kind: "delete",
+      rawInput: { path: "/tmp/old.log" },
+    }))
       ? "继续执行"
       : "已停止";
   emit("A", "ask", "请执行");
@@ -35,12 +39,13 @@ test("QQ sends a safe reminder during a live approval, then replies to the same 
   const [approval] = pending();
   assert.ok(approval);
   assert.match(sent[0].text, /待审批.*到期/);
-  assert.match(sent[0].text, /请核对操作详情/);
-  assert.doesNotMatch(sent[0].text, /私密标题|hidden/);
+  assert.match(sent[0].text, /操作：删除旧日志/);
+  assert.match(sent[0].text, /path: \/tmp\/old\.log/);
   emit("B", "list", "待审批");
   emit("B", "list", "待审批");
   await until(() => sent.length === 2);
   assert.match(sent[1].text, /待审批 1 项/);
+  assert.match(sent[1].text, /删除旧日志/);
   assert.equal(core.s.messages("main").length, 1);
   assert.equal(pending().length, 1);
   await core.decide(approval.id, false, approval.hash, approval.revision);
@@ -127,10 +132,17 @@ test("QQ pushes an approval reminder after the passive window and executes a quo
     refMsgIdx: "quote-1",
     receivedAt: now,
   });
-  await until(() => transport.sent.length === 2);
-  assert.match(transport.sent[1].text, /已批准/);
+  await until(() => transport.sent.length === 3);
   assert.equal(core.s.need(approval.id).status, "approved");
   await idle(core);
+  assert.equal(transport.sent[1].passive, true);
+  assert.equal(transport.sent[1].msgId, "answer");
+  assert.equal(transport.sent[1].msgSeq, 1);
+  assert.equal(transport.sent[2].passive, true);
+  assert.equal(transport.sent[2].msgId, "answer");
+  assert.equal(transport.sent[2].msgSeq, 2);
+  assert.ok(transport.sent.slice(1).some((m) => /已批准/.test(m.text)));
+  assert.ok(transport.sent.slice(1).some((m) => m.text === "继续"));
   await qq.stop();
 });
 
@@ -180,7 +192,7 @@ test("a project approval is forwarded once to the QQ account that delegated the 
       return "完成";
     }
     const messageId = core.s.get(request.runId)?.messageId;
-    core.tasks.create(
+    await core.tasks.create(
       "main",
       {
         title: "修改",
@@ -211,7 +223,9 @@ test("a project approval is forwarded once to the QQ account that delegated the 
   assert.equal(reminders.length, 1);
   assert.equal(reminders[0].openid, "B");
   assert.equal(reminders[0].msgId, "delegate");
-  assert.doesNotMatch(reminders[0].text, /note.txt|private/);
+  assert.match(reminders[0].text, /项目：项目/);
+  assert.match(reminders[0].text, /任务：修改/);
+  assert.match(reminders[0].text, /path: note\.txt/);
 });
 
 test("QQ requires a quote of the specific approval reminder", async (ctx) => {
@@ -248,7 +262,10 @@ for (const allow of [true, false]) {
     emit("A", "answer", command, "quote-1");
     await idle(core);
     await until(() => sent.length === 4);
-    assert.ok(sent.some((m) => m.text === (allow ? "继续" : "停止")));
+    const outcome = sent.find((m) => m.text === (allow ? "继续" : "停止"));
+    assert.ok(outcome);
+    assert.equal(outcome.msgId, "answer");
+    assert.equal(outcome.passive, true);
     emit("A", "replay", command, "quote-1");
     await until(() => sent.length === 5);
     assert.match(sent[4].text, /失效/);
@@ -300,4 +317,52 @@ test("QQ sends the assistant's batch report to the delegating account after the 
   assert.equal(report.openid, "B");
   assert.equal(report.passive, false);
   assert.equal(report.msgId, undefined);
+});
+
+test("QQ approval reply grants 4 new passive replies for subsequent approvals and long output", async (ctx) => {
+  const { core, emit, sent } = await setup(ctx);
+  core.runtime.run = async (request) => {
+    for (let step = 1; step <= 2; step++) {
+      const ok = await request.permission({
+        title: `第 ${step} 步操作`,
+        kind: "delete",
+        rawInput: { step },
+      });
+      if (!ok) return "已取消";
+    }
+    return ["第一段".repeat(450), "第二段".repeat(450), "第三段".repeat(450)].join("\n\n");
+  };
+  emit("A", "ask", "分步执行");
+  await until(() => sent.length === 1);
+  assert.equal(sent[0].msgId, "ask");
+  assert.equal(sent[0].msgSeq, 1);
+  assert.match(sent[0].text, /第 1 步操作/);
+
+  emit("A", "answer-1", "y", "quote-1");
+  await until(() => sent.length === 3);
+  const secondReminder = sent.find((m) => m.text.includes("第 2 步操作"))!;
+  assert.ok(secondReminder);
+  assert.equal(secondReminder.passive, true);
+  assert.equal(secondReminder.msgId, "answer-1");
+  const secondQuote = "quote-" + (sent.indexOf(secondReminder) + 1);
+
+  emit("A", "answer-2", "y", secondQuote);
+  await idle(core);
+  await until(() => sent.filter((m) => m.msgId === "answer-2").length === 4);
+  const onSecondAnswer = sent.filter((m) => m.msgId === "answer-2");
+  assert.equal(onSecondAnswer.length, 4);
+  assert.deepEqual(
+    onSecondAnswer.map((m) => [m.passive, m.msgSeq]),
+    [
+      [true, 1],
+      [true, 2],
+      [true, 3],
+      [true, 4],
+    ],
+  );
+  assert.ok(onSecondAnswer.some((m) => m.text.includes("已批准")));
+  assert.equal(
+    onSecondAnswer.filter((m) => m.text.includes("段")).length,
+    3,
+  );
 });

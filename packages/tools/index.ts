@@ -361,7 +361,9 @@ export function registry(
         { url: z.string().max(4096), offset: readOffset() },
         (a, active) => {
           ensure(web.fetch, "Web fetch is disabled", 403);
-          return webFetch(a.url, a.offset, active);
+          return webFetch(a.url, a.offset, active, {
+            localAllowlist: s.prefs()["web.localAllowlist"],
+          });
         },
       );
     if (web.browser === "suo")
@@ -373,6 +375,7 @@ export function registry(
           authority === "owner" &&
           run.capability.writeIdentity,
         () => web.browser === "suo",
+        () => s.prefs()["web.localAllowlist"],
       );
   }
 

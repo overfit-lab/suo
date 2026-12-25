@@ -7,7 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { assistantName } from "../../../../packages/contracts/profile";
 import type {
   Feed,
@@ -33,13 +33,28 @@ export function useChat(
   const { data, inlineApprovals, panel, chat, go, target } = work;
   const starting = chat.id === "new";
   const base = `conversations/${chat.id}`;
-  const { data: feed, error } = useQuery({
+  const {
+    data: feedPages,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
     queryKey: queryKeys.messages(chat.id),
-    queryFn: () => api<Feed>(base + "/messages"),
+    initialPageParam: undefined as number | undefined,
+    queryFn: ({ pageParam }) =>
+      api<Feed>(
+        base +
+          "/messages" +
+          (pageParam !== undefined ? `?beforeSeq=${pageParam}` : ""),
+      ),
+    getNextPageParam: (lastPage) => {
+      const earliest = lastPage.messages[0]?.seq;
+      return earliest && earliest > 1 ? earliest : undefined;
+    },
     enabled: !starting,
   });
-  const [past, history] =
-    useState<Pick<Feed, "historyRevision" | "messages" | "fileTitles">>();
+  const feed = feedPages?.pages[0];
   const [away, setAway] = useState(false);
   const [busy, lock] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -47,20 +62,30 @@ export function useChat(
   const follow = useRef(true);
   const position = useRef(0);
   const located = useRef("");
-  const loadingBefore = useRef<number | null>(null);
   const exhaustedTarget = useRef<string>("");
 
-  const older =
-    past && past.historyRevision === feed?.historyRevision ? past : undefined;
+  const matchingPages = useMemo(() => {
+    const pages = feedPages?.pages ?? [];
+    if (!pages.length) return pages;
+    const rev = pages[0].historyRevision;
+    return pages.filter((page) => page.historyRevision === rev);
+  }, [feedPages?.pages]);
+
   const first = feed?.messages[0]?.seq || Infinity;
 
-  const messages = useMemo(
-    () => [
-      ...(older?.messages || []).filter((row) => row.seq < first),
-      ...(feed?.messages || []),
-    ],
-    [older?.messages, feed?.messages, first],
-  );
+  const messages = useMemo(() => {
+    if (!matchingPages.length) return [];
+    const seen = new Set<string>();
+    const combined: Message[] = [];
+    for (let i = matchingPages.length - 1; i >= 0; i--) {
+      for (const row of matchingPages[i].messages) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        combined.push(row);
+      }
+    }
+    return combined;
+  }, [matchingPages]);
 
   const messageById = useMemo(
     () => new Map(messages.map((msg) => [msg.id, msg])),
@@ -68,11 +93,15 @@ export function useChat(
   );
 
   const fileTitles = useMemo(() => {
-    const olderTitles = older?.fileTitles;
-    const latestTitles = feed?.fileTitles;
-    if (!olderTitles && !latestTitles) return EMPTY_FILES;
-    return { ...(olderTitles ?? {}), ...(latestTitles ?? {}) };
-  }, [older?.fileTitles, feed?.fileTitles]);
+    if (!matchingPages.length) return EMPTY_FILES;
+    let merged: Record<string, string> | undefined;
+    for (let i = matchingPages.length - 1; i >= 0; i--) {
+      const titles = matchingPages[i].fileTitles;
+      if (!titles) continue;
+      merged = merged ? { ...merged, ...titles } : { ...titles };
+    }
+    return merged ?? EMPTY_FILES;
+  }, [matchingPages]);
 
   const last = messages.at(-1)?.seq;
   const pendingApi = usePendingMessages({
@@ -159,31 +188,32 @@ export function useChat(
   }, [base, last, chat.read, panel]);
 
   const load = useCallback(async () => {
-    const earliest = messages[0]?.seq;
-    if (!earliest || earliest <= 1 || loadingBefore.current === earliest) return;
-    loadingBefore.current = earliest;
-    try {
-      const rows = await api<Feed>(base + "/messages?beforeSeq=" + earliest);
-      if (log.current)
-        position.current = log.current.scrollHeight - log.current.scrollTop;
-      if (rows.historyRevision !== feed?.historyRevision) {
-        position.current = 0;
-        void refresh([queryKeys.messages(chat.id)]);
-        return;
-      }
-      if (!rows.messages.length) {
-        if (target) exhaustedTarget.current = target;
-        return;
-      }
-      history({
-        historyRevision: rows.historyRevision,
-        messages: [...rows.messages, ...messages],
-        fileTitles: { ...(rows.fileTitles ?? {}), ...fileTitles },
-      });
-    } finally {
-      loadingBefore.current = null;
+    if (!hasNextPage || isFetchingNextPage) return;
+    if (log.current)
+      position.current = log.current.scrollHeight - log.current.scrollTop;
+    const result = await fetchNextPage();
+    const pages = result.data?.pages ?? [];
+    const latestPage = pages.at(-1);
+    if (!latestPage) {
+      position.current = 0;
+      return;
     }
-  }, [base, chat.id, feed?.historyRevision, fileTitles, messages, target]);
+    if (latestPage.historyRevision !== feed?.historyRevision) {
+      position.current = 0;
+      void refresh([queryKeys.messages(chat.id)]);
+      return;
+    }
+    if (!latestPage.messages.length && target) {
+      exhaustedTarget.current = target;
+    }
+  }, [
+    chat.id,
+    feed?.historyRevision,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    target,
+  ]);
 
   const pendingState = pending
     .map((item) => item.clientMessageId + ":" + item.state)
@@ -212,7 +242,7 @@ export function useChat(
     } else if (follow.current) el.scrollTop = el.scrollHeight;
   }, [
     last,
-    older,
+    matchingPages.length,
     running?.text,
     running?.activity?.plan?.length,
     running?.activity?.steps.length,

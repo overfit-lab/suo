@@ -91,7 +91,9 @@ export async function fetchJson(
     try {
       const json = JSON.parse(text);
       reason = json.error_description || json.error || reason;
-    } catch {}
+    } catch {
+      // Plain-text error responses keep the truncated response body.
+    }
     throw new Problem(`OAuth 请求失败（HTTP ${res.status}）：${reason}`, 502);
   }
   try {

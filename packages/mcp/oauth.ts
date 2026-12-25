@@ -62,7 +62,9 @@ export class McpOAuth {
     try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.accessToken === "string") return parsed;
-    } catch {}
+    } catch {
+      // Malformed stored OAuth payload is treated as disconnected.
+    }
     return undefined;
   }
 

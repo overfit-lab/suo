@@ -31,6 +31,7 @@ export function browserTool(
   signal: AbortSignal,
   interactive: boolean,
   enabled: () => boolean,
+  localAllowlist?: () => string | undefined,
 ) {
   let browser: Browser | undefined, page: Page | undefined;
   let busy = false,
@@ -109,6 +110,7 @@ export function browserTool(
           {
             method,
             body: postData,
+            localAllowlist: localAllowlist?.(),
             headers: Object.fromEntries(
               Object.entries(headers).filter(([k]) =>
                 [

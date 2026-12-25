@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -322,9 +322,7 @@ export class SshHosts {
     this.pool.delete(key);
     if (entry.timer) clearTimeout(entry.timer);
     entry.connection.close();
-    try {
-      unlinkSync(entry.knownHosts);
-    } catch {}
+    rmSync(entry.knownHosts, { force: true });
   }
 
   async host(ssh: SshTarget, conversationId: string): Promise<RemoteHost> {
@@ -375,9 +373,7 @@ export class SshHosts {
       await connection.request("hello", {}, 10000);
     } catch (error) {
       connection.close();
-      try {
-        unlinkSync(knownHosts);
-      } catch {}
+      rmSync(knownHosts, { force: true });
       throw error;
     }
     const host = new RemoteHost(connection, trusted.fingerprint);
@@ -393,9 +389,7 @@ export class SshHosts {
       if (this.pool.get(key) === entry) {
         if (entry.timer) clearTimeout(entry.timer);
         this.pool.delete(key);
-        try {
-          unlinkSync(knownHosts);
-        } catch {}
+        rmSync(knownHosts, { force: true });
       }
     };
     this.touch(entry);

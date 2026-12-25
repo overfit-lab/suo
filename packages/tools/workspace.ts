@@ -220,9 +220,15 @@ export function workspaceTools(
         } else if (name === "grep") {
           const quotedQuery = `'${String(a.query).replaceAll("'", "'\\''")}'`;
           const quotedPath = `'${String(a.path || ".").replaceAll("'", "'\\''")}'`;
+          const rgGlobs = ignoredFolders
+            .map((dir) => `--glob '!${dir}' --glob '!**/${dir}/**'`)
+            .join(" ");
+          const grepExcludes = ignoredFolders
+            .map((dir) => `--exclude-dir=${dir}`)
+            .join(" ");
           const job = host.exec(
             root,
-            `if command -v rg >/dev/null 2>&1; then rg --line-number --no-heading --color=never --fixed-strings --with-filename -- ${quotedQuery} ${quotedPath}; else grep -rnF --exclude-dir=.git --exclude-dir=node_modules -- ${quotedQuery} ${quotedPath}; fi`,
+            `if command -v rg >/dev/null 2>&1; then rg --line-number --no-heading --color=never --fixed-strings --with-filename ${rgGlobs} -- ${quotedQuery} ${quotedPath}; else grep -rnF ${grepExcludes} -- ${quotedQuery} ${quotedPath}; fi`,
             30,
             active,
             { mode: "native" },

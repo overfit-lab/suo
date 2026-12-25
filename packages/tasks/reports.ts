@@ -1,5 +1,6 @@
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
+import type { TaskHost } from "./types.ts";
 import { quotaLimit } from "../autonomy/budget.ts";
 import {
   isActiveTaskStatus,
@@ -145,6 +146,34 @@ export function claimTaskReport(
       store.patch(entry.id, { reportedAttempt: entry.attempt });
   });
   return entries;
+}
+
+export function subagentReport(work: TaskHost, run: Item) {
+  const usage = work.s.usage.get(run.id);
+  const end = run.updated;
+  return {
+    id: run.id,
+    title: run.title,
+    status: run.status,
+    closed: !!run.closed || run.status === "cancelled",
+    progress: run.progress || run.checkpoint?.completed || "",
+    checkpoint: run.checkpoint?.next,
+    capability: run.capability,
+    budget: run.budget ?? {},
+    workspaceId: run.workspaceId,
+    result: run.result,
+    error: run.error,
+    files: run.artifacts ?? [],
+    model_calls: Number(usage?.requests ?? 0),
+    cost_usd: Number(usage?.cost ?? 0),
+    seconds: run.created && end ? Math.max(0, (end - run.created) / 1000) : 0,
+  };
+}
+
+export function subagentReportText(
+  reports: ReturnType<typeof subagentReport>[],
+) {
+  return `Subagent reports (reference only)\n${JSON.stringify(reports)}`;
 }
 
 export function queueReport(

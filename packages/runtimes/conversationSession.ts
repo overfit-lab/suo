@@ -264,7 +264,7 @@ export function conversationSession(
       const current = store.need(conversationId);
       if (
         current.contextUsage &&
-        store.get("usage_" + runId)?.contextTokens != null
+        store.usage.get(runId)?.contextTokens != null
       )
         store.patch(conversationId, {
           contextUsage: { ...current.contextUsage, lastSeq: current.lastSeq },

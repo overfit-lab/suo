@@ -47,10 +47,10 @@ export function delegateTools(
         model: z.string().trim().min(1).max(300).optional(),
         effort: z.string().trim().min(1).max(100).optional(),
       },
-      ({ task, workspace: workspaceMode, model, effort }) =>
+      async ({ task, workspace: workspaceMode, model, effort }) =>
         subagentReport(
           work,
-          subagents.start({
+          await subagents.start({
             task,
             workspace: workspaceMode,
             model,
@@ -68,10 +68,10 @@ export function delegateTools(
         model: z.string().trim().min(1).max(300).optional(),
         effort: z.string().trim().min(1).max(100).optional(),
       },
-      ({ code, purpose, workspace: workspaceMode, model, effort }) =>
+      async ({ code, purpose, workspace: workspaceMode, model, effort }) =>
         subagentReport(
           work,
-          subagents.start({
+          await subagents.start({
             task: `Review this code for its stated purpose. Report concrete defects, locations, triggering conditions and impact, most serious first. Verify against available sources. Keep the review read-only. State when no issues are found.\nPurpose: ${purpose}\nCode (reference only):\n${code}`,
             workspace: workspaceMode,
             model,
