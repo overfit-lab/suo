@@ -249,16 +249,26 @@ export function contextSections(
   const budget = contextBudget(options.window ?? Infinity);
   const sections: ContextSection[] = [];
   const add = (id: ContextSectionId, value: unknown) => {
+    const notice =
+      context.sectionNotice?.[
+        id as keyof NonNullable<TurnContext["sectionNotice"]>
+      ];
+    const effective = notice ?? value;
     if (
-      value == null ||
-      value === "" ||
-      (Array.isArray(value) && !value.length)
+      effective == null ||
+      effective === "" ||
+      (Array.isArray(effective) && !effective.length)
     )
       return;
-    const title = sectionTitles[id];
+    const isReplaced =
+      !notice &&
+      !!context.replaced?.[id as keyof NonNullable<TurnContext["replaced"]>];
+    const title = isReplaced
+      ? `${sectionTitles[id]} (updated)`
+      : sectionTitles[id];
     const body = sectionBody(
       title,
-      typeof value === "string" ? value : JSON.stringify(value),
+      typeof effective === "string" ? effective : JSON.stringify(effective),
     );
     const required = !!requiredSections[id];
     const limit = required ? Infinity : budget.defaultLimit;
@@ -266,7 +276,7 @@ export function contextSections(
     sections.push({
       id,
       title,
-      value,
+      value: effective,
       text: body,
       rendered: true,
       tokens: 0,
@@ -291,21 +301,22 @@ export function contextSections(
       weight: 1,
       required: false,
     });
-  if (context.userInstructions)
-    add("userInstructions", context.userInstructions);
+  add("userInstructions", context.userInstructions);
   if (context.now)
     add("now", formatCurrentTime(context.now, context.timezone) ?? context.now);
-  const workspace = context.workspace && {
-    title: context.workspace.title,
-    directory: context.workspace.directory,
-    ...(context.workspace.projectId
-      ? { projectId: context.workspace.projectId }
-      : {}),
-  };
+  const workspace =
+    context.workspace && !context.omitWorkspaceMeta
+      ? {
+          title: context.workspace.title,
+          directory: context.workspace.directory,
+          ...(context.workspace.projectId
+            ? { projectId: context.workspace.projectId }
+            : {}),
+        }
+      : undefined;
   add("workspace", workspace);
-  if (context.workspace?.guide) add("workspaceGuide", context.workspace.guide);
-  if (context.workspace?.skills)
-    add("workspaceSkills", context.workspace.skills);
+  add("workspaceGuide", context.workspace?.guide);
+  add("workspaceSkills", context.workspace?.skills);
   add("task", context.title);
   add("checkpoint", context.checkpoint);
   add("previousGoal", context.previousGoal);

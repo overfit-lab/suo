@@ -258,7 +258,7 @@ for (const remote of [false, true]) {
   });
 }
 
-test("an ACP conversation receives workspace rules and skill updates when restoring history", async (t) => {
+test("an ACP conversation skips unchanged workspace context and delivers incremental rule and skill updates", async (t) => {
   const { core, home } = fixture(t);
   const root = join(home, "workspace");
   core.runtime.adapters.codex = [
@@ -272,14 +272,15 @@ test("an ACP conversation receives workspace rules and skill updates when restor
   assert.deepEqual(first.labels, ["标签甲", "标签乙"]);
   const next = JSON.parse(await turn(core));
   assert.equal(next.sessionId, first.sessionId);
+  assert.equal(next.labels, null);
   put(root, "AGENTS.md", "标签丙");
   const changed = JSON.parse(await turn(core));
-  assert.notEqual(changed.sessionId, first.sessionId);
-  assert.deepEqual(changed.labels.slice(-2), ["标签丙", "标签乙"]);
+  assert.equal(changed.sessionId, first.sessionId);
+  assert.deepEqual(changed.labels, ["标签丙"]);
   skill(root, "标签丁");
   const fresh = JSON.parse(await turn(core));
-  assert.notEqual(fresh.sessionId, changed.sessionId);
-  assert.deepEqual(fresh.labels.slice(-2), ["标签丙", "标签丁"]);
+  assert.equal(fresh.sessionId, first.sessionId);
+  assert.deepEqual(fresh.labels, ["标签丁"]);
 });
 
 test("Pi receives project files as task context and obtains the selected skill on demand", async (t) => {

@@ -14,6 +14,11 @@ import { isReadOnly } from "../contracts/permissions.ts";
 import { forkRevision } from "../context/fork.ts";
 import { actionsFor } from "../context/actions.ts";
 import type { context as assemble, TurnContext } from "../context/assembly.ts";
+import {
+  planSessionContext,
+  readDeliveredContext,
+  type DeliveredContext,
+} from "../context/sessionDelta.ts";
 import { buildHandoff } from "../context/handoff.ts";
 import { timelineVersion } from "../context/timeline.ts";
 import type { Tools } from "../contracts/tools.ts";
@@ -72,9 +77,6 @@ export function conversationSession(
     run.authority,
     fields,
     context.seed,
-    context.workspace?.guide,
-    context.workspace?.skills,
-    context.skills,
     Object.keys(tools),
   ]);
   const prior = store.get(key);
@@ -189,22 +191,28 @@ export function conversationSession(
     );
   };
   let accepted = false;
+  const savedDelivered =
+    saved && !handoff ? readDeliveredContext(saved.delivered) : undefined;
+  const resumedContext =
+    saved && !handoff
+      ? {
+          ...context,
+          history,
+          actions: actionsFor(store, conversationId, history ?? []),
+          omitted: false,
+          seed: undefined,
+        }
+      : initial;
+  const planned = planSessionContext(resumedContext, savedDelivered);
+  let nextDelivered: DeliveredContext | undefined = planned.nextDelivered;
   const binding: SessionBinding = {
     directory,
     previous: saved?.sessionId,
     previousFingerprint: saved?.fingerprint,
-    delta:
-      saved && !handoff
-        ? {
-            ...context,
-            history,
-            actions: actionsFor(store, conversationId, history ?? []),
-            omitted: false,
-            seed: undefined,
-          }
-        : initial,
+    delta: planned.delta,
     opened(sessionId, fingerprint) {
       ensure(owns(), "Conversation changed; review the request", 409);
+      const reusedSameSession = !!saved && saved.sessionId === sessionId;
       store.tx(() => {
         store.put(
           "runtimeSession",
@@ -220,6 +228,9 @@ export function conversationSession(
             boundary,
             revisionAtOpen: timeline.revision,
             account: digest(adapter),
+            ...(reusedSameSession && savedDelivered
+              ? { delivered: savedDelivered }
+              : {}),
           },
           nativeId,
         );
@@ -244,9 +255,26 @@ export function conversationSession(
         if (!owns()) return;
         if (state.handoff) store.patch(key, { handoff: null });
         if (store.get(nativeId))
-          store.patch(nativeId, { through: timeline.through });
+          store.patch(nativeId, {
+            through: timeline.through,
+            delivered: nextDelivered ?? null,
+          });
       });
       accepted = true;
+      binding.delta = planSessionContext(
+        {
+          ...context,
+          history: undefined,
+          seed: undefined,
+          actions: undefined,
+          omitted: false,
+        },
+        nextDelivered,
+      ).delta;
+    },
+    compacted() {
+      nextDelivered = undefined;
+      if (store.get(nativeId)) store.patch(nativeId, { delivered: null });
       binding.delta = {
         ...context,
         history: undefined,

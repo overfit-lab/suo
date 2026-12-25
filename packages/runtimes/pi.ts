@@ -311,6 +311,12 @@ function toolsFor(req: Request) {
   };
 }
 
+function lastCompactionId(entries: readonly { id: unknown; kind: string }[]) {
+  for (let i = entries.length - 1; i >= 0; i--)
+    if (entries[i].kind === CompactionEntry.kind) return entries[i].id;
+  return undefined;
+}
+
 export async function runPi(runtime: Runtimes, req: Request) {
   const { models, model, name, levels } = runtime.piModel(req.backend);
   const thinkingLevel = levels.find((level) => level === req.selection?.effort);
@@ -361,7 +367,7 @@ export async function runPi(runtime: Runtimes, req: Request) {
         client,
         current,
         data,
-        priorHead: prior?.head?.id,
+        priorCompactionId: prior ? lastCompactionId(prior.entries) : undefined,
       };
     } catch (error) {
       if (harness) await harness.close(context);
@@ -434,9 +440,12 @@ export async function runPi(runtime: Runtimes, req: Request) {
         throw error;
       }
       if (client.summarized()) {
-        const { head } = await root.context(context);
-        if (head?.kind === CompactionEntry.kind && head.id !== opened.priorHead)
+        const { entries } = await root.context(context);
+        const latest = lastCompactionId(entries);
+        if (latest !== undefined && latest !== opened.priorCompactionId) {
           req.budget?.compact();
+          binding?.compacted?.();
+        }
       }
       ensure(output.text, "Model returned no text");
       if (binding && !binding.dispatching) binding.opened(String(root.id));

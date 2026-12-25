@@ -80,8 +80,10 @@ export async function executeCompaction(work: Life, operation: Item) {
       },
     );
     controller.signal.throwIfAborted();
-    if (applied && currentSession(store, conversationId)?.id === session.id)
+    if (applied && currentSession(store, conversationId)?.id === session.id) {
       store.patch(conversationId, { contextUsage: null });
+      store.patch(session.id, { delivered: null });
+    }
     store.patch(id, { status: applied ? "completed" : "skipped" });
     return { message: applied ? "上下文已压缩" : "当前上下文无需压缩" };
   } catch (error) {

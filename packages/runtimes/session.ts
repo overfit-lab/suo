@@ -15,6 +15,11 @@ import {
 } from "../storage/sessions.ts";
 import type { Item } from "../contracts/index.ts";
 import type { TurnContext } from "../context/assembly.ts";
+import {
+  planSessionContext,
+  readDeliveredContext,
+  type DeliveredContext,
+} from "../context/sessionDelta.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { Tools } from "../contracts/tools.ts";
 
@@ -36,6 +41,7 @@ export interface SessionBinding {
   delta: TurnContext;
   dispatching?: () => void;
   accepted?: () => void;
+  compacted?: () => void;
   opened: (id: string, fingerprint?: string) => void;
 }
 
@@ -97,12 +103,13 @@ export interface RuntimeSessionRecord {
   folder: string;
   policy: string;
   fingerprint?: string;
+  delivered?: DeliveredContext;
   taskId?: string;
 }
 
 type SessionSaveFields = Omit<
   RuntimeSessionRecord,
-  "sessionId" | "folder" | "policy" | "fingerprint"
+  "sessionId" | "folder" | "policy" | "fingerprint" | "delivered"
 >;
 
 function recordSessionId(record: Item | undefined) {
@@ -119,6 +126,7 @@ function runtimeRecord(
   folder: string,
   policy: string,
   fingerprint: string | undefined,
+  delivered: DeliveredContext | undefined,
 ): RuntimeSessionRecord | undefined {
   if (!handle || !isOwnedSessionFolder(folder)) return undefined;
   return {
@@ -127,6 +135,7 @@ function runtimeRecord(
     folder,
     policy,
     ...(fingerprint ? { fingerprint } : {}),
+    ...(delivered ? { delivered } : {}),
   };
 }
 
@@ -150,6 +159,11 @@ function lease(
   const delta = resumable ? resume(saved) : undefined;
   const resumed = !!delta && !!saved;
   if (saved && !resumed) discardSession(store, saved);
+  const savedDelivered = resumed
+    ? readDeliveredContext(saved?.delivered)
+    : undefined;
+  const planned = planSessionContext(delta ?? context, savedDelivered);
+  let nextDelivered: DeliveredContext | undefined = planned.nextDelivered;
   const folder = resumed ? savedFolder! : uid("session");
   const directory = directoryOf(folder);
   let handle: string | undefined;
@@ -161,12 +175,19 @@ function lease(
       resumed && typeof saved?.fingerprint === "string"
         ? saved.fingerprint
         : undefined,
-    delta: delta ?? context,
+    delta: planned.delta,
+    compacted() {
+      nextDelivered = undefined;
+      binding.delta = { ...context, history: undefined, handoff: undefined };
+    },
     opened(id, fingerprint) {
       handle = id;
       binding.previous = id;
       if (fingerprint) binding.fingerprint = fingerprint;
-      binding.delta = { ...context, history: undefined, handoff: undefined };
+      binding.delta = planSessionContext(
+        { ...context, history: undefined, handoff: undefined },
+        nextDelivered,
+      ).delta;
     },
   };
   function save(fields: SessionSaveFields) {
@@ -177,6 +198,7 @@ function lease(
       folder,
       policy,
       binding.fingerprint,
+      nextDelivered,
     );
     if (!record) return;
     store.put(SESSION_KIND, { ...record }, key);
@@ -232,6 +254,18 @@ function runSession(spec: RunSessionSpec) {
   };
 }
 
+function workspaceIdentity(workspace: TurnContext["workspace"]) {
+  if (!workspace) return undefined;
+  return {
+    id: workspace.id,
+    kind: workspace.kind,
+    title: workspace.title,
+    directory: workspace.directory,
+    projectId: workspace.projectId,
+    ssh: workspace.ssh,
+  };
+}
+
 export function workerSession(
   store: Store,
   task: Item,
@@ -253,8 +287,7 @@ export function workerSession(
     task.capability,
     run.workspace?.id,
     run.workspace?.root,
-    context.workspace,
-    context.userInstructions,
+    workspaceIdentity(context.workspace),
     context.instructions,
     Object.keys(tools),
   ]);
@@ -303,8 +336,7 @@ export function subagentSession(
     run.authority,
     run.mode,
     run.capability,
-    context.workspace,
-    context.userInstructions,
+    workspaceIdentity(context.workspace),
     context.instructions,
     Object.keys(tools),
   ]);

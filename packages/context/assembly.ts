@@ -288,6 +288,12 @@ export type TurnContext = Partial<
     description: string;
     hash?: string;
   }[];
+  /** Suppresses workspace metadata rendering when only workspace guide/skills changed. */
+  omitWorkspaceMeta?: boolean;
+  /** Per-section diff or cleared notices produced by session delta planning. */
+  sectionNotice?: Partial<Record<import("./sessionDelta.ts").TrackedSectionId, string>>;
+  /** Marks tracked sections whose full value replaces an earlier delivered copy. */
+  replaced?: Partial<Record<import("./sessionDelta.ts").TrackedSectionId, true>>;
 };
 export type HistoryRow = NonNullable<TurnContext["history"]>[number];
 export type { Item };
