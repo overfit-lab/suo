@@ -75,10 +75,17 @@ async function runHostExec(
   return ok({ exitCode: job.state.exitCode ?? 1 });
 }
 
-function checkLocalInput(home: string, root: string, path: string) {
-  if (!explicitLocalPath(path)) checkLocalRelative(path);
+function checkLocalInput(
+  home: string,
+  root: string,
+  path: string,
+  fullAccess = false,
+) {
+  if (!explicitLocalPath(path)) checkLocalRelative(path, fullAccess);
   const target = resolveLocalPath(root, path);
-  assertLocalPathAccessible(home, root, target, canonical(target));
+  assertLocalPathAccessible(home, root, target, canonical(target), {
+    fullAccess,
+  });
   return target;
 }
 
@@ -87,8 +94,9 @@ function localReadPath(
   root: string,
   path: string,
   limitSize = true,
+  fullAccess = false,
 ) {
-  const target = checkLocalInput(home, root, path);
+  const target = checkLocalInput(home, root, path, fullAccess);
   const info = statSync(target, { throwIfNoEntry: false });
   if (!info) return target;
   if (!info.isDirectory()) {
@@ -102,8 +110,13 @@ function localReadPath(
   return target;
 }
 
-function localWritePath(home: string, root: string, path: string) {
-  const target = checkLocalInput(home, root, path);
+function localWritePath(
+  home: string,
+  root: string,
+  path: string,
+  fullAccess = false,
+) {
+  const target = checkLocalInput(home, root, path, fullAccess);
   const info = statSync(target, { throwIfNoEntry: false });
   if (info) {
     ensure(info.isFile(), `Only regular files can be modified: ${path}`, 403);
@@ -116,12 +129,15 @@ function createLocalWorkspaceEnv(
   workspace: WorkspaceRef,
   host: Host,
   root: string,
+  options?: { fullAccess?: boolean },
 ): ExecutionEnv {
   const base = new NodeExecutionEnv({ cwd: root });
   const enforcedQuota =
     workspace.projectId === defaultProjectId && !workspace.isolated;
+  const fullAccess = !!options?.fullAccess;
 
-  const guardPath = (path: string) => checkLocalInput(store.home, root, path);
+  const guardPath = (path: string) =>
+    checkLocalInput(store.home, root, path, fullAccess);
 
   return {
     id: base.id,
@@ -150,27 +166,27 @@ function createLocalWorkspaceEnv(
       return base.exists(path, context);
     },
     async readTextFile(path, context) {
-      localReadPath(store.home, root, path);
+      localReadPath(store.home, root, path, true, fullAccess);
       return base.readTextFile(path, context);
     },
     async openBinaryReader(path, options, context) {
-      localReadPath(store.home, root, path, false);
+      localReadPath(store.home, root, path, false, fullAccess);
       return base.openBinaryReader(path, options, context);
     },
     async readBinaryFile(path, context) {
-      localReadPath(store.home, root, path);
+      localReadPath(store.home, root, path, true, fullAccess);
       return base.readBinaryFile(path, context);
     },
     async openTextLineReader(path, context) {
-      localReadPath(store.home, root, path, false);
+      localReadPath(store.home, root, path, false, fullAccess);
       return base.openTextLineReader(path, context);
     },
     async readTextLines(path, options, context) {
-      localReadPath(store.home, root, path, false);
+      localReadPath(store.home, root, path, false, fullAccess);
       return base.readTextLines(path, options, context);
     },
     async fileInfo(path, context) {
-      localReadPath(store.home, root, path, false);
+      localReadPath(store.home, root, path, false, fullAccess);
       return base.fileInfo(path, context);
     },
     async listDir(path, context) {
@@ -207,7 +223,7 @@ function createLocalWorkspaceEnv(
       return base.renameFile(sourcePath, destinationPath, context);
     },
     async appendFile(path, content, context) {
-      const target = localWritePath(store.home, root, path);
+      const target = localWritePath(store.home, root, path, fullAccess);
       const delta =
         typeof content === "string"
           ? Buffer.byteLength(content)
@@ -222,7 +238,7 @@ function createLocalWorkspaceEnv(
       });
     },
     async truncateFile(path, size, context) {
-      localWritePath(store.home, root, path);
+      localWritePath(store.home, root, path, fullAccess);
       return base.truncateFile(path, size, context);
     },
     async flushFile(path, context) {
@@ -244,7 +260,7 @@ function createLocalWorkspaceEnv(
       content: string | Uint8Array,
       ctx: Context,
     ): Promise<Result<void, FileError>> {
-      const target = localWritePath(store.home, root, path);
+      const target = localWritePath(store.home, root, path, fullAccess);
       const newBytes =
         typeof content === "string"
           ? Buffer.byteLength(content)
@@ -436,8 +452,9 @@ export function createWorkspaceEnv(
   workspace: WorkspaceRef,
   host: Host,
   root: string,
+  options?: { fullAccess?: boolean },
 ): ExecutionEnv {
   return workspace.ssh
     ? createRemoteWorkspaceEnv(workspace, host, root)
-    : createLocalWorkspaceEnv(store, workspace, host, root);
+    : createLocalWorkspaceEnv(store, workspace, host, root, options);
 }

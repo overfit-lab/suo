@@ -20,7 +20,7 @@ export const permissions = [
   {
     value: "full",
     name: "Full Access",
-    description: "自动执行已授权范围内的操作，包括删除、外发和访问凭据。",
+    description: "直接放行操作，包括工作区外修改、删除、外发和访问凭据。",
   },
 ] as const;
 export type PermissionMode = (typeof permissions)[number]["value"];
@@ -38,5 +38,9 @@ export function isReadOnly(mode?: string | null) {
 export function permissionNotice(mode: string) {
   const selected = permissions.find(({ value }) => mode === value);
   if (!selected || !["auto", "full"].includes(mode)) return;
-  return `从下一轮起，此聊天和它新委派的任务将使用 ${selected.name}。${selected.description}${commandWarning}访问新目录仍需你批准。`;
+  const boundary =
+    mode === "full"
+      ? "明确配置的行为树规则和禁用项仍会生效。"
+      : "访问新目录仍需你批准。";
+  return `从下一轮起，此聊天和它新委派的任务将使用 ${selected.name}。${selected.description}${commandWarning}${boundary}`;
 }

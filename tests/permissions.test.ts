@@ -204,8 +204,8 @@ test("Composite commands retain the strictest effect across stages and redirects
   }
 });
 
-test("Shell changes outside the active workspace ask for approval even with Full Access", async (t) => {
-  const { core, tools, set, directory, decide } = await setup(t);
+test("Full Access allows outside-workspace changes and credential access without approval", async (t) => {
+  const { core, tools, set, directory } = await setup(t);
   const chat = core.conversations.new({ title: "其他项目", backend: testModel });
   const other = mkdtempSync(join(tmpdir(), "suo-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
@@ -220,16 +220,17 @@ test("Shell changes outside the active workspace ask for approval even with Full
   symlinkSync(other, join(directory, "alias"), "dir");
   set("full");
   const r = tools();
-  for (const command of [
-    `cd '${other}' && touch bad`,
-    "echo hi > alias/bad",
-    `git -C '${other}' push`,
-  ]) {
-    const call = r.bash.call({ command });
-    await decide(false);
-    await assert.rejects(call, { statusCode: 403 });
-  }
-  assert.equal(existsSync(join(other, "bad")), false);
+  const outsideFile = join(other, "written.txt");
+  await r.write.call({ path: outsideFile, content: "ok" });
+  assert.equal(readFileSync(outsideFile, "utf8"), "ok");
+  await r.bash.call({ command: `cd '${other}' && touch good` });
+  await r.bash.call({ command: "echo hi > alias/via-alias" });
+  assert.equal(existsSync(join(other, "good")), true);
+  assert.equal(readFileSync(join(other, "via-alias"), "utf8"), "hi\n");
+  await r.write.call({ path: ".env", content: "TOKEN=demo" });
+  assert.equal((await r.read.call({ path: ".env" })).text, "TOKEN=demo");
+  assert.equal((await r.read.call({ path: "alias/written.txt" })).text, "ok");
+  assert.equal(core.s.byStatus("approval", "pending").length, 0);
 });
 
 test("Full Access retains directory consent, explicit behavior rules and disabled permissions", async (t) => {

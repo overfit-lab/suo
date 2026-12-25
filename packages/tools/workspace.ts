@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { mainConversationId } from "../contracts/conversation.ts";
 import { fileTracker } from "../workspaces/snapshots.ts";
 import { credentialPath } from "../policy/effects.ts";
+import { isFullAccess } from "../policy/engine.ts";
 import {
   assertLocalPathAccessible,
   explicitLocalPath,
@@ -49,6 +50,7 @@ async function rgGrep(
   query: string,
   offset: number,
   signal: AbortSignal,
+  allowCredentials = false,
 ): Promise<{
   items: { path: string; line: number; text: string }[];
   nextOffset: number | null;
@@ -95,7 +97,7 @@ async function rgGrep(
     const relPath = isAbsolute(rawPath)
       ? relative(baseRoot, rawPath) || rawPath
       : rawPath;
-    if (credentialPath(relPath)) continue;
+    if (!allowCredentials && credentialPath(relPath)) continue;
     if (skipped < offset) {
       skipped++;
       continue;
@@ -121,6 +123,7 @@ async function* entries(
   root: string,
   path: string,
   deep: boolean,
+  allowCredentials = false,
 ): AsyncGenerator<{ path: string; folder: boolean }> {
   const local = host.kind === "local";
   const initial = local
@@ -143,7 +146,7 @@ async function* entries(
           : isAbsolute(dir)
             ? join(dir, item.name)
             : dir + "/" + item.name;
-      if (credentialPath(child)) continue;
+      if (!allowCredentials && credentialPath(child)) continue;
       if (deep && item.folder && !IGNORED_SET.has(item.name)) queue.push(child);
       yield { path: child, folder: item.folder };
     }
@@ -160,6 +163,7 @@ export function workspaceTools(
   if (!workspace) return;
   const ws: WorkspaceRef = workspace;
   const { s } = work;
+  const fullAccess = isFullAccess(run);
   const conversationId = run.conversationId ?? mainConversationId;
   const track =
     run.role === "primary" && run.messageId
@@ -201,7 +205,9 @@ export function workspaceTools(
         const reqOffset = Number(a.offset ?? 0);
         if (host.kind === "local") {
           const target = resolveLocalPath(root, a.path);
-          assertLocalPathAccessible(s.home, root, target, canonical(target));
+          assertLocalPathAccessible(s.home, root, target, canonical(target), {
+            fullAccess,
+          });
           if (name === "grep" && (await hasRipgrep())) {
             const found = await rgGrep(
               target,
@@ -209,6 +215,7 @@ export function workspaceTools(
               String(a.query),
               reqOffset,
               active,
+              fullAccess,
             );
             return guidance.attach(
               { items: found.items, skipped: 0, nextOffset: found.nextOffset },
@@ -274,7 +281,13 @@ export function workspaceTools(
         let bytes = 0;
         let offset = reqOffset;
         let scanned = 0;
-        for await (const entry of entries(host, root, a.path, name !== "ls")) {
+        for await (const entry of entries(
+          host,
+          root,
+          a.path,
+          name !== "ls",
+          fullAccess,
+        )) {
           active.throwIfAborted();
           if (++scanned % 64 === 0) {
             await setImmediate(undefined, { signal: active });
@@ -347,9 +360,11 @@ export function workspaceTools(
       const { host, root } = await open();
       if (host.kind === "local") {
         const target = resolveLocalPath(root, a.path);
-        assertLocalPathAccessible(s.home, root, target, canonical(target));
+        assertLocalPathAccessible(s.home, root, target, canonical(target), {
+          fullAccess,
+        });
       }
-      const env = createWorkspaceEnv(s, workspace, host, root);
+      const env = createWorkspaceEnv(s, workspace, host, root, { fullAccess });
       const result = await runPiRead(a, env, active);
       return guidance.attach(result, a.path, "file", active);
     },
@@ -417,7 +432,9 @@ export function workspaceTools(
     const finish = track && trackPath ? await track(trackPath) : undefined;
     let finished = false;
     try {
-      const result = await fn(createWorkspaceEnv(s, ws, host, root));
+      const result = await fn(
+        createWorkspaceEnv(s, ws, host, root, { fullAccess }),
+      );
       finished = true;
       await finish?.(true);
       return result;

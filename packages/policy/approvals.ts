@@ -1,6 +1,6 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { actionScope, allowed, sign } from "./norms.ts";
-import { evaluatePolicy } from "./engine.ts";
+import { evaluatePolicy, isFullAccess } from "./engine.ts";
 import { expireApproval } from "./expire.ts";
 import { waitForOwner } from "./native.ts";
 import { enqueue } from "../events/index.ts";
@@ -87,7 +87,7 @@ export async function checkAction(
   const workspace = run.workspace;
   const built = buildIntent(run, name, details, policy);
   const { intent, effect, shell } = built;
-  if (policy.read && effect === "credentials")
+  if (policy.read && effect === "credentials" && !isFullAccess(run))
     throw new Problem("Credentials are not accessible", 403);
   ensure(
     policy.shell !== "read" || effect === "read",

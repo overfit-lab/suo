@@ -83,7 +83,10 @@ export function relativeParts(path: string): string[] {
   return path.split("/");
 }
 
-export function checkRelative(path: string): string[] {
+export function checkRelative(
+  path: string,
+  allowCredentials = false,
+): string[] {
   const parts = relativeParts(path);
   for (const part of parts) {
     ensure(
@@ -92,7 +95,11 @@ export function checkRelative(path: string): string[] {
       403,
     );
   }
-  ensure(!credentialPath(path), "Credentials are not accessible", 403);
+  ensure(
+    allowCredentials || !credentialPath(path),
+    "Credentials are not accessible",
+    403,
+  );
   return parts;
 }
 
@@ -104,9 +111,12 @@ export function explicitLocalPath(path: string) {
   return isAbsolute(path) || path === "~" || localSlashes(path).startsWith("~/");
 }
 
-export function checkLocalRelative(path: string) {
+export function checkLocalRelative(path: string, allowCredentials = false) {
   const value = localSlashes(path);
-  return checkRelative(value.startsWith("./") ? value.slice(2) : value);
+  return checkRelative(
+    value.startsWith("./") ? value.slice(2) : value,
+    allowCredentials,
+  );
 }
 
 export function resolveLocalPath(root: string, path: string): string {
@@ -144,15 +154,17 @@ export function assertLocalPathAccessible(
   root: string,
   target: string,
   real: string,
+  options?: { fullAccess?: boolean },
 ) {
-  ensure(
-    !credentialPath(target) && !credentialPath(real),
-    `Credentials are not accessible: ${target}`,
-    403,
-  );
   ensure(
     !containsPath(canonical(home), real) || containsPath(canonical(root), real),
     `Private assistant data is not accessible: ${target}`,
+    403,
+  );
+  if (options?.fullAccess) return;
+  ensure(
+    !credentialPath(target) && !credentialPath(real),
+    `Credentials are not accessible: ${target}`,
     403,
   );
   ensure(

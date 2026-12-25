@@ -7,7 +7,10 @@ import { primaryRunContext } from "../packages/tasks/context.ts";
 import type { Suo } from "../packages/core/index.ts";
 import type { Item } from "../packages/contracts/index.ts";
 import type { RunContext } from "../packages/contracts/run.ts";
-import { defaultPermission } from "../packages/contracts/permissions.ts";
+import {
+  defaultPermission,
+  type PermissionMode,
+} from "../packages/contracts/permissions.ts";
 import {
   evaluatePolicy,
   projectAt,
@@ -27,6 +30,7 @@ export function commandDecision(
   store: Store,
   directory: string,
   command: string,
+  mode: PermissionMode = "auto",
 ) {
   const intent = shellIntent(command, directory);
   const project = projectAt(store, undefined, directory);
@@ -45,7 +49,7 @@ export function commandDecision(
       owner: { type: "project", id: project?.id ?? defaultProjectId },
     },
     authority: "owner",
-    mode: "full",
+    mode,
     capability: {
       workspace: "shell",
       web: true,
@@ -74,7 +78,7 @@ export function commandEffect(
   directory: string,
   command: string,
 ): Effect {
-  const { intent, decision } = commandDecision(store, directory, command);
+  const { intent, decision } = commandDecision(store, directory, command, "full");
   if (decision.verdict === "deny") throw new Problem(decision.message, 403);
   return intent.effect;
 }

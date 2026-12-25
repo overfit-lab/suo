@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ensure, uid } from "../storage/index.ts";
 import type { WorkspaceRef } from "../contracts/workspace.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
+import { isFullAccess } from "../policy/engine.ts";
 import type { Host, HostJob } from "../host/types.ts";
 import type { Expose } from "./index.ts";
 import { runPiShell } from "../host/piCoding.ts";
@@ -122,7 +123,9 @@ export function processTools(
         foreground.add(callAbort);
         let finished = false;
         try {
-          const env = createWorkspaceEnv(work.s, workspace, host, root);
+          const env = createWorkspaceEnv(work.s, workspace, host, root, {
+            fullAccess: isFullAccess(run),
+          });
           const result = await runPiShell(
             shell,
             { command: a.command, timeout: a.timeout },

@@ -134,8 +134,8 @@ export function systemPrompt(
   if (has("read"))
     lines.push(
       context.workspace?.ssh
-        ? "File tools use workspace-relative paths. Check existing code first, keep user changes, and verify after edits."
-        : "File tools accept workspace-relative, absolute, or ~/ paths. Check existing code first, keep user changes, and verify after edits.",
+        ? "File tools use workspace-relative paths. Keep temporary scripts and intermediate files inside the workspace and clean them up when finished. Check existing code first, keep user changes, and verify after edits."
+        : "Work inside the current workspace using workspace-relative paths by default; place temporary scripts, scratch files and intermediate outputs inside the workspace and clean them up when finished. File tools also accept absolute or ~/ paths when the task targets an external location. Modifying files outside the workspace (including /tmp) may require user approval or be blocked in isolated workspaces. Check existing code first, keep user changes, and verify after edits.",
     );
   if (web?.search === "off") lines.push("Web search is disabled this turn.");
   if (web?.browser === "off") lines.push("Browser is disabled this turn.");

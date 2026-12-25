@@ -151,6 +151,10 @@ function capabilityDenied(
   return;
 }
 
+export function isFullAccess(run: Pick<RunContext, "mode" | "authority">) {
+  return run.mode === "full" && run.authority === "owner";
+}
+
 function workspaceBoundary(
   store: Store,
   run: RunContext,
@@ -169,6 +173,7 @@ function workspaceBoundary(
   }
   if (target?.kind === "path") {
     if (inWorkspace(run, target.value, intent.namespace)) return;
+    if (isFullAccess(run)) return;
     if (run.workspace?.isolated)
       return {
         verdict: "deny",
