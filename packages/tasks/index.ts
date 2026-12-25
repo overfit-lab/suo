@@ -12,12 +12,6 @@ import type { RunContext } from "../contracts/run.ts";
 import { defaultProjectId } from "../contracts/project.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { resolveTaskModel } from "../context/modelSettings.ts";
-import {
-  formatAgo,
-  formatRunningFor,
-  formatTime,
-  resolveTimezone,
-} from "../context/time.ts";
 import { sourceAuthority } from "../policy/authority.ts";
 import { finishTask } from "../events/outcomes.ts";
 import {
@@ -37,6 +31,7 @@ import {
   isRetryableTaskStatus,
 } from "../contracts/tasks.ts";
 import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
+import type { FollowUpEntry } from "../execution/subagents.ts";
 import { ensure, Problem, uid } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
 import { controlTriggeredTask, targetConversation } from "./triggers.ts";
@@ -249,7 +244,9 @@ export class Tasks {
         attempt: 0,
         runId: null,
         attemptId: null,
-        continuationAt: 0,
+        followUps: [],
+        previousGoal: null,
+        pendingInput: null,
         depth: 0,
         ...budget,
       },
@@ -326,21 +323,34 @@ export class Tasks {
         "Select a task that can continue",
         409,
       );
+      const existingFollowUps: FollowUpEntry[] = Array.isArray(old.followUps)
+        ? old.followUps
+        : [];
+      const entry: FollowUpEntry = {
+        id: uid("followup"),
+        text: note,
+        created: Date.now(),
+        consumed: false,
+      };
       const next = s.patch(id, {
         goal: `${old.goal}\n\nFollow-up requirement: ${note}`,
+        followUps: [...existingFollowUps, entry],
       });
       if (old.status === "running" && old.runId) {
         this.work.steering.get(String(old.runId))?.(note, () => {
           const current = s.need(id, "task");
-          if (current.status === "running" && current.runId === old.runId)
+          if (current.status === "running" && current.runId === old.runId) {
+            const list: FollowUpEntry[] = Array.isArray(current.followUps)
+              ? current.followUps
+              : [];
             s.patch(id, {
-              receivedLength: Math.max(
-                current.receivedLength ?? 0,
-                next.goal.length,
+              followUps: list.map((item) =>
+                item.id === entry.id ? { ...item, consumed: true } : item,
               ),
               submission: null,
               question: null,
             });
+          }
         });
       }
       return next;
@@ -374,8 +384,12 @@ export class Tasks {
       changes.status = "queued";
       changes.error = "";
       changes.closed = false;
+      changes.previousGoal = old.goal;
+      changes.pendingInput = note;
       changes.goal = `${old.goal}\n\n${note}`;
-      changes.continuationAt = old.goal.length;
+      changes.followUps = (
+        Array.isArray(old.followUps) ? (old.followUps as FollowUpEntry[]) : []
+      ).map((item) => ({ ...item, consumed: true }));
       changes.previousResult = old.question || old.result || old.previousResult;
       changes.previousArtifacts = old.artifacts;
       changes.files = [...new Set([...old.files, ...(old.artifacts ?? [])])];
@@ -460,36 +474,4 @@ export class Tasks {
   }
 }
 
-export function taskView(task: Item, timezone?: string, now = Date.now()) {
-  const zone = resolveTimezone(timezone);
-  const started = task.created;
-  return {
-    id: task.id,
-    title: task.title,
-    conversationId: task.lastConversationId ?? task.conversationId,
-    trigger: task.trigger,
-    target: task.target,
-    goal: task.goal,
-    status: task.status,
-    progress: task.progress,
-    checkpoint: task.checkpoint
-      ? { completed: task.checkpoint.completed, next: task.checkpoint.next }
-      : undefined,
-    question: task.question,
-    result: task.result,
-    error: task.error,
-    files: task.files,
-    artifacts: task.artifacts,
-    capability: task.capability,
-    workspaceMode: task.workspaceMode,
-    due: task.due,
-    budget: task.budget,
-    createdAt: formatTime(task.created, zone),
-    updatedAt: formatTime(task.updated, zone),
-    createdAgo: formatAgo(task.created, now),
-    updatedAgo: formatAgo(task.updated, now),
-    ...(task.status === "running"
-      ? { runningFor: formatRunningFor(started, now) }
-      : {}),
-  };
-}
+export { taskView } from "./view.ts";

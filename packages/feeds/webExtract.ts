@@ -2,13 +2,12 @@ import { parseHTML } from "linkedom";
 
 const CTRL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 export const MAX_EXTRACTED_TEXT_CHARS = 36_000;
+
 const CHROME_TOKENS = new Set([
   "sponsor",
   "sponsored",
   "sponsors",
   "sponsorship",
-  "ad",
-  "ads",
   "advert",
   "advertisement",
   "advertising",
@@ -21,9 +20,9 @@ const CHROME_TOKENS = new Set([
   "consent",
   "gdpr",
   "newsletter",
-  "hiring",
   "jobboard",
 ]);
+
 const CHROME_PAIRS = new Set([
   "job:board",
   "job:slot",
@@ -32,10 +31,12 @@ const CHROME_PAIRS = new Set([
   "cookie:banner",
   "ad:slot",
   "ad:banner",
+  "ad:unit",
   "sponsor:slot",
   "sponsor:card",
   "sponsor:banner",
 ]);
+
 function hasChromeTokens(value: string) {
   const tokens = value.toLowerCase().match(/[a-z0-9]+/g);
   if (!tokens?.length) return false;
@@ -46,18 +47,43 @@ function hasChromeTokens(value: string) {
   return false;
 }
 
+function insideMainContent(el: any) {
+  let cursor = el?.parentElement;
+  while (cursor) {
+    const tag = String(cursor.tagName || "").toLowerCase();
+    if (tag === "article" || tag === "main") return true;
+    cursor = cursor.parentElement;
+  }
+  return false;
+}
+
+export function decodeTextBytes(rawBytes: Buffer, charset = "utf-8"): string {
+  try {
+    return new TextDecoder(charset).decode(rawBytes);
+  } catch {
+    return rawBytes.toString("utf8");
+  }
+}
+
 export function pruneWebDocument(document: any) {
   for (const el of document.querySelectorAll(
     "script,style,noscript,svg,template,head,[hidden],[aria-hidden='true'],[inert],[data-nosnippet]",
   ))
     el.remove();
   for (const el of document.querySelectorAll(
-    "nav,header,footer,aside,dialog,form,[role='navigation'],[role='banner'],[role='contentinfo'],[role='complementary'],[role='dialog'],[role='search'],[role='menubar'],[role='menu'],[role='toolbar'],[role='status'],[role='timer'],[role='marquee']",
+    "nav,aside,dialog,form,[role='navigation'],[role='banner'],[role='contentinfo'],[role='complementary'],[role='dialog'],[role='search'],[role='menubar'],[role='menu'],[role='toolbar'],[role='status'],[role='timer'],[role='marquee']",
   ))
     el.remove();
-  for (const el of document.querySelectorAll("[id],[class],[aria-label],[data-testid],[data-component],[data-section]")) {
+  // Remove page-level header/footer chrome while preserving <article><header>/<footer>.
+  for (const el of document.querySelectorAll("header,footer")) {
+    if (!insideMainContent(el)) el.remove();
+  }
+  for (const el of document.querySelectorAll(
+    "[id],[class],[aria-label],[data-testid],[data-component],[data-section]",
+  )) {
     const tag = String(el.tagName || "").toLowerCase();
-    if (tag === "html" || tag === "body" || tag === "main") continue;
+    if (tag === "html" || tag === "body" || tag === "main" || tag === "article")
+      continue;
     const combined = [
       el.getAttribute("id"),
       el.getAttribute("class"),
@@ -77,12 +103,7 @@ export function extractArticleText(
   contentType: string,
   charset = "utf-8",
 ): { text: string; capped: boolean } {
-  let decoded: string;
-  try {
-    decoded = new TextDecoder(charset).decode(rawBytes);
-  } catch {
-    decoded = rawBytes.toString("utf8");
-  }
+  const decoded = decodeTextBytes(rawBytes, charset);
   const mime = contentType.split(";")[0].trim().toLowerCase();
   let text = decoded;
   if (

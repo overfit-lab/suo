@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
 import {
   Resizable,
@@ -9,6 +9,7 @@ import {
 import { useShortcut } from "@ui-sdk/react/shortcuts";
 import type { Workspace } from "./main";
 import { api } from "./api";
+import { queryKeys } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import { TreePath } from "./TreeNavigation";
 import { IconButton } from "./components/Actions";
@@ -36,7 +37,7 @@ import "./canvas.css";
 
 export function BehaviorTree(work: Workspace) {
   const { data, error, refetch } = useQuery({
-    queryKey: ["bot-tree"],
+    queryKey: queryKeys.botTree(),
     queryFn: () => api<Definition>("tree"),
     placeholderData: keepPreviousData,
   });
@@ -167,10 +168,12 @@ function Editor({
     description: "缩小画布",
   });
 
+  const closeRef = useRef({ drawer: false, close: () => {} });
+  closeRef.current = { drawer: !!drawer, close: () => void close() };
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (
-        drawer &&
+        closeRef.current.drawer &&
         event.key === "Escape" &&
         !event.defaultPrevented &&
         !document.querySelector(
@@ -178,23 +181,29 @@ function Editor({
         )
       ) {
         event.preventDefault();
-        void close();
+        closeRef.current.close();
       }
     }
     document.addEventListener("keydown", keydown);
     return () => document.removeEventListener("keydown", keydown);
-  });
+  }, []);
 
-  function toggle(id: string) {
-    const next = new Set(folds);
-    if (!next.delete(id)) next.add(id);
-    fold(next);
-  }
+  const toggle = useCallback((id: string) => {
+    fold((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
 
-  const select = (node: TreeItem) => {
-    if (panel !== "仿真") setPanel(undefined);
-    void editor.select(node);
-  };
+  const editorSelect = editor.select;
+  const select = useCallback(
+    (node: TreeItem) => {
+      setPanel((prev) => (prev === "仿真" ? prev : undefined));
+      void editorSelect(node);
+    },
+    [editorSelect],
+  );
 
   function setMode(next: ViewMode) {
     setViewMode(next);
@@ -207,11 +216,17 @@ function Editor({
     fold(new Set());
   }
 
-  function add(node?: TreeItem) {
-    query("");
-    openTool();
-    void editor.add(node);
-  }
+  const editorAdd = editor.add;
+  const add = useCallback(
+    (node?: TreeItem) => {
+      query("");
+      result(undefined);
+      setAutoSimulate(false);
+      setPanel(undefined);
+      void editorAdd(node);
+    },
+    [editorAdd],
+  );
 
   const showOutline = mode === "split" || mode === "list";
   const showCanvas = mode === "canvas" || mode === "split";
@@ -367,7 +382,7 @@ function Editor({
       />
 
       <Resizable
-        key={`${mode}-${drawer ? "open" : "closed"}`}
+        key={mode}
         className="bt-workbench"
         data-mode={mode}
         aria-label="行为树工作区"

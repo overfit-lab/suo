@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import { ArrowDown } from "lucide-react";
 import { WorkspaceBar } from "./WorkspaceBar";
 import { Progress } from "./Activity";
 import { ApprovalCard } from "./ApprovalCard";
@@ -9,94 +11,58 @@ import {
 import { Bubble, BubbleContent } from "./components/ui/bubble";
 import { ScrollArea } from "./components/ui/scroll-area";
 import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "./components/ui/popover";
-import {
   Collapsible,
   CollapsibleTrigger,
   CollapsibleContent,
 } from "./components/ui/collapsible";
-import { Dialog, DialogTitle, DialogContent } from "./components/ui/dialog";
-import { Textarea } from "./components/ui/textarea";
-
-import {
-  Command,
-  CommandItem,
-  CommandList,
-  CommandShortcut,
-} from "./components/ui/command";
-import {
-  ArrowDown,
-  ArrowUp,
-  FileText,
-  Paperclip,
-  Square,
-  X,
-} from "lucide-react";
 import { Reply } from "./Reply";
-import { action, type Message } from "./api";
-import { IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
-import { ComposerOptions } from "./ComposerOptions";
-import { ContextMeter } from "./ContextMeter";
 import { Welcome } from "./Welcome";
-import type { SlashSuggestion } from "./messaging";
-import type { Workspace } from "./main";
-import { useChat } from "./useChat";
 import { Avatar } from "./Avatar";
-import { renderMessage } from "./ChatRow";
+import { ChatRow } from "./ChatRow";
+import { ChatComposer, type ComposerHandle } from "./ChatComposer";
 import { Timeline } from "./Timeline";
+import { useChat } from "./useChat";
+import type { Workspace } from "./main";
+
 export function Chat(work: Workspace) {
-  const state = useChat(work);
+  const composerRef = useRef<ComposerHandle>(null);
+  const state = useChat(work, composerRef);
+  const { data, panel, chat, show, go, edit, create, target } = work;
   const {
-    data,
     name,
-    panel,
-    chat,
-    show,
-    edit,
     error,
     away,
     setAway,
-    text,
-    files,
-    attach,
-    reply,
-    quote,
     busy,
-    result,
-    output,
+    lock,
     drag,
     setDrag,
-    suggest,
-    highlight,
-    highlightCommand,
-    textarea,
-    upload,
     log,
     follow,
     messages,
+    messageById,
+    fileTitles,
+    pendingByClientId,
     contextUsage,
     timeline,
     empty,
-    suggestions,
     running,
+    tail,
+    day,
+    clock,
+    writable,
+    revisable,
     branch,
     load,
-    change,
-    send,
-    add,
+    sendMessage,
+    retryPending,
+    editPending,
+    discardPending,
+    revise,
+    quote,
   } = state;
-  function chooseSuggestion(item: SlashSuggestion) {
-    if (item.view) {
-      change("");
-      show(item.view, item.section);
-      return;
-    }
-    change(item.command + (item.parameters ? " " : ""));
-  }
+
   return (
     <div
       className={"conversation " + (empty ? "welcome" : "")}
@@ -107,7 +73,7 @@ export function Chat(work: Workspace) {
       }}
       onDrop={(event) => {
         event.preventDefault();
-        void add(event.dataTransfer.files);
+        void composerRef.current?.addFiles(event.dataTransfer.files);
       }}
     >
       {drag && (
@@ -156,8 +122,50 @@ export function Chat(work: Workspace) {
             )}
             {timeline.map((row, index) => {
               const previous = timeline[index - 1];
-              if (row.message)
-                return renderMessage(state, row.message, previous, row.text);
+              if (row.message) {
+                const msg = row.message;
+                const replyToId =
+                  typeof msg.meta.replyTo === "string"
+                    ? msg.meta.replyTo
+                    : undefined;
+                const related = replyToId
+                  ? messageById.get(replyToId)
+                  : undefined;
+                const pendingItem =
+                  msg.meta.pending === true &&
+                  typeof msg.meta.clientMessageId === "string"
+                    ? pendingByClientId.get(msg.meta.clientMessageId)
+                    : undefined;
+                return (
+                  <ChatRow
+                    key={row.key}
+                    row={msg}
+                    previousCreated={previous?.created}
+                    text={row.text}
+                    assistantName={name}
+                    data={data}
+                    chat={chat}
+                    source={msg.role !== "user" ? related : undefined}
+                    quoted={msg.role === "user" ? related : undefined}
+                    pending={pendingItem}
+                    fileTitles={fileTitles}
+                    isLatest={msg.id === tail?.id}
+                    isTarget={target === msg.id}
+                    hasRunning={Boolean(running)}
+                    writable={writable}
+                    revisable={revisable}
+                    day={day}
+                    clock={clock}
+                    onQuote={quote}
+                    onRevise={revise}
+                    onGo={go}
+                    onCreate={create}
+                    onRetryPending={retryPending}
+                    onEditPending={editPending}
+                    onDiscardPending={discardPending}
+                  />
+                );
+              }
               const { live } = row;
               return (
                 <article
@@ -228,185 +236,21 @@ export function Chat(work: Workspace) {
         {chat.archived ? (
           <Button onClick={() => edit({ archived: false })}>恢复聊天</Button>
         ) : (
-          <div className="composer">
-            <Popover
-              open={suggestions.length > 0}
-              onOpenChange={(open) => {
-                if (!open) suggest(false);
-              }}
-            >
-              <PopoverContent
-                className="commands"
-                side="top"
-                align="start"
-                collisionPadding={10}
-                onOpenAutoFocus={(event) => event.preventDefault()}
-                onCloseAutoFocus={(event) => event.preventDefault()}
-                onInteractOutside={(event) => {
-                  if (event.target === textarea.current) event.preventDefault();
-                }}
-              >
-                <Command
-                  className="h-auto"
-                  label="快捷操作"
-                  shouldFilter={false}
-                  value={highlight || suggestions[0]?.command || ""}
-                  onValueChange={highlightCommand}
-                >
-                  <CommandList>
-                    {suggestions.map((item) => (
-                      <CommandItem
-                        value={item.command}
-                        onSelect={() => chooseSuggestion(item)}
-                        key={item.command}
-                      >
-                        {item.label}{" "}
-                        <CommandShortcut className="tracking-normal">
-                          {item.command}
-                        </CommandShortcut>
-                      </CommandItem>
-                    ))}
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-              {(reply || files.length > 0) && (
-                <div className="compose-extras">
-                  {reply && (
-                    <div className="row">
-                      <blockquote className="truncate">
-                        {reply.text || "已引用附件"}
-                      </blockquote>
-                      <IconButton
-                        label="取消引用"
-                        onClick={() => quote(undefined)}
-                      >
-                        <X />
-                      </IconButton>
-                    </div>
-                  )}
-                  {files.map((row) => (
-                    <Button
-                      variant="plain"
-                      size="plain"
-                      key={row.id}
-                      className="attachment"
-                      onClick={() =>
-                        attach(files.filter((file) => file !== row))
-                      }
-                    >
-                      <FileText />
-                      {row.title}
-                      <X />
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <PopoverAnchor asChild>
-                <Textarea
-                  ref={textarea}
-                  aria-label="消息"
-                  placeholder={`给${name}发消息，输入 / 查看快捷操作`}
-                  readOnly={busy}
-                  rows={1}
-                  value={text}
-                  onValueChange={change}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229)
-                      return;
-                    if (event.key === "Escape") suggest(false);
-                    if (
-                      suggestions.length &&
-                      !event.shiftKey &&
-                      (event.key === "ArrowDown" || event.key === "ArrowUp")
-                    ) {
-                      event.preventDefault();
-                      const current = Math.max(
-                        0,
-                        suggestions.findIndex(
-                          (item) => item.command === highlight,
-                        ),
-                      );
-                      const delta = event.key === "ArrowDown" ? 1 : -1;
-                      highlightCommand(
-                        suggestions[
-                          (current + delta + suggestions.length) %
-                            suggestions.length
-                        ].command,
-                      );
-                      return;
-                    }
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      if (suggestions.length) {
-                        const item =
-                          suggestions.find(
-                            (entry) => entry.command === highlight,
-                          ) || suggestions[0];
-                        chooseSuggestion(item);
-                        return;
-                      }
-                      void send();
-                    }
-                  }}
-                />
-              </PopoverAnchor>
-            </Popover>
-            <div className="toolbar">
-              <input
-                type="file"
-                ref={upload}
-                hidden
-                multiple
-                onChange={(event) => add(event.target.files)}
-              />
-              <IconButton
-                label="添加附件"
-                disabled={busy}
-                onClick={() => upload.current?.click()}
-              >
-                <Paperclip />
-              </IconButton>
-              <ComposerOptions {...{ chat, data, edit, show, panel }} />
-              <ContextMeter
-                chatId={chat.id}
-                usage={contextUsage}
-                disabled={busy}
-              />
-              {running && !text && !files.length ? (
-                <IconButton
-                  label="停止"
-                  className="send"
-                  onClick={() => action(chat.id, "stop", { id: running.id })}
-                >
-                  <Square fill="currentColor" />
-                </IconButton>
-              ) : (
-                <IconButton
-                  label="发送"
-                  data-agent-confirm="发送这条消息"
-                  className="send"
-                  disabled={busy || (!text.trim() && !files.length)}
-                  onClick={() => send()}
-                >
-                  <ArrowUp />
-                </IconButton>
-              )}
-            </div>
-          </div>
+          <ChatComposer
+            work={work}
+            name={name}
+            empty={empty}
+            busy={busy}
+            lock={lock}
+            running={running}
+            contextUsage={contextUsage}
+            setDrag={setDrag}
+            onSendMessage={sendMessage}
+            composerRef={composerRef}
+          />
         )}
         {!chat.archived && <WorkspaceBar work={work} />}
       </div>
-      {!panel && result && (
-        <Dialog open onOpenChange={(open) => !open && output("")}>
-          <DialogContent
-            aria-describedby={undefined}
-            className="max-h-[85dvh] overflow-auto"
-          >
-            <DialogTitle>命令结果</DialogTitle>
-            <pre>{result}</pre>
-          </DialogContent>
-        </Dialog>
-      )}
     </div>
   );
 }

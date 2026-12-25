@@ -7,7 +7,8 @@ import {
   QQ_OPENID_MAX_LENGTH,
   removeQqAllowedUser,
 } from "../../../packages/contracts/qq.ts";
-import { api, query, refresh, timestamp, type ShellSnapshot } from "./api";
+import { api, query, timestamp, type ShellSnapshot } from "./api";
+import { queryKeys } from "./queryKeys";
 import { SettingsGroup, SettingRow } from "./SettingsParts";
 import { IconButton } from "./components/Actions";
 import { confirmChoice } from "./components/Decision";
@@ -32,7 +33,7 @@ type Changes = Partial<
   Pick<ChannelStatus, "enabled" | "appId" | "sandbox" | "allowedUsers">
 > & { appSecret?: string };
 const path = "channels/qq";
-const queryKey = [path];
+const queryKey = queryKeys.qq();
 
 function connection(status: ChannelStatus) {
   if (!status.enabled) return "未启用";
@@ -52,8 +53,6 @@ export function QqSettings({
   const { data: status, refetch } = useQuery({
     queryKey,
     queryFn: () => api<ChannelStatus>(path),
-    staleTime: 0,
-    refetchInterval: 5000,
   });
   const save = useMutation({
     mutationFn: (changes: Changes) => api<ChannelStatus>(path, changes),
@@ -61,7 +60,6 @@ export function QqSettings({
       await query.cancelQueries({ queryKey });
       query.setQueryData(queryKey, next);
       setEdit(undefined);
-      refresh();
     },
   });
   if (!status)
@@ -93,7 +91,7 @@ export function QqSettings({
         <h2>{title}</h2>
         <span
           role="status"
-          className="qq-status"
+          className="channel-status"
           data-online={status.connected}
         >
           {connection(status)}

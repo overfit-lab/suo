@@ -7,7 +7,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, flash, refresh, timestamp, type Item } from "./api";
-import { queryKeys } from "./queryKeys";
+import { keysForDomains, queryKeys } from "./queryKeys";
 import { useAutomation } from "./queries";
 import { type ConfigurationState } from "./useConfiguration";
 import { Button } from "./components/ui/button";
@@ -135,7 +135,7 @@ export function SkillDetail({
     try {
       await state.run("delete", source ?? skill);
     } catch {
-      refresh();
+      void refresh(keysForDomains("automation", "learning", "skill", "skillEvidence"));
       return;
     }
     if (state.draft?.id === skill.id) state.edit(undefined);

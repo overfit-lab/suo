@@ -19,6 +19,7 @@ const agentScript = readFileSync(
   fileURLToPath(new URL("./agent.py", import.meta.url)),
   "utf8",
 );
+const agentBytes = Buffer.from(agentScript, "utf8");
 
 type ScannedKey = {
   keyType: string;
@@ -272,8 +273,7 @@ async function ensureTrusted(
 }
 
 function remoteCommand() {
-  const quoted = "'" + agentScript.replaceAll("'", "'\\''") + "'";
-  return `python3 -u -c ${quoted}`;
+  return `python3 -u -c "import sys; exec(compile(sys.stdin.buffer.read(${agentBytes.length}).decode('utf-8'), '<suo-agent>', 'exec'))"`;
 }
 
 type PoolEntry = {
@@ -370,6 +370,7 @@ export class SshHosts {
       stdio: ["pipe", "pipe", "pipe"],
     });
     const connection = new RemoteConnection(proc);
+    proc.stdin!.write(agentBytes);
     try {
       await connection.request("hello", {}, 10000);
     } catch (error) {

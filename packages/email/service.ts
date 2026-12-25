@@ -10,25 +10,30 @@ import { ensure, type Store } from "../storage/index.ts";
 import type { Credentials } from "../storage/credentials.ts";
 import {
   folderKey,
+  formatMessageHandle,
   isEmailConfigured,
   parseMessageHandle,
   readEmailConfig,
   readEmailCursors,
-  resolveConfiguredFolder,
+  resolveMailboxFolder,
   writeEmailConfig,
   writeEmailCursor,
   type EmailConfig,
 } from "./config.ts";
-import { ImapClient, quoteImap, type ImapTransport } from "./imap.ts";
-import { composeMessage, parseMessage, validateEmailAddress } from "./mime.ts";
-import { sendSmtpMail, type SmtpTransport } from "./smtp.ts";
+import {
+  composeEmailMessage,
+  envelopeAddresses,
+  parseEmailMessage,
+} from "./codec.ts";
+import { defaultEmailBackend, type EmailBackend } from "./client.ts";
 
-const FETCH_BYTES = 256 * 1024;
 const BATCH = 20;
 const POLL_INTERVAL_MS = 60_000;
 const MAX_BACKOFF_MS = 300_000;
 
-export class EmailService implements ConfigurableChannelRuntime<EmailStatus, EmailConfigureInput> {
+export class EmailService
+  implements ConfigurableChannelRuntime<EmailStatus, EmailConfigureInput>
+{
   readonly #s: Store;
   readonly #credentials: Credentials;
   #connected = false;
@@ -39,8 +44,7 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
   #polling = false;
   #stopped = false;
   readonly id = "email";
-  imapTransport?: ImapTransport;
-  smtpTransport?: SmtpTransport;
+  backend: EmailBackend;
   imapPort?: number;
   smtpPort?: number;
   imapTls?: EmailTlsMode;
@@ -50,8 +54,7 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
     s: Store,
     credentials: Credentials,
     options: {
-      imapTransport?: ImapTransport;
-      smtpTransport?: SmtpTransport;
+      backend?: EmailBackend;
       imapPort?: number;
       smtpPort?: number;
       imapTls?: EmailTlsMode;
@@ -60,8 +63,7 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
   ) {
     this.#s = s;
     this.#credentials = credentials;
-    this.imapTransport = options.imapTransport;
-    this.smtpTransport = options.smtpTransport;
+    this.backend = options.backend ?? defaultEmailBackend;
     this.imapPort = options.imapPort;
     this.smtpPort = options.smtpPort;
     this.imapTls = options.imapTls;
@@ -78,8 +80,18 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
     this.#connected = false;
   }
 
-  #requireConfig() {
-    const cfg = readEmailConfig(this.#s, this.#credentials);
+  #effectiveConfig(base = readEmailConfig(this.#s, this.#credentials)): EmailConfig {
+    return {
+      ...base,
+      imapPort: this.imapPort ?? base.imapPort,
+      smtpPort: this.smtpPort ?? base.smtpPort,
+      imapTls: this.imapTls ?? base.imapTls,
+      smtpTls: this.smtpTls ?? base.smtpTls,
+    };
+  }
+
+  #requireConfig(): EmailConfig {
+    const cfg = this.#effectiveConfig();
     ensure(cfg.enabled, "Email is not enabled", 403);
     ensure(
       isEmailConfigured(cfg),
@@ -89,8 +101,12 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
     return cfg;
   }
 
+  #emitStatus() {
+    this.#s.emit("channel.email", mainConversationId, "email");
+  }
+
   status(): EmailStatus {
-    const cfg = readEmailConfig(this.#s, this.#credentials);
+    const cfg = this.#effectiveConfig();
     const configured = isEmailConfigured(cfg);
     return {
       enabled: cfg.enabled,
@@ -100,10 +116,10 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
       username: cfg.username,
       imapHost: cfg.imapHost,
       smtpHost: cfg.smtpHost,
-      imapPort: this.imapPort ?? cfg.imapPort,
-      smtpPort: this.smtpPort ?? cfg.smtpPort,
-      imapTls: this.imapTls ?? cfg.imapTls,
-      smtpTls: this.smtpTls ?? cfg.smtpTls,
+      imapPort: cfg.imapPort,
+      smtpPort: cfg.smtpPort,
+      imapTls: cfg.imapTls,
+      smtpTls: cfg.smtpTls,
       folders: cfg.folders,
       drafts: cfg.drafts,
       passwordSource: cfg.passwordSource,
@@ -113,15 +129,18 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
   }
 
   async configure(raw: EmailConfigureInput): Promise<EmailStatus> {
-    const cfg = writeEmailConfig(this.#s, this.#credentials, raw);
+    const cfg = this.#effectiveConfig(
+      writeEmailConfig(this.#s, this.#credentials, raw),
+    );
     if (!cfg.enabled || !isEmailConfigured(cfg)) {
       this.#connected = false;
       if (!cfg.enabled) this.#lastError = undefined;
+      this.#emitStatus();
       return this.status();
     }
     this.#stopped = false;
     try {
-      await this.#withImap(cfg, undefined, true, async () => {});
+      await this.backend.verify(cfg);
       this.#connected = true;
       this.#lastError = undefined;
       this.#nextPollAt = 0;
@@ -133,30 +152,8 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
         240,
       );
     }
+    this.#emitStatus();
     return this.status();
-  }
-
-  async #withImap<T>(
-    cfg: EmailConfig,
-    folder: string | undefined,
-    readonly: boolean,
-    fn: (
-      client: ImapClient,
-      info?: { uidValidity: number; uidNext: number },
-    ) => Promise<T>,
-  ): Promise<T> {
-    const client = await ImapClient.connect(cfg.imapHost, {
-      port: this.imapPort ?? cfg.imapPort,
-      tls: this.imapTls ?? cfg.imapTls,
-      transport: this.imapTransport,
-    });
-    try {
-      await client.login(cfg.username, cfg.password);
-      const info = folder ? await client.select(folder, readonly) : undefined;
-      return await fn(client, info);
-    } finally {
-      await client.logout();
-    }
   }
 
   async listFolders() {
@@ -165,122 +162,75 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
       id: folderKey(cfg.imapHost, cfg.username, name),
       name,
     }));
-    const remote = await this.#withImap(cfg, undefined, true, (client) =>
-      client.listFolders(),
-    );
+    const remote = await this.backend.listFolders(cfg);
     return { folders: configured, allFolders: remote, drafts: cfg.drafts };
   }
 
   async searchMailbox(folderOrId?: string, query = "", limit = BATCH) {
     const cfg = this.#requireConfig();
-    const folder = resolveConfiguredFolder(cfg, folderOrId);
-    const key = folderKey(cfg.imapHost, cfg.username, folder);
+    const folder = resolveMailboxFolder(cfg, folderOrId);
     const cap = Math.max(1, Math.min(50, Math.trunc(limit || BATCH)));
     const cleanQuery = query.trim();
     ensure(!/[\r\n\x00]/.test(cleanQuery), "Use a single line of text", 400);
 
-    return this.#withImap(cfg, folder, true, async (client, info) => {
-      const uids = cleanQuery
-        ? /^[\x20-\x7e]+$/.test(cleanQuery)
-          ? await client.uidSearch(`TEXT ${quoteImap(cleanQuery)}`)
-          : await client.uidSearch(
-              "CHARSET UTF-8 TEXT",
-              Buffer.from(cleanQuery, "utf8"),
-            )
-        : await client.uidSearch("ALL");
-      const newest = uids.slice(-cap).reverse();
-      const fetched = await client.uidFetch(
-        newest,
-        `(UID FLAGS BODY.PEEK[]<0.${FETCH_BYTES}>)`,
-      );
-      const messages = newest.flatMap((uid) => {
-        const entry = fetched.get(uid);
-        if (!entry) return [];
-        const parsed = parseMessage(entry.body.subarray(0, FETCH_BYTES));
+    const { uidValidity, found, messages: rawMessages } =
+      await this.backend.search(cfg, folder, cleanQuery, cap);
+    const messages = await Promise.all(
+      rawMessages.map(async (entry) => {
+        const parsed = await parseEmailMessage(entry.raw);
         const { body: _body, ...summary } = parsed;
-        return [
-          {
-            ...summary,
-            id: `${key}:${info!.uidValidity}:${uid}`,
-            folder,
-            uid,
-            unread: !/\\Seen\b/i.test(entry.meta),
-          },
-        ];
-      });
-      return { folder, found: uids.length, messages };
-    });
+        return {
+          ...summary,
+          id: formatMessageHandle(cfg, folder, uidValidity, entry.uid),
+          folder,
+          uid: entry.uid,
+          unread: !entry.seen,
+        };
+      }),
+    );
+    return { folder, found, messages };
   }
 
   async readMessage(handle: string) {
     const cfg = this.#requireConfig();
-    const { key, folder, validity, uid } = parseMessageHandle(cfg, handle);
-    return this.#withImap(cfg, folder, true, async (client, info) => {
-      ensure(
-        info!.uidValidity === validity,
-        "Folder changed; search the mailbox again",
-        409,
-      );
-      const fetched = await client.uidFetch(
-        [uid],
-        `(UID FLAGS BODY.PEEK[]<0.${FETCH_BYTES}>)`,
-      );
-      const entry = fetched.get(uid);
-      ensure(entry, "Message no longer available in this folder", 404);
-      const parsed = parseMessage(entry.body.subarray(0, FETCH_BYTES));
-      return {
-        ...parsed,
-        id: `${key}:${validity}:${uid}`,
-        folder,
-        uid,
-        unread: !/\\Seen\b/i.test(entry.meta),
-      };
-    });
+    const { folder, validity, uid } = parseMessageHandle(cfg, handle);
+    const entry = await this.backend.fetchOne(cfg, folder, validity, uid);
+    ensure(entry, "Message no longer available in this folder", 404);
+    const parsed = await parseEmailMessage(entry.raw);
+    return {
+      ...parsed,
+      id: formatMessageHandle(cfg, folder, validity, uid),
+      folder,
+      uid,
+      unread: !entry.seen,
+    };
   }
 
   async markRead(handle: string, read = true) {
     const cfg = this.#requireConfig();
     const { folder, validity, uid } = parseMessageHandle(cfg, handle);
-    await this.#withImap(cfg, folder, false, async (client, info) => {
-      ensure(
-        info!.uidValidity === validity,
-        "Folder changed; search the mailbox again",
-        409,
-      );
-      await client.uidStore(uid, read, "\\Seen");
-    });
+    await this.backend.markRead(cfg, folder, validity, uid, read);
     return { id: handle, read };
   }
 
   async moveFolder(handle: string, destination: string) {
     const cfg = this.#requireConfig();
-    const dest = resolveConfiguredFolder(cfg, destination);
+    const dest = resolveMailboxFolder(cfg, destination);
     const { folder, validity, uid } = parseMessageHandle(cfg, handle);
     ensure(dest !== folder, "Choose a different destination folder", 400);
-    await this.#withImap(cfg, folder, false, async (client, info) => {
-      ensure(
-        info!.uidValidity === validity,
-        "Folder changed; search the mailbox again",
-        409,
-      );
-      await client.uidMove(uid, dest);
-    });
+    await this.backend.moveFolder(cfg, folder, validity, uid, dest);
     return { id: handle, destination: dest };
   }
 
-  async createDraft(input: {
+  async #resolveReplyMetadata(input: {
     to?: string;
-    cc?: string;
     subject?: string;
-    body: string;
     replyTo?: string;
   }) {
-    const cfg = this.#requireConfig();
     let to = (input.to || "").trim();
     let subject = (input.subject || "").trim();
     let inReplyTo = "";
     let references = "";
-
     if (input.replyTo) {
       const original = await this.readMessage(input.replyTo);
       if (!to) {
@@ -300,8 +250,21 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
           .join(" ");
       }
     }
+    return { to, subject, inReplyTo, references };
+  }
+
+  async createDraft(input: {
+    to?: string;
+    cc?: string;
+    subject?: string;
+    body: string;
+    replyTo?: string;
+  }) {
+    const cfg = this.#requireConfig();
+    const { to, subject, inReplyTo, references } =
+      await this.#resolveReplyMetadata(input);
     ensure(to, "Specify a recipient address or replyTo message ID", 400);
-    const mail = composeMessage({
+    const mail = await composeEmailMessage({
       from: cfg.username,
       to,
       cc: input.cc,
@@ -310,9 +273,7 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
       inReplyTo: inReplyTo || undefined,
       references: references || undefined,
     });
-    await this.#withImap(cfg, undefined, false, async (client) => {
-      await client.append(cfg.drafts, "\\Draft \\Seen", mail.raw);
-    });
+    await this.backend.appendDraft(cfg, mail.raw);
     return {
       saved: true,
       folder: cfg.drafts,
@@ -323,41 +284,40 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
   }
 
   async sendEmail(input: {
-    to: string;
+    to?: string;
     cc?: string;
-    subject: string;
+    subject?: string;
     body: string;
+    replyTo?: string;
   }) {
     const cfg = this.#requireConfig();
-    const mail = composeMessage({
+    const { to, subject, inReplyTo, references } =
+      await this.#resolveReplyMetadata(input);
+    ensure(to, "Specify a recipient address or replyTo message ID", 400);
+    const mail = await composeEmailMessage({
       from: cfg.username,
-      to: input.to,
+      to,
       cc: input.cc,
-      subject: input.subject,
+      subject,
       body: input.body,
+      inReplyTo: inReplyTo || undefined,
+      references: references || undefined,
     });
-    const recipients = [
-      validateEmailAddress(input.to),
-      ...(input.cc?.trim() ? [validateEmailAddress(input.cc)] : []),
-    ];
-    await sendSmtpMail({
-      host: cfg.smtpHost,
-      port: this.smtpPort ?? cfg.smtpPort,
-      tls: this.smtpTls ?? cfg.smtpTls,
-      username: cfg.username,
-      password: cfg.password,
-      from: cfg.username,
-      to: recipients,
-      raw: mail.raw,
-      transport: this.smtpTransport,
-    });
-    return { to: input.to, messageId: mail.messageId };
+    const recipients = envelopeAddresses([...mail.to, ...mail.cc]);
+    await this.backend.sendMail(
+      cfg,
+      { from: cfg.username, to: recipients },
+      mail.raw,
+    );
+    return { to, messageId: mail.messageId };
   }
 
   async pollOnce(now = Date.now()) {
-    const cfg = readEmailConfig(this.#s, this.#credentials);
+    const cfg = this.#effectiveConfig();
     if (!cfg.enabled || !isEmailConfigured(cfg)) return [];
     const cursors = readEmailCursors(this.#s);
+    const prevConnected = this.#connected;
+    const prevError = this.#lastError;
     let online = true;
     const received: Record<string, unknown>[] = [];
     const changed = new Map<string, [number, number]>();
@@ -366,54 +326,36 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
       const key = folderKey(cfg.imapHost, cfg.username, folder);
       const previous = cursors[key];
       try {
-        const result = await this.#withImap(
+        const result = await this.backend.pollFolder(
           cfg,
           folder,
-          true,
-          async (client, info) => {
-            const validity = info!.uidValidity;
-            if (!previous) {
-              return {
-                cursor: [validity, Math.max(0, info!.uidNext - 1)] as [
-                  number,
-                  number,
-                ],
-                messages: [] as Record<string, unknown>[],
-              };
-            }
-            const [oldValidity, oldWatermark] = previous;
-            const watermark = oldValidity === validity ? oldWatermark : 0;
-            const uids = await client.uidSearch(`UID ${watermark + 1}:*`);
-            const pending = uids.filter((uid) => uid > watermark).slice(0, BATCH);
-            const fetched = await client.uidFetch(
-              pending,
-              `(UID FLAGS BODY.PEEK[]<0.${FETCH_BYTES}>)`,
-            );
-            const messages = pending.flatMap((uid) => {
-              const entry = fetched.get(uid);
-              if (!entry) return [];
-              const parsed = parseMessage(entry.body.subarray(0, FETCH_BYTES));
-              const { body: _body, ...summary } = parsed;
-              return [{ ...summary, id: `${key}:${validity}:${uid}`, folder, uid }];
-            });
-            return {
-              cursor: [
-                validity,
-                pending.length ? pending[pending.length - 1] : watermark,
-              ] as [number, number],
-              messages,
-            };
-          },
+          previous,
+          BATCH,
         );
+        const validity = result.uidValidity;
+        const nextCursor: [number, number] = !previous
+          ? [validity, Math.max(0, result.uidNext - 1)]
+          : [
+              validity,
+              result.messages.length
+                ? result.messages[result.messages.length - 1].uid
+                : previous[0] === validity
+                  ? previous[1]
+                  : 0,
+            ];
         if (
           !previous ||
-          previous[0] !== result.cursor[0] ||
-          previous[1] !== result.cursor[1]
+          previous[0] !== nextCursor[0] ||
+          previous[1] !== nextCursor[1]
         ) {
-          cursors[key] = result.cursor;
-          changed.set(key, result.cursor);
+          cursors[key] = nextCursor;
+          changed.set(key, nextCursor);
         }
-        for (const msg of result.messages) {
+        for (const entry of result.messages) {
+          const parsed = await parseEmailMessage(entry.raw);
+          const { body: _body, ...summary } = parsed;
+          const handle = formatMessageHandle(cfg, folder, validity, entry.uid);
+          const msg = { ...summary, id: handle, folder, uid: entry.uid };
           received.push(msg);
           const title = `${msg.from || "新邮件"} · ${msg.subject || "(无主题)"}`.slice(
             0,
@@ -422,18 +364,18 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
           const snippet = String(msg.snippet || "").slice(0, 500);
           enqueue(this.#s, mainConversationId, {
             kind: "email.message",
-            id: String(msg.id),
+            id: handle,
             source: "email",
             occurredAt: now,
             title,
-            folder: String(msg.folder),
+            folder,
             from: String(msg.from || ""),
             subject: String(msg.subject || ""),
-            messageHandle: String(msg.id),
+            messageHandle: handle,
             notice: {
               title,
-              body: snippet || `[${msg.folder}]`,
-              sourceLabel: `电子邮件 · ${msg.folder}`.slice(0, 80),
+              body: snippet || `[${folder}]`,
+              sourceLabel: `电子邮件 · ${folder}`.slice(0, 80),
               links: [
                 {
                   kind: "page" as const,
@@ -459,12 +401,15 @@ export class EmailService implements ConfigurableChannelRuntime<EmailStatus, Ema
     this.#connected = online;
     this.#lastChecked = now;
     if (online) this.#lastError = undefined;
+    if (prevConnected !== this.#connected || prevError !== this.#lastError) {
+      this.#emitStatus();
+    }
     return received;
   }
 
   pollDue(now = Date.now()) {
     if (this.#stopped || this.#polling || now < this.#nextPollAt) return;
-    const cfg = readEmailConfig(this.#s, this.#credentials);
+    const cfg = this.#effectiveConfig();
     if (!cfg.enabled || !isEmailConfigured(cfg)) return;
     this.#polling = true;
     void this.pollOnce(now)

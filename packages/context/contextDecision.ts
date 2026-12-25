@@ -29,7 +29,7 @@ export function resolveContextDecision(
       ? s
           .all("skill")
           .filter((skill) => skillReadiness(skill).listed)
-          .slice(-10)
+          .slice(0, 10)
           .map((skill) => {
             const view = skillView(skill);
             return {

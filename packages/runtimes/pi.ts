@@ -225,7 +225,7 @@ function toolsFor(req: Request) {
               if (extra) output.push({ type: "text", text: extra });
               return {
                 output,
-                structuredOutput: JSON.parse(JSON.stringify(data)),
+                structuredOutput: { ...data },
                 control: { addTools: listed().map((item) => item.name) },
               };
             }

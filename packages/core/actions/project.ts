@@ -48,15 +48,15 @@ function syncSharedConversations(
 }
 
 export const projectActions: Record<string, ActionHandler> = {
-  "project.snapshot": ({ core, conversationId, need }) => {
-    const { id, created } = checkpoint(
+  "project.snapshot": async ({ core, conversationId, need }) => {
+    const { id, created } = await checkpoint(
       core.s,
       conversationId,
       need("project"),
     );
     return { id, created };
   },
-  "snapshot.restore": ({ core, need, args }) => {
+  "snapshot.restore": async ({ core, need, args }) => {
     ensure(args.confirmed === true, "请确认恢复文件");
     return restore(core.s, need("snapshot"));
   },

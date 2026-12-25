@@ -74,16 +74,11 @@ test("remote agent keeps file hash, atomic replace and path protections", async 
   );
   await assert.rejects(
     host.readText(root, ".env"),
-    (error: any) => error.statusCode === 403 && /禁止访问隐藏路径或凭据/.test(error.message),
+    (error: any) => error.statusCode === 403 && /禁止访问凭据/.test(error.message),
   );
-  await assert.rejects(
-    host.readText(root, "link.txt"),
-    (error: any) => error.statusCode === 403 && /路径不存在或类型不允许/.test(error.message),
-  );
-  await assert.rejects(
-    host.readText(root, "hard.txt"),
-    (error: any) => error.statusCode === 403 && /路径不存在或类型不允许/.test(error.message),
-  );
+  // In-workspace symlinks and hardlinks are permitted while escaping symlinks are blocked.
+  assert.equal((await host.readText(root, "link.txt")).content, "hello");
+  assert.equal((await host.readText(root, "hard.txt")).content, "linked");
   const link = await host.lstat(root, "link.txt");
   assert.equal(link.symlink, true);
   const listing = await host.readdir(root, ".");

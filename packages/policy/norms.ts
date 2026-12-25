@@ -1,6 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, matchesGlob } from "node:path";
+import { matchesGlob } from "node:path";
 import { digest, ensure, type Store } from "../storage/index.ts";
 import type { Item } from "../contracts/index.ts";
 import { effectTitles, type Effect } from "./effects.ts";
@@ -14,30 +12,6 @@ function reusable(effect: Effect) {
     effect !== "credentials" &&
     effect !== "login"
   );
-}
-
-function signature(
-  s: Store,
-  project: Item,
-  effect: Effect,
-  approval: string,
-  conversationId?: string,
-) {
-  const key = join(s.home, "owner.key");
-  if (!existsSync(key))
-    writeFileSync(key, randomBytes(32), { mode: 0o600, flag: "wx" });
-  return createHmac("sha256", readFileSync(key))
-    .update(
-      JSON.stringify([
-        "allow",
-        project.id,
-        project.binding,
-        effect,
-        approval,
-        ...sessionScope(conversationId),
-      ]),
-    )
-    .digest("hex");
 }
 
 function sessionScope(conversationId?: string) {
@@ -54,13 +28,15 @@ export function allowed(
   effect: Effect,
   conversationId?: string,
 ) {
-  if (!reusable(effect)) return false;
+  if (!reusable(effect) || !project.binding) return false;
   const norm = s.get(normId(project.id, effect, conversationId));
   return !!(
-    project.binding &&
     norm &&
-    norm.signature ===
-      signature(s, project, effect, norm.approval, conversationId)
+    norm.by === "owner" &&
+    norm.projectId === project.id &&
+    norm.binding === project.binding &&
+    norm.effect === effect &&
+    (norm.conversationId ?? undefined) === (conversationId ?? undefined)
   );
 }
 
@@ -93,7 +69,6 @@ export function sign(s: Store, approval: Item, scope: "session" | "project") {
       effect,
       approval: approval.id,
       by: "owner",
-      signature: signature(s, project, effect, approval.id, conversationId),
     },
     normId(projectId, effect, conversationId),
   );

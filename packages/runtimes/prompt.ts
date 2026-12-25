@@ -190,7 +190,11 @@ export function renderTurn(
     .filter(Boolean)
     .join("\n\n");
 }
-export function externalTurn(context: TurnContext, input: string) {
+export function externalTurn(
+  context: TurnContext,
+  input: string,
+  window = Infinity,
+) {
   const history = context.history?.map((row) => ({
     speaker:
       row.role === "assistant"
@@ -203,7 +207,7 @@ export function externalTurn(context: TurnContext, input: string) {
   return [
     history?.length &&
       `【Earlier conversation, reference only】\n${JSON.stringify(history)}`,
-    renderTurn(context, input),
+    renderTurn(context, input, window),
   ]
     .filter(Boolean)
     .join("\n\n");

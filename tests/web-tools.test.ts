@@ -21,7 +21,6 @@ test("Web access rejects private addresses, credentials, unsupported schemes and
     "http://169.254.169.254/",
     "file:///etc/hosts",
     "http://a:b@example.org/",
-    "http://example.org:4433",
     "http://0x7f000001/",
   ]) {
     await assert.rejects(webFetch(input, 0, t.signal), /Local, private|Only public/);

@@ -44,8 +44,8 @@ export function recover(this: Life) {
       if (!item.owner) continue;
       s.patch(item.id, { owner: null });
     }
-    for (const row of s.byStatus("decision", "running")) {
-      s.patch(row.id, {
+    for (const row of s.allDecisions("running")) {
+      s.patchDecision(row.id, {
         status: "needs_review",
         trace: row.trace?.map((node: { status: string }) =>
           node.status === "running" ? { ...node, status: "cancelled" } : node,

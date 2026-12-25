@@ -98,7 +98,7 @@ test("uncertain delivery blocks retry, survives restart and isolates subsequent 
   const reopened = await restart();
   const calls = capture(reopened);
   const error = reopened.s.messages("main").at(-1)!;
-  assert.throws(
+  await assert.rejects(
     () =>
       reopened.conversations.rewind("main", {
         mode: "retry",

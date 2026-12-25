@@ -15,14 +15,14 @@ export function emailTools(work: Life, expose: Expose) {
 
   expose(
     "email_search",
-    "Search a configured IMAP folder for text, newest first, returning message handles and metadata.",
+    "Search an IMAP folder for text, newest first, returning message handles and metadata.",
     {
       folder: z
         .string()
         .trim()
         .max(200)
         .optional()
-        .describe("Configured folder name or ID; defaults to first configured folder"),
+        .describe("Folder name or ID; defaults to first configured folder"),
       query: z.string().trim().max(500).default(""),
       limit: z.number().int().min(1).max(50).default(20),
     },
@@ -72,8 +72,8 @@ export function emailTools(work: Life, expose: Expose) {
     "email_create_draft",
     "Save a plain-text email draft into the mailbox drafts folder without sending it.",
     {
-      to: z.string().trim().max(254).optional().describe("Recipient email address"),
-      cc: z.string().trim().max(254).optional().describe("Optional CC email address"),
+      to: z.string().trim().max(1000).optional().describe("Recipient email address(es), comma-separated"),
+      cc: z.string().trim().max(1000).optional().describe("Optional CC email address(es), comma-separated"),
       subject: z.string().max(500).optional(),
       body: z.string().min(1).max(50000),
       replyTo: z
@@ -90,12 +90,18 @@ export function emailTools(work: Life, expose: Expose) {
     "email_send",
     "Send a plain-text email over SMTP. Always requires owner confirmation.",
     {
-      to: z.string().trim().min(1).max(254).describe("Recipient email address"),
-      cc: z.string().trim().max(254).optional().describe("Optional CC email address"),
-      subject: z.string().max(500),
+      to: z.string().trim().max(1000).optional().describe("Recipient email address(es), comma-separated"),
+      cc: z.string().trim().max(1000).optional().describe("Optional CC email address(es), comma-separated"),
+      subject: z.string().max(500).optional(),
       body: z.string().min(1).max(50000),
+      replyTo: z
+        .string()
+        .trim()
+        .max(200)
+        .optional()
+        .describe("Optional message handle to reply to"),
     },
     (args) => work.email.sendEmail(args),
-    { approval: (args) => `发送邮件给 ${args.to}` },
+    { approval: (args) => `发送邮件给 ${args.to || args.replyTo || "收件人"}` },
   );
 }

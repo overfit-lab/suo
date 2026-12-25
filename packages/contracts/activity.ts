@@ -11,6 +11,7 @@ export type ActivityStep = {
   repeated?: number;
   receipt?: {
     id?: string;
+    title?: string;
     status?: string;
     bytes?: number;
     process?: string;

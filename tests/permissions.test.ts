@@ -204,8 +204,8 @@ test("Composite commands retain the strictest effect across stages and redirects
   }
 });
 
-test("Shell changes in another registered project require its own conversation even with Full Access", async (t) => {
-  const { core, tools, set, directory } = await setup(t);
+test("Shell changes outside the active workspace ask for approval even with Full Access", async (t) => {
+  const { core, tools, set, directory, decide } = await setup(t);
   const chat = core.conversations.new({ title: "其他项目", backend: testModel });
   const other = mkdtempSync(join(tmpdir(), "suo-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
@@ -224,10 +224,12 @@ test("Shell changes in another registered project require its own conversation e
     `cd '${other}' && touch bad`,
     "echo hi > alias/bad",
     `git -C '${other}' push`,
-  ])
-    await assert.rejects(r.bash.call({ command }), /target project/i);
+  ]) {
+    const call = r.bash.call({ command });
+    await decide(false);
+    await assert.rejects(call, { statusCode: 403 });
+  }
   assert.equal(existsSync(join(other, "bad")), false);
-  assert.equal(core.s.all("approval").length, 0);
 });
 
 test("Full Access retains directory consent, explicit behavior rules and disabled permissions", async (t) => {
@@ -260,7 +262,7 @@ test("Full Access retains directory consent, explicit behavior rules and disable
   assert.equal(existsSync(join(directory, "blocked")), false);
 });
 
-test("A subdirectory follows its parent until it is bound separately", async (context) => {
+test("A subdirectory inside the active workspace remains editable even when bound separately", async (context) => {
   const { core, tools, directory, set } = await setup(context);
   set("full");
   const parent = tools();
@@ -274,22 +276,13 @@ test("A subdirectory follows its parent until it is bound separately", async (co
     directory: nested,
     confirmed: true,
   });
-  await assert.rejects(
-    parent.edit.call({
-      path,
-      edits: [{ oldText: "original", newText: "edited" }],
-    }),
-    /target project/i,
-  );
-  await assert.rejects(
-    parent.write.call({ path, content: "changed" }),
-    /target project/i,
-  );
-  await assert.rejects(
-    parent.bash.call({ command: `echo changed > ${path}` }),
-    /target project/i,
-  );
-  assert.equal(readFileSync(join(directory, path), "utf8"), "original");
+  await parent.edit.call({
+    path,
+    edits: [{ oldText: "original", newText: "edited" }],
+  });
+  assert.equal(readFileSync(join(directory, path), "utf8"), "edited");
+  await parent.bash.call({ command: `echo changed > ${path}` });
+  assert.equal(readFileSync(join(directory, path), "utf8"), "changed\n");
 });
 
 test("background tasks keep their creation permission while new tasks follow later changes", async (t) => {

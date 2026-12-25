@@ -54,18 +54,20 @@ export function changeTree(
     typeof outcome === "object" && outcome?.action ? outcome.action : "save";
   const version = revision + 1;
   const { root, limits, tombstones = [] } = state;
-  const commit = recordTree(
-    store.home,
-    { root, limits, tombstones },
-    targetId,
-    action,
-  );
-  const saved = store.put(
-    "treeSettings",
-    { root, limits, format: treeFormat, tombstones, version, commit },
-    "bot_tree",
-    state.revision,
-  );
+  const saved = store.tx(() => {
+    const commit = recordTree(
+      store,
+      { root, limits, tombstones },
+      targetId,
+      action,
+    );
+    return store.put(
+      "treeSettings",
+      { root, limits, format: treeFormat, tombstones, version, commit },
+      "bot_tree",
+      state.revision,
+    );
+  });
   return nodeId ? { ...saved, nodeId } : saved;
 }
 

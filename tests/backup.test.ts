@@ -5,19 +5,21 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   mkdtempSync,
+  realpathSync,
   rmSync,
   existsSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
 import { action } from "../packages/core/commands.ts";
+import { treeCommits } from "../packages/behavior/versions.ts";
 import { Suo } from "../packages/core/index.ts";
 import { testCore } from "./testCore.ts";
 import { exportHome, restoreHome } from "../packages/storage/backup.ts";
 import { uid } from "../packages/storage/index.ts";
 import assert from "node:assert/strict";
 test("authenticated backup round trip preserves history while disabling automatic execution", async (ctx) => {
-  const base = mkdtempSync(join(tmpdir(), "suo-roundtrip-"));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "suo-roundtrip-")));
   ctx.after(() => rmSync(base, { recursive: true, force: true }));
   const home = join(base, "data"),
     dest = join(base, "restored"),
@@ -98,7 +100,7 @@ test("authenticated backup round trip preserves history while disabling automati
     assert.notEqual(next.runtime.key("opencode-go"), token);
     assert.equal(next.s.need(rule.id).enabled, false);
     assert.equal(next.conversations.readFile(file.id, "main"), "amount\n12");
-    assert.ok(existsSync(join(dest, "tree", ".git", "HEAD")));
+    assert.ok(treeCommits(next.s, 0).commits.length > 0);
     await assert.rejects(restoreHome(archive, home, pass));
   } finally {
     await next.close();

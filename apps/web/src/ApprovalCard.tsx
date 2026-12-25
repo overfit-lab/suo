@@ -4,6 +4,7 @@ import "./approval.css";
 import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { api, refresh, timestamp, type Item, type ShellSnapshot } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { useAutomation, useWork } from "./queries";
 import { Values } from "./Values";
 import { Button } from "./components/ui/button";
@@ -34,7 +35,7 @@ export function ApprovalCard({
     } catch {
       setBusy(false);
     } finally {
-      refresh();
+      void refresh(keysForDomains("shell", "inbox", "inboxPopover", "work", "automation"));
     }
   }
   return (

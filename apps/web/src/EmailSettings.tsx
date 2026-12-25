@@ -6,7 +6,8 @@ import {
   type EmailConfigureInput,
   type EmailStatus,
 } from "../../../packages/contracts/email.ts";
-import { api, flash, query, refresh, timestamp, type ShellSnapshot } from "./api";
+import { api, flash, query, timestamp, type ShellSnapshot } from "./api";
+import { queryKeys } from "./queryKeys";
 import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -22,7 +23,7 @@ import {
 } from "./components/ui/dialog";
 
 const path = "channels/email";
-const queryKey = [path];
+const queryKey = queryKeys.email();
 
 function connectionLabel(status: EmailStatus) {
   if (!status.enabled) return "未启用";
@@ -50,8 +51,6 @@ export function EmailSettings({
   const { data: status, refetch } = useQuery({
     queryKey,
     queryFn: () => api<EmailStatus>(path),
-    staleTime: 0,
-    refetchInterval: 10_000,
   });
 
   const save = useMutation({
@@ -62,7 +61,6 @@ export function EmailSettings({
       query.setQueryData(queryKey, next);
       setEditing(false);
       setPassword("");
-      refresh();
       flash("已保存邮箱设置");
     },
   });
@@ -71,7 +69,6 @@ export function EmailSettings({
     mutationFn: () => api<{ messages: unknown[] }>("channels/email/poll", {}),
     onSuccess: async (res) => {
       await query.invalidateQueries({ queryKey });
-      refresh();
       flash(
         res.messages.length > 0
           ? `收到 ${res.messages.length} 封新邮件`
@@ -127,7 +124,7 @@ export function EmailSettings({
         <h2>{title}</h2>
         <span
           role="status"
-          className="qq-status"
+          className="channel-status"
           data-online={status.connected}
         >
           {connectionLabel(status)}

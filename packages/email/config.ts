@@ -8,11 +8,9 @@ import {
 } from "../contracts/email.ts";
 import { ensure, type Store } from "../storage/index.ts";
 import type { Credentials } from "../storage/credentials.ts";
-import { validateEmailAddress } from "./mime.ts";
+import { validateEmailAddress } from "./codec.ts";
 
-const LEGACY_CREDENTIAL_KEY = "channel.email.password";
 const CURSOR_KIND = "emailCursor";
-const LEGACY_CURSOR_KEY = "email.uids";
 
 export interface EmailConfig {
   enabled: boolean;
@@ -82,9 +80,7 @@ function resolvePort(
   const raw = pick(value, envValue);
   if (!raw) return fallback;
   const port = Number.parseInt(raw, 10);
-  return Number.isFinite(port) && port >= 1 && port <= 65535
-    ? port
-    : fallback;
+  return Number.isFinite(port) && port >= 1 && port <= 65535 ? port : fallback;
 }
 
 function readFolders(prefs: Record<string, string>) {
@@ -97,9 +93,9 @@ function readFolders(prefs: Record<string, string>) {
         parsed.filter((value): value is string => typeof value === "string"),
       );
   } catch {
-    // Older values used a comma-separated list.
+    return normalizeFolders(raw.split(","));
   }
-  return normalizeFolders(raw.split(","));
+  return normalizeFolders();
 }
 
 export function readEmailConfig(s: Store, credentials: Credentials): EmailConfig {
@@ -168,7 +164,9 @@ function inferredHostStored(
 ) {
   if (!stored) return false;
   const inferred = inferEmailHosts(oldUsername)[which];
-  return Boolean(inferred) && stored.trim().toLowerCase() === inferred.toLowerCase();
+  return (
+    Boolean(inferred) && stored.trim().toLowerCase() === inferred.toLowerCase()
+  );
 }
 
 export function writeEmailConfig(
@@ -188,7 +186,6 @@ export function writeEmailConfig(
       const username = input.username.trim();
       if (username) validateEmailAddress(username);
       prefs["email.username"] = username;
-      // Stored inferred hosts follow the new domain; explicit hosts stay put.
       if (inferredHostStored(prefs["email.imapHost"], oldUsername, "imap"))
         delete prefs["email.imapHost"];
       if (inferredHostStored(prefs["email.smtpHost"], oldUsername, "smtp"))
@@ -224,8 +221,6 @@ export function writeEmailConfig(
           : "";
       ensure(key, "Configure the email account and IMAP host first", 400);
       credentials.set(key, input.password);
-      // Remove the legacy unbound key when a password is saved.
-      credentials.set(LEGACY_CREDENTIAL_KEY, "");
       cfg = readEmailConfig(s, credentials);
     }
   });
@@ -242,44 +237,12 @@ function parseCursor(value: unknown): [number, number] | undefined {
   return [validity, watermark];
 }
 
-function parseLegacyCursors(raw: string): Record<string, [number, number]> {
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, [number, number]> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      const cursor = parseCursor(value);
-      if (cursor) out[key] = cursor;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
 export function readEmailCursors(s: Store): Record<string, [number, number]> {
   const cursors: Record<string, [number, number]> = {};
   for (const row of s.all(CURSOR_KIND)) {
     const cursor = parseCursor([row.validity, row.watermark]);
     if (cursor) cursors[row.id] = cursor;
   }
-  const legacyRaw = s.prefs()[LEGACY_CURSOR_KEY];
-  if (!legacyRaw) return cursors;
-  const legacy = parseLegacyCursors(legacyRaw);
-  s.tx(() => {
-    for (const [key, cursor] of Object.entries(legacy)) {
-      if (cursors[key]) continue;
-      s.put(
-        CURSOR_KIND,
-        { validity: cursor[0], watermark: cursor[1] },
-        key,
-      );
-      cursors[key] = cursor;
-    }
-    const prefs = { ...s.prefs() };
-    delete prefs[LEGACY_CURSOR_KEY];
-    s.patch("preferences", { values: prefs });
-  });
   return cursors;
 }
 
@@ -291,42 +254,51 @@ export function writeEmailCursor(
   s.put(CURSOR_KIND, { validity: cursor[0], watermark: cursor[1] }, key);
 }
 
-export function writeEmailCursors(
-  s: Store,
-  cursors: Record<string, [number, number]>,
-) {
-  s.tx(() => {
-    for (const row of s.all(CURSOR_KIND)) {
-      if (!cursors[row.id]) s.del(row.id);
-    }
-    for (const [key, cursor] of Object.entries(cursors))
-      writeEmailCursor(s, key, cursor);
-    const prefs = { ...s.prefs() };
-    if (LEGACY_CURSOR_KEY in prefs) {
-      delete prefs[LEGACY_CURSOR_KEY];
-      s.patch("preferences", { values: prefs });
-    }
-  });
+/**
+ * Resolve either a configured folder key (`mail:...`) or any explicit IMAP folder name.
+ * Encodes folder name inside handles when outside configured folders so non-polled folders work too.
+ */
+export function resolveMailboxFolder(cfg: EmailConfig, folderOrId?: string) {
+  if (!folderOrId?.trim()) return cfg.folders[0];
+  const value = folderOrId.trim();
+  ensure(!/[\r\n\x00]/.test(value), "Enter a valid folder name", 400);
+  const byId = cfg.folders.find(
+    (f) => folderKey(cfg.imapHost, cfg.username, f) === value,
+  );
+  if (byId) return byId;
+  if (value.startsWith("mail:")) {
+    ensure(false, "Choose an available folder from email_list_folders", 400);
+  }
+  return value.toUpperCase() === "INBOX" ? "INBOX" : value;
 }
 
-export function resolveConfiguredFolder(cfg: EmailConfig, folderOrId?: string) {
-  if (!folderOrId) return cfg.folders[0];
-  const direct = cfg.folders.find((f) => f === folderOrId);
-  if (direct) return direct;
-  const byId = cfg.folders.find(
-    (f) => folderKey(cfg.imapHost, cfg.username, f) === folderOrId,
-  );
-  ensure(byId, "Choose a configured folder from email_list_folders", 400);
-  return byId;
+export function formatMessageHandle(
+  cfg: EmailConfig,
+  folder: string,
+  validity: number,
+  uid: number,
+) {
+  const configured = cfg.folders.includes(folder);
+  const prefix = configured
+    ? folderKey(cfg.imapHost, cfg.username, folder)
+    : `folder:${Buffer.from(folder, "utf8").toString("base64url")}`;
+  return `${prefix}:${validity}:${uid}`;
 }
 
 export function parseMessageHandle(cfg: EmailConfig, handle: string) {
   const match = /^(.+):([1-9][0-9]{0,9}):([1-9][0-9]{0,9})$/.exec(handle);
   ensure(match, "Use a message ID from email_search", 400);
-  const [, key, validityStr, uidStr] = match;
-  const folder = resolveConfiguredFolder(cfg, key);
+  const [, prefix, validityStr, uidStr] = match;
+  let folder: string;
+  if (prefix.startsWith("folder:")) {
+    folder = Buffer.from(prefix.slice("folder:".length), "base64url").toString(
+      "utf8",
+    );
+    ensure(folder && !/[\r\n\x00]/.test(folder), "Use a message ID from email_search", 400);
+  } else {
+    folder = resolveMailboxFolder(cfg, prefix);
+  }
   return {
-    key: folderKey(cfg.imapHost, cfg.username, folder),
     folder,
     validity: Number.parseInt(validityStr, 10),
     uid: Number.parseInt(uidStr, 10),

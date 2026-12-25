@@ -1,215 +1,66 @@
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { ignoredFolders } from "../contracts/workspace.ts";
-import { digest, ensure, type Store, uid } from "../storage/index.ts";
-import { canonical, containsPath } from "../workspaces/paths.ts";
+import { join } from "node:path";
+import { ensure, Problem, type Store } from "../storage/index.ts";
 import {
   workspaceRef,
   Workspaces,
   type WorkspaceRef,
 } from "../workspaces/index.ts";
 import { credentialPath } from "./paths.ts";
-import { SNAPSHOT_LIMITS } from "../host/limits.ts";
+import {
+  captureTree,
+  diffTrees,
+  EMPTY_TREE,
+  ensureShadowRepo,
+  excludedPath,
+  gitAvailable,
+  hashDiskFile,
+  lsTreeSingle,
+  writeFileVersion,
+  type Change,
+  type Version,
+} from "./shadowGit.ts";
 import type { Item } from "../contracts/index.ts";
 
-type Version = { hash: string; mode: number; data: string };
-type Change = { path: string; before?: Version; after?: string };
-const ignored: Record<string, true> = Object.fromEntries(
-  ignoredFolders.map((folder) => [folder, true]),
-);
+export { gitAvailable } from "./shadowGit.ts";
 
-function excluded(path: string) {
-  return path.split(/[\\/]/).some((part) => ignored[part]);
-}
+export type FileRestoreStep = {
+  gitDir: string;
+  root: string;
+  path: string;
+  current?: Version;
+  value?: Version;
+};
 
-function snapshotPath(root: string, path: string) {
-  const file = join(root, path);
-  ensure(
-    path &&
-      relative(root, file) === path &&
-      containsPath(root, file) &&
-      canonical(file) === file,
-    "Check the file path",
-    409,
-  );
-  return file;
-}
+export type PreparedRewind = {
+  rows: Item[];
+  steps: FileRestoreStep[];
+};
 
-type ReadResult = Version | { skip: string };
-
-// Ignored folders and credential paths are excluded from capture and restore.
-// In strict mode (restore/rewind), file type, link and size failures throw with path details.
-// In non-strict mode (capture for tracking), violations return a skip warning so writes proceed.
-function inspectFile(
-  root: string,
-  path: string,
-  strict: true,
-): Version | undefined;
-function inspectFile(
-  root: string,
-  path: string,
-  strict: false,
-): ReadResult | undefined;
-function inspectFile(
-  root: string,
-  path: string,
-  strict: boolean,
-): ReadResult | undefined {
-  const file = snapshotPath(root, path);
-  const info = lstatSync(file, { throwIfNoEntry: false });
-  if (!info) return;
-  if (!info.isFile() || info.nlink !== 1) {
-    const message = strict
-      ? `Cannot snapshot ${path}: only regular files without hard links are supported`
-      : `Skipped ${path}: only regular files without hard links can be snapshotted`;
-    if (strict) ensure(false, message, 409);
-    return { skip: message };
-  }
-  if (info.size > SNAPSHOT_LIMITS.fileBytes) {
-    const message = strict
-      ? `Cannot snapshot ${path}: file size (${info.size} bytes) exceeds the ${SNAPSHOT_LIMITS.fileBytes}-byte snapshot limit`
-      : `Skipped ${path} (${info.size} bytes): exceeds ${SNAPSHOT_LIMITS.fileBytes}-byte snapshot limit`;
-    if (strict) ensure(false, message, 409);
-    return { skip: message };
-  }
-  const data = readFileSync(file);
-  return {
-    mode: info.mode & 0o777,
-    hash: digest([info.mode & 0o777, digest(data)]),
-    data: data.toString("base64"),
-  };
-}
-
-function readFile(root: string, path: string) {
-  return inspectFile(root, path, true);
-}
-
-function boundOwners(s: Store, namespace?: string) {
-  return s
-    .all("project")
-    .filter(
-      (project) =>
-        project.binding &&
-        project.directory &&
-        (project.namespace ?? undefined) === namespace,
-    )
-    .sort((left, right) => String(right.directory).length - String(left.directory).length);
-}
-
-function capture(
-  s: Store,
-  workspace: WorkspaceRef,
-  only?: string,
-  { strict = false }: { strict?: boolean } = {},
-): { files: Map<string, Version>; skipped: string[] } {
-  const root = workspace.root;
-  const versions = new Map<string, Version>();
-  const skipped: string[] = [];
-  const owners = boundOwners(s, workspace.namespace);
-  const owner = (path: string) => owners.find((project) => containsPath(String(project.directory), path));
-  let size = 0;
-  let limitReached = false;
-  function visit(path: string) {
-    if (limitReached || credentialPath(path)) return;
-    const version = strict
-      ? inspectFile(root, path, true)
-      : inspectFile(root, path, false);
-    if (!version) return;
-    if ("skip" in version) {
-      skipped.push(version.skip);
-      return;
-    }
-    if (
-      size + version.data.length > SNAPSHOT_LIMITS.totalBase64Bytes ||
-      versions.size >= SNAPSHOT_LIMITS.files
-    ) {
-      const message = `Directory exceeds the snapshot limit (${SNAPSHOT_LIMITS.files} files, ${SNAPSHOT_LIMITS.totalBase64Bytes} bytes); narrow the project scope`;
-      if (strict) ensure(false, message, 413);
-      if (!limitReached) skipped.push(message);
-      limitReached = true;
-      return;
-    }
-    size += version.data.length;
-    versions.set(path, version);
-  }
-  function walk(dir: string) {
-    if (limitReached) return;
-    for (const file of readdirSync(dir, { withFileTypes: true })) {
-      if (limitReached) return;
-      if (ignored[file.name] || credentialPath(file.name)) continue;
-      const path = join(dir, file.name);
-      if (file.isDirectory()) {
-        if (owner(path)?.directory !== path) walk(path);
-      } else if (file.isFile()) visit(relative(root, path));
-    }
-  }
-  if (only) visit(only);
-  else walk(root);
-  return { files: versions, skipped };
-}
-
-function diff(before: Map<string, Version>, after: Map<string, Version>) {
-  const changes: Change[] = [];
-  for (const path of new Set([...before.keys(), ...after.keys()])) {
-    const prev = before.get(path);
-    const next = after.get(path);
-    if (prev?.hash !== next?.hash || prev?.mode !== next?.mode)
-      changes.push({ path, before: prev, after: next?.hash });
-  }
-  return changes;
-}
-
-function writeFileVersion(root: string, path: string, value?: Version) {
-  const file = snapshotPath(root, path);
-  if (!value) {
-    rmSync(file, { force: true });
-    return;
-  }
-  mkdirSync(dirname(file), { recursive: true });
-  const temp = file + "." + uid("restore");
-  try {
-    writeFileSync(temp, Buffer.from(value.data, "base64"), {
-      mode: value.mode,
-      flag: "wx",
-    });
-    renameSync(temp, file);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-}
-
-function apply(s: Store, rows: Item[]) {
-  const pending = new Map<
-    string,
-    { root: string; path: string; current?: Version; value?: Version }
-  >();
+async function planRestore(s: Store, rows: Item[]): Promise<FileRestoreStep[]> {
+  const pending = new Map<string, FileRestoreStep>();
   const workspaces = new Workspaces(s);
   for (const row of rows) {
     const changes = (row.changes as Change[]).filter(
-      ({ path }) => !excluded(path) && !credentialPath(path),
+      ({ path }) => !excludedPath(path) && !credentialPath(path),
     );
     if (!changes.length) continue;
     const grant = row.grant as WorkspaceRef;
     const workspace = workspaces.require(grant.id);
     workspaces.verify(workspace);
+    const gitDir = await ensureShadowRepo(s, workspace);
     for (const { path, before, after } of changes) {
       const file = join(workspace.root, path);
       const entry = pending.get(file);
-      const current = entry ? entry.value : readFile(workspace.root, path);
+      const current = entry
+        ? entry.value
+        : await hashDiskFile(gitDir, workspace.root, path, true);
       ensure(
         current?.hash === after,
         `The file was modified by another operation; check ${path} first`,
         409,
       );
       pending.set(file, {
+        gitDir,
         root: workspace.root,
         path,
         current: entry ? entry.current : current,
@@ -217,18 +68,31 @@ function apply(s: Store, rows: Item[]) {
       });
     }
   }
-  const changed = [];
+  return [...pending.values()];
+}
+
+export async function applyRestoreSteps(
+  steps: FileRestoreStep[],
+): Promise<FileRestoreStep[]> {
+  const changed: FileRestoreStep[] = [];
   try {
-    for (const step of pending.values()) {
-      writeFileVersion(step.root, step.path, step.value);
+    for (const step of steps) {
+      await writeFileVersion(step.gitDir, step.root, step.path, step.value);
       changed.push(step);
     }
+    return changed;
   } catch (error) {
-    for (const step of changed.reverse())
-      writeFileVersion(step.root, step.path, step.current);
+    await rollbackRestoreSteps(changed);
     throw error;
   }
-  return changed.length;
+}
+
+export async function rollbackRestoreSteps(
+  changed: FileRestoreStep[],
+): Promise<void> {
+  for (const step of [...changed].reverse()) {
+    await writeFileVersion(step.gitDir, step.root, step.path, step.current);
+  }
 }
 
 export function snapshotList(s: Store) {
@@ -243,7 +107,10 @@ export function snapshotList(s: Store) {
     )
     .all();
   return rows.map((value) => {
-    const row = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+    const row =
+      value && typeof value === "object"
+        ? (value as Record<string, unknown>)
+        : {};
     return {
       id: String(row.id),
       projectId: String(row.projectId),
@@ -253,72 +120,109 @@ export function snapshotList(s: Store) {
   });
 }
 
-export function checkpoint(s: Store, conversationId: string, project: Item) {
+export async function checkpoint(
+  s: Store,
+  conversationId: string,
+  project: Item,
+) {
+  if (!(await gitAvailable()))
+    throw new Problem(
+      "Git is required for workspace snapshots; install git to enable checkpoints",
+      501,
+    );
   const workspaceRow = s.get(String(project.workspaceId ?? ""));
   ensure(workspaceRow?.kind === "workspace", "Select a connected local project");
   const grant = workspaceRef(workspaceRow);
   ensure(!grant.ssh, "Select a connected local directory");
   new Workspaces(s).verify(grant);
-  const files = [...capture(s, grant, undefined, { strict: true }).files];
+  const tree = await captureTree(s, grant);
   return s.put("snapshot", {
     conversationId,
     projectId: project.id,
     workspaceId: grant.id,
     grant,
-    files,
+    tree,
     title: project.title,
   });
 }
 
-export function restore(s: Store, row: Item) {
+export async function restore(s: Store, row: Item) {
+  if (!(await gitAvailable()))
+    throw new Problem(
+      "Git is required for workspace snapshots; install git to enable restore",
+      501,
+    );
   const project = row.projectId ? s.get(String(row.projectId)) : undefined;
   ensure(
     project?.binding && project.binding === row.grant?.binding,
     "Snapshot authorization changed; confirm the project directory again",
     403,
   );
-  const workspace = new Workspaces(s).require(String(row.workspaceId ?? row.grant?.id));
+  const workspace = new Workspaces(s).require(
+    String(row.workspaceId ?? row.grant?.id),
+  );
   ensure(!workspace.ssh, "Select a connected local directory");
   new Workspaces(s).verify(workspace);
-  const current = capture(s, workspace, undefined, { strict: true }).files;
-  const changes = diff(new Map(row.files), current);
-  const backup = s.put("snapshot", {
-    conversationId: row.conversationId,
-    projectId: row.projectId,
-    workspaceId: workspace.id,
-    grant: workspace,
-    files: [...current],
-    title: row.title,
-  });
-  const count = apply(s, [{ ...row, changes }]);
-  return { count, backup: backup.id };
+  const gitDir = await ensureShadowRepo(s, workspace);
+  const currentTree = await captureTree(s, workspace);
+  const targetTree = String(row.tree || EMPTY_TREE);
+  const changes = await diffTrees(gitDir, targetTree, currentTree);
+  const steps = await planRestore(s, [{ ...row, changes }]);
+  const changed = await applyRestoreSteps(steps);
+  try {
+    const backup = s.put("snapshot", {
+      conversationId: row.conversationId,
+      projectId: row.projectId,
+      workspaceId: workspace.id,
+      grant: workspace,
+      tree: currentTree,
+      title: row.title,
+    });
+    return { count: changed.length, backup: backup.id };
+  } catch (error) {
+    await rollbackRestoreSteps(changed);
+    throw error;
+  }
 }
 
 type Observation = {
   scope: string;
+  gitDir: string;
   path?: string;
-  files: Map<string, Version>;
+  tree?: string;
+  overrides: Map<string, Version | undefined>;
 };
 const active = new WeakMap<Store, Set<Observation>>();
 
-function synchronize(target: Observation, source: Observation) {
-  if (target.scope !== source.scope) return;
-  if (target.path && source.path && target.path !== source.path) return;
-  const path = target.path ?? source.path;
-  if (!path) {
-    target.files = source.files;
-    return;
-  }
-  const version = source.files.get(path);
-  if (version) target.files.set(path, version);
-  else target.files.delete(path);
+async function versionAt(
+  observation: Observation,
+  path: string,
+): Promise<Version | undefined> {
+  if (observation.overrides.has(path)) return observation.overrides.get(path);
+  return observation.tree
+    ? lsTreeSingle(observation.gitDir, observation.tree, path)
+    : undefined;
 }
 
-type Finish = (completed?: boolean) => void;
-export type Track = (
-  path?: string,
-  onWarning?: (warnings: string[]) => void,
-) => Finish | undefined;
+async function synchronize(target: Observation, source: Observation) {
+  if (target.scope !== source.scope) return;
+  if (target.path && source.path && target.path !== source.path) return;
+  if (!target.path && !source.path) {
+    target.tree = source.tree;
+    target.overrides = new Map(source.overrides);
+    return;
+  }
+  if (!target.path && source.path) {
+    target.overrides.set(source.path, source.overrides.get(source.path));
+    return;
+  }
+  if (target.path && !source.path) {
+    target.overrides.set(target.path, await versionAt(source, target.path));
+  }
+}
+
+export type Finish = (completed?: boolean) => Promise<void>;
+export type Track = (path?: string) => Promise<Finish | undefined>;
 
 export function fileTracker(
   s: Store,
@@ -326,6 +230,7 @@ export function fileTracker(
   source: string | undefined,
   grant: WorkspaceRef,
 ): Track {
+  if (!source || grant.ssh) return async () => undefined;
   const scope = JSON.stringify([
     conversationId,
     source,
@@ -336,35 +241,75 @@ export function fileTracker(
   ]);
   const running = active.get(s) ?? new Set<Observation>();
   active.set(s, running);
-  if (!source || grant.ssh) return () => undefined;
-  return (path, onWarning) => {
-    if (path && (excluded(path) || credentialPath(path))) return;
-    const reported = new Set<string>();
-    const emitWarnings = (warnings: string[]) => {
-      if (!onWarning || !warnings.length) return;
-      const fresh = warnings.filter((warning) => !reported.has(warning));
-      if (!fresh.length) return;
-      for (const warning of fresh) reported.add(warning);
-      onWarning(fresh);
+  return async (path) => {
+    if (!(await gitAvailable())) return undefined;
+    if (path && (excludedPath(path) || credentialPath(path))) return undefined;
+    const gitDir = await ensureShadowRepo(s, grant);
+    const observation: Observation = {
+      scope,
+      gitDir,
+      path,
+      overrides: new Map(),
     };
-    const observation: Observation = { scope, path, files: new Map() };
     const covered = [...running].some(
-      (other) =>
-        other.scope === scope && (!other.path || other.path === path),
+      (other) => other.scope === scope && (!other.path || other.path === path),
     );
     if (!covered) {
-      const captured = capture(s, grant, path, { strict: false });
-      observation.files = captured.files;
-      emitWarnings(captured.skipped);
+      if (path) {
+        observation.overrides.set(
+          path,
+          await hashDiskFile(gitDir, grant.root, path, true),
+        );
+      } else {
+        observation.tree = await captureTree(s, grant);
+      }
     }
-    for (const other of running) synchronize(observation, other);
+    for (const other of running) await synchronize(observation, other);
     running.add(observation);
-    return (completed = true) => {
+    return async (completed = true) => {
       if (!running.delete(observation) || !completed) return;
-      const captured = capture(s, grant, path, { strict: false });
-      emitWarnings(captured.skipped);
-      const files = captured.files;
-      const changes = diff(observation.files, files);
+      let changes: Change[];
+      let afterSource: Observation;
+      if (path) {
+        const after = await hashDiskFile(gitDir, grant.root, path, true);
+        const before = observation.overrides.get(path);
+        changes =
+          before?.hash !== after?.hash
+            ? [{ path, before, after: after?.hash }]
+            : [];
+        afterSource = {
+          scope,
+          gitDir,
+          path,
+          overrides: new Map([[path, after]]),
+        };
+      } else {
+        const afterTree = await captureTree(s, grant);
+        const byPath = new Map(
+          (await diffTrees(gitDir, observation.tree ?? EMPTY_TREE, afterTree)).map(
+            (change) => [change.path, change],
+          ),
+        );
+        for (const [overridePath, before] of observation.overrides) {
+          if (excludedPath(overridePath) || credentialPath(overridePath))
+            continue;
+          const after = await lsTreeSingle(gitDir, afterTree, overridePath);
+          if (before?.hash === after?.hash) byPath.delete(overridePath);
+          else
+            byPath.set(overridePath, {
+              path: overridePath,
+              before,
+              after: after?.hash,
+            });
+        }
+        changes = [...byPath.values()];
+        afterSource = {
+          scope,
+          gitDir,
+          tree: afterTree,
+          overrides: new Map(),
+        };
+      }
       if (changes.length)
         s.put("fileChange", {
           conversationId,
@@ -373,20 +318,40 @@ export function fileTracker(
           changes,
           order: s.cursor() + 1,
         });
-      for (const other of running) synchronize(other, { scope, path, files });
+      for (const other of running) await synchronize(other, afterSource);
     };
   };
 }
 
-export function rewindFiles(
+export async function prepareRewind(
   s: Store,
   conversationId: string,
   removed: Set<string>,
-) {
+): Promise<PreparedRewind> {
+  if (!(await gitAvailable())) return { rows: [], steps: [] };
   const rows = s
     .all("fileChange", conversationId)
     .filter((row) => removed.has(row.source))
     .sort((left, right) => right.order - left.order);
-  apply(s, rows);
-  for (const row of rows) s.del(row.id);
+  if (!rows.length) return { rows: [], steps: [] };
+  const steps = await planRestore(s, rows);
+  return { rows, steps };
+}
+
+export async function rewindFiles(
+  s: Store,
+  conversationId: string,
+  removed: Set<string>,
+): Promise<void> {
+  const { rows, steps } = await prepareRewind(s, conversationId, removed);
+  if (!rows.length) return;
+  const changed = await applyRestoreSteps(steps);
+  try {
+    s.tx(() => {
+      for (const row of rows) s.del(row.id);
+    });
+  } catch (error) {
+    await rollbackRestoreSteps(changed);
+    throw error;
+  }
 }

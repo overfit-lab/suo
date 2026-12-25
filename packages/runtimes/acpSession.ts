@@ -58,6 +58,7 @@ interface TurnHooks {
 
 export class AcpSession {
   readonly key?: string;
+  readonly backend: string;
   readonly fingerprint: string;
   readonly token = uid("bridge") + uid("scope");
   readonly cwd: string;
@@ -84,6 +85,7 @@ export class AcpSession {
   ) {
     this.runtime = runtime;
     this.key = opts.persistentKey;
+    this.backend = opts.backend;
     this.fingerprint = fingerprint;
     this.cwd = opts.cwd;
     this.cleanupCwd = opts.cleanupCwd;
@@ -156,12 +158,13 @@ export class AcpSession {
         const title =
           params.toolCall.title || "External agent requests permission";
         const rawName = title.trim();
-        const stripped = rawName
-          .replace(/^mcp__suo__/i, "")
-          .replace(/^suo_/i, "");
+        const suoMatch = /^(?:mcp__suo__|suo_)([a-z0-9_]+)$/i.exec(rawName);
+        const toolKind = params.toolCall.kind ?? undefined;
         const isSuoTool =
-          (rawName.startsWith("suo_") || /^mcp__suo__/i.test(rawName)) &&
-          turn.suoTools.has(stripped);
+          !!suoMatch &&
+          turn.suoTools.has(suoMatch[1]) &&
+          toolKind !== "execute" &&
+          toolKind !== "delete";
         if (isSuoTool)
           return {
             outcome: {
@@ -173,7 +176,7 @@ export class AcpSession {
           !turn.remote &&
           (await turn.permission({
             title,
-            kind: params.toolCall.kind ?? undefined,
+            kind: toolKind,
             rawInput: params.toolCall.rawInput,
             isSuoTool: false,
           }));
@@ -422,7 +425,6 @@ export class AcpSession {
         turn.output.text,
         "Agent returned no reply; check authentication and the runtime environment",
       );
-      if (this.key) this.armIdle();
       return turn.output.text;
     } catch (error) {
       if (opts.signal.aborted || !this.alive) this.close();
@@ -431,6 +433,7 @@ export class AcpSession {
       clearCancelTimer();
       opts.signal.removeEventListener("abort", onAbort);
       if (this.active === turn) this.active = undefined;
+      if (this.key && this.alive) this.armIdle();
     }
   }
 

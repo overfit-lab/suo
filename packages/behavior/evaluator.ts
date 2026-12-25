@@ -153,8 +153,6 @@ const entryFields = new Set([
   "rule",
   "builtin",
   "requires",
-  "rulesWhen",
-  "sharedRulesWhen",
 ]);
 const builtinSkillFields = new Set(["agent", "model", "effort"]);
 
@@ -219,17 +217,6 @@ function validateEntryFields(node: Node) {
       "请选择有效的运行阶段",
     );
   if (node.requires !== undefined) validateGuard(node.requires);
-  for (const guards of [node.rulesWhen, node.sharedRulesWhen])
-    if (guards !== undefined) {
-      ensure(
-        guards && typeof guards === "object" && !Array.isArray(guards),
-        "规则条件无效",
-      );
-      for (const [key, guard] of Object.entries(guards)) {
-        ensure(isTriggerPhase(key), "规则条件阶段无效");
-        validateGuard(guard as Guard);
-      }
-    }
 }
 
 export function validateTree(

@@ -5,7 +5,7 @@ import { learningCapabilities } from "../contracts/policies.ts";
 import { decide, type evaluation } from "./program.ts";
 import { assignLeafIds, TreeActivity } from "./activity.ts";
 import { ensure, Store, uid } from "../storage/index.ts";
-import { recordRevision, recordRule } from "./versions.ts";
+import { recordRule, recordRuleDeletion } from "./versions.ts";
 import type { Item } from "../contracts/index.ts";
 import {
   ruleSchema,
@@ -149,7 +149,7 @@ export class Tree {
       }
       this.activity.clear(rule.id);
       this.store.del(rule.id);
-      recordRevision(this.store.home, rule.id, null);
+      recordRuleDeletion(this.store, rule.id);
       return { id: rule.id, title: rule.title };
     });
   }
@@ -204,32 +204,34 @@ export class Tree {
       hits: 0,
       lastHit: null,
     };
-    const commit = recordRule(this.store, ruleId, {
-      title,
-      version,
-      enabled,
-      spec,
-      ...metadata,
-    });
-    this.store.put("ruleVersion", {
-      ruleId,
-      version,
-      spec,
-      commit,
-      title,
-    });
-    return this.store.put(
-      "rule",
-      {
+    return this.store.tx(() => {
+      const commit = recordRule(this.store, ruleId, {
         title,
-        spec,
         version,
-        commit,
         enabled,
+        spec,
         ...metadata,
-      },
-      ruleId,
-    );
+      });
+      this.store.put("ruleVersion", {
+        ruleId,
+        version,
+        spec,
+        commit,
+        title,
+      });
+      return this.store.put(
+        "rule",
+        {
+          title,
+          spec,
+          version,
+          commit,
+          enabled,
+          ...metadata,
+        },
+        ruleId,
+      );
+    });
   }
   learn(
     conversationId: string,

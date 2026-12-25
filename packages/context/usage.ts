@@ -167,16 +167,25 @@ export function contextUsage(
       ? Math.min(1, used / window)
       : null;
 
-  let cacheRead = 0;
-  let cacheTotal = 0;
-  for (const row of s.all("usage", conversationId)) {
-    if (!row.reported || row.lane === "background") continue;
-    const input = Number(row.input) || 0;
-    const read = Number(row.cacheRead) || 0;
-    const write = Number(row.cacheWrite) || 0;
-    cacheRead += read;
-    cacheTotal += input + read + write;
-  }
+  const agg = s.db
+    .prepare(
+      `SELECT
+        coalesce(sum(cast(json_extract(payload,'$.cacheRead') AS INTEGER)), 0) AS cacheRead,
+        coalesce(sum(
+          cast(json_extract(payload,'$.input') AS INTEGER) +
+          cast(json_extract(payload,'$.cacheRead') AS INTEGER) +
+          cast(json_extract(payload,'$.cacheWrite') AS INTEGER)
+        ), 0) AS cacheTotal
+       FROM items
+       WHERE kind='usage' AND conversation=?
+         AND coalesce(json_extract(payload,'$.reported'), 0) != 0
+         AND coalesce(json_extract(payload,'$.lane'), '') != 'background'`,
+    )
+    .get(conversationId) as
+    | { cacheRead?: number; cacheTotal?: number }
+    | undefined;
+  const cacheRead = Number(agg?.cacheRead ?? 0);
+  const cacheTotal = Number(agg?.cacheTotal ?? 0);
   const cacheHitRate =
     cacheTotal > 0 ? Math.min(1, cacheRead / cacheTotal) : null;
   return {

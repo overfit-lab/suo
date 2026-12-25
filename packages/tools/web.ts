@@ -3,6 +3,7 @@ import { textPage, resultLimit } from "./pages.ts";
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { parseHTML } from "linkedom";
 import { htmlToMarkdown } from "./webMarkdown.ts";
@@ -178,9 +179,8 @@ export function publicUrl(raw: string) {
     ["https:", "http:"].includes(url.protocol) &&
       !url.username &&
       !url.password &&
-      !url.port &&
       url.href.length <= 4096,
-    "Only public HTTP(S) URLs on standard ports are allowed",
+    "Only public HTTP(S) URLs without embedded credentials are allowed",
     403,
   );
   return url;
@@ -189,19 +189,25 @@ export function publicUrl(raw: string) {
 export async function requestPage(
   url: URL,
   signal: AbortSignal,
-  options: { method?: string; headers?: Record<string, string> } = {},
+  options: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: Buffer | string;
+    allowPrivate?: boolean;
+  } = {},
 ) {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = await lookup(host, { all: true, verbatim: false });
   ensure(
     addresses.length &&
-      addresses.every((row) => {
-        const ip = ipaddr.parse(row.address);
-        return (
-          ip.range() === "unicast" &&
-          (ip.kind() === "ipv4" || (ip.toByteArray()[0] & 224) === 32)
-        );
-      }),
+      (options.allowPrivate ||
+        addresses.every((row) => {
+          const ip = ipaddr.parse(row.address);
+          return (
+            ip.range() === "unicast" &&
+            (ip.kind() === "ipv4" || (ip.toByteArray()[0] & 224) === 32)
+          );
+        })),
     "Local, private and reserved addresses are not allowed",
     403,
   );
@@ -220,18 +226,30 @@ export async function requestPage(
           method: options.method ?? "GET",
           headers: {
             "user-agent": "Suo/1.0",
+            "accept-encoding": "gzip, deflate, br",
             ...options.headers,
-            "accept-encoding": "identity",
             host: url.host,
           },
         },
         resolve,
       );
       req.once("error", reject);
-      req.end();
+      if (options.body) req.end(options.body);
+      else req.end();
     },
   );
-  const body = await collect(response);
+  const encoding = String(response.headers["content-encoding"] ?? "")
+    .toLowerCase()
+    .trim();
+  const stream =
+    encoding === "gzip"
+      ? response.pipe(createGunzip())
+      : encoding === "br"
+        ? response.pipe(createBrotliDecompress())
+        : encoding === "deflate"
+          ? response.pipe(createInflate())
+          : response;
+  const body = await collect(stream);
   return { status: response.statusCode!, headers: response.headers, body };
 }
 export async function webFetch(
@@ -256,7 +274,13 @@ export async function webFetch(
       "Only text web pages are supported",
     );
     const charset = type.match(/charset=["']?([\w.-]+)/i)?.[1] ?? "utf-8";
-    let text = new TextDecoder(charset).decode(body);
+    let decoder: TextDecoder;
+    try {
+      decoder = new TextDecoder(charset);
+    } catch {
+      decoder = new TextDecoder("utf-8");
+    }
+    let text = decoder.decode(body);
     let title = "";
     const links = [];
     if (type.includes("html")) {

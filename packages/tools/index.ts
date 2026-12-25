@@ -339,7 +339,7 @@ export function registry(
     run.capability.workspace !== "none" &&
     (pi || !!run.workspace.ssh)
   )
-    workspaceAccessTools(work, run, expose);
+    workspaceAccessTools(work, run, expose, signal);
 
   const web = webPolicy(s.prefs(), backend, run.capability.web);
   if (run.capability.web) {

@@ -186,6 +186,7 @@ export const factSpecs: Readonly<Record<string, FactSpec>> = {
     group: "conversation",
     optionSource: "project",
   },
+  now: { path: "now", label: "当前时间戳", kind: "number", group: "runtime" },
   hour: { path: "hour", label: "当前小时", kind: "number", group: "runtime" },
   minute: { path: "minute", label: "当前分钟", kind: "number", group: "runtime" },
   weekday: {
@@ -379,13 +380,15 @@ export function factSpec(path: string): FactSpec | undefined {
 const limitPaths = new Set(
   Object.keys(thresholdFields).map((key) => `limits.${key}`),
 );
-const resultName = /^[a-zA-Z][\w]{0,63}$/;
+const resultPath = /^results\.[a-zA-Z][\w]{0,63}(?:\.[a-zA-Z0-9_-]{1,64})*$/;
+const eventFieldPath = /^event\.[a-zA-Z][\w.-]{0,63}$/;
 
 export function isKnownFactPath(path: string): boolean {
   return (
     Object.hasOwn(factSpecs, path) ||
     limitPaths.has(path) ||
-    (path.startsWith("results.") && resultName.test(path.slice(8)))
+    resultPath.test(path) ||
+    eventFieldPath.test(path)
   );
 }
 

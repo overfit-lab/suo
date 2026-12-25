@@ -2,7 +2,7 @@ import type { Item } from "../contracts/index.ts";
 import type { CreateConversationInput } from "../contracts/conversation.ts";
 import { ensure, message, type Store } from "../storage/index.ts";
 import { excerpt } from "../context/excerpt.ts";
-import { timelineEnd, journalLimits } from "../context/timeline.ts";
+import { timelineEnd, timelineVersion, journalLimits } from "../context/timeline.ts";
 
 export function forkPoint(
   store: Store,
@@ -102,4 +102,36 @@ export function forkContext(store: Store, conversation: Item) {
     throughSeq: point.throughSeq,
     text: lines.reverse().join("\n\n"),
   };
+}
+
+/** Fast revision token for a conversation's fork lineage without loading messages. */
+export function forkRevision(store: Store, conversation: Item): string {
+  if (
+    !conversation.parentId ||
+    !conversation.forkPoint ||
+    conversation.contextAfter
+  )
+    return "";
+  const parts: string[] = [];
+  const visited = new Set<string>();
+  let child: Item | undefined = conversation;
+  while (child?.forkPoint && child.parentId && !visited.has(child.id)) {
+    visited.add(child.id);
+    const { throughSeq, messageIds, position, after } = child.forkPoint;
+    const source: Item | undefined = store.get(child.parentId);
+    if (
+      !source ||
+      source.projectId !== conversation.projectId ||
+      source.visibility !== conversation.visibility
+    ) {
+      parts.push("missing");
+      break;
+    }
+    parts.push(
+      `${source.id}:${position}:${after}:${throughSeq ?? ""}:${messageIds?.join(",") ?? ""}:${timelineVersion(store, source.id)}`,
+    );
+    if (messageIds || after) break;
+    child = source;
+  }
+  return parts.join("|");
 }

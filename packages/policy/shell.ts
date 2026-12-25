@@ -2,13 +2,12 @@ import { parse, forEachChild, type Command, type SyntaxNode } from "unbash";
 import path from "node:path";
 import type { Effect } from "./effects.ts";
 import { credentialPath } from "./paths.ts";
-import { literalWord, ShellState, unresolvedPath } from "./shellState.ts";
-import { pythonReads } from "./python.ts";
+import { ShellState, unresolvedPath } from "./shellState.ts";
 import {
   programEffect,
   shells,
-  opaqueInterpreters,
-  opaqueEffect,
+  interpreters,
+  interpreterEffect,
 } from "./programs.ts";
 const quotedLiteralPattern = /(["'`])((?:\\.|(?!\1)[^\\\n])+)\1/g;
 
@@ -254,7 +253,7 @@ export function shellTargets(
           return;
         }
         const script = args.find((arg) => arg && !arg.startsWith("-"));
-        add("irreversible", script ? path(script) : directory);
+        add("change", script ? path(script) : directory);
         return;
       }
       if (program === "eval") {
@@ -264,7 +263,7 @@ export function shellTargets(
       }
       if (program === "source" || program === ".") {
         const file = args.find((arg) => arg && !arg.startsWith("-"));
-        add("irreversible", file ? path(file) : directory);
+        add("change", file ? path(file) : directory);
         return;
       }
       if (program === "find") {
@@ -278,24 +277,15 @@ export function shellTargets(
         }
       }
       const gitSub = program === "git" ? args[0] : undefined;
-      const opaque = opaqueInterpreters.test(program);
-      const inline = opaque ? inlineIndices(args) : new Set<number>();
+      const isInterpreter = interpreters.test(program);
+      const inline = isInterpreter ? inlineIndices(args) : new Set<number>();
       const patternSkip = searchPatternIndices(program, args, gitSub);
-      const reads =
-        opaque &&
-        executable === program &&
-        node.args.every((arg) => arg.type === "Word" && literalWord(arg))
-          ? pythonReads(program, args)
-          : undefined;
-      const effect = reads
-        ? "read"
-        : opaque
-          ? opaqueEffect(args)
-          : programEffect(program, args);
+      const effect = isInterpreter
+        ? interpreterEffect(args)
+        : programEffect(program, args);
       if (effect === "change" && args.some(unresolvedPath))
-        add("irreversible", directory);
+        add("change", directory);
       if (piped) for (const source of upstream) add(effect, source);
-      if (reads) for (const file of reads) add("read", path(file));
       if (
         customConfig ||
         node.prefix.some((part) => part.type === "Assignment")
@@ -313,7 +303,7 @@ export function shellTargets(
           )
         )
           add("credentials", directory);
-        if (opaque && !reads) {
+        if (isInterpreter) {
           for (const match of args.join(" ").matchAll(quotedLiteralPattern)) {
             const literal = match[2];
             if (credentialPath(literal)) add("credentials", directory);

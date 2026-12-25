@@ -21,19 +21,20 @@ export async function locate(
   path: string,
   create = false,
 ) {
-  const parts = host.kind === "local" ? checkLocalRelative(path) : checkRelative(path);
+  const parts =
+    host.kind === "local" ? checkLocalRelative(path) : checkRelative(path);
   let current = "";
   for (const part of parts) {
     current = current ? current + "/" + part : part;
     const stat = await host.lstat(root, current);
     if (!stat.exists && create) break;
     ensure(
-      stat.exists &&
-        !stat.symlink &&
-        (stat.directory || (stat.file && stat.nlink === 1)),
+      stat.exists && (stat.directory || stat.file),
       "Path does not exist or its type is not allowed",
       403,
     );
   }
-  return host.kind === "local" ? join(root, current) : joined(root, current || ".");
+  return host.kind === "local"
+    ? join(root, current)
+    : joined(root, current || ".");
 }

@@ -213,8 +213,14 @@ export function queueDue(s: Store, row: Item, now: number) {
   const at = latestOccurrence(row, now);
   if (at === undefined) return;
   const next = nextOccurrence(row, now);
+  const id = occurrenceId(row, at);
   s.tx(() => {
-    if (row.doneThrough === undefined || at > row.doneThrough)
+    const existing = s.get(id);
+    if (
+      (row.doneThrough === undefined || at > row.doneThrough) &&
+      existing?.status !== "recorded" &&
+      existing?.status !== "delivered"
+    )
       s.put(
         "occurrence",
         {
@@ -226,7 +232,7 @@ export function queueDue(s: Store, row: Item, now: number) {
           note: row.note,
           repeat: row.repeat,
         },
-        occurrenceId(row, at),
+        id,
       );
     s.patch(
       row.id,

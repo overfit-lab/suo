@@ -163,7 +163,7 @@ export class BehaviorRun {
       return frame;
     }
     if (!existing)
-      for (const guard of [node.requires, node.when]) {
+      for (const guard of [node.requires, node.when, node.guard]) {
         if (!guard) continue;
         const match = matches(guard, this.facts);
         if (!match) {
@@ -180,7 +180,7 @@ export class BehaviorRun {
       this.options.observeLeaf?.(path, node, frame.status, !existing);
     if (frame.status === "success" && frame.action?.type === "stop") {
       this.stopAt =
-        frame.action.target === "branch" ? path.split(".")[0] : "root";
+        frame.action.target === "branch" ? this.branchRoot(path) : "root";
       if (frame.action.target !== "branch") this.options.stop?.();
     }
     if (this.stopAt === path) {
@@ -189,6 +189,18 @@ export class BehaviorRun {
     }
     if (frame.status !== "running") clearTimeout(frame.timer);
     return frame;
+  }
+  private branchRoot(path: string): string {
+    let cursor = path;
+    while (true) {
+      const frame = this.frames.get(cursor);
+      if (frame?.node.rule) return cursor;
+      const parent = this.parents.get(cursor);
+      if (!parent) return cursor;
+      const parentFrame = this.frames.get(parent);
+      if (parentFrame?.node.mount) return cursor;
+      cursor = parent;
+    }
   }
   private advance(frame: Frame): Status {
     const { node, path } = frame;

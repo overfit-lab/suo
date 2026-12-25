@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { ensure, type Store } from "../storage/index.ts";
-import { allowance, canQueueWake } from "../core/budget.ts";
+import { allowance } from "../core/budget.ts";
 import { defaultPermission } from "../contracts/permissions.ts";
 import { quietPattern } from "../contracts/settings.ts";
 
@@ -27,6 +27,12 @@ export function blackboard(
   const conversation = s.need(conversationId, "conversation");
   const prefs = s.prefs();
   const local = DateTime.fromMillis(now, { zone: prefs.timezone });
+  const queuedMessages = s.queue();
+  const remaining = allowance(s, "autonomous", now);
+  const queuedWakes = queuedMessages.filter(
+    (message) =>
+      message.source === "automation" || message.source === "delegate",
+  ).length;
   return {
     conversation: {
       id: conversationId,
@@ -45,15 +51,17 @@ export function blackboard(
     projectCanFollow: conversation.projectId
       ? s.get(conversation.projectId)?.proactive === "do"
       : false,
-    canWake: canQueueWake(s, now),
+    canWake: remaining > queuedWakes,
     now,
     busy,
     quiet: quiet(s, now),
     timezone: prefs.timezone,
-    pendingWork: !!(s.queue().length || s.byStatus("task", "queued").length),
+    pendingWork: !!(
+      queuedMessages.length || s.byStatus("task", "queued").length
+    ),
     pendingTasks: s.byStatus("task", "waiting_input", conversationId).length,
     activeIntentions: s.byStatus("intention", "active", conversationId).length,
-    remaining: allowance(s, "autonomous", now),
+    remaining,
     proactive: prefs.proactive || "on",
     lastActivity: conversation.activity,
   };

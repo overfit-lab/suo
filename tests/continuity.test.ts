@@ -163,7 +163,7 @@ test("native tool results survive restart, stay outside public chat, and disappe
   assert.ok(text.includes(file.id));
   assert.doesNotMatch(JSON.stringify(core.s.messages("main")), /private-payload-512/);
   const rows = core.s.messages("main");
-  core.conversations.rewind("main", {
+  await core.conversations.rewind("main", {
     mode: "rewind",
     messageId: rows[0].id,
     lastMessageId: rows.at(-1)!.id,

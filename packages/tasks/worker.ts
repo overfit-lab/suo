@@ -18,7 +18,7 @@ import { checkpointForAgent } from "../context/agentView.ts";
 import { Budget } from "../core/budget.ts";
 import { registry } from "../tools/index.ts";
 import { turnWorkspace } from "../tools/guidance.ts";
-import { Subagents } from "../execution/subagents.ts";
+import { Subagents, type FollowUpEntry } from "../execution/subagents.ts";
 import { finishTask } from "../events/outcomes.ts";
 import { ensure, uid } from "../storage/index.ts";
 import { err } from "../core/problem.ts";
@@ -53,8 +53,12 @@ export async function runWorker(work: Life, task: Item) {
   const runId = uid("run");
   const attemptId = uid("attempt");
   task = s.tx(() => {
+    const existingFollowUps: FollowUpEntry[] = Array.isArray(task.followUps)
+      ? task.followUps
+      : [];
     const updated = s.patch(task.id, {
       status: "running",
+      startedAt: Date.now(),
       runId,
       attemptId,
       attempt: (task.attempt ?? 0) + 1,
@@ -63,7 +67,7 @@ export async function runWorker(work: Life, task: Item) {
       artifacts: [],
       question: null,
       submission: null,
-      receivedLength: task.goal.length,
+      followUps: existingFollowUps.map((item) => ({ ...item, consumed: true })),
     });
     s.put(
       "attempt",
@@ -178,10 +182,12 @@ export async function runWorker(work: Life, task: Item) {
         ...new Set([...(latestTask.previousArtifacts ?? []), ...generated]),
       ];
       const limit = outputs.find((output) => output.limit)?.limit;
+      const unconsumed: FollowUpEntry[] = (
+        Array.isArray(latestTask.followUps) ? latestTask.followUps : []
+      ).filter((item: FollowUpEntry) => !item.consumed);
       if (
         limit &&
-        (latestTask.goal.length <= (latestTask.receivedLength ?? 0) ||
-          limit.status === "cost_exhausted")
+        (!unconsumed.length || limit.status === "cost_exhausted")
       ) {
         finishTask(s, task.id, limit.status, {
           progress: latestTask.checkpoint?.completed || "",
@@ -191,8 +197,15 @@ export async function runWorker(work: Life, task: Item) {
         });
         return;
       }
-      if (latestTask.goal.length > (latestTask.receivedLength ?? 0)) {
+      if (unconsumed.length) {
         const previousResult = question || delivery;
+        const followUpInput = unconsumed
+          .map((item) => `Follow-up requirement: ${item.text}`)
+          .join("\n\n");
+        const previousGoal = String(latestTask.goal ?? "").replace(
+          new RegExp(`(?:\\n\\nFollow-up requirement: [\\s\\S]*)$`),
+          "",
+        );
         s.tx(() => {
           s.patch(runId, {
             status: "completed",
@@ -211,7 +224,8 @@ export async function runWorker(work: Life, task: Item) {
             previousResult,
             previousArtifacts: files,
             files: [...new Set([...latestTask.files, ...files])],
-            continuationAt: latestTask.receivedLength,
+            previousGoal: previousGoal || latestTask.goal,
+            pendingInput: followUpInput,
             progress: "Continuing with the follow-up requirement",
             runId: null,
             attemptId: null,
@@ -365,12 +379,16 @@ async function workerTurn(
       ? work.memory.hot(task.conversationId, injectMemories)
       : {}),
     previousResult: task.previousResult,
-    previousGoal: task.continuationAt
-      ? task.goal.slice(0, task.continuationAt)
-      : undefined,
+    previousGoal:
+      typeof task.previousGoal === "string" && task.previousGoal
+        ? task.previousGoal
+        : undefined,
   };
   let output = "";
-  let input = task.goal.slice(task.continuationAt ?? 0).trim() || task.goal;
+  let input =
+    typeof task.pendingInput === "string" && task.pendingInput.trim()
+      ? task.pendingInput.trim()
+      : String(task.goal);
   let limit: TaskLimit | undefined;
   const runItem = s.need(runId, "run");
   while (true) {

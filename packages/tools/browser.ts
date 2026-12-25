@@ -92,22 +92,29 @@ export function browserTool(
           enabled() && ++requests <= 180 && bytes < 20 * 1024 * 1024,
           "Browser requests are disabled or over the limit",
         );
-        ensure(["GET", "HEAD"].includes(method), "Browser only allows read requests");
+        ensure(
+          interactive || ["GET", "HEAD"].includes(method),
+          "Browser only allows read requests in read-only mode",
+        );
         ensure(
           !["media", "font", "image"].includes(req.resourceType()),
           "Media resources are skipped",
         );
         const headers = await req.allHeaders();
+        const postData =
+          !["GET", "HEAD"].includes(method) ? req.postDataBuffer() ?? undefined : undefined;
         const response = await requestPage(
           publicUrl(req.url()),
           AbortSignal.any([signal, AbortSignal.timeout(12000)]),
           {
             method,
+            body: postData,
             headers: Object.fromEntries(
               Object.entries(headers).filter(([k]) =>
                 [
                   "accept",
                   "accept-language",
+                  "content-type",
                   "user-agent",
                   "cookie",
                   "origin",

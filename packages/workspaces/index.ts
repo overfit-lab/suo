@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -8,7 +9,7 @@ import {
   rmSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Item } from "../contracts/index.ts";
 import { ignoredFolders, type SshTarget } from "../contracts/workspace.ts";
 import { credentialPath } from "../policy/paths.ts";
@@ -195,7 +196,47 @@ export class Workspaces {
           worktree = true;
           git(folder, "read-tree", head);
           git(folder, "checkout-index", "-a", "-f");
-          cpSync(sourceRoot, folder, { recursive: true, filter: copyFilter });
+          const rawStatus = execFileSync(
+            "git",
+            [
+              "-c",
+              "core.hooksPath=/dev/null",
+              "-c",
+              "core.fsmonitor=false",
+              "-C",
+              sourceRoot,
+              "status",
+              "--porcelain=v1",
+              "-z",
+              "--untracked-files=all",
+            ],
+            {
+              timeout: 30000,
+              encoding: "utf8",
+              stdio: ["ignore", "pipe", "pipe"],
+            },
+          );
+          const entries = rawStatus.split("\0");
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (!entry) continue;
+            const code = entry.slice(0, 2);
+            const rel = entry.slice(3);
+            if (code.includes("R") || code.includes("C")) i++;
+            if (!rel || credentialPath(rel)) continue;
+            if (rel.split("/").some((part) => ignoredFolders.includes(part)))
+              continue;
+            const src = join(sourceRoot, rel);
+            const dst = join(folder, rel);
+            if (code[1] === "D" || !existsSync(src)) {
+              rmSync(dst, { force: true, recursive: true });
+              continue;
+            }
+            const stat = lstatSync(src);
+            if (!stat.isFile()) continue;
+            mkdirSync(dirname(dst), { recursive: true });
+            copyFileSync(src, dst);
+          }
           const common = source.git?.common ?? join(sourceRoot, ".git");
           if (
             resolve(git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")) ===

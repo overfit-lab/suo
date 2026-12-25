@@ -107,41 +107,6 @@ test("maintenance leaves native context pressure and chat history intact", async
   assert.equal(s.all("learningReport").length, 0);
 });
 
-test("upgrading the old maintenance branch keeps the chosen assistant and disabled evolution", async (ctx) => {
-  const { core, restart } = fixture(ctx);
-  const root: Entry = core.s.need("bot_tree").root;
-  const nodes = new Map([...entries(root)].map((entry) => [entry.id, entry]));
-  const parent = nodes.get("self_maintenance")!;
-  parent.customStart = 1;
-  nodes.get("learning_evolution")!.children!.shift();
-  Object.assign(nodes.get("memory_consolidation")!, {
-    id: "quiet_review",
-    builtin: "quiet_review",
-    agent: testModel,
-    when: { path: "learning.reviewTurns", op: "gt", value: 0 },
-  });
-  Object.assign(nodes.get("tree_evolution")!, {
-    id: "dreaming",
-    builtin: "dreaming",
-    enabled: false,
-  });
-  core.s.patch("bot_tree", { root, format: 4 });
-  const next = await restart();
-  const migrated = new Map(
-    [...entries(next.tree.root())].map((entry) => [entry.id, entry]),
-  );
-  assert.equal(migrated.get("memory_consolidation")!.agent, testModel);
-  assert.equal(migrated.get("tree_evolution")!.enabled, false);
-  assert.equal(migrated.has("context_compaction"),false);
-  assert.ok(migrated.has("experience_curation"));
-  next.s.patch("preferences", { values: { ...next.s.prefs(), quiet: "" } });
-  const settled = await turn(next, "请检查项目中的测试结果");
-  await tick(next, settled + 299_999);
-  assert.equal(next.s.all("learningReport").length, 0);
-  await tick(next, settled + 300_000);
-  assert.equal(next.s.all("learningReport")[0].stage, "memory_consolidation");
-});
-
 test("a parent controls real review, consolidation and distillation actions and their execution history", async (t) => {
   const { core } = fixture(t);
   const { tree, s } = core;

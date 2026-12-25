@@ -1,18 +1,18 @@
-.qq-status {
+.channel-status {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font-size: 13px;
   color: var(--muted);
 }
-.qq-status::before {
+.channel-status::before {
   content: "";
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
 }
-.qq-status[data-online="true"] {
+.channel-status[data-online="true"] {
   color: var(--accent);
 }
 .setting-row.qq-account {

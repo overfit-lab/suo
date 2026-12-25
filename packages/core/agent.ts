@@ -317,6 +317,13 @@ export async function automatedReply(
       ["running", "queued"].includes(current.status),
       current.error || "任务需要确认",
     );
-    await waitForStoreEvent(work.s, signal);
+    await waitForStoreEvent(
+      work.s,
+      signal,
+      (e) =>
+        e.ref === run.id ||
+        e.conversationId === run.conversationId ||
+        e.type === "run.settled",
+    );
   }
 }

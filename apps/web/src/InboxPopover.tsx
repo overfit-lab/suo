@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { CheckCheck, Inbox as Tray, Trash2 } from "lucide-react";
 import type { InboxFilter } from "../../../packages/contracts/index.ts";
 import type { InboxPage } from "../../../packages/contracts/http.ts";
@@ -29,54 +29,37 @@ export function InboxPopover({
   const badgeCount = unread;
   const [filter, setFilter] =
     useState<Extract<InboxFilter, "active" | "archive">>("active");
-  const [extraRows, setExtraRows] = useState<Item[]>([]);
-  const [extraNext, setExtraNext] = useState<string | null | undefined>(
-    undefined,
-  );
-  const [loadingMore, setLoadingMore] = useState(false);
 
-  const inbox = useQuery({
+  const inbox = useInfiniteQuery({
     queryKey: queryKeys.inboxPopover(filter),
-    queryFn: () => api<InboxPage>(`inbox?filter=${filter}`),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      api<InboxPage>(
+        `inbox?filter=${filter}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
+    getNextPageParam: (page) => page.next ?? undefined,
     enabled: open,
   });
-  const baseRows = inbox.data?.rows ?? [];
-  const seen = new Set(baseRows.map((r) => r.id));
-  const items = [
-    ...baseRows,
-    ...extraRows.filter((r) => !seen.has(r.id)),
-  ];
-  const nextCursor =
-    extraNext !== undefined ? extraNext : (inbox.data?.next ?? null);
-
-  function resetExtra() {
-    setExtraRows([]);
-    setExtraNext(undefined);
-  }
+  const items = (() => {
+    const seen = new Set<string>();
+    const result: Item[] = [];
+    for (const page of inbox.data?.pages ?? []) {
+      for (const row of page.rows) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        result.push(row);
+      }
+    }
+    return result;
+  })();
 
   function handleOpenChange(nextOpen: boolean) {
-    if (!nextOpen) resetExtra();
     onOpenChange(nextOpen);
   }
 
   function switchFilter(next: Extract<InboxFilter, "active" | "archive">) {
     if (next === filter) return;
     setFilter(next);
-    resetExtra();
-  }
-
-  async function loadMore() {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await api<InboxPage>(
-        `inbox?filter=${filter}&before=${encodeURIComponent(nextCursor)}`,
-      );
-      setExtraRows((prev) => [...prev, ...page.rows]);
-      setExtraNext(page.next);
-    } finally {
-      setLoadingMore(false);
-    }
   }
 
   const { mutate, isPending } = useMutation({
@@ -86,9 +69,6 @@ export function InboxPopover({
         "inbox." + op,
         row ? { id: row.id, expectedRevision: row.revision } : {},
       ),
-    onSuccess: (_result, { op }) => {
-      if (op === "archiveRead" || op === "readAll") resetExtra();
-    },
   });
 
   function openNotice(row: Item) {
@@ -185,15 +165,15 @@ export function InboxPopover({
                   {!row.read && <i aria-label="未读" />}
                 </button>
               ))}
-              {nextCursor && (
+              {inbox.hasNextPage && (
                 <div className="p-2 text-center">
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={loadingMore}
-                    onClick={() => void loadMore()}
+                    disabled={inbox.isFetchingNextPage}
+                    onClick={() => void inbox.fetchNextPage()}
                   >
-                    {loadingMore ? "加载中…" : "加载更多"}
+                    {inbox.isFetchingNextPage ? "加载中…" : "加载更多"}
                   </Button>
                 </div>
               )}

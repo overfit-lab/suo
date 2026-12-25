@@ -15,14 +15,16 @@ export function conversationHistoryPort(s: Store): ConversationHistoryPort {
           "SELECT 1 FROM messages WHERE conversation=? AND status IN ('queued','running') LIMIT 1",
         )
         .get(conversationId);
-      return (
-        !!pending ||
-        s.byStatus("compaction", "running", conversationId).length > 0 ||
-        s.byStatus("compaction", "queued", conversationId).length > 0 ||
-        s
-          .all("approval", conversationId)
-          .some((row) => row.status === "pending")
-      );
+      if (pending) return true;
+      const activeItem = s.db
+        .prepare(
+          `SELECT 1 FROM items WHERE conversation=? AND (
+            (kind='compaction' AND json_extract(payload,'$.status') IN ('queued','running'))
+            OR (kind='approval' AND json_extract(payload,'$.status')='pending')
+          ) LIMIT 1`,
+        )
+        .get(conversationId);
+      return !!activeItem;
     },
     deleteAfter(conversationId, through) {
       const rows = s.db

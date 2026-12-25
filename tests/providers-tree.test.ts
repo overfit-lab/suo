@@ -148,9 +148,9 @@ test("custom credentials survive restart and are invalidated on address changes"
   assert.equal(core.s.prefs()["agent.default"], "");
   assert.ok(!runtime.installed().includes("local"));
   for (const baseUrl of [
-    "http://example.com",
+    "ftp://example.com",
     "https://key@example.org",
-    "https://example.org?key=test",
+    "https://example.org#fragment",
     "invalid",
   ])
     assert.throws(() =>

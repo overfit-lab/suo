@@ -76,7 +76,6 @@ async function* records(home: string, snapshot: string) {
       }),
     ...paths(join(home, "artifacts")),
     ...paths(join(home, defaultProjectSettings.folder)),
-    ...paths(join(home, "tree")),
     ...[...paths(join(home, "memory"))].filter((p) => p.endsWith(".md")),
   ]) {
     const name =

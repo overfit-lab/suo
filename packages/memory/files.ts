@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { digest, ensure, uid } from "../storage/index.ts";
+import { digest, ensure, uid, type Store } from "../storage/index.ts";
 import {
   memoryBodySchema as bodySchema,
   memoryKeySchema as keySchema,
@@ -53,7 +53,10 @@ const header = z
       : h.scope !== "conversation" || !!h.conversation,
   );
 export type Head = z.infer<typeof header>;
-export function address(h: Pick<Head, "scope" | "key" | "conversation" | "project">) {
+
+export function address(
+  h: Pick<Head, "scope" | "key" | "conversation" | "project">,
+) {
   const prefix = {
     private: "global",
     project: `project:${h.project}`,
@@ -62,6 +65,7 @@ export function address(h: Pick<Head, "scope" | "key" | "conversation" | "projec
   };
   return `${prefix[h.scope]}:${h.key}`;
 }
+
 function filename(h: Head) {
   const slug = h.key
     .replace(/[^\p{L}\p{N}_-]+/gu, "-")
@@ -78,6 +82,7 @@ function filename(h: Head) {
   const suffix = digest(JSON.stringify(seed)).slice(0, 8);
   return `${Array.from(slug).slice(0, 48).join("") || "entry"}-${suffix}.md`;
 }
+
 export function writeMemoryFile(path: string, content: string) {
   const temp = path + "." + uid() + ".tmp";
   try {
@@ -87,6 +92,7 @@ export function writeMemoryFile(path: string, content: string) {
     rmSync(temp, { force: true });
   }
 }
+
 export function memoryMetadata(text: string) {
   const meta: Record<string, unknown> = {};
   for (const line of text.split("\n")) {
@@ -102,9 +108,11 @@ export function memoryMetadata(text: string) {
   }
   return meta;
 }
-export function memoryId(address: string) {
-  return "memory_" + digest(address).slice(0, 20);
+
+export function memoryId(addr: string) {
+  return "memory_" + digest(addr).slice(0, 20);
 }
+
 function parse(data: string) {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
     data.replaceAll("\r\n", "\n"),
@@ -113,6 +121,7 @@ function parse(data: string) {
   const meta = memoryMetadata(match[1]);
   return { head: header.parse(meta), body: bodySchema.parse(match[2]) };
 }
+
 export type Entry = Head & {
   id: string;
   file: string;
@@ -122,60 +131,64 @@ export type Entry = Head & {
   archived: boolean;
   preview: string;
 };
+
 export class Files {
   dir: string;
   entries = new Map<string, Entry>();
   byAddress = new Map<string, Entry>();
   errors: string[] = [];
+  private store?: Store;
   private signature = "";
   private stamps = new Map<string, Entry>();
-  constructor(home: string) {
+
+  constructor(home: string, store?: Store) {
+    this.store = store;
     this.dir = join(home, "memory");
     for (const path of [this.dir, join(this.dir, "archive")]) {
       mkdirSync(path, { recursive: true, mode: 0o700 });
       ensure(lstatSync(path).isDirectory(), "Check the memory directory");
     }
-    this.finishMove();
     this.loadCache();
     this.refresh();
   }
+
   private loadCache() {
-    // Only reuse metadata for unchanged files. A broken index is disposable.
-    const path = join(this.dir, ".index.json");
+    if (!this.store) return;
     try {
-      if (!lstatSync(path).isFile()) return;
-      const { schema, entries, hash } = JSON.parse(readFileSync(path, "utf8"));
-      if (schema !== 1 || digest(entries) !== hash) return;
-      for (const [file, entry] of Object.entries(entries) as [
-        string,
-        Entry,
-      ][]) {
+      const rows = this.store.db
+        .prepare("SELECT file, meta_json FROM memory_entries")
+        .all() as Array<{ file: string; meta_json: string }>;
+      for (const row of rows) {
+        const entry = JSON.parse(row.meta_json) as Entry;
         if (
           !entry.sealed_payload &&
           typeof entry.preview === "string" &&
-          entry.file === file &&
+          entry.file === row.file &&
           entry.address === address(header.parse(entry))
-        )
-          this.stamps.set(file, entry);
+        ) {
+          this.stamps.set(row.file, entry);
+        }
       }
     } catch {
       this.stamps.clear();
     }
   }
-  private finishMove() {
-    const marker = join(this.dir, ".move.json");
-    if (!existsSync(marker)) return;
-    const { from, to, hash } = JSON.parse(readFileSync(marker, "utf8"));
-    for (const name of [from, to])
-      ensure(
-        typeof name === "string" && /^(archive\/)?[^/\\]+\.md$/.test(name),
-        "Check the memory move record",
+
+  private persistCache(files: Map<string, Entry>) {
+    if (!this.store) return;
+    const db = this.store.db;
+    this.store.tx(() => {
+      db.prepare("DELETE FROM memory_entries").run();
+      const insert = db.prepare(
+        "INSERT INTO memory_entries(id, file, stamp, meta_json) VALUES(?, ?, ?, ?)",
       );
-    const dest = join(this.dir, to);
-    if (existsSync(dest) && digest(readFileSync(dest)) === hash)
-      rmSync(join(this.dir, from), { force: true });
-    rmSync(marker);
+      for (const entry of files.values()) {
+        if (!this.entries.has(entry.id)) continue;
+        insert.run(entry.id, entry.file, entry.stamp, JSON.stringify(entry));
+      }
+    });
   }
+
   refresh() {
     const files = new Map<string, Entry>();
     const errors: string[] = [];
@@ -222,14 +235,7 @@ export class Files {
       [...files.keys()],
       errors,
     ]);
-    const path = join(this.dir, ".index.json");
-    if (
-      signature === this.signature &&
-      existsSync(path) &&
-      lstatSync(path).isFile() &&
-      digest(readFileSync(path)) === this.indexDigest
-    )
-      return;
+    if (signature === this.signature) return;
     this.entries.clear();
     this.byAddress.clear();
     for (const row of files.values()) {
@@ -243,16 +249,9 @@ export class Files {
     this.errors = errors;
     this.signature = signature;
     this.stamps = files;
-    const data = JSON.stringify({
-      schema: 1,
-      entries: Object.fromEntries(files),
-      hash: digest(Object.fromEntries(files)),
-      errors,
-    });
-    this.indexDigest = digest(data);
-    writeMemoryFile(path, data);
+    this.persistCache(files);
   }
-  private indexDigest = "";
+
   read(row: Entry) {
     const path = join(this.dir, row.file);
     ensure(lstatSync(path).isFile(), "Check the memory file");
@@ -260,6 +259,7 @@ export class Files {
     ensure(address(data.head) === row.address, "Memory changed; refresh", 409);
     return data;
   }
+
   text(row: Entry, shared = false) {
     if (shared && row.outline) return row.outline;
     const { head, body } = this.read(row);
@@ -275,6 +275,7 @@ export class Files {
       ? `${body} [sealed: ${sealed}]`
       : body;
   }
+
   write(meta: Head, text: string, prior?: Entry) {
     const head = header.parse(meta);
     const body = bodySchema.parse(text);
@@ -284,7 +285,11 @@ export class Files {
         ? prior.file.split("/").at(-1)!
         : filename(head));
     const path = join(this.dir, file);
-    ensure(prior?.file === file || !existsSync(path), "A memory with that key already exists", 409);
+    ensure(
+      prior?.file === file || !existsSync(path),
+      "A memory with that key already exists",
+      409,
+    );
     const data =
       "---\n" +
       Object.entries(head)
@@ -294,18 +299,16 @@ export class Files {
       "---\n" +
       body +
       "\n";
-    if (prior && prior.file !== file)
-      writeMemoryFile(
-        join(this.dir, ".move.json"),
-        JSON.stringify({ from: prior.file, to: file, hash: digest(data) }),
-      );
     writeMemoryFile(path, data);
-    this.finishMove();
+    if (prior && prior.file !== file) {
+      rmSync(join(this.dir, prior.file), { force: true });
+    }
     this.refresh();
     return this.byAddress.get(address(head))!;
   }
+
   remove(row: Entry) {
-    rmSync(join(this.dir, row.file));
+    rmSync(join(this.dir, row.file), { force: true });
     this.refresh();
   }
 }

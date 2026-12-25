@@ -127,6 +127,19 @@ async function waitForReply(
   for await (const frame of readSse(response.body)) {
     if (frame.event !== "changes") continue;
     const event = JSON.parse(frame.data) as ServerEvent;
+    if (event.type === "refresh") {
+      const current = await client.get<MessageThread>(
+        "messages/" + receipt.messageId,
+      );
+      if (
+        ["done", "failed", "cancelled", "interrupted"].includes(
+          current.msg.status,
+        )
+      ) {
+        return current;
+      }
+      continue;
+    }
     if (event.conversationId === "main") {
       if (
         event.type === "approval.created" ||
@@ -251,10 +264,13 @@ async function run() {
   rl?.setPrompt("> ");
   const listener = new AbortController();
   const cancel = () => {
-    void client.post("commands", { conversationId: "main", text: "/stop" }).catch(() => {});
+    void client
+      .post("commands", { conversationId: "main", text: "/stop" })
+      .catch(() => {});
+    if (one) listener.abort();
   };
-  process.on("SIGINT", cancel);
-  rl?.on("SIGINT", cancel);
+  if (rl) rl.on("SIGINT", cancel);
+  else process.on("SIGINT", cancel);
   if (rl) {
     console.error("梭 · 主对话   /help 查看命令  /exit 退出");
     const page = await client.get<Feed>("conversations/main/messages", {
@@ -287,10 +303,8 @@ async function run() {
         const receipt = await client.post<MessageReceipt>(
           "conversations/main/messages",
           {
-            text: steer
-              ? steer[1]
-              : text.replace(/^\/\//, "/"),
-            mode: "steer",
+            text: steer ? steer[1] : text.replace(/^\/\//, "/"),
+            mode: steer ? "steer" : "queue",
             clientMessageId: crypto.randomUUID(),
           },
         );

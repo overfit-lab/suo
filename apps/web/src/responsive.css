@@ -9,7 +9,7 @@
 }
 @container (max-width:760px) {
   .page-content,
-  .page-content[data-page="日程"] {
+  .page-content[data-page="calendar"] {
     width: calc(100% - 36px);
     padding-top: 18px;
   }

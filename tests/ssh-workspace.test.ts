@@ -93,9 +93,9 @@ test("SSH projects require host key confirmation and share pooled remote tools",
     }),
     /Could not find/,
   );
-  await assert.rejects(tools.read.call({ path: ".env" }), /Hidden paths and credentials are not accessible/);
-  await assert.rejects(tools.read.call({ path: "link.txt" }), /Path does not exist or its type is not allowed/);
-  await assert.rejects(tools.read.call({ path: "hard.txt" }), /Path does not exist or its type is not allowed/);
+  await assert.rejects(tools.read.call({ path: ".env" }), /Credentials are not accessible/);
+  assert.equal((await tools.read.call({ path: "link.txt" })).text, "one");
+  assert.equal((await tools.read.call({ path: "hard.txt" })).text, "linked");
   await assert.rejects(tools.read.call({ path: "/etc/passwd" }), /Only workspace-relative paths are accepted/);
   const found = await tools.grep.call({ query: "one" });
   assert.equal(found.items[0].path, "example.txt");

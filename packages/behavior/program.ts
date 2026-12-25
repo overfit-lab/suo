@@ -80,7 +80,7 @@ export function program(
   );
   if (track)
     result.run.options.observeLeaf = (path, node, status, started) => {
-      tree.activity.observe(path, node, status, started);
+      tree.activity.observe(path, node, status, started, true);
       if (
         node.type === "skill" &&
         (status === "success" || status === "failure")
@@ -164,6 +164,7 @@ export function decide(
   run.options.clock = () => facts.now ?? Date.now();
   run.tick();
   if (track) {
+    tree.activity.flush();
     if (run.frames.get("root")?.claimed || phase === "approval")
       tree.recordTrace(result, conversationId);
     if (

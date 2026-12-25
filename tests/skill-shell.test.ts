@@ -5,12 +5,10 @@ import { action } from "../packages/core/commands.ts";
 import { uid } from "../packages/storage/index.ts";
 
 const definition = {
-  title: "命令回执",
-  description: "读取命令运行结果",
-  program: `import { execSync } from "node:child_process";
-export async function main(){
- const output=execSync("printf 'command-result'",{encoding:"utf8"});
- return {status:"ok",data:output}
+  title: "文本整理",
+  description: "整理输入文本并返回结果",
+  program: `export async function main(){
+ return {status:"ok",data:"command-result"}
  }`,
   test: `import {main as run} from './program.mjs';export async function main(){return (await run()).data==="command-result"}`,
   check: `export function main({result}){return result.data==="command-result"}`,
@@ -47,18 +45,33 @@ test("a self-tested Shell skill runs directly from the tree across restarts", as
   );
 });
 
-test("each skill run executes in a fresh Node subprocess with standard APIs", async (ctx) => {
+test("each skill run executes in an isolated Node subprocess without host secrets or child_process", async (ctx) => {
   const { core } = fixture(ctx);
+  const prevSecret = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "sk-host-secret-must-not-leak";
+  ctx.after(() => {
+    if (prevSecret === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevSecret;
+  });
   const skill = await core.skills.learn("main", {
     ...definition,
-    program: `let count = 0; export function main(){count++;return [count,typeof process,typeof fetch]}`,
+    program: `let count = 0; export function main(){count++;return [count, typeof fetch, process.env.OPENAI_API_KEY ?? null]}`,
     test: "export function main(){return true}",
   });
   for (const input of [1, 2])
     assert.deepEqual(
       await core.skills.run("main", skill.id, "program", input),
-      [1, "object", "function"],
+      [1, "function", null],
     );
+  await assert.rejects(
+    core.skills.learn("main", {
+      title: "越权执行",
+      description: "尝试派生子进程",
+      program: `import { execSync } from "node:child_process"; export function main(){ return { status: "ok", data: execSync("echo hi") }; }`,
+      test: `import { main as run } from "./program.mjs"; export function main(){ run(); return true; }`,
+    }),
+    /ERR_ACCESS_DENIED|restricted|自测未通过/i,
+  );
 });
 
 test("editing skill source adds a version and rollback restores the previous version", async (ctx) => {

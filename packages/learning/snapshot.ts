@@ -49,10 +49,9 @@ export function snapshot(work: Life, job: Job, report: Item) {
     if (ref && !messages.has(ref)) return true;
     if (fingerprint !== digest(visibleTurns(s, current, report.sources)))
       return false;
-    const revisions = new Map(
-      readMemory().map((row) => [row.id, row.revision]),
-    );
-    return memories.every((row) => revisions.get(row.id) === row.revision);
+    if (!job.memory) return true;
+    const cached = work.memory.files.entries;
+    return memories.every((row) => cached.get(row.id)?.revision === row.revision);
   }
   return { input, memories, stats, turns, valid };
 }

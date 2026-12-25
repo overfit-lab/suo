@@ -1,50 +1,9 @@
+import { createHash } from "node:crypto";
 import type { Item } from "../contracts/index.ts";
-import type { Store } from "../storage/index.ts";
-import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
-import { ensure, Problem } from "../storage/index.ts";
+import { ensure, Problem, type Store } from "../storage/index.ts";
 import type { Entry } from "./root.ts";
 
 export const treeFormat = 5;
-
-function repository(home: string) {
-  const dir = join(home, "tree");
-  const git = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Suo",
-        "-c",
-        "user.email=suo@localhost",
-        "-c",
-        "commit.gpgSign=false",
-        ...args,
-      ],
-      {
-        cwd: dir,
-        encoding: "utf8",
-        timeout: 5000,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    ).trim();
-  return { dir, git, initialized: existsSync(join(dir, ".git")) };
-}
-
-function ensureRepo(home: string) {
-  const repo = repository(home);
-  mkdirSync(join(repo.dir, "nodes"), { recursive: true, mode: 0o700 });
-  if (!repo.initialized) repo.git("init", "-q");
-  return repo;
-}
 
 export type CommitOperation = "save" | "delete" | "restore";
 export type CommitTarget = "rule" | "node";
@@ -53,61 +12,6 @@ export interface CommitMetadata {
   readonly target: CommitTarget;
   readonly id: string;
 }
-
-const commitOperations = new Set<string>(["save", "delete", "restore"]);
-const commitTargets = new Set<string>(["rule", "node"]);
-
-export function parseCommitMessage(message: string): CommitMetadata | undefined {
-  const parts = message.split(" ");
-  if (
-    parts.length < 4 ||
-    parts[0] !== "Suo" ||
-    !commitOperations.has(parts[1]) ||
-    !commitTargets.has(parts[2])
-  )
-    return undefined;
-  const id = parts.slice(3).join(" ");
-  if (!id) return undefined;
-  return {
-    operation: parts[1] as CommitOperation,
-    target: parts[2] as CommitTarget,
-    id,
-  };
-}
-
-export function treeCommits(home: string, offset: number) {
-  const { git, initialized } = repository(home);
-  const size = 20;
-  let rows = "";
-  if (initialized)
-    try {
-      rows = git(
-        "log",
-        `-${size + 1}`,
-        `--skip=${offset}`,
-        "--format=%H%x09%aI%x09%s",
-      );
-    } catch {
-      rows = "";
-    }
-  const lines = rows ? rows.split("\n") : [];
-  const commits = lines.slice(0, size).map((row) => {
-    const [sha, date, message] = row.split("\t");
-    const meta = parseCommitMessage(message ?? "");
-    return {
-      sha,
-      date,
-      operation: meta?.operation,
-      id: meta?.id,
-    };
-  });
-  return {
-    commits,
-    nextOffset: lines.length > size ? offset + size : undefined,
-  };
-}
-
-const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export type RuleSnapshot = {
   id: string;
@@ -123,306 +27,267 @@ export type RuleSnapshot = {
   lastHit?: number | null;
 };
 
-// Rebuild the tree and rule snapshots stored by one commit.
-export function readTreeCommit(home: string, sha: string) {
-  const { git, initialized } = repository(home);
-  ensure(initialized && commitId.test(sha), "请选择有效的版本");
-  const show = (path: string) => JSON.parse(git("show", `${sha}:${path}`));
-  let manifest: {
-    format?: number;
-    root: string;
-    limits: unknown;
-    tombstones?: string[];
-  };
-  let files: string[];
-  try {
-    manifest = show("manifest.json");
-    ensure(
-      manifest &&
-        typeof manifest === "object" &&
-        typeof manifest.root === "string",
-      "这个版本无法恢复",
-      404,
-    );
-    files = git("ls-tree", "-r", "--name-only", sha, "--", "nodes")
-      .split("\n")
-      .filter((file) => file.endsWith(".json"));
-  } catch (error) {
-    if (error instanceof Problem) throw error;
-    throw new Problem("这个版本无法恢复", 404);
-  }
-  const nodes = new Map<string, Record<string, any>>();
-  const rules: RuleSnapshot[] = [];
-  for (const file of files) {
-    const id = file.slice("nodes/".length, -".json".length);
-    const payload = show(file);
-    if (id.startsWith("rule_")) {
-      const {
-        title,
-        version,
-        enabled,
-        origin,
-        source,
-        skillOutcomes,
-        disabledReason,
-        hits,
-        lastHit,
-        ...spec
-      } = payload;
-      rules.push({
-        id,
-        title: String(title ?? ""),
-        version: Number(version ?? 1),
-        enabled: !!enabled,
-        spec,
-        ...(origin !== undefined ? { origin } : {}),
-        ...(source !== undefined ? { source } : {}),
-        ...(skillOutcomes !== undefined ? { skillOutcomes } : {}),
-        ...(disabledReason !== undefined ? { disabledReason } : {}),
-        ...(hits !== undefined ? { hits } : {}),
-        ...(lastHit !== undefined ? { lastHit } : {}),
-      });
-    } else nodes.set(id, payload);
-  }
-  const build = (id: string, depth: number): Entry => {
-    const payload = nodes.get(id);
-    ensure(payload && depth <= 16, "这个版本无法恢复", 404);
-    const { parent, order, children, ...fields } = payload;
-    return {
-      ...fields,
-      ...(children
-        ? {
-            children: (children as string[]).map((child) =>
-              build(child, depth + 1),
-            ),
-          }
-        : {}),
-    } as Entry;
-  };
+export interface TreeSnapshot {
+  format: number;
+  root: Entry;
+  limits: unknown;
+  tombstones: string[];
+}
+
+const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+function snapshotRule(row: Item): RuleSnapshot {
   return {
-    root: build(manifest.root, 0),
-    format: manifest.format ?? 0,
-    limits: manifest.limits,
-    tombstones: manifest.tombstones ?? [],
-    rules,
+    id: row.id,
+    title: String(row.title ?? ""),
+    version: Number(row.version ?? 1),
+    enabled: !!row.enabled,
+    spec: row.spec ?? {},
+    ...(row.origin !== undefined ? { origin: row.origin } : {}),
+    ...(row.source !== undefined ? { source: row.source } : {}),
+    ...(row.skillOutcomes !== undefined
+      ? { skillOutcomes: row.skillOutcomes }
+      : {}),
+    ...(row.disabledReason !== undefined
+      ? { disabledReason: row.disabledReason }
+      : {}),
+    ...(row.hits !== undefined ? { hits: row.hits } : {}),
+    ...(row.lastHit !== undefined ? { lastHit: row.lastHit } : {}),
   };
 }
 
-export function treeDiff(home: string, sha: string) {
-  const { git, initialized } = repository(home);
-  ensure(
-    initialized && commitId.test(sha),
-    "请选择有效的版本",
-  );
-  return {
-    diff: git(
-      "show",
-      "--format=",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      sha,
-      "--",
-      "manifest.json",
-      "nodes/*.json",
-      "*.json",
-    ),
-  };
+function currentRules(store: Store): RuleSnapshot[] {
+  return store
+    .all("rule", undefined, -1)
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .map(snapshotRule);
 }
 
 function flattenEntries(
   root: Entry,
   parent: string | null = null,
   order = 0,
-  out = new Map<string, Record<string, unknown>>(),
+  out = new Map<string, string>(),
 ) {
   if (root.rule) return out;
   const { children, rule, ...fields } = root;
   const childIds = (children ?? [])
     .filter((child) => !child.rule)
     .map((child) => child.id);
-  out.set(root.id, {
-    ...fields,
-    parent,
-    order,
-    ...(childIds.length ? { children: childIds } : {}),
-  });
+  out.set(
+    root.id,
+    JSON.stringify(
+      {
+        ...fields,
+        parent,
+        order,
+        ...(childIds.length ? { children: childIds } : {}),
+      },
+      null,
+      2,
+    ),
+  );
   (children ?? [])
     .filter((child) => !child.rule)
     .forEach((child, index) => flattenEntries(child, root.id, index, out));
   return out;
 }
 
-function snapshotFiles(dir: string) {
-  const files = new Map<string, string>();
-  const manifest = join(dir, "manifest.json");
-  if (existsSync(manifest))
-    files.set("manifest.json", readFileSync(manifest, "utf8"));
-  const nodesDir = join(dir, "nodes");
-  if (existsSync(nodesDir))
-    for (const name of readdirSync(nodesDir))
-      if (name.endsWith(".json"))
-        files.set(`nodes/${name}`, readFileSync(join(nodesDir, name), "utf8"));
-  return files;
-}
-
-function restoreFiles(dir: string, files: Map<string, string>) {
-  const nodesDir = join(dir, "nodes");
-  mkdirSync(nodesDir, { recursive: true, mode: 0o700 });
-  const manifest = join(dir, "manifest.json");
-  const content = files.get("manifest.json");
-  if (content === undefined) rmSync(manifest, { force: true });
-  else writeFileSync(manifest, content, { mode: 0o600 });
-  for (const name of readdirSync(nodesDir)) {
-    if (!name.endsWith(".json")) continue;
-    if (!files.has(`nodes/${name}`))
-      rmSync(join(nodesDir, name), { force: true });
+function fileMap(tree: TreeSnapshot, rules: RuleSnapshot[]) {
+  const map = new Map<string, string>();
+  map.set(
+    "manifest.json",
+    JSON.stringify(
+      {
+        format: tree.format,
+        root: tree.root.id,
+        limits: tree.limits,
+        tombstones: tree.tombstones,
+      },
+      null,
+      2,
+    ),
+  );
+  for (const [id, json] of flattenEntries(tree.root)) {
+    map.set(`nodes/${id}.json`, json);
   }
-  for (const [name, value] of files)
-    if (name.startsWith("nodes/"))
-      writeFileSync(join(dir, name), value, { mode: 0o600 });
+  for (const rule of rules) {
+    map.set(`nodes/${rule.id}.json`, JSON.stringify(rule, null, 2));
+  }
+  return map;
 }
 
-function rulePayload(rule: RuleSnapshot) {
+function unifiedSection(path: string, before?: string, after?: string) {
+  if (before === after) return "";
+  const lines: string[] = [
+    `--- ${before === undefined ? "/dev/null" : `a/${path}`}`,
+    `+++ ${after === undefined ? "/dev/null" : `b/${path}`}`,
+  ];
+  const oldLines = before === undefined ? [] : before.split("\n");
+  const newLines = after === undefined ? [] : after.split("\n");
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  )
+    prefix++;
+  let oldEnd = oldLines.length - 1;
+  let newEnd = newLines.length - 1;
+  while (
+    oldEnd >= prefix &&
+    newEnd >= prefix &&
+    oldLines[oldEnd] === newLines[newEnd]
+  ) {
+    oldEnd--;
+    newEnd--;
+  }
+  lines.push(
+    `@@ -${prefix + 1},${Math.max(0, oldEnd - prefix + 1)} +${prefix + 1},${Math.max(0, newEnd - prefix + 1)} @@`,
+  );
+  for (let i = prefix; i <= oldEnd; i++) lines.push(`-${oldLines[i]}`);
+  for (let i = prefix; i <= newEnd; i++) lines.push(`+${newLines[i]}`);
+  return lines.join("\n");
+}
+
+function computeDiff(
+  prevTree: TreeSnapshot | undefined,
+  prevRules: RuleSnapshot[] | undefined,
+  nextTree: TreeSnapshot,
+  nextRules: RuleSnapshot[],
+) {
+  const before = prevTree ? fileMap(prevTree, prevRules ?? []) : new Map<string, string>();
+  const after = fileMap(nextTree, nextRules);
+  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
+  const sections: string[] = [];
+  for (const path of paths) {
+    const section = unifiedSection(path, before.get(path), after.get(path));
+    if (section) sections.push(section);
+  }
+  return sections.join("\n");
+}
+
+function insertVersion(
+  store: Store,
+  operation: CommitOperation,
+  target: CommitTarget,
+  targetId: string,
+  tree: TreeSnapshot,
+  rules: RuleSnapshot[],
+) {
+  const prev = store.db
+    .prepare(
+      "SELECT sha, tree_json, rules_json FROM tree_versions ORDER BY seq DESC LIMIT 1",
+    )
+    .get() as
+    | { sha: string; tree_json: string; rules_json: string }
+    | undefined;
+  const prevTree = prev ? (JSON.parse(prev.tree_json) as TreeSnapshot) : undefined;
+  const prevRules = prev ? (JSON.parse(prev.rules_json) as RuleSnapshot[]) : undefined;
+  const created = Date.now();
+  const treeJson = JSON.stringify(tree);
+  const rulesJson = JSON.stringify(rules);
+  const diffText = computeDiff(prevTree, prevRules, tree, rules);
+  const sha = createHash("sha256")
+    .update(
+      `${prev?.sha ?? ""}\0${created}\0${operation}\0${target}\0${targetId}\0${treeJson}\0${rulesJson}`,
+    )
+    .digest("hex")
+    .slice(0, 40);
+  store.db
+    .prepare(
+      `INSERT INTO tree_versions(sha, created, operation, target, target_id, tree_json, rules_json, diff_text)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(sha, created, operation, target, targetId, treeJson, rulesJson, diffText);
+  return sha;
+}
+
+export function treeCommits(store: Store, offset: number) {
+  const size = 20;
+  const rows = store.db
+    .prepare(
+      `SELECT sha, created, operation, target_id
+       FROM tree_versions
+       ORDER BY seq DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(size + 1, Math.max(0, offset)) as Array<{
+    sha: string;
+    created: number;
+    operation: CommitOperation;
+    target_id: string;
+  }>;
+  const commits = rows.slice(0, size).map((row) => ({
+    sha: row.sha,
+    date: new Date(row.created).toISOString(),
+    operation: row.operation,
+    id: row.target_id,
+  }));
   return {
-    title: rule.title,
-    version: rule.version,
-    enabled: rule.enabled,
-    ...(rule.origin !== undefined ? { origin: rule.origin } : {}),
-    ...(rule.source !== undefined ? { source: rule.source } : {}),
-    ...(rule.skillOutcomes !== undefined
-      ? { skillOutcomes: rule.skillOutcomes }
-      : {}),
-    ...(rule.disabledReason !== undefined
-      ? { disabledReason: rule.disabledReason }
-      : {}),
-    ...(rule.hits !== undefined ? { hits: rule.hits } : {}),
-    ...(rule.lastHit !== undefined ? { lastHit: rule.lastHit } : {}),
-    ...rule.spec,
+    commits,
+    nextOffset: rows.length > size ? offset + size : undefined,
   };
 }
 
+export function readTreeCommit(store: Store, sha: string) {
+  ensure(commitId.test(sha), "请选择有效的版本");
+  const row = store.db
+    .prepare(
+      "SELECT tree_json, rules_json FROM tree_versions WHERE sha = ?",
+    )
+    .get(sha) as { tree_json: string; rules_json: string } | undefined;
+  if (!row) throw new Problem("这个版本无法恢复", 404);
+  const tree = JSON.parse(row.tree_json) as TreeSnapshot;
+  const rules = JSON.parse(row.rules_json) as RuleSnapshot[];
+  ensure(tree && typeof tree.root === "object", "这个版本无法恢复", 404);
+  return {
+    root: tree.root,
+    format: tree.format ?? treeFormat,
+    limits: tree.limits,
+    tombstones: tree.tombstones ?? [],
+    rules,
+  };
+}
+
+export function treeDiff(store: Store, sha: string) {
+  ensure(commitId.test(sha), "请选择有效的版本");
+  const row = store.db
+    .prepare("SELECT diff_text FROM tree_versions WHERE sha = ?")
+    .get(sha) as { diff_text: string } | undefined;
+  if (!row) throw new Problem("请选择有效的版本", 404);
+  return { diff: row.diff_text };
+}
+
 export function recordTree(
-  home: string,
+  store: Store,
   {
     root,
     limits,
     tombstones = [],
   }: { root: Entry; limits: unknown; tombstones?: string[] },
   targetId = "root",
-  action: "save" | "delete" | "restore" = "save",
+  action: CommitOperation = "save",
   rules?: RuleSnapshot[],
 ) {
-  const { dir, git } = ensureRepo(home);
-  let previousHead: string | undefined;
-  try {
-    previousHead = git("rev-parse", "--verify", "HEAD");
-  } catch {
-    previousHead = undefined;
-  }
-  const previousFiles = snapshotFiles(dir);
-  try {
-    const nodesDir = join(dir, "nodes");
-    const flat = flattenEntries(root);
-    const manifestPath = join(dir, "manifest.json");
-    writeFileSync(
-      manifestPath,
-      JSON.stringify(
-        { format: treeFormat, root: root.id, limits, tombstones },
-        null,
-        2,
-      ),
-      { mode: 0o600 },
-    );
-    const rulePrefix = "rule_";
-    for (const [id, payload] of flat) {
-      const file = join(nodesDir, `${id}.json`);
-      const next = JSON.stringify(payload, null, 2);
-      if (!existsSync(file) || readFileSync(file, "utf8") !== next)
-        writeFileSync(file, next, { mode: 0o600 });
-    }
-    const kept = new Set(rules?.map((rule) => rule.id));
-    for (const rule of rules ?? [])
-      writeFileSync(
-        join(nodesDir, `${rule.id}.json`),
-        JSON.stringify(rulePayload(rule), null, 2),
-        { mode: 0o600 },
-      );
-    for (const name of readdirSync(nodesDir)) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      const isRule = id.startsWith(rulePrefix);
-      if (isRule ? rules && !kept.has(id) : !flat.has(id))
-        rmSync(join(nodesDir, name), { force: true });
-    }
-    git("add", "-A", "--", "manifest.json", "nodes");
-    git("commit", "--allow-empty", "-qm", `Suo ${action} node ${targetId}`);
-    return git("rev-parse", "HEAD");
-  } catch (error) {
-    restoreFiles(dir, previousFiles);
-    try {
-      if (previousHead)
-        git("reset", "-q", previousHead, "--", "manifest.json", "nodes");
-      else
-        git(
-          "rm",
-          "-r",
-          "--cached",
-          "--ignore-unmatch",
-          "-q",
-          "--",
-          "manifest.json",
-          "nodes",
-        );
-    } catch {}
-    throw error;
-  }
+  return insertVersion(
+    store,
+    action,
+    "node",
+    targetId,
+    { format: treeFormat, root, limits, tombstones },
+    rules ?? currentRules(store),
+  );
 }
 
-// Each rule commit is stored in its own file under nodes/<id>.json.
-export function recordRevision(
-  home: string,
-  id: string,
-  snapshot: object | null,
-) {
-  const { dir, git } = ensureRepo(home);
-  let previousHead: string | undefined;
-  try {
-    previousHead = git("rev-parse", "--verify", "HEAD");
-  } catch {
-    previousHead = undefined;
-  }
-  const file = join("nodes", `${id}.json`);
-  const path = join(dir, file);
-  const previous = existsSync(path) ? readFileSync(path) : undefined;
-  const write = (content: string | Buffer) =>
-    writeFileSync(path, content, { mode: 0o600 });
-  try {
-    if (snapshot) {
-      write(JSON.stringify(snapshot, null, 2));
-      git("add", "--", file);
-    } else {
-      rmSync(path, { force: true });
-      const tracked = git("ls-files", "--", file);
-      if (!tracked) return;
-      git("rm", "-f", "--ignore-unmatch", "--", file);
-    }
-    git(
-      "commit",
-      "--allow-empty",
-      "-qm",
-      `Suo ${snapshot ? "save" : "delete"} rule ${id}`,
-    );
-  } catch (error) {
-    if (previous) write(previous);
-    else rmSync(path, { force: true });
-    try {
-      if (previousHead) git("reset", "-q", previousHead, "--", file);
-      else git("rm", "--cached", "--ignore-unmatch", "-q", "--", file);
-    } catch {}
-    throw error;
-  }
-  return git("rev-parse", "HEAD");
+function currentTreeSnapshot(store: Store): TreeSnapshot {
+  const settings = store.need("bot_tree", "treeSettings");
+  return {
+    format: Number(settings.format ?? treeFormat),
+    root: settings.root as Entry,
+    limits: settings.limits,
+    tombstones: Array.isArray(settings.tombstones) ? settings.tombstones : [],
+  };
 }
 
 export function recordRule(
@@ -437,36 +302,63 @@ export function recordRule(
   }: Pick<Item, "title" | "version" | "enabled" | "spec"> &
     Omit<RuleSnapshot, "id" | "title" | "version" | "enabled" | "spec">,
 ) {
-  return recordRevision(store.home, id, {
-    title,
-    version,
-    enabled,
+  const nextRule: RuleSnapshot = {
+    id,
+    title: String(title ?? ""),
+    version: Number(version ?? 1),
+    enabled: !!enabled,
+    spec,
     ...metadata,
-    ...spec,
-  });
+  };
+  const rules = currentRules(store).filter((row) => row.id !== id);
+  rules.push(nextRule);
+  rules.sort((a, b) => a.id.localeCompare(b.id));
+  return insertVersion(
+    store,
+    "save",
+    "rule",
+    id,
+    currentTreeSnapshot(store),
+    rules,
+  );
 }
+
+export function recordRuleDeletion(store: Store, id: string) {
+  const rules = currentRules(store).filter((row) => row.id !== id);
+  return insertVersion(
+    store,
+    "delete",
+    "rule",
+    id,
+    currentTreeSnapshot(store),
+    rules,
+  );
+}
+
 export function setRuleState(
   store: Store,
   rule: Item,
   enabled: boolean,
   changes: Record<string, unknown> = {},
 ) {
-  const next: Record<string, any> = { ...rule, ...changes, enabled };
-  const commit = recordRule(store, rule.id, {
-    title: next.title,
-    version: rule.version,
-    enabled,
-    spec: rule.spec,
-    ...(next.origin !== undefined ? { origin: next.origin } : {}),
-    ...(next.source !== undefined ? { source: next.source } : {}),
-    ...(next.skillOutcomes !== undefined
-      ? { skillOutcomes: next.skillOutcomes }
-      : {}),
-    ...(next.disabledReason !== undefined
-      ? { disabledReason: next.disabledReason }
-      : {}),
-    ...(next.hits !== undefined ? { hits: next.hits } : {}),
-    ...(next.lastHit !== undefined ? { lastHit: next.lastHit } : {}),
+  return store.tx(() => {
+    const next: Record<string, any> = { ...rule, ...changes, enabled };
+    const commit = recordRule(store, rule.id, {
+      title: next.title,
+      version: rule.version,
+      enabled,
+      spec: rule.spec,
+      ...(next.origin !== undefined ? { origin: next.origin } : {}),
+      ...(next.source !== undefined ? { source: next.source } : {}),
+      ...(next.skillOutcomes !== undefined
+        ? { skillOutcomes: next.skillOutcomes }
+        : {}),
+      ...(next.disabledReason !== undefined
+        ? { disabledReason: next.disabledReason }
+        : {}),
+      ...(next.hits !== undefined ? { hits: next.hits } : {}),
+      ...(next.lastHit !== undefined ? { lastHit: next.lastHit } : {}),
+    });
+    return store.patch(rule.id, { ...changes, enabled, commit });
   });
-  return store.patch(rule.id, { ...changes, enabled, commit });
 }

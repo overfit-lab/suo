@@ -1,8 +1,9 @@
 import type { Effect } from "./effects.ts";
 
-// A program effect is either a fixed effect or a small matcher for option
-// dependent tools. Anything not listed defaults to "change"; opaque code
-// execution (interpreters, shells without -c) defaults to "irreversible".
+// Program effect rules classify commands into read / change / delete / send /
+// publish / login / irreversible. Normal development tools and interpreters
+// default to "change" (allowed in Auto, confirmed in Ask); "irreversible" is
+// reserved for genuinely destructive system/disk operations.
 type ProgramRule = Effect | ((args: string[], program: string) => Effect);
 
 const readers =
@@ -15,8 +16,16 @@ const gitReaders = new Set(
   ),
 );
 export const shells = new Set(["sh", "bash", "dash", "zsh", "ksh", "fish"]);
-export const opaqueInterpreters =
-  /^(?:python[\d.]*|pypy[\d.]*|node(?:js)?|ruby|perl(?:5)?|php[\d.]*|deno|bun|lua[\d.]*|luajit|Rscript|java|julia|awk|gawk|mawk|nawk)$/;
+export const interpreters =
+  /^(?:python[\d.]*|pypy[\d.]*|node(?:js)?|ruby|perl(?:5)?|php[\d.]*|deno|bun|lua[\d.]*|luajit|Rscript|java|julia)$/;
+const awkPrograms = new Set(["awk", "gawk", "mawk", "nawk"]);
+
+function helpOrVersion(args: string[]): boolean {
+  return (
+    args.length > 0 &&
+    args.every((arg) => /^(?:-v|-V|-version|--version|-h|--help)$/.test(arg))
+  );
+}
 
 function readerEffect(args: string[], program: string): Effect {
   if (
@@ -31,6 +40,20 @@ function readerEffect(args: string[], program: string): Effect {
     (program === "hostname" && args.length > 0) ||
     (program === "uniq" &&
       args.filter((arg) => !arg.startsWith("-")).length > 1)
+  )
+    return "change";
+  return "read";
+}
+
+function awkEffect(args: string[]): Effect {
+  if (helpOrVersion(args)) return "read";
+  if (
+    args.some(
+      (arg) =>
+        /^-(?:i|.*inplace)/.test(arg) ||
+        /\bsystem\s*\(/.test(arg) ||
+        /[>|]/.test(arg),
+    )
   )
     return "change";
   return "read";
@@ -63,7 +86,7 @@ function gitEffect([sub, ...args]: string[]): Effect {
   return "change";
 }
 
-function packageEffect([first, second]: string[], _program: string): Effect {
+function packageEffect([first, second]: string[]): Effect {
   if (first === "login" || (first === "auth" && second === "login"))
     return "login";
   if (
@@ -79,7 +102,7 @@ function packageEffect([first, second]: string[], _program: string): Effect {
   return "change";
 }
 
-function curlEffect(args: string[], _program: string): Effect {
+function curlEffect(args: string[]): Effect {
   if (
     args.some(
       (arg, index) =>
@@ -95,26 +118,26 @@ function curlEffect(args: string[], _program: string): Effect {
   return "change";
 }
 
-function wgetEffect(args: string[], _program: string): Effect {
+function wgetEffect(args: string[]): Effect {
   return args.some((arg) => /^--(?:post|body|method)/.test(arg))
     ? "send"
     : "change";
 }
 
-function findEffect(args: string[], _program: string): Effect {
+function findEffect(args: string[]): Effect {
   if (args.includes("-delete")) return "delete";
   if (args.some((arg) => /^-(?:exec|ok|execdir|okdir|fprint|fls)/.test(arg)))
     return "change";
   return "read";
 }
 
-function sedEffect(args: string[], _program: string): Effect {
+function sedEffect(args: string[]): Effect {
   return args.some((arg) => /^(?:-[a-zA-Z]*i|--in-place(?:=|$))/.test(arg))
     ? "change"
     : "read";
 }
 
-function yqEffect(args: string[], _program: string): Effect {
+function yqEffect(args: string[]): Effect {
   return args.some((arg) => /^(?:-[a-zA-Z]*i|--in-?place(?:=|$))/.test(arg))
     ? "change"
     : "read";
@@ -125,14 +148,18 @@ function define(effect: Effect, names: string) {
   for (const name of names.split(" ")) programRules[name] = effect;
 }
 for (const name of readers) programRules[name] = readerEffect;
+for (const name of awkPrograms) programRules[name] = awkEffect;
 define("delete", "rm rmdir unlink shred del erase rd remove-item");
-define("irreversible", "mkfs shutdown reboot poweroff dd halt");
+define(
+  "irreversible",
+  "mkfs shutdown reboot poweroff dd halt wipefs fdisk parted format format-volume clear-disk stop-computer restart-computer",
+);
 define("send", "scp rsync sftp sendmail mail");
 define(
   "change",
   "touch mkdir mv cp ln chmod chown chgrp tar unzip zip gzip gunzip bzip2 xz patch install tee truncate fallocate mktemp mkfifo",
 );
-for (const name of shells) programRules[name] = "irreversible";
+for (const name of shells) programRules[name] = "change";
 for (const name of [
   "npm",
   "pnpm",
@@ -153,14 +180,12 @@ programRules.wget = wgetEffect;
 
 export function programEffect(program: string, args: string[]): Effect {
   if (program.startsWith("mkfs")) return "irreversible";
+  if (interpreters.test(program)) return helpOrVersion(args) ? "read" : "change";
   const rule = programRules[program];
   if (rule === undefined) return "change";
   return typeof rule === "function" ? rule(args, program) : rule;
 }
 
-export function opaqueEffect(args: string[]): Effect {
-  const helpOnly =
-    args.length > 0 &&
-    args.every((arg) => /^(?:-v|-V|--version|-h|--help)$/.test(arg));
-  return helpOnly ? "read" : "irreversible";
+export function interpreterEffect(args: string[]): Effect {
+  return helpOrVersion(args) ? "read" : "change";
 }

@@ -136,11 +136,3 @@ export const treeEdit = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("unwrap") }),
 ]);
 export type TreeEdit = z.infer<typeof treeEdit>;
-
-export function ruleRequirements(
-  root: { sharedRulesWhen?: Record<string, Guard> },
-  branch: { rulesWhen?: Record<string, Guard> },
-  phase: string,
-) {
-  return root.sharedRulesWhen?.[phase] ?? branch.rulesWhen?.[phase];
-}

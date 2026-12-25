@@ -73,7 +73,7 @@ function Page(work: Workspace) {
         "aria-label": title,
       }}
     >
-      <div className="page-content" data-page={title}>
+      <div className="page-content" data-page={panel}>
         {panel === "memory" ? (
           <Library key={panel + chat.id} {...state} />
         ) : panel === "inbox" ? (

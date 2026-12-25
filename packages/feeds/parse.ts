@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { DOMParser, parseHTML } from "linkedom";
 import type { FeedEnclosure, FeedSourceType } from "../contracts/feed.ts";
-import { pruneWebDocument } from "./webExtract.ts";
+import { decodeTextBytes, pruneWebDocument } from "./webExtract.ts";
 
 export const MAX_ITEMS_PER_FEED = 40;
 
@@ -376,7 +376,9 @@ export function parseFeedPayload(
   contentType = "",
   baseUrl = url,
 ): ParsedFeed {
-  const text = rawBytes.toString("utf8").trim();
+  const charsetMatch = /charset=([^;\s]+)/i.exec(contentType);
+  const charset = charsetMatch?.[1]?.replace(/^["']|["']$/g, "") || "utf-8";
+  const text = decodeTextBytes(rawBytes, charset).trim();
   if (!text) return { title: "", items: [], sourceType: "html" };
 
   if (text.startsWith("{") || contentType.toLowerCase().includes("json")) {

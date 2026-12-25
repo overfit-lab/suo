@@ -59,6 +59,21 @@ export function useEvents(
         enqueue({ type: "refresh" });
       }
     });
+    const deltaTimers = new Map<string, number>();
+    const scheduleDeltaReconcile = (conversationId: string) => {
+      if (deltaTimers.has(conversationId)) return;
+      deltaTimers.set(
+        conversationId,
+        window.setTimeout(() => {
+          deltaTimers.delete(conversationId);
+          void query.invalidateQueries(
+            { queryKey: queryKeys.messages(conversationId) },
+            { cancelRefetch: false },
+          );
+        }, 250),
+      );
+    };
+
     stream.addEventListener("delta", (event) => {
       try {
         const row = JSON.parse((event as MessageEvent).data) as DeltaEvent;
@@ -67,7 +82,7 @@ export function useEvents(
         if (!feed) return;
         const next = applyDelta(feed, row);
         if (!next) {
-          void query.invalidateQueries({ queryKey }, { cancelRefetch: false });
+          scheduleDeltaReconcile(row.conversationId);
           return;
         }
         if (next !== feed) query.setQueryData(queryKey, next);
@@ -77,6 +92,8 @@ export function useEvents(
     });
     return () => {
       clearTimeout(flush);
+      for (const timer of deltaTimers.values()) clearTimeout(timer);
+      deltaTimers.clear();
       stream.close();
     };
   }, [ready, connect]);

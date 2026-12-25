@@ -1,6 +1,5 @@
 import { rmSync } from "node:fs";
 import { mainConversationId } from "../contracts/conversation.ts";
-import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import { finalizeOwnerWorkspaces } from "../execution/runs.ts";
 import { invalidateSessions } from "../runtimes/session.ts";
 import { ensure } from "../storage/index.ts";
@@ -8,16 +7,24 @@ import type { Conversations } from "./index.ts";
 
 function hasUnfinishedWork(chats: Conversations, id: string) {
   const { s } = chats;
-  return (
-    s.all("task", id).some((task) => !isTerminalTaskStatus(String(task.status))) ||
-    s.all("run", id).some((run) => ["queued", "running"].includes(String(run.status))) ||
-    s.byStatus("compaction", "running", id).length > 0 ||
-    s.all("approval", id).some((approval) => approval.status === "pending") ||
-    s.all("operation", id).some((operation) => operation.status === "running") ||
-    [...s.queue(), ...s.queue("running")].some(
-      (message) => message.conversationId === id,
+  const activeMessage = s.db
+    .prepare(
+      "SELECT 1 FROM messages WHERE conversation=? AND status IN ('queued','running','steering') LIMIT 1",
     )
-  );
+    .get(id);
+  if (activeMessage) return true;
+  const activeItem = s.db
+    .prepare(
+      `SELECT 1 FROM items WHERE conversation=? AND (
+        (kind='task' AND json_extract(payload,'$.status') NOT IN ('completed','failed','cancelled','needs_review','budget_exhausted','cost_exhausted','wall_time_exhausted'))
+        OR (kind='run' AND json_extract(payload,'$.status') IN ('queued','running'))
+        OR (kind='compaction' AND json_extract(payload,'$.status') IN ('queued','running'))
+        OR (kind='approval' AND json_extract(payload,'$.status')='pending')
+        OR (kind='operation' AND json_extract(payload,'$.status')='running')
+      ) LIMIT 1`,
+    )
+    .get(id);
+  return !!activeItem;
 }
 
 /**

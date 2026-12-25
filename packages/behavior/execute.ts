@@ -29,6 +29,7 @@ import type { Entry } from "./root.ts";
 export type Cycle = {
   controller: AbortController;
   facts: Facts;
+  precomputedFacts?: ReturnType<typeof eventFacts> & Facts;
   exclude?: ReadonlySet<string>;
   actions: Partial<
     Record<BuiltinSkill, (signal: AbortSignal) => unknown | Promise<unknown>>
@@ -88,7 +89,12 @@ export async function post(
     started.resolve,
     owner,
   );
-  await Promise.race([started.promise, finished]);
+  await Promise.race([
+    started.promise,
+    finished.catch((error) => {
+      console.error(err(error));
+    }),
+  ]);
 }
 
 export async function fire(
@@ -101,11 +107,13 @@ export async function fire(
   owner?: AbortController,
   cycle?: Cycle,
 ) {
-  const facts = {
-    ...eventFacts(this, conversationId, input),
-    ...(cycle?.facts ?? {}),
-    readOnly: inbound?.readOnly,
-  };
+  const facts = cycle?.precomputedFacts
+    ? { ...cycle.precomputedFacts, readOnly: inbound?.readOnly }
+    : {
+        ...eventFacts(this, conversationId, input),
+        ...(cycle?.facts ?? {}),
+        readOnly: inbound?.readOnly,
+      };
   const { event } = facts;
   const plan = program(
     this.tree,
@@ -257,7 +265,8 @@ export async function fire(
   let failure: unknown;
   try {
     await run.run(signal, () => {
-      this.s.patch(key, {
+      this.tree.activity.flush();
+      this.s.patchDecision(key, {
         trace: run.trace(),
         route,
         ruleIds: [...hits.keys()],
@@ -289,7 +298,7 @@ export async function fire(
     this.active.delete(key);
     cycle?.finish?.(failure);
     const stopped = signal.aborted;
-    this.s.patch(key, {
+    this.s.patchDecision(key, {
       status: stopped ? "cancelled" : failure ? "needs_review" : "completed",
       trace: run.trace(),
       error: failure ? err(failure) : undefined,
@@ -471,21 +480,14 @@ function queueAgent(
     return;
   }
   if (event.taskReport) {
-    queueReport(
-      s,
-      conversationId,
-      event.taskReport,
-      id,
-      text === event.title ? "任务进展 · " + text : text,
-      agent,
-      model,
-      effort,
-    );
-    return;
+    const label = text === event.title ? "任务进展 · " + text : text;
+    queueReport(s, conversationId, event.taskReport, id, label, agent, model, effort);
+  } else {
+    dispatchTask(work, conversationId, {
+      ...triggerFor(s, event),
+      goal: [text, event.note].filter(Boolean).join("\n"),
+      title: event.title, agent, model, effort, correlationId: event.correlationId,
+    });
   }
-  dispatchTask(work,conversationId,{
-    ...triggerFor(s,event),goal:[text,event.note].filter(Boolean).join("\n"),
-    title:event.title,agent,model,effort,correlationId:event.correlationId,
-  });
   work.scheduleDrain();
 }

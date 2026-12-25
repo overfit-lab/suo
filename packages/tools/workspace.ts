@@ -1,10 +1,13 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mainConversationId } from "../contracts/conversation.ts";
-import { fileTracker, type Track } from "../policy/snapshots.ts";
+import { fileTracker } from "../policy/snapshots.ts";
 import { credentialPath } from "../policy/effects.ts";
 import {
   assertLocalPathAccessible,
   explicitLocalPath,
 } from "../policy/paths.ts";
+import { ignoredFolders } from "../contracts/workspace.ts";
 import { processTools } from "./process.ts";
 import { createWorkspaceEnv } from "../host/env.ts";
 import { openWorkspaceHost } from "../host/open.ts";
@@ -24,8 +27,94 @@ import { filePath } from "./fields.ts";
 import { runPiEdit, runPiRead, runPiWrite } from "../host/piCoding.ts";
 import { WorkspaceGuidance } from "./workspaceGuidance.ts";
 
+const execFileAsync = promisify(execFile);
 const file = filePath;
 const folder = file.default(".");
+const IGNORED_SET = new Set(ignoredFolders);
+
+let rgAvailablePromise: Promise<boolean> | undefined;
+function hasRipgrep(): Promise<boolean> {
+  rgAvailablePromise ??= execFileAsync("rg", ["--version"], {
+    timeout: 3000,
+  }).then(
+    () => true,
+    () => false,
+  );
+  return rgAvailablePromise;
+}
+
+async function rgGrep(
+  targetDir: string,
+  baseRoot: string,
+  query: string,
+  offset: number,
+  signal: AbortSignal,
+): Promise<{
+  items: { path: string; line: number; text: string }[];
+  nextOffset: number | null;
+}> {
+  const args = [
+    "--line-number",
+    "--no-heading",
+    "--color=never",
+    "--fixed-strings",
+    "--with-filename",
+    "--hidden",
+    ...ignoredFolders.flatMap((dir) => ["--glob", `!**/${dir}/**`]),
+    "--",
+    query,
+    targetDir,
+  ];
+  let stdout = "";
+  try {
+    const out = await execFileAsync("rg", args, {
+      cwd: baseRoot,
+      signal,
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    stdout = out.stdout;
+  } catch (error) {
+    const err = error as { code?: number | string; stdout?: string };
+    if (err.code === 1) stdout = "";
+    else if (typeof err.stdout === "string" && err.stdout.length > 0)
+      stdout = err.stdout;
+    else throw error;
+  }
+  const items: { path: string; line: number; text: string }[] = [];
+  let skipped = 0;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    const firstColon = rawLine.indexOf(":");
+    if (firstColon <= 0) continue;
+    const secondColon = rawLine.indexOf(":", firstColon + 1);
+    if (secondColon <= firstColon) continue;
+    const rawPath = rawLine.slice(0, firstColon);
+    const lineNum = Number(rawLine.slice(firstColon + 1, secondColon));
+    const rowText = rawLine.slice(secondColon + 1);
+    const relPath = isAbsolute(rawPath)
+      ? relative(baseRoot, rawPath) || rawPath
+      : rawPath;
+    if (credentialPath(relPath)) continue;
+    if (skipped < offset) {
+      skipped++;
+      continue;
+    }
+    const match = rowText.indexOf(query);
+    items.push({
+      path: relPath,
+      line: Number.isFinite(lineNum) ? lineNum : 1,
+      text:
+        match >= 0
+          ? rowText.slice(Math.max(0, match - 60), match + 160)
+          : rowText.slice(0, 220),
+    });
+    if (items.length === 32) {
+      return { items, nextOffset: offset + items.length };
+    }
+  }
+  return { items, nextOffset: null };
+}
 
 async function* entries(
   host: Host,
@@ -42,18 +131,12 @@ async function* entries(
         : path
     : path;
   const queue = [initial];
-  let budget = 5000;
+  let budget = 20_000;
   while (queue.length) {
     const dir = queue.shift()!;
     if (!local) await locate(host, root, dir);
     for (const item of await host.readdir(root, dir)) {
       ensure(--budget >= 0, "Directory is too large; narrow the search");
-      if (
-        !local &&
-        (/^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))/i.test(item.name) ||
-          /[\\:\x00-\x1f]|[. ]$/.test(item.name))
-      )
-        continue;
       const child =
         dir === "."
           ? item.name
@@ -61,13 +144,7 @@ async function* entries(
             ? join(dir, item.name)
             : dir + "/" + item.name;
       if (credentialPath(child)) continue;
-      if (
-        deep &&
-        item.folder &&
-        item.name !== "node_modules" &&
-        item.name !== ".git"
-      )
-        queue.push(child);
+      if (deep && item.folder && !IGNORED_SET.has(item.name)) queue.push(child);
       yield { path: child, folder: item.folder };
     }
   }
@@ -77,6 +154,7 @@ export function workspaceTools(
   expose: Expose,
   work: Life,
   run: RunContext,
+  turnSignal: AbortSignal,
 ) {
   const workspace = run.workspace;
   if (!workspace) return;
@@ -87,8 +165,7 @@ export function workspaceTools(
     run.role === "primary" && run.messageId
       ? fileTracker(s, conversationId, run.messageId, workspace)
       : undefined;
-  const open = async () =>
-    openWorkspaceHost(s, workspace, conversationId);
+  const open = async () => openWorkspaceHost(s, workspace, conversationId);
   const guidance = new WorkspaceGuidance(work, run, workspace, open);
   const page = {
     path: folder.describe("Directory path"),
@@ -102,8 +179,8 @@ export function workspaceTools(
       name,
       {
         ls: "List workspace files.",
-        find: "Find files by name under path; skips node_modules.",
-        grep: "Search UTF-8 files for literal text and return lines; skips node_modules.",
+        find: "Find files by name under path; skips build and dependency folders.",
+        grep: "Search UTF-8 files for literal text and return lines; skips build and dependency folders.",
       }[name],
       name === "ls"
         ? page
@@ -120,21 +197,81 @@ export function workspaceTools(
               ),
           },
       async (a, active) => {
-        let { host, root } = await open();
+        const { host, root } = await open();
+        const reqOffset = Number(a.offset ?? 0);
         if (host.kind === "local") {
           const target = resolveLocalPath(root, a.path);
           assertLocalPathAccessible(s.home, root, target, canonical(target));
+          if (name === "grep" && (await hasRipgrep())) {
+            const found = await rgGrep(
+              target,
+              root,
+              String(a.query),
+              reqOffset,
+              active,
+            );
+            return guidance.attach(
+              { items: found.items, skipped: 0, nextOffset: found.nextOffset },
+              String(a.path ?? "."),
+              "dir",
+              active,
+            );
+          }
+        } else if (name === "grep") {
+          const quotedQuery = `'${String(a.query).replaceAll("'", "'\\''")}'`;
+          const quotedPath = `'${String(a.path || ".").replaceAll("'", "'\\''")}'`;
+          const job = host.exec(
+            root,
+            `if command -v rg >/dev/null 2>&1; then rg --line-number --no-heading --color=never --fixed-strings --with-filename -- ${quotedQuery} ${quotedPath}; else grep -rnF --exclude-dir=.git --exclude-dir=node_modules -- ${quotedQuery} ${quotedPath}; fi`,
+            30,
+            active,
+            { mode: "native" },
+          );
+          await job.done;
+          const items: { path: string; line: number; text: string }[] = [];
+          let skippedRows = 0;
+          for (const rawLine of job.state.output.split(/\r?\n/)) {
+            if (!rawLine) continue;
+            const firstColon = rawLine.indexOf(":");
+            if (firstColon <= 0) continue;
+            const secondColon = rawLine.indexOf(":", firstColon + 1);
+            if (secondColon <= firstColon) continue;
+            const relPath = rawLine.slice(0, firstColon).replace(/^\.\//, "");
+            if (credentialPath(relPath)) continue;
+            if (skippedRows < reqOffset) {
+              skippedRows++;
+              continue;
+            }
+            const lineNum = Number(rawLine.slice(firstColon + 1, secondColon));
+            const rowText = rawLine.slice(secondColon + 1);
+            items.push({
+              path: relPath,
+              line: Number.isFinite(lineNum) ? lineNum : 1,
+              text: rowText.slice(0, 220),
+            });
+            if (items.length === 32) break;
+          }
+          return guidance.attach(
+            {
+              items,
+              skipped: 0,
+              nextOffset: items.length === 32 ? reqOffset + items.length : null,
+            },
+            String(a.path ?? "."),
+            "dir",
+            active,
+          );
         }
+
         const items = [];
         let skipped = 0;
         let bytes = 0;
-        let offset = Number(a.offset ?? 0);
+        let offset = reqOffset;
         let scanned = 0;
         for await (const entry of entries(host, root, a.path, name !== "ls")) {
           active.throwIfAborted();
-          if (++scanned % 32 === 0) {
+          if (++scanned % 64 === 0) {
             await setImmediate(undefined, { signal: active });
-            ({ host, root } = await open());
           }
           if (name === "grep") {
             if (entry.folder) continue;
@@ -163,10 +300,7 @@ export function workspaceTools(
               });
               if (items.length === 32) break;
             }
-          } else if (
-            name === "ls" ||
-            basename(entry.path).includes(a.query)
-          ) {
+          } else if (name === "ls" || basename(entry.path).includes(a.query)) {
             if (offset > 0) {
               offset--;
               continue;
@@ -178,7 +312,7 @@ export function workspaceTools(
         const result = {
           items,
           skipped,
-          nextOffset: items.length === 32 ? Number(a.offset ?? 0) + items.length : null,
+          nextOffset: items.length === 32 ? reqOffset + items.length : null,
         };
         return guidance.attach(result, String(a.path ?? "."), "dir", active);
       },
@@ -227,6 +361,7 @@ export function workspaceTools(
       expose,
       work,
       run,
+      turnSignal,
       open,
       track,
       async (result, command, active) => {
@@ -237,9 +372,6 @@ export function workspaceTools(
         return guidance.attach(result, match[2], "dir", active);
       },
     );
-  else if (run.capability.workspace === "read" || canWrite) {
-    // File tools are registered below and no shell is exposed.
-  }
   expose(
     "workspace_guide",
     "Read workspace instructions and available skills, optionally for a directory and paged by offset.",
@@ -269,29 +401,22 @@ export function workspaceTools(
   async function withWritableEnv<T extends Record<string, unknown>>(
     path: string,
     fn: (env: ReturnType<typeof createWorkspaceEnv>) => Promise<T>,
-  ): Promise<T & { warnings?: string[] }> {
+  ): Promise<T> {
     const { host, root } = await open();
     let trackPath: string | undefined;
     if (host.kind === "local") {
       const target = resolveLocalPath(root, path);
-      if (containsPath(root, target))
-        trackPath = relative(root, target);
+      if (containsPath(root, target)) trackPath = relative(root, target);
     }
-    const warnings: string[] = [];
-    const finish =
-      track && trackPath
-        ? track(trackPath, (items) => warnings.push(...items))
-        : undefined;
+    const finish = track && trackPath ? await track(trackPath) : undefined;
     let finished = false;
     try {
-      const result = await fn(
-        createWorkspaceEnv(s, ws, host, root),
-      );
+      const result = await fn(createWorkspaceEnv(s, ws, host, root));
       finished = true;
-      finish?.(true);
-      return warnings.length ? { ...result, warnings } : result;
+      await finish?.(true);
+      return result;
     } finally {
-      if (!finished) finish?.(false);
+      if (!finished) await finish?.(false);
     }
   }
   const writeApproval = {

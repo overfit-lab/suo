@@ -237,10 +237,10 @@ test("manual snapshots and chat rewind restore file changes, preserving subseque
       clientMessageId: uid(),
     });
   writeFileSync(file, "someone else");
-  assert.throws(rewind, /another operation/);
+  await assert.rejects(rewind, /another operation/);
   assert.equal(core.s.msg(messageId).text, "edit");
   writeFileSync(file, "changed");
-  rewind();
+  await rewind();
   assert.equal(readFileSync(file, "utf8"), "initial");
   assert.equal(existsSync(join(directory, "new")), false);
 });
@@ -347,7 +347,7 @@ test("rewind includes background command writes and read-only commands work in l
   await core.turn(core.s.msg(messageId));
   assert.equal(readFileSync(join(directory, "result"), "utf8"), "written\n");
   const lastMessageId = core.s.messages(chat).at(-1)!.id;
-  core.conversations.rewind(chat, {
+  await core.conversations.rewind(chat, {
     mode: "rewind",
     messageId,
     lastMessageId,

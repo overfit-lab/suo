@@ -5,9 +5,3 @@ export const HOST_LIMITS = {
   outputBytes: 8_000_000,
   outputTailBytes: 65_536,
 } as const;
-
-export const SNAPSHOT_LIMITS = {
-  fileBytes: 8 * 1024 * 1024,
-  totalBase64Bytes: 90_000_000,
-  files: 20_000,
-} as const;

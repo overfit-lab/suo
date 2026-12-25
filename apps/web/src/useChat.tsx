@@ -1,39 +1,36 @@
-import { useChatFiles } from "./useChatFiles";
-import { commandTarget, pendingRow, slashSuggestions } from "./messaging";
-import { confirmRevision, type Revision } from "./confirmRevision";
-import { assistantName } from "../../../packages/contracts/profile";
 import {
-  type CommandResult,
-  type DeliveryMode,
-  type Feed,
-  type MessageDetail,
-  type MessageDraft,
-  type RewindResult,
-} from "../../../packages/contracts/http.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
+import { assistantName } from "../../../packages/contracts/profile";
+import type {
+  Feed,
+  MessageDetail,
+  MessageDraft,
+  RewindResult,
+} from "../../../packages/contracts/http.ts";
 import { api, flash, query, refresh, type Item, type Message } from "./api";
-import { confirmChoice } from "./components/Decision";
+import { keysForDomains, queryKeys } from "./queryKeys";
+import { confirmRevision, type Revision } from "./confirmRevision";
+import { pendingRow } from "./messaging";
 import { chatTimeline } from "./chatTimeline";
-import { queryKeys } from "./queryKeys";
-import { useLibrary } from "./queries";
-import { getDraft, setDraft } from "./storage";
-import { isViewId } from "./destinations";
 import { usePendingMessages } from "./usePendingMessages";
+import type { ComposerHandle } from "./ChatComposer";
 import type { Workspace } from "./main";
 
-export function useChat({
-  draft: chatDraft,
-  data,
-  inlineApprovals,
-  panel,
-  chat,
-  show,
-  go,
-  edit,
-  create,
-  target,
-}: Workspace) {
+const EMPTY_FILES: Record<string, string> = {};
+
+export function useChat(
+  work: Workspace,
+  composerRef: RefObject<ComposerHandle | null>,
+) {
+  const { data, inlineApprovals, panel, chat, go, target } = work;
   const starting = chat.id === "new";
   const base = `conversations/${chat.id}`;
   const { data: feed, error } = useQuery({
@@ -42,62 +39,70 @@ export function useChat({
     enabled: !starting,
   });
   const [past, history] =
-    useState<Pick<Feed, "historyRevision" | "messages">>();
+    useState<Pick<Feed, "historyRevision" | "messages" | "fileTitles">>();
   const [away, setAway] = useState(false);
-  const [text, write] = useState<string>(() => getDraft(chat.id));
-  const [uploaded, setUploaded] = useState<Item[]>([]);
-  const [files, attach] = starting
-    ? ([chatDraft.uploads, chatDraft.attach] as const)
-    : ([uploaded, setUploaded] as const);
-  const [reply, quote] = useState<Message>();
   const [busy, lock] = useState(false);
-  const [result, output] = useState("");
   const [drag, setDrag] = useState(false);
-  const [hint, suggest] = useState(false);
-  const [highlight, highlightCommand] = useState("");
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  const upload = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const position = useRef(0);
   const located = useRef("");
+  const loadingBefore = useRef<number | null>(null);
+  const exhaustedTarget = useRef<string>("");
 
   const older =
-    past && past.historyRevision === feed?.historyRevision
-      ? past.messages
-      : undefined;
+    past && past.historyRevision === feed?.historyRevision ? past : undefined;
   const first = feed?.messages[0]?.seq || Infinity;
-  const messages = [
-    ...(older || []).filter((row) => row.seq < first),
-    ...(feed?.messages || []),
-  ];
+
+  const messages = useMemo(
+    () => [
+      ...(older?.messages || []).filter((row) => row.seq < first),
+      ...(feed?.messages || []),
+    ],
+    [older?.messages, feed?.messages, first],
+  );
+
+  const messageById = useMemo(
+    () => new Map(messages.map((msg) => [msg.id, msg])),
+    [messages],
+  );
+
+  const fileTitles = useMemo(() => {
+    const olderTitles = older?.fileTitles;
+    const latestTitles = feed?.fileTitles;
+    if (!olderTitles && !latestTitles) return EMPTY_FILES;
+    return { ...(olderTitles ?? {}), ...(latestTitles ?? {}) };
+  }, [older?.fileTitles, feed?.fileTitles]);
+
   const last = messages.at(-1)?.seq;
-  const library = useLibrary();
-  const filesList = library.data?.files ?? [];
   const pendingApi = usePendingMessages({
     conversationId: chat.id,
     messages,
     historyRevision: feed?.historyRevision,
   });
   const pending = pendingApi.pending;
-  const timeline = chatTimeline(
-    [...messages, ...pending.map((item) => pendingRow(item, chat.id))],
-    feed?.live,
+  const pendingByClientId = useMemo(
+    () => new Map(pending.map((item) => [item.clientMessageId, item])),
+    [pending],
   );
-  const empty =
+
+  const timeline = useMemo(
+    () =>
+      chatTimeline(
+        [...messages, ...pending.map((item) => pendingRow(item, chat.id))],
+        feed?.live,
+      ),
+    [messages, pending, chat.id, feed?.live],
+  );
+
+  const empty = Boolean(
     starting ||
-    (feed &&
-      !messages.length &&
-      !pending.length &&
-      !inlineApprovals.length &&
-      !chat.forkPoint);
-  const suggestions =
-    !panel && hint && text.startsWith("/")
-      ? slashSuggestions.filter(
-          (item) =>
-            item.command.startsWith(text) || item.label.includes(text.slice(1)),
-        )
-      : [];
+      (feed &&
+        !messages.length &&
+        !pending.length &&
+        !inlineApprovals.length &&
+        !chat.forkPoint),
+  );
   const running = feed?.live;
   const tail = messages.at(-1);
   const zone = data.preferences.timezone;
@@ -129,14 +134,6 @@ export function useChat({
   });
 
   useLayoutEffect(() => {
-    const input = textarea.current;
-    if (input && !panel) {
-      input.style.height = "auto";
-      input.style.height = input.scrollHeight + "px";
-    }
-  }, [text, empty, panel]);
-
-  useLayoutEffect(() => {
     const element = log.current;
     if (!element || panel) return;
     const observer = new ResizeObserver(() => {
@@ -159,26 +156,34 @@ export function useChat({
     read();
     document.addEventListener("visibilitychange", read);
     return () => document.removeEventListener("visibilitychange", read);
-  }, [last, chat.read, panel]);
+  }, [base, last, chat.read, panel]);
 
-  async function load() {
-    if (!messages[0] || messages[0].seq <= 1) return;
-    const rows = await api<Feed>(
-      base + "/messages?beforeSeq=" + messages[0].seq,
-    );
-    if (log.current)
-      position.current = log.current.scrollHeight - log.current.scrollTop;
-    if (rows.historyRevision !== feed?.historyRevision) {
-      position.current = 0;
-      refresh();
-      return;
+  const load = useCallback(async () => {
+    const earliest = messages[0]?.seq;
+    if (!earliest || earliest <= 1 || loadingBefore.current === earliest) return;
+    loadingBefore.current = earliest;
+    try {
+      const rows = await api<Feed>(base + "/messages?beforeSeq=" + earliest);
+      if (log.current)
+        position.current = log.current.scrollHeight - log.current.scrollTop;
+      if (rows.historyRevision !== feed?.historyRevision) {
+        position.current = 0;
+        void refresh([queryKeys.messages(chat.id)]);
+        return;
+      }
+      if (!rows.messages.length) {
+        if (target) exhaustedTarget.current = target;
+        return;
+      }
+      history({
+        historyRevision: rows.historyRevision,
+        messages: [...rows.messages, ...messages],
+        fileTitles: { ...(rows.fileTitles ?? {}), ...fileTitles },
+      });
+    } finally {
+      loadingBefore.current = null;
     }
-    history({
-      historyRevision: rows.historyRevision,
-      // The newest page slides on every append. Keep its previous boundary too.
-      messages: [...rows.messages, ...messages],
-    });
-  }
+  }, [base, chat.id, feed?.historyRevision, fileTitles, messages, target]);
 
   const pendingState = pending
     .map((item) => item.clientMessageId + ":" + item.state)
@@ -187,7 +192,7 @@ export function useChat({
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || !feed || panel) return;
-    if (target && target !== located.current) {
+    if (target && target !== located.current && target !== exhaustedTarget.current) {
       const node = document.getElementById("msg-" + target);
       if (node) {
         located.current = target;
@@ -199,6 +204,7 @@ export function useChat({
         void load();
         return;
       }
+      exhaustedTarget.current = target;
     }
     if (position.current) {
       el.scrollTop = el.scrollHeight - position.current;
@@ -217,233 +223,150 @@ export function useChat({
     panel,
     feed?.historyRevision,
     pendingState,
+    messages,
+    load,
+    feed,
   ]);
 
   useEffect(() => {
-    if (
-      feed &&
-      reply &&
-      !messages.some((msg) => msg.id === reply.id) &&
-      reply.seq >= first
-    )
-      quote(undefined);
-  }, [feed?.historyRevision]);
+    if (!feed) return;
+    composerRef.current?.clearReplyIfMissing(
+      new Set(messageById.keys()),
+      first,
+    );
+  }, [feed?.historyRevision, feed, messageById, first, composerRef]);
 
-  function change(value: string) {
-    highlightCommand("");
-    write(value);
-    setDraft(chat.id, value);
-    suggest(value.startsWith("/"));
-  }
+  const sendMessage = useCallback(
+    (draft: MessageDraft) => {
+      follow.current = true;
+      pendingApi.send(draft);
+    },
+    [pendingApi],
+  );
 
-  async function runCommand() {
-    if (files.length) return flash("命令不能携带附件");
-    const next = commandTarget(text.trim());
-    if (next) {
-      change("");
-      show(next.view, next.section);
-      return;
-    }
-    if (starting) return flash("请先发送首条消息，再运行聊天命令");
-    lock(true);
-    try {
-      const command = (confirmation?: { hash: string; revision: number }) =>
-        api<CommandResult>("commands", {
-          conversationId: chat.id,
-          text,
-          confirmed: !!confirmation,
-          confirmation,
-        });
-      let row = await command();
-      if (row.confirm) {
-        if (
-          !(await confirmChoice(row.text || "确认执行此命令？", {
-            title: "核对命令",
-          }))
-        )
-          return;
-        if (!row.hash || row.revision === undefined) return;
-        row = await command({ hash: row.hash, revision: row.revision });
-      }
-      if (row.page && isViewId(row.page)) {
-        change("");
-        attach([]);
-        quote(undefined);
-        refresh();
-        show(row.page, row.section);
+  const retryPending = useCallback(
+    (clientMessageId: string) => {
+      pendingApi.retry(clientMessageId);
+    },
+    [pendingApi],
+  );
+
+  const discardPending = useCallback(
+    (clientMessageId: string) => {
+      pendingApi.discard(clientMessageId);
+    },
+    [pendingApi],
+  );
+
+  const editPending = useCallback(
+    (clientMessageId: string) => {
+      const item = pendingByClientId.get(clientMessageId);
+      if (!item) return;
+      if (composerRef.current?.hasDraft())
+        return flash("请先发送或清空输入框中的内容");
+      pendingApi.discard(clientMessageId);
+      composerRef.current?.restore(item.text, item.attachments, item.replyTo);
+    },
+    [pendingByClientId, pendingApi, composerRef],
+  );
+
+  const revise = useCallback(
+    async (row: Message, mode: Revision) => {
+      if (!feed || !tail || !revisable) return;
+      const restore = mode === "rewind" && row.role === "user";
+      if (
+        !(await confirmRevision(
+          mode,
+          row,
+          tail,
+          composerRef.current?.hasDraft() ?? false,
+        ))
+      )
         return;
-      }
-      if (row.open) {
-        await query.refetchQueries({ queryKey: queryKeys.shell() });
-        go(row.open);
-      } else output(row.text || "操作成功");
-      change("");
-      attach([]);
-      quote(undefined);
-      refresh();
-      requestAnimationFrame(() => textarea.current?.focus());
-    } catch {
-    } finally {
-      lock(false);
-    }
-  }
-
-  async function send(mode: DeliveryMode = "steer") {
-    if (busy || (!text.trim() && !files.length)) return;
-    suggest(false);
-    if (text.trim().startsWith("/")) {
-      await runCommand();
-      return;
-    }
-    if (starting) {
       lock(true);
       try {
-        await chatDraft.start(text.trim());
+        const original =
+          restore && row.meta.replyTo
+            ? messageById.get(row.meta.replyTo) ||
+              (await api<MessageDetail>("messages/" + row.meta.replyTo)).msg
+            : undefined;
+        const { through } = await api<RewindResult>(base + "/rewind", {
+          mode,
+          messageId: row.id,
+          clientMessageId: crypto.randomUUID(),
+          lastMessageId: tail.id,
+        });
+        pendingApi.clear();
+        if (restore) {
+          composerRef.current?.restore(
+            row.text,
+            (row.meta.files || []).map((id: string) => ({
+              id,
+              title: fileTitles[id] || "原附件",
+            })),
+            original,
+          );
+        } else {
+          composerRef.current?.clearReplyIfAfter(through);
+        }
+        follow.current = true;
+        position.current = 0;
+        setAway(false);
+        if (target) go(chat.id);
+        void refresh([
+          queryKeys.messages(chat.id),
+          ...keysForDomains("shell", "library"),
+        ]);
+        await query.refetchQueries({ queryKey: queryKeys.messages(chat.id) });
+        if (mode === "rewind")
+          flash(restore ? "已回退，可以修改后重发" : "已回退到这条回复");
+        composerRef.current?.focus();
       } catch {
+        void refresh([queryKeys.messages(chat.id), ...keysForDomains("shell")]);
       } finally {
         lock(false);
       }
-      return;
-    }
-    const draft: MessageDraft = {
-      text: text.trim(),
-      attachments: files,
-      replyTo: reply,
-      mode,
-    };
-    change("");
-    attach([]);
-    quote(undefined);
-    follow.current = true;
-    pendingApi.send(draft);
-    requestAnimationFrame(() => textarea.current?.focus());
-  }
+    },
+    [
+      feed,
+      tail,
+      revisable,
+      composerRef,
+      messageById,
+      base,
+      pendingApi,
+      fileTitles,
+      target,
+      go,
+      chat.id,
+    ],
+  );
 
-  function retryPending(clientMessageId: string) {
-    pendingApi.retry(clientMessageId);
-  }
-
-  function discardPending(clientMessageId: string) {
-    pendingApi.discard(clientMessageId);
-  }
-
-  function editPending(clientMessageId: string) {
-    const item = pending.find((row) => row.clientMessageId === clientMessageId);
-    if (!item) return;
-    if (text || files.length || reply)
-      return flash("请先发送或清空输入框中的内容");
-    pendingApi.discard(clientMessageId);
-    change(item.text);
-    attach(item.attachments);
-    quote(item.replyTo);
-    requestAnimationFrame(() => textarea.current?.focus());
-  }
-
-  async function revise(row: Message, mode: Revision) {
-    if (!feed || !tail || !revisable) return;
-    const restore = mode === "rewind" && row.role === "user";
-    if (
-      !(await confirmRevision(
-        mode,
-        row,
-        tail,
-        !!(text || files.length || reply),
-      ))
-    )
-      return;
-    lock(true);
-    try {
-      const original =
-        restore && row.meta.replyTo
-          ? messages.find((m) => m.id === row.meta.replyTo) ||
-            (await api<MessageDetail>("messages/" + row.meta.replyTo)).msg
-          : undefined;
-      const { through } = await api<RewindResult>(base + "/rewind", {
-        mode,
-        messageId: row.id,
-        clientMessageId: crypto.randomUUID(),
-        lastMessageId: tail.id,
-      });
-      pendingApi.clear();
-      if (restore) {
-        change(row.text);
-        attach(
-          (row.meta.files || []).map(
-            (id: string) =>
-              filesList.find((file) => file.id === id) || {
-                id,
-                title: "原附件",
-              },
-          ),
-        );
-        quote(original);
-      } else if (reply && reply.seq > through) quote(undefined);
-      follow.current = true;
-      position.current = 0;
-      setAway(false);
-      if (target) go(chat.id);
-      refresh();
-      await query.refetchQueries({ queryKey: queryKeys.messages(chat.id) });
-      if (mode === "rewind")
-        flash(restore ? "已回退，可以修改后重发" : "已回退到这条回复");
-      requestAnimationFrame(() => textarea.current?.focus());
-    } catch {
-      refresh();
-    } finally {
-      lock(false);
-    }
-  }
-
-  const add = useChatFiles({
-    starting,
-    busy,
-    files,
-    attach,
-    lock,
-    setDrag,
-    upload,
-    chat,
-  });
+  const quote = useCallback(
+    (message: Message) => {
+      composerRef.current?.setReply(message);
+    },
+    [composerRef],
+  );
 
   return {
     name: data.preferences.persona || assistantName,
-    data,
-    panel,
-    chat,
-    show,
-    go,
-    edit,
-    create,
-    target,
     error,
-    history,
     away,
     setAway,
-    text,
-    write,
-    files,
-    attach,
-    reply,
-    quote,
     busy,
-    result,
-    output,
+    lock,
     drag,
     setDrag,
-    suggest,
-    highlight,
-    highlightCommand,
-    textarea,
-    upload,
     log,
     follow,
-    fileCatalog: filesList,
     messages,
+    messageById,
+    fileTitles,
+    pendingByClientId,
     contextUsage: feed?.context,
     timeline,
-    pending,
     empty,
-    suggestions,
     running,
     tail,
     day,
@@ -452,13 +375,11 @@ export function useChat({
     revisable,
     branch,
     load,
-    change,
-    send,
+    sendMessage,
     retryPending,
     editPending,
     discardPending,
     revise,
-    add,
+    quote,
   };
 }
-export type ChatState = ReturnType<typeof useChat>;

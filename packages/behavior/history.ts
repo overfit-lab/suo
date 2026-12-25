@@ -29,7 +29,7 @@ export function recordCheck(
       status: action.status,
     },
   };
-  store.put("decision", {
+  store.putDecision({
     conversationId,
     phase,
     title: on,

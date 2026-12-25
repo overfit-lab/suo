@@ -13,6 +13,7 @@ import {
   type SearchProviderId,
 } from "../../../packages/contracts/web.ts";
 import { api, flash, refresh, type ShellSnapshot, type WebSettingsSnapshot } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { useWebSettings } from "./queries";
 import { Choice, SettingsGroup, SettingRow } from "./SettingsParts";
 import { Button } from "./components/ui/button";
@@ -31,7 +32,7 @@ function SearchKey({
     busy(true);
     try {
       await api("search-keys", { provider: service.id, key: value });
-      refresh();
+      void refresh(keysForDomains("webSettings", "shell"));
       flash(value ? "已保存搜索密钥" : "已移除本地密钥");
     } finally {
       busy(false);

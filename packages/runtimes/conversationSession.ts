@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
 import type { Item, Message } from "../contracts/index.ts";
 import { isReadOnly } from "../contracts/permissions.ts";
-import { forkContext } from "../conversations/fork.ts";
+import { forkRevision } from "../conversations/fork.ts";
 import { actionsFor } from "../context/actions.ts";
 import type { context as assemble, TurnContext } from "../context/assembly.ts";
 import { buildHandoff } from "../context/handoff.ts";
@@ -172,6 +172,9 @@ export function conversationSession(
       entry.boundary !== boundary
     );
   });
+  const initialForkRevision = conversation.forkPoint
+    ? forkRevision(store, conversation)
+    : "";
   const owns = () => {
     const current = store.get(conversationId);
     if (
@@ -182,7 +185,7 @@ export function conversationSession(
       current.visibility !== conversation.visibility ||
       current.parentId !== conversation.parentId ||
       (conversation.forkPoint &&
-        forkContext(store, current)?.text !== context.seed) ||
+        forkRevision(store, current) !== initialForkRevision) ||
       current.historyRevision !== conversation.historyRevision
     )
       return false;

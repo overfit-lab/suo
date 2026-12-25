@@ -14,7 +14,7 @@ import {
 } from "../../packages/conversations/view.ts";
 import { simulateTree, previewImport } from "../../packages/behavior/simulate.ts";
 import { treeCommits, treeDiff } from "../../packages/behavior/versions.ts";
-import { defaultProject, workspaceUsage } from "../../packages/projects/index.ts";
+import { defaultProject, workspaceUsageAsync } from "../../packages/projects/index.ts";
 import { inboxItem, inboxPage } from "../../packages/core/inbox.ts";
 import { readProfile, writeProfile } from "../../packages/storage/profile.ts";
 import { feedSubscribeInput, feedUpdateInput } from "../../packages/contracts/feed.ts";
@@ -131,10 +131,10 @@ export function registerRoutes({
     return { ok: true };
   });
 
-  route("GET", "/projects/default/usage", () => {
+  route("GET", "/projects/default/usage", async () => {
     const workspace = core.projects.workspace(defaultProject(s).id);
     ensure(workspace, "Default project workspace is unavailable");
-    return { bytes: workspaceUsage(workspace.root) };
+    return { bytes: await workspaceUsageAsync(workspace.root) };
   });
   route("GET", "/projects", () => core.projects.list());
   route("GET", "/projects/:id", ({ id }) => core.projects.get(id));
@@ -238,14 +238,12 @@ export function registerRoutes({
     return conversationFeed(core, id, parsed);
   });
   route("POST", "/conversations/:id/messages", ({ id, body, cli }) => {
-    ensure(!cli || id === "main", "CLI 只连接主对话");
     const parsed = postMessage.parse(body);
     return core.submit(id, parsed, cli ? "cli" : "web");
   }, { status: 202 });
-  route("POST", "/conversations/:id/rewind", ({ id, body, cli }) => {
-    ensure(!cli, "请在网页中修改对话", 403);
+  route("POST", "/conversations/:id/rewind", async ({ id, body }) => {
     const parsed = rewindMessage.parse(body);
-    const result = core.conversations.rewind(id, parsed);
+    const result = await core.conversations.rewind(id, parsed);
     if (result.messageId) core.scheduleDrain();
     return result;
   });
@@ -256,10 +254,9 @@ export function registerRoutes({
   route("POST", "/commands", ({ body, cli }) => {
     const parsed = commandInput.parse(body);
     const text = parsed.text.trim();
-    ensure(!cli || !text.startsWith("/chat"), "对话管理请使用 Web");
     return slash(
       core,
-      cli ? "main" : (parsed.conversationId || "main"),
+      parsed.conversationId || "main",
       text,
       parsed.confirmed,
       parsed.confirmation,
@@ -306,18 +303,15 @@ export function registerRoutes({
   route("GET", "/tree", () => core.tree.overview());
   route("GET", "/tree/commits", ({ query }) => {
     const offset = z.coerce.number().int().nonnegative().parse(query.offset ?? 0);
-    return treeCommits(s.home, offset);
+    return treeCommits(s, offset);
   });
-  route("GET", "/tree/commits/:id", ({ id }) => treeDiff(s.home, id));
+  route("GET", "/tree/commits/:id", ({ id }) => treeDiff(s, id));
   route("POST", "/tree/import-preview", ({ body }) => previewImport(core, body));
   route("POST", "/tree/simulate", ({ body }) => simulateTree(core, body));
   route("GET", "/tree/history", () => s.all("execution", undefined, 100));
   route("GET", "/skills/:id/evidence", ({ id }) => {
     s.need(id, "skill");
-    return [...s.all("skillRun"), ...s.all("skillTest")]
-      .filter((row) => row.skill === id)
-      .sort((left, right) => Number(right.created) - Number(left.created))
-      .slice(0, 30);
+    return s.skillEvidence(id, 30);
   });
   route("GET", "/skills/:id/versions", ({ id }) =>
     [...((s.need(id, "skill").versions as unknown[] | undefined) ?? [])].sort(
@@ -346,12 +340,11 @@ export function registerRoutes({
   });
   route("POST", "/runs/:id/steer", ({ id, body }) => {
     const run = s.need(id, "run");
-    return core.submit(
-      String(run.conversationId),
-      { ...(body as Record<string, unknown>), mode: "steer" },
-      "web",
-      id,
-    );
+    const parsed = postMessage.parse({
+      ...(body && typeof body === "object" && !Array.isArray(body) ? body : {}),
+      mode: "steer",
+    });
+    return core.submit(String(run.conversationId), parsed, "web", id);
   });
   route("POST", "/approvals/:id/decision", ({ id, body }) => {
     const parsed = approvalInput.parse(body);
@@ -379,39 +372,61 @@ export function registerRoutes({
     const version = (req.params as { version?: string }).version;
     ensure(version === "1", "版本不存在", 404);
     const file = s.need(id, "file");
+    const filePath = core.conversations.path(file.id);
+    ensure(existsSync(filePath), "文件不存在或已移除", 404);
     reply.type("application/octet-stream").header(
       "Content-Disposition",
       `attachment; filename*=UTF-8''${encodeURIComponent(file.title)}`,
     );
-    return reply.send(createReadStream(core.conversations.path(file.id)));
+    const stream = createReadStream(filePath);
+    stream.on("error", () => {
+      if (!reply.raw.headersSent) reply.code(404).send({ message: "文件读取失败" });
+      else reply.raw.destroy();
+    });
+    return reply.send(stream);
   });
 
-  route("POST", "/bridge", async ({ req, body }) => {
+  route("POST", "/bridge", async ({ req, body, reply }) => {
     const token = req.headers.authorization?.replace(/^Bearer /, "") || "";
     const tools = core.runtime.bridges.get(token);
     ensure(tools, "Authorization expired", 403);
+    const listedTools = () =>
+      Object.entries(tools)
+        .filter(([, tool]) => tool.listed)
+        .map(([name, tool]) => ({
+          name,
+          description: tool.description,
+          schema: tool.parameters,
+        }));
+    const setDigestHeader = () => {
+      const names = Object.entries(tools)
+        .filter(([, tool]) => tool.listed)
+        .map(([name]) => name)
+        .sort()
+        .join(",");
+      reply.header("x-suo-tools-digest", names);
+    };
     const parsed = bridgeInput.parse(body);
     if (parsed.op === "list") {
+      setDigestHeader();
       return {
-        tools: Object.entries(tools)
-          .filter(([, tool]) => tool.listed)
-          .map(([name, tool]) => ({
-            name,
-            description: tool.description,
-            schema: tool.parameters,
-          })),
+        tools: listedTools(),
         resources: [
           { id: "status", title: "Current execution status", uri: "status://current" },
         ],
       };
     }
-    if (parsed.op === "read" && parsed.id === "status")
+    if (parsed.op === "read" && parsed.id === "status") {
+      setDigestHeader();
       return tools.status_get.call({});
+    }
     ensure(
       parsed.op === "call" && Object.hasOwn(tools, parsed.name),
       "Tool unavailable",
       403,
     );
-    return tools[parsed.name].call(parsed.args);
+    const output = await tools[parsed.name].call(parsed.args);
+    setDigestHeader();
+    return output;
   }, { auth: "bridge" });
 }

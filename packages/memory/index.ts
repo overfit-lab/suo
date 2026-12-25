@@ -34,7 +34,7 @@ import { clock, priority } from "./constants.ts";
 export class Memory {
   files: Files;
   store: Store;
-  index = new SearchIndex();
+  index: SearchIndex;
   projection: MemoryConversationProjection;
 
   constructor(
@@ -42,7 +42,8 @@ export class Memory {
     projection: MemoryConversationProjection = storeConversationProjection(store),
   ) {
     this.store = store;
-    this.files = new Files(store.home);
+    this.files = new Files(store.home, store);
+    this.index = new SearchIndex(store);
     this.projection = projection;
   }
 
@@ -253,11 +254,7 @@ export class Memory {
     );
   }
 
-  get(
-    conversationId: string,
-    ref: string,
-    includeArchive = false,
-  ) {
+  get(conversationId: string, ref: string, includeArchive = false) {
     this.files.refresh();
     const row = this.resolve(conversationId, ref, includeArchive);
     ensure(row, "Select an available memory", 404);
@@ -359,18 +356,32 @@ export class Memory {
     const { head, body } = this.files.read(row);
     if (op === "forget") {
       this.store.tx(() => {
-        invalidateSessions(this.store);
+        if (row.scope === "conversation" && row.conversation) {
+          invalidateSessions(this.store, row.conversation);
+        } else if (row.scope === "project" && row.project) {
+          for (const conv of this.store.all("conversation")) {
+            if (conv.projectId === row.project)
+              invalidateSessions(this.store, conv.id);
+          }
+        } else {
+          invalidateSessions(this.store);
+        }
         if (
           head.source_message_id &&
           this.store.findMessage(head.source_message_id)?.conversationId ===
             head.source
-        )
+        ) {
           this.projection.retract(head.source_message_id);
+          for (const conv of this.store.all("conversation")) {
+            if (conv.parentId === head.source)
+              invalidateSessions(this.store, conv.id);
+          }
+        }
         if (this.store.get("use_" + row.id))
           this.store.del("use_" + row.id);
+        this.index.forget(this.files, row.id);
         this.store.emit("memory.forgotten", conversationId, row.id);
       });
-      this.index.forget(this.files, row.id);
       this.files.remove(row);
       return { ok: true };
     }

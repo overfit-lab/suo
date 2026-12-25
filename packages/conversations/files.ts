@@ -1,5 +1,5 @@
 import { join, basename } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { ensure, uid } from "../storage/index.ts";
 import type { Conversations } from "./index.ts";
 
@@ -37,11 +37,18 @@ export function copyFile(this: Conversations, id: string, from: string, to: stri
     "Attachment does not belong to this conversation",
     403,
   );
-  return this.file(
-    to,
-    file.title,
-    readFileSync(this.path(id)),
-    file.generated,
+  this.s.need(to, "conversation");
+  const nextId = uid("file");
+  copyFileSync(this.path(id), this.path(nextId));
+  return this.s.put(
+    "file",
+    {
+      conversationId: to,
+      title: file.title,
+      size: file.size,
+      generated: !!file.generated,
+    },
+    nextId,
   ).id;
 }
 

@@ -30,6 +30,7 @@ import { RadioMenu, IconButton, type MenuItem } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { api, refresh, type Item } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { askValue, confirmChoice } from "./components/Decision";
 import type { Workspace } from "./main";
 import { buildChatTree } from "./chatList";
@@ -107,7 +108,7 @@ export function navigation(work: Workspace, toggle: () => void) {
             );
             removeDraft(row.id);
             if (chat?.id === row.id) go("main");
-            refresh();
+            void refresh(keysForDomains("shell"));
           },
         },
       );

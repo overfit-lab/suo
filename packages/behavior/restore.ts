@@ -3,7 +3,6 @@ import { ensure, type Store } from "../storage/index.ts";
 import type { TreeActivity } from "./activity.ts";
 import { ruleSchema, validateTree, type Node } from "./evaluator.ts";
 import { seed } from "./seed.ts";
-import { migrateLearning } from "./sync.ts";
 import { validateSkills } from "./skillNodes.ts";
 import {
   readTreeCommit,
@@ -31,7 +30,7 @@ function save(
   rules?: RuleSnapshot[],
 ) {
   const commit = recordTree(
-    store.home,
+    store,
     tree as Parameters<typeof recordTree>[1],
     target,
     "restore",
@@ -118,12 +117,7 @@ export function restoreTree(
   revision: number,
 ) {
   const state = currentState(store, revision);
-  const target = readTreeCommit(store.home, sha);
-  if (target.format < treeFormat) {
-    const tombstones = new Set(target.tombstones);
-    migrateLearning(target.root, seed(), tombstones);
-    target.tombstones = [...tombstones];
-  }
+  const target = readTreeCommit(store, sha);
   const root = target.root as unknown as Node;
   validateTree(root, "event", { entry: true });
   validateSkills(store, root);

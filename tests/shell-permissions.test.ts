@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { action } from "../packages/core/commands.ts";
 import { activityFor } from "../packages/core/activity.ts";
 import { actionsFor } from "../packages/context/actions.ts";
-import { commandEffect, verdict } from "./tools.ts";
+import { commandDecision, commandEffect, verdict } from "./tools.ts";
 import { expireApproval } from "../packages/policy/expire.ts";
 import { commandOf, subjectOf } from "../packages/runtimes/progress.ts";
 import { registry } from "./tools.ts";
@@ -51,9 +51,11 @@ async function setup(t: TestContext) {
   return { core, chat, run, tools, directory, other };
 }
 
-test("shell tracks project targets through assignments, directory stacks and pipelines", async (ctx) => {
+test("shell tracks outside-workspace targets through assignments, directory stacks and pipelines", async (ctx) => {
   const { core, directory, other } = await setup(ctx);
   const effect = (command: string) => commandEffect(core.s, directory, command);
+  const decision = (command: string) =>
+    commandDecision(core.s, directory, command).decision;
   symlinkSync(other, join(directory, "linked"), "dir");
   for (const command of [
     `dest='${other}'; echo hello > "\${dest}/new"`,
@@ -65,7 +67,7 @@ test("shell tracks project targets through assignments, directory stacks and pip
     "cat .env && echo bad > linked/new",
     "echo bad > linked/new; cat .env",
     "echo bad > linked/.env",
-  ]) assert.throws(() => effect(command), /target project/i, command);
+  ]) assert.equal(decision(command).verdict, "ask", command);
   for (const command of [
     `pushd '${other}'; popd; touch local`,
     `dest=local; (dest='${other}'); touch "$dest"`,
@@ -73,23 +75,23 @@ test("shell tracks project targets through assignments, directory stacks and pip
   ]) assert.equal(effect(command), "change", command);
   assert.equal(effect('file=.env; cat "$file"'), "credentials");
   assert.equal(effect('echo hello > "$UNKNOWN"'), "irreversible");
-  assert.equal(effect('python3 -c "print(\'$UNKNOWN\')"'), "irreversible");
+  assert.equal(effect('python3 -c "print(\'$UNKNOWN\')"'), "change");
 });
 
-test("Python inline reads require literal paths and known operations", async (ctx) => {
+test("interpreters respect credential checks and classify normal scripts as change", async (ctx) => {
   const { core, directory } = await setup(ctx);
   writeFileSync(join(directory, ".env"), "");
-  symlinkSync(".env", join(directory, "settings"));
-  for (const [script, expected] of [
-    ["print(1 + 2)", "read"],
-    ['print(len(open("file.txt", "rb").read()))', "read"],
-    ['open("settings").readlines()', "credentials"],
-    ['open("file.txt", "w").write("hello")', "irreversible"],
-    ['open(input()).read()', "irreversible"],
-    ['print(1); unknown()', "irreversible"],
-    ['print(', "irreversible"],
-  ]) {
-    const command = `python3 -c '${script}'`;
+  for (const [command, expected] of [
+    ["python3 --version", "read"],
+    ["node --version", "read"],
+    ["awk '{print $1}' file.txt", "read"],
+    ["awk -i inplace '{print $1}' file.txt", "change"],
+    ["python3 -c 'print(1 + 2)'", "change"],
+    ["python3 -c 'open(\".env\").read()'", "credentials"],
+    ["node -e 'console.log(1)'", "change"],
+    ["python3 script.py", "change"],
+    ["mkfs.ext4 /dev/sda1", "irreversible"],
+  ] as const) {
     assert.equal(commandEffect(core.s, directory, command), expected, command);
   }
 });
@@ -107,14 +109,14 @@ test("changing a directory link during approval stops the pending write", async 
   await assert.rejects(core.decide(row.id, true, row.hash, row.revision, { scope: "project" }), { statusCode: 409 });
   assert.deepEqual(core.snapshot().norms, []);
   await core.decide(row.id, true, row.hash, row.revision);
-  await assert.rejects(pending, /target project/i);
+  await assert.rejects(pending, { statusCode: 409 });
   assert.equal(existsSync(join(other, "new")), false);
 });
 
 test("denied and expired bash operations keep command subject, error reason, and distinct status", async (t) => {
-  const { core, chat, run, tools, other } = await setup(t);
+  const { core, chat, run, tools } = await setup(t);
 
-  const deniedCmd = `echo bad > '${other}/file.txt'`;
+  const deniedCmd = "npm login";
   await assert.rejects(tools.bash.call({ command: deniedCmd }), {
     statusCode: 403,
   });
@@ -135,7 +137,7 @@ test("denied and expired bash operations keep command subject, error reason, and
   assert.equal(activity.steps[0].status, "denied");
   assert.equal(activity.steps[0].subject, deniedCmd);
   assert.equal(activity.steps[0].command, deniedCmd);
-  assert.match(activity.steps[0].error || "", /target project/i);
+  assert.match(activity.steps[0].error || "", /Complete login yourself/i);
  
   assert.equal(activity.steps[1].status, "expired");
   assert.equal(activity.steps[1].subject, expiringCmd);
@@ -146,7 +148,7 @@ test("denied and expired bash operations keep command subject, error reason, and
   assert.equal(summary.length, 2);
   assert.equal(summary[0].outcome, "denied");
   assert.equal(summary[0].subject, deniedCmd);
-  assert.match(summary[0].error || "", /target project/i);
+  assert.match(summary[0].error || "", /Complete login yourself/i);
   assert.equal(summary[1].outcome, "expired");
   assert.equal(summary[1].subject, expiringCmd);
   assert.equal(summary[1].error, "Approval expired");
@@ -210,43 +212,38 @@ test("shell analysis keeps safe readers readable and treats opaque interpreter c
     "bash script.sh",
   ]) {
     const effect = commandEffect(core.s, directory, command);
-    assert.equal(effect, "irreversible", command);
-    assert.equal(verdict("auto", effect), "ask", command);
+    assert.equal(effect, "change", command);
+    assert.equal(verdict("auto", effect), "allow", command);
   }
   assert.equal(commandEffect(core.s, directory, "python3 --version"), "read");
+  assert.equal(commandEffect(core.s, directory, "dd if=/dev/zero of=disk.img"), "irreversible");
 
   for (const [command, expected] of [
     ["cat .env", "credentials"],
+    ["cat .env.example", "read"],
     ["cat credentials.json", "credentials"],
     ["cat secrets.yaml", "credentials"],
     ["python3 -c 'open(\".env\").read()'", "credentials"],
-    ['python3 -c \'import os; os.remove("a.txt")\'', "irreversible"],
-    ['node -e \'fs.rmSync("a.txt")\'', "irreversible"],
-    [
-      'python3 -c \'import requests; requests.post("https://example.invalid")\'',
-      "irreversible",
-    ],
-    ["node -e 'fetch(url, { method: \"POST\" })'", "irreversible"],
   ] as const) {
     assert.equal(commandEffect(core.s, directory, command), expected, command);
   }
 
-  // Copying from another project into the current project is allowed;
-  // copying into another project is still rejected.
+  // Copying from outside into the current workspace is allowed;
+  // copying out of the current workspace requires approval.
   assert.equal(
-    commandEffect(core.s, directory, `cp '${other}/file.txt' ./copy.txt`),
-    "change",
+    commandDecision(core.s, directory, `cp '${other}/file.txt' ./copy.txt`).decision.verdict,
+    "allow",
   );
   assert.equal(
-    commandEffect(core.s, directory, `cp -t ./dest '${other}/file.txt'`),
-    "change",
+    commandDecision(core.s, directory, `cp -t ./dest '${other}/file.txt'`).decision.verdict,
+    "allow",
   );
-  assert.throws(
-    () => commandEffect(core.s, directory, `cp ./file.txt '${other}/copy.txt'`),
-    /target project/i,
+  assert.equal(
+    commandDecision(core.s, directory, `cp ./file.txt '${other}/copy.txt'`).decision.verdict,
+    "ask",
   );
-  assert.throws(
-    () => commandEffect(core.s, directory, `cp -t '${other}' ./file.txt`),
-    /target project/i,
+  assert.equal(
+    commandDecision(core.s, directory, `cp -t '${other}' ./file.txt`).decision.verdict,
+    "ask",
   );
 });

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { action, ApiError, flash, refresh, type Item } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
@@ -153,7 +154,7 @@ export function McpFormDialog({
         await action(chat.id, "mcp.add", { title: cleanTitle, config });
         flash("已添加连接");
       }
-      refresh();
+      void refresh(keysForDomains("automation"));
       onClose();
     } catch (error) {
       if (error instanceof ApiError) return;

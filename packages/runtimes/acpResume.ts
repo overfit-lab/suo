@@ -13,7 +13,7 @@ export interface ResumeRequest {
 export type ResumeFailure = "aborted" | "incompatible" | "transient";
 
 const incompatibleMessage =
-  /expired|not found|unknown session|no such session|invalid session|already (?:closed|exists)|unsupported|not supported|does not support|cancelled|canceled/i;
+  /expired|not found|unknown session|no such session|invalid session|already (?:closed|exists)|unsupported|not supported|does not support/i;
 const transientMessage =
   /timeout|timed out|temporar|unavailable|disconnected|connection|econn|epipe|spawn|broken pipe|socket/i;
 

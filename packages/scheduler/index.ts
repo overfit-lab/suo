@@ -5,6 +5,67 @@ import { expireApproval } from "../policy/expire.ts";
 import { approvalIsLive } from "../contracts/approvals.ts";
 import { deliver } from "../events/index.ts";
 import { learningTick } from "../learning/index.ts";
+import { quiet } from "../autonomy/index.ts";
+import { canQueueWake } from "../core/budget.ts";
+
+const INTENTION_DEFER_MS = 60_000;
+const IMMEDIATE_POLL_DELAY_MS = 50;
+const MIN_POLL_DELAY_MS = 500;
+const MAX_POLL_DELAY_MS = 15_000;
+
+interface DeferredIntention {
+  fingerprint: string;
+  until: number;
+}
+
+const deferredByStore = new WeakMap<
+  Life["s"],
+  Map<string, DeferredIntention>
+>();
+
+function deferredMap(store: Life["s"]) {
+  let map = deferredByStore.get(store);
+  if (!map) {
+    map = new Map();
+    deferredByStore.set(store, map);
+  }
+  return map;
+}
+
+function intentionEnvironmentFingerprint(work: Life, now: number) {
+  const prefsRow = work.s.get("preferences");
+  const treeRow = work.s.get("bot_tree");
+  return `${prefsRow?.revision ?? 0}:${treeRow?.revision ?? 0}:${quiet(work.s, now) ? 1 : 0}:${canQueueWake(work.s, now) ? 1 : 0}:${work.live.size}`;
+}
+
+export function nextPollDelay(work: Life, now = Date.now()): number {
+  const s = work.s;
+  let next = now + MAX_POLL_DELAY_MS;
+  const consider = (at: unknown) => {
+    if (typeof at === "number" && Number.isFinite(at) && at < next) next = at;
+  };
+  if (s.byStatus("delivery", "queued").length > 0) return IMMEDIATE_POLL_DELAY_MS;
+  if (s.byStatus("occurrence", "queued").length > 0) return IMMEDIATE_POLL_DELAY_MS;
+  for (const approval of s.byStatus("approval", "pending"))
+    consider(approval.expires);
+  for (const schedule of s.byStatus("schedule", "active"))
+    consider(schedule.at);
+  const deferred = deferredMap(s);
+  const envFp = intentionEnvironmentFingerprint(work, now);
+  for (const intention of s.byStatus("intention", "active")) {
+    const entry = deferred.get(intention.id);
+    const deferUntil =
+      entry && entry.fingerprint === envFp ? entry.until : 0;
+    consider(Math.max(Number(intention.at ?? 0), deferUntil));
+  }
+  for (const intention of s.byStatus("intention", "due")) {
+    const entry = deferred.get(intention.id);
+    const deferUntil =
+      entry && entry.fingerprint === envFp ? entry.until : now;
+    consider(deferUntil);
+  }
+  return Math.max(MIN_POLL_DELAY_MS, Math.min(MAX_POLL_DELAY_MS, next - now));
+}
 
 export async function poll(this: Life, now = Date.now()) {
   if (this.busy || this.closed) return;
@@ -17,14 +78,19 @@ export async function poll(this: Life, now = Date.now()) {
       }
     }
     await deliver(this);
+    const deferred = deferredMap(this.s);
+    const envFp = intentionEnvironmentFingerprint(this, now);
     for (const intention of [
       ...this.s.byStatus("intention", "active", undefined, now),
       ...this.s.byStatus("intention", "due"),
     ]) {
-      if (
-        !["active", "due"].includes(this.s.get(intention.id)?.status)
-      )
+      const current = this.s.get(intention.id);
+      if (!current || !["active", "due"].includes(current.status)) {
+        deferred.delete(intention.id);
         continue;
+      }
+      const skip = deferred.get(intention.id);
+      if (skip && skip.fingerprint === envFp && skip.until > now) continue;
       const input = {
         kind: "intention.due",
         source: "intention",
@@ -33,7 +99,9 @@ export async function poll(this: Life, now = Date.now()) {
         title: intention.title,
         cause: intention.cause,
       };
-      const conversationId = String(intention.conversationId ?? mainConversationId);
+      const conversationId = String(
+        intention.conversationId ?? mainConversationId,
+      );
       await this.post(conversationId, input);
       const outcome = this.s
         .decisions(conversationId, "intention.due", "event")
@@ -41,9 +109,14 @@ export async function poll(this: Life, now = Date.now()) {
         .at(-1);
       if (!outcome) continue;
       if (outcome.route === "none") {
-        this.s.del(outcome.id);
+        this.s.deleteDecision(outcome.id);
+        deferred.set(intention.id, {
+          fingerprint: envFp,
+          until: now + INTENTION_DEFER_MS,
+        });
         continue;
       }
+      deferred.delete(intention.id);
       if (this.s.get(intention.id)?.status !== "cancelled")
         this.s.patch(intention.id, { status: "fired" });
     }

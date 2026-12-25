@@ -34,11 +34,6 @@ test("a stored tree gains new built-in nodes on start and drops retired ones", a
     (node) => node.id !== "plan_context" && node.id !== "wake_context",
   );
   plan.customStart = 1;
-  all.find((node) => node.id === "default_notice")!.when = {
-    path: "event.kind",
-    op: "ne",
-    value: "approval.created",
-  } as never;
   core.s.put(
     "treeSettings",
     { root, tombstones: ["wake_context"], version: state.version + 1 },
@@ -52,17 +47,13 @@ test("a stored tree gains new built-in nodes on start and drops retired ones", a
   const context = ids(synced, "context_assembly");
   assert.ok(context.includes("plan_context"), "new built-in nodes are added");
   assert.ok(!context.includes("wake_context"), "owner removal is kept");
-  const notice = [...entries(synced)].find(
-    (node) => node.id === "default_notice",
-  )!;
-  assert.doesNotMatch(JSON.stringify(notice.when), /approval\.created/);
 });
 
 test("the owner restores any earlier tree version or the default tree", async (t) => {
   const { core, restart } = fixture(t);
   const { tree, s } = core;
   const revision = () => tree.root().revision;
-  const first = treeCommits(s.home, 0).commits[0].sha;
+  const first = treeCommits(s, 0).commits[0].sha;
 
   tree.toggle("event_reminder", false, revision());
   const rule = tree.save("main", "报销提示", {
@@ -70,7 +61,7 @@ test("the owner restores any earlier tree version or the default tree", async (t
     root: { type: "remind", template: "请保留发票" },
   });
   tree.setLimits({ turns: 3 }, revision());
-  const edited = treeCommits(s.home, 0).commits[0].sha;
+  const edited = treeCommits(s, 0).commits[0].sha;
 
   tree.remove("main", rule.id, s.need(rule.id).revision, true);
   tree.edit("plan_context", { op: "remove" }, revision());
@@ -83,7 +74,7 @@ test("the owner restores any earlier tree version or the default tree", async (t
   assert.equal(find("event_reminder")!.enabled, false);
   assert.equal(s.get(rule.id)?.title, "报销提示");
   assert.equal(s.need(rule.id).spec.root.template, "请保留发票");
-  assert.equal(treeCommits(s.home, 0).commits[0].operation, "restore");
+  assert.equal(treeCommits(s, 0).commits[0].operation, "restore");
 
   const next = await restart();
   assert.equal(

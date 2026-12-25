@@ -156,7 +156,7 @@ test("a stopped dispatch cancels the task and its attempt", async (context) => {
   assert.equal(row.status, "cancelled");
   assert.equal(core.s.need(row.runId).status, "cancelled");
   const decision = core.s
-    .all("decision")
+    .allDecisions()
     .find((item) => item.eventId === row.runId)!;
   assert.equal(decision.status, "cancelled");
   assert.equal(decision.trace[0].status, "cancelled");

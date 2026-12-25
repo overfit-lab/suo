@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { action, api } from "./api";
 import { useAutomation } from "./queries";
+import { queryKeys } from "./queryKeys";
 import type { Workspace } from "./main";
 import {
   skillTimeoutDefaults,
@@ -102,7 +103,7 @@ const zones = Intl.supportedValuesOf("timeZone");
 function LearningHistory({ chat }: { chat: string }) {
   const automation = useAutomation();
   const { data: rows, isError, refetch } = useQuery({
-    queryKey: ["learning", chat],
+    queryKey: queryKeys.learning(chat),
     queryFn: () => api<Item[]>(`learning/${chat}`),
   });
   const stop = useMutation({
@@ -243,8 +244,11 @@ export function Settings(work: Workspace) {
     search("");
     return show("settings", id);
   };
+  const saveMany = async (values: Record<string, string>) => {
+    await action(chat.id, "config", { values });
+  };
   const save = async (key: string, value: string) => {
-    await action(chat.id, "config", { values: { [key]: value } });
+    await saveMany({ [key]: value });
   };
   return (
     <ScrollArea
@@ -261,7 +265,7 @@ export function Settings(work: Workspace) {
         },
       }}
     >
-      <div className="page-content settings-layout" data-page="设置">
+      <div className="page-content settings-layout" data-page="settings">
         <aside className="settings-side">
           <h1>设置</h1>
           <nav aria-label="设置分类">
@@ -318,7 +322,7 @@ export function Settings(work: Workspace) {
             />
           )}
           {current.value === "assistants" && (
-            <AssistantSettings work={work} save={save} />
+            <AssistantSettings work={work} save={save} saveMany={saveMany} />
           )}
           {current.value === "models" && <ProviderSettings {...work} />}
           {current.value === "web" && <WebSettings data={data} save={save} />}

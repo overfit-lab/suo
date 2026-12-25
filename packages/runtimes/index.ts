@@ -12,7 +12,7 @@ import type { TurnContext } from "../context/assembly.ts";
 import { Providers } from "./providers.ts";
 import type { Store } from "../storage/index.ts";
 import { type Controls, type Selection } from "./options.ts";
-import { discoverAdapters } from "./discovery.ts";
+import { discoverAdapters, discoverAdaptersAsync } from "./discovery.ts";
 import { digest, ensure, uid } from "../storage/index.ts";
 import type { Tools } from "../tools/index.ts";
 import type { Budget } from "../core/budget.ts";
@@ -56,6 +56,8 @@ export interface Request {
   tools: Tools;
   permission: (req: PermissionRequest) => Promise<boolean>;
 }
+const OPTIONS_CACHE_TTL_MS = 5 * 60_000;
+
 export class Runtimes extends Providers {
   home: string;
   url = "";
@@ -63,6 +65,9 @@ export class Runtimes extends Providers {
   acp: AcpPool;
   adapters = discoverAdapters();
   private scanned = Date.now();
+  private scanning?: Promise<void>;
+  private optionsCache = new Map<string, { value: Controls; expires: number }>();
+  private optionsPending = new Map<string, Promise<Controls>>();
   constructor(home: string, store?: Store) {
     super(home, store);
     this.home = home;
@@ -75,9 +80,22 @@ export class Runtimes extends Providers {
     this.acp.closeAll();
   }
   installed(refresh = false) {
-    if (refresh || Date.now() - this.scanned > 30000) {
+    if (refresh) {
       this.adapters = discoverAdapters();
       this.scanned = Date.now();
+      this.optionsCache.clear();
+    } else if (Date.now() - this.scanned > 30000 && !this.scanning) {
+      this.scanning = discoverAdaptersAsync()
+        .then((next) => {
+          this.adapters = next;
+          this.scanned = Date.now();
+        })
+        .catch(() => {
+          this.scanned = Date.now();
+        })
+        .finally(() => {
+          this.scanning = undefined;
+        });
     }
     return Object.keys(this.adapters).sort();
   }
@@ -114,10 +132,40 @@ export class Runtimes extends Providers {
     ];
   }
   async options(backend: string, model?: string): Promise<Controls> {
-    const controls = await this.drivers[transportOf(backend)].options(
-      backend,
-      model,
-    );
+    const transport = transportOf(backend);
+    if (transport === "pi") {
+      const controls = await this.drivers.pi.options(backend, model);
+      return { ...controls, permission: permissionControl };
+    }
+    const cacheKey = `${backend}\0${model ?? ""}`;
+    const cached = this.optionsCache.get(cacheKey);
+    if (cached && cached.expires > Date.now())
+      return { ...cached.value, permission: permissionControl };
+    const pooled = this.acp.cachedControls(backend, model);
+    if (pooled) {
+      this.optionsCache.set(cacheKey, {
+        value: pooled,
+        expires: Date.now() + OPTIONS_CACHE_TTL_MS,
+      });
+      return { ...pooled, permission: permissionControl };
+    }
+    let pending = this.optionsPending.get(cacheKey);
+    if (!pending) {
+      pending = this.drivers.acp
+        .options(backend, model)
+        .then((controls) => {
+          this.optionsCache.set(cacheKey, {
+            value: controls,
+            expires: Date.now() + OPTIONS_CACHE_TTL_MS,
+          });
+          return controls;
+        })
+        .finally(() => {
+          this.optionsPending.delete(cacheKey);
+        });
+      this.optionsPending.set(cacheKey, pending);
+    }
+    const controls = await pending;
     return { ...controls, permission: permissionControl };
   }
   async run(req: Request) {

@@ -37,9 +37,6 @@ const { app, core, cliToken } = await createServer(
   home,
   process.argv.includes("--dev"),
 );
-app.addHook("onClose", async () => {
-  setImmediate(() => process.exit(0));
-});
 const url = await app.listen({
   port: Number(process.env.SUO_PORT ?? 4317),
   host: "127.0.0.1",
@@ -50,8 +47,12 @@ writeFileSync(info, JSON.stringify({ url, token: cliToken }), { mode: 0o600 });
 console.log(
   `梭 · Suo\n${url}/\nCtrl+C 或 npm stop 停止服务 · npm run suo -- --help 查看命令`,
 );
+let closing = false;
+const shutdown = async () => {
+  if (closing) return;
+  closing = true;
+  await app.close();
+  process.exit(0);
+};
 for (const name of ["SIGINT", "SIGTERM"] as const)
-  process.once(name, async () => {
-    await app.close();
-    process.exit(0);
-  });
+  process.once(name, () => void shutdown());

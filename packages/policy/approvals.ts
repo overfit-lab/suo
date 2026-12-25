@@ -88,7 +88,7 @@ export async function checkAction(
   const built = buildIntent(run, name, details, policy);
   const { intent, effect, shell } = built;
   if (policy.read && effect === "credentials")
-    throw new Problem("Hidden paths and credentials are not accessible", 403);
+    throw new Problem("Credentials are not accessible", 403);
   ensure(
     policy.shell !== "read" || effect === "read",
     run.mode === "plan"

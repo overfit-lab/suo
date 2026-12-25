@@ -154,12 +154,30 @@ const requiredSections: Partial<Record<ContextSectionId, true>> = {
   input: true,
 };
 
-function truncateSection(text: string, limit: number, note: string) {
-  const bytes = Buffer.from(text);
-  if (bytes.length <= limit) return text;
+function truncateSection(
+  section: ContextSection,
+  limit: number,
+  note: string,
+) {
+  const bytes = Buffer.from(section.text);
+  if (bytes.length <= limit) return section.text;
   const suffix = `\n[${note}]`;
-  const room = limit - Buffer.byteLength(suffix);
+  const suffixBytes = Buffer.byteLength(suffix);
+  const room = limit - suffixBytes;
   if (room <= 0) return "";
+  // For JSON array sections, drop trailing items cleanly to preserve valid JSON.
+  if (Array.isArray(section.value) && section.value.length > 0) {
+    const header = `【${section.title}】\n`;
+    const kept: unknown[] = [];
+    let current = header + "[]";
+    for (const item of section.value) {
+      const candidate = header + JSON.stringify([...kept, item]);
+      if (Buffer.byteLength(candidate) > room) break;
+      kept.push(item);
+      current = candidate;
+    }
+    if (kept.length > 0) return current + suffix;
+  }
   const prefix = new TextDecoder().decode(bytes.subarray(0, room), {
     stream: true,
   });
@@ -355,7 +373,7 @@ export function contextSections(
     }
     if (section.bytes > limit)
       section.text = truncateSection(
-        section.text,
+        section,
         Math.max(0, limit - sectionSeparatorBytes),
         notes[section.id] ?? `${section.title} truncated`,
       );

@@ -2,6 +2,7 @@ import { ensure, digest } from "../storage/index.ts";
 import { webPolicy } from "../tools/web.ts";
 import type { Controls } from "./options.ts";
 import { systemPrompt, externalTurn } from "./prompt.ts";
+import { inferContextWindow } from "../context/usage.ts";
 import { join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { Request, Runtimes, Reflection } from "./index.ts";
@@ -118,21 +119,15 @@ export async function runAcp(
       session.close();
     }
   }
-  const session = persistentKey
-    ? await runtime.acp.acquire(
-        openOpts,
-        fingerprint,
-        conversation ? req.tools : undefined,
-      )
-    : await AcpSession.open(
-        runtime,
-        openOpts,
-        fingerprint,
-        false,
-        () => {},
-        conversation ? req.tools : undefined,
-      );
+  const lease = await runtime.acp.acquire(
+    openOpts,
+    fingerprint,
+    conversation ? req.tools : undefined,
+  );
+  const { session } = lease;
   try {
+    const windowSize =
+      inferContextWindow(selection?.model) ?? 200_000;
     const promptText = [
       !session.hasElevatedSystem && !session.isResumed && system,
       reflection
@@ -140,6 +135,7 @@ export async function runAcp(
         : externalTurn(
             session.isResumed && binding ? binding.delta : req.context,
             req.input,
+            windowSize,
           ),
     ]
       .filter(Boolean)
@@ -163,6 +159,6 @@ export async function runAcp(
     if (!binding?.accepted) binding?.opened(session.id, resumeKey);
     return output;
   } finally {
-    if (!persistentKey) session.close();
+    lease.release();
   }
 }

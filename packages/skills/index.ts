@@ -209,6 +209,7 @@ export class Skills {
     const target: SkillVersion | undefined =
       pending ?? (skill.status === "proposed" ? active : undefined);
     ensure(target, "This skill is not waiting for approval", 409);
+    const revision = skill.revision;
     let tested = target.tested;
     if (target.kindName === "program") {
       tested = await selfTest(
@@ -224,15 +225,19 @@ export class Skills {
         }),
         signal,
       );
-      target.tested = tested;
       if (!tested.ok) {
-        this.store.patch(id, {
-          versions: (skill.versions ?? []).map((row: SkillVersion) =>
-            row.version === target.version ? target : row,
-          ),
-          ...(skill.activeVersion == null ? { tested } : {}),
-        });
-        this.recordTest(id, target, conversationId);
+        const failedVersion = { ...target, tested };
+        this.store.patch(
+          id,
+          {
+            versions: (skill.versions ?? []).map((row: SkillVersion) =>
+              row.version === target.version ? failedVersion : row,
+            ),
+            ...(skill.activeVersion == null ? { tested } : {}),
+          },
+          revision,
+        );
+        this.recordTest(id, failedVersion, conversationId);
         throw new Problem(
           `自测未通过：${tested.reason || "请检查测试用例"}`,
           400,
@@ -241,6 +246,11 @@ export class Skills {
     }
     return this.store.tx(() => {
       const latest = this.store.need(id, "skill");
+      ensure(
+        latest.revision === revision,
+        "Skill changed while testing; retry approval",
+        409,
+      );
       const versions: SkillVersion[] = (latest.versions ?? []).map(
         (row: SkillVersion) =>
           row.version === target.version
@@ -337,15 +347,35 @@ export class Skills {
         (trial ? !!version.tested?.ok : readyProgram(skill)),
       "This skill has not passed its test or is disabled",
     );
-    const result = await runVersion(
-      this.work,
-      conversationId,
-      skill,
-      version,
-      "program",
-      input,
-      signal,
-    );
+    const attemptOptions = {
+      trial,
+      receipt,
+      runId,
+      inputDigest: digest(input),
+    };
+    const counted = !trial;
+    const runOrRecord = async (entry: "program" | "check", payload: unknown) => {
+      try {
+        return await runVersion(
+          this.work,
+          conversationId,
+          skill,
+          version,
+          entry,
+          payload,
+          signal,
+          attemptOptions,
+        );
+      } catch (error) {
+        if (counted && !signal?.aborted) {
+          this.store.tx(() =>
+            this.recordOutcome(id, version.version, false, receipt),
+          );
+        }
+        throw error;
+      }
+    };
+    const result = await runOrRecord("program", input);
     ensure(
       result &&
         ["ok", "escalate", "needs_input", "failed"].includes(result.status),
@@ -354,19 +384,10 @@ export class Skills {
     const completed = result.status === "ok";
     let checked: boolean | undefined;
     if (version.check && completed) {
-      const verdict = await runVersion(
-        this.work,
-        conversationId,
-        skill,
-        version,
-        "check",
-        { input, result },
-        signal,
-      );
+      const verdict = await runOrRecord("check", { input, result });
       checked = verdict === true || verdict?.ok === true;
     }
     const passed = completed && checked !== false;
-    const counted = !trial;
     this.store.tx(() => {
       this.store.put(
         "skillRun",

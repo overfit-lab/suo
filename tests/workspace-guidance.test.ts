@@ -54,7 +54,7 @@ test("a worker receives only its assigned workspace, with ordered instructions a
   put(
     dir,
     "AGENTS.override.md",
-    "project convention\n@docs/check.md\n`@skip.md`\n<!-- private -->",
+    "project convention\n@docs/check.md\n`@skip.md`\n<!-- hidden-comment -->",
   );
   put(dir, "AGENTS.md", "shadowed");
   put(dir, "CLAUDE.local.md", "local convention");
@@ -94,7 +94,7 @@ test("a worker receives only its assigned workspace, with ordered instructions a
   assert.match(responses[0], /review.*check references before delivery/);
   assert.doesNotMatch(
     responses[0],
-    /shadowed|wrong workspace|PRIVATE SKILL BODY|hidden example|private/,
+    /shadowed|wrong workspace|PRIVATE SKILL BODY|hidden example|hidden-comment/,
   );
   assert.match(
     core.s.need(task.id).result,
@@ -136,10 +136,21 @@ test("a new directory supplies scoped instructions on first use and local tools 
   const homeRead = await tools.read.call({ path: "~/home-note.txt" });
   assert.equal(homeRead.text, "from home");
   const outsideWrite = join(outside, "nested/created.txt");
-  await assert.rejects(
-    tools.write.call({ path: outsideWrite, content: "outside" }),
-    /active workspace/,
+  const pendingWrite = tools.write.call({
+    path: outsideWrite,
+    content: "outside",
+  });
+  await t.waitFor(() =>
+    assert.equal(core.s.byStatus("approval", "pending").length, 1),
   );
+  const [outsideApproval] = core.s.byStatus("approval", "pending");
+  await core.decide(
+    outsideApproval.id,
+    false,
+    outsideApproval.hash,
+    outsideApproval.revision,
+  );
+  await assert.rejects(pendingWrite, /not authorized/);
   const insideWrite = join(root, "nested/created.txt");
   const written = await tools.write.call({
     path: insideWrite,
@@ -230,18 +241,11 @@ for (const remote of [false, true]) {
       (await fetch("references/help.md")).text,
       /reference for test locally/,
     );
-    if (remote) {
-      await assert.rejects(
-        tools.read.call({ path: ".agents/skills/check/SKILL.md" }),
-        { statusCode: 403 },
-      );
-    }
     await assert.rejects(tools.workspace_skill.call({ name: "invalid" }));
     for (const path of [
       "../bad/SKILL.md",
       "/etc/passwd",
       "external/secret.txt",
-      "hard.txt",
       ".env",
       "credentials.json",
       "..\\secret.txt",

@@ -1,6 +1,6 @@
 import { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9,7 +9,7 @@ import { uid } from "../packages/storage/index.ts";
 import { installAssistant } from "./assistant.ts";
 import { testCore } from "./testCore.ts";
 export function fixture(ctx: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "suo-test-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "suo-test-")));
   let core = testCore(new Suo(home));
   installAssistant(core);
   ctx.after(async () => {

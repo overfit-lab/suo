@@ -76,8 +76,10 @@ export function eventFacts(work: Life, conversationId: string, input: EventInput
 export function enqueue(s: Store, conversationId: string, input: EventInput) {
   const event = schema.parse(input);
   const id = "delivery_" + digest([conversationId, event.kind, event.id]);
-  if (!s.get(id))
+  if (!s.get(id)) {
     s.put("delivery", { conversationId, event, status: "queued" }, id);
+    s.events.emit("schedule.wakeup");
+  }
 }
 
 export async function deliver(work: Life) {
@@ -122,11 +124,10 @@ export function record(
 ) {
   const { event } = facts;
   const key = "decision_" + digest([conversationId, phase, event.kind, event.id]);
-  if (work.s.get(key)) return;
+  if (work.s.decision(key)) return;
   const { text, ...meta } = event;
   work.s.tx(() => {
-    work.s.put(
-      "decision",
+    work.s.putDecision(
       {
         conversationId,
         phase,

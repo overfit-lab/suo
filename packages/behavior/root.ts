@@ -1,12 +1,11 @@
 import type { Parent } from "../contracts/behavior.ts";
 import { thresholds, type Limits } from "../contracts/learning.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import {
-  ruleRequirements,
-  type BuiltinSkill,
-  type Guard,
-  type Invariant,
-  type Provider,
+import type {
+  BuiltinSkill,
+  Guard,
+  Invariant,
+  Provider,
 } from "../contracts/tree.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Store } from "../storage/index.ts";
@@ -28,8 +27,6 @@ export interface Entry extends Node {
   on?: string;
   when?: Guard;
   requires?: Guard;
-  sharedRulesWhen?: Record<string, Guard>;
-  rulesWhen?: Record<string, Guard>;
   providers?: Provider[];
   builtin?: BuiltinSkill;
   agent?: string;
@@ -44,6 +41,7 @@ export type Definition = Entry & {
   revision: number;
   limits: Limits;
 };
+
 function nodeForAgent(node: Record<string, any>): Record<string, any> {
   const { leafId, ...rest } = node;
   return Object.fromEntries(
@@ -83,8 +81,6 @@ function entryForAgent(entry: Entry): Record<string, any> {
     optional,
     failOnError,
     priority,
-    rulesWhen,
-    sharedRulesWhen,
     ...rest
   } = entry;
   return {
@@ -110,28 +106,50 @@ export function* entries(root: Entry): Generator<Entry> {
   if (!root.rule)
     for (const child of root.children ?? []) yield* entries(child);
 }
+
 export function initializeTree(s: Store) {
   const settings = s.get("bot_tree");
   if (settings?.root) return syncSeedTree(s, settings);
   const root = seed();
   const limits = thresholds.parse(settings?.limits ?? {});
-  const commit = recordTree(s.home, { root, limits, tombstones: [] });
-  s.put(
-    "treeSettings",
-    {
-      root,
-      limits,
-      tombstones: [],
-      format: treeFormat,
-      version: settings?.revision ?? 0,
-      commit,
-    },
-    "bot_tree",
-  );
+  s.tx(() => {
+    const commit = recordTree(s, { root, limits, tombstones: [] });
+    s.put(
+      "treeSettings",
+      {
+        root,
+        limits,
+        tombstones: [],
+        format: treeFormat,
+        version: settings?.revision ?? 0,
+        commit,
+      },
+      "bot_tree",
+    );
+  });
 }
-export function rootOf(store: Store, rules = store.all("rule")): Definition {
-  const { root, limits, version } = store.need("bot_tree", "treeSettings");
-  const { execute } = learningCapabilities(store.prefs()["learning.mode"]);
+
+const rootCache = new WeakMap<Store, { key: string; value: Definition }>();
+
+function rulesCacheKey(rules: Item[]) {
+  if (!rules.length) return "";
+  return rules
+    .map((rule) => `${rule.id}:${rule.revision}:${rule.enabled ? 1 : 0}`)
+    .join(",");
+}
+
+export function rootOf(store: Store, customRules?: Item[]): Definition {
+  const settings = store.need("bot_tree", "treeSettings");
+  const mode = store.prefs()["learning.mode"] ?? "";
+  const rules = customRules ?? store.all("rule", undefined, -1);
+  const cacheKey = `${settings.revision}:${settings.version}:${mode}:${rulesCacheKey(rules)}`;
+  if (!customRules) {
+    const hit = rootCache.get(store);
+    if (hit?.key === cacheKey) return hit.value;
+  }
+  const root = structuredClone(settings.root) as Entry;
+  const { limits, version } = settings;
+  const { execute } = learningCapabilities(mode);
   const byParent = Map.groupBy(
     rules.toSorted(
       (a, b) =>
@@ -152,10 +170,16 @@ export function rootOf(store: Store, rules = store.all("rule")): Definition {
       phase: rule.spec.phase,
       on: rule.spec.on,
       enabled: rule.enabled && (execute || rule.spec.phase === "before_action"),
-      requires: ruleRequirements(root, branch, rule.spec.phase),
       priority: 1,
     }));
     branch.children!.splice(branch.customStart!, 0, ...children);
   }
-  return { ...root, revision: version, limits };
+  const definition: Definition = {
+    ...root,
+    children: root.children ?? [],
+    revision: version,
+    limits,
+  };
+  if (!customRules) rootCache.set(store, { key: cacheKey, value: definition });
+  return definition;
 }

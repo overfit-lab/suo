@@ -5,8 +5,8 @@
   width: min(90%, 1060px);
   overflow-wrap: anywhere;
 }
-.page-content[data-page="搜索"],
-.page-content[data-page="收件箱"] {
+.page-content[data-page="search"],
+.page-content[data-page="inbox"] {
   max-width: 780px;
 }
 .inbox-detail {
@@ -62,30 +62,30 @@
   color: var(--muted);
   font-size: 14px;
 }
-.page-content[data-page="任务"] .markdown {
+.page-content[data-page="tasks"] .markdown {
   margin: 10px 0;
   line-height: 1.7;
   color: var(--ink);
 }
-.page-content[data-page="任务"] .markdown p {
+.page-content[data-page="tasks"] .markdown p {
   margin: 0 0 12px;
   white-space: normal;
   color: inherit;
 }
-.page-content[data-page="任务"] .markdown :is(p, ul, ol) + p {
+.page-content[data-page="tasks"] .markdown :is(p, ul, ol) + p {
   margin-top: 1em;
 }
-.page-content[data-page="任务"] .markdown > :first-child {
+.page-content[data-page="tasks"] .markdown > :first-child {
   margin-top: 0;
 }
-.page-content[data-page="任务"] .markdown > :last-child {
+.page-content[data-page="tasks"] .markdown > :last-child {
   margin-bottom: 0;
 }
-.page-content[data-page="任务"] .markdown h2 {
+.page-content[data-page="tasks"] .markdown h2 {
   font-size: 1.22em;
   font-weight: 630;
 }
-.page-content[data-page="任务"] .markdown strong {
+.page-content[data-page="tasks"] .markdown strong {
   font-size: inherit;
   font-weight: 600;
 }
@@ -193,7 +193,7 @@
   max-width: 720px;
   gap: 20px;
 }
-.page-content[data-page="高级配置"] form {
+.page-content[data-page="advanced"] form {
   max-width: none;
 }
 .page-content .code {
@@ -248,7 +248,7 @@
   grid-column: 1;
   grid-row: 1;
 }
-.page-content[data-page="日程"] {
+.page-content[data-page="calendar"] {
   width: min(94%, 1380px);
 }
 .calendar-layout {

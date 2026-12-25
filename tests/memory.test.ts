@@ -1,12 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -154,14 +151,16 @@ test("markdown edits update multilingual recall and malformed entries stay isola
   assert.equal(core.memory.recall("main", { query: "赏花" }).total, 1);
   writeFileSync(file, header + "奈良公园");
   assert.equal(core.memory.recall("main", { query: "赏花" }).total, 0);
-  writeFileSync(join(dir, ".index.json"), "{");
   const next = await restart();
   const row = next.memory.get("main", "travel");
   assert.equal(row.title, "奈良公园");
   assert.equal(next.snapshot().memoryErrors, 1);
   next.memory.change("main", "forget", row);
   assert.equal(next.memory.recall("main", { query: "奈良" }).total, 0);
-  assert.ok(!readFileSync(join(dir, ".index.json"), "utf8").includes("travel"));
+  const cached = next.s.db
+    .prepare("SELECT meta_json FROM memory_entries")
+    .all();
+  assert.doesNotMatch(JSON.stringify(cached), /travel/);
 });
 
 test("a context rule mounts a stable memory only when it matches and respects later changes of scope", async (ctx) => {
@@ -257,10 +256,10 @@ sealed_payload: "密封内容"
     ]),
     /个人计划|密封内容/,
   );
-  assert.doesNotMatch(
-    readFileSync(join(home, "memory", ".index.json"), "utf8"),
-    /密封内容/,
-  );
+  const cached = core.s.db
+    .prepare("SELECT meta_json FROM memory_entries")
+    .all();
+  assert.doesNotMatch(JSON.stringify(cached), /密封内容/);
 });
 
 test("project memory lends unused context space and archived items remain discoverable by search", (ctx) => {
@@ -359,46 +358,22 @@ test("memory page and recall share query ranking, filters and pinned ordering", 
   assert.equal(page.items[0].key, "beta");
 });
 
-test("the memory search index rebuilds corruption and incompatible schemas", (ctx) => {
-  const { core, home } = fixture(ctx);
+test("memory FTS index stays synchronized in main SQLite across edits and restarts", async (ctx) => {
+  const { core, restart } = fixture(ctx);
   const { memory } = core;
-  memory.add("main", { scope: "private", key: "rebuild", title: "索引重建测试" });
-  assert.equal(memory.recall("main", { query: "索引重建" }).total, 1);
-  const path = join(home, "memory", ".fts.sqlite");
-  memory.index.close();
-  writeFileSync(path, "not a sqlite database");
-  assert.equal(memory.recall("main", { query: "索引重建" }).total, 1);
-  assert.ok(existsSync(path) && statSync(path).size > 0);
-  memory.index.close();
-  rmSync(path, { force: true });
-  const legacy = new DatabaseSync(path);
-  legacy.exec("CREATE TABLE entries(id TEXT, stamp TEXT)");
-  legacy.close();
-  memory.add("main", { scope: "private", key: "legacy", title: "旧结构兼容测试" });
-  assert.equal(memory.recall("main", { query: "旧结构兼容" }).total, 1);
-  assert.equal(memory.recall("main", { query: "索引重建" }).total, 1);
-});
-
-test("a transient index lock falls back to scanning without deleting the index", (ctx) => {
-  const { core, home } = fixture(ctx);
-  const { memory } = core;
-  memory.add("main", { scope: "private", key: "busy", title: "繁忙索引测试" });
-  assert.equal(memory.recall("main", { query: "繁忙索引" }).total, 1);
-  const path = join(home, "memory", ".fts.sqlite");
-  const before = readFileSync(path);
-  const lock = new DatabaseSync(path);
-  lock.exec("BEGIN EXCLUSIVE");
-  try {
-    memory.add("main", {
-      scope: "private",
-      key: "busy-two",
-      title: "繁忙索引回退测试",
-    });
-    assert.equal(memory.recall("main", { query: "回退" }).total, 1);
-    assert.ok(existsSync(path));
-    assert.deepEqual(readFileSync(path), before);
-  } finally {
-    lock.exec("ROLLBACK");
-    lock.close();
-  }
+  const added = memory.add("main", {
+    scope: "private",
+    key: "sync-test",
+    title: "单一索引同步测试",
+  });
+  assert.equal(memory.recall("main", { query: "单一索引" }).total, 1);
+  memory.change("main", "update", {
+    id: added.id,
+    expectedRevision: added.revision,
+    title: "更新后的检索内容",
+  });
+  assert.equal(memory.recall("main", { query: "单一索引" }).total, 0);
+  assert.equal(memory.recall("main", { query: "检索内容" }).total, 1);
+  const next = await restart();
+  assert.equal(next.memory.recall("main", { query: "检索内容" }).total, 1);
 });

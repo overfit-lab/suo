@@ -18,6 +18,7 @@ import {
   timestamp,
   type Item,
 } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { useAutomation } from "./queries";
 import { McpFormDialog, type McpEditTarget } from "./McpFormDialog";
 import { confirmChoice } from "./components/Decision";
@@ -64,7 +65,7 @@ export function McpSettings({ chat }: { chat: Item }) {
     setBusyId(row.id);
     try {
       await action(chat.id, "mcp.test", { id: row.id });
-      refresh();
+      void refresh(keysForDomains("automation"));
       flash("连接成功，已刷新工具列表");
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -119,7 +120,7 @@ export function McpSettings({ chat }: { chat: Item }) {
     setBusyId(row.id);
     try {
       await action(chat.id, "mcp.delete", { id: row.id });
-      refresh();
+      void refresh(keysForDomains("automation"));
       flash("已删除连接");
     } finally {
       setBusyId(null);
@@ -130,7 +131,7 @@ export function McpSettings({ chat }: { chat: Item }) {
     setBusyId(row.id);
     try {
       await action(chat.id, "mcp.disable", { id: row.id });
-      refresh();
+      void refresh(keysForDomains("automation"));
       flash("已停用连接");
     } finally {
       setBusyId(null);
@@ -149,7 +150,7 @@ export function McpSettings({ chat }: { chat: Item }) {
     setBusyId(row.id);
     try {
       await action(chat.id, "mcp.oauth_logout", { id: row.id });
-      refresh();
+      void refresh(keysForDomains("automation"));
       flash("已清除 OAuth 授权");
     } finally {
       setBusyId(null);
@@ -160,7 +161,7 @@ export function McpSettings({ chat }: { chat: Item }) {
     setBusyId(row.id);
     try {
       await action(chat.id, "mcp.authorize", { id: row.id, allowed });
-      refresh();
+      void refresh(keysForDomains("automation"));
     } finally {
       setBusyId(null);
     }

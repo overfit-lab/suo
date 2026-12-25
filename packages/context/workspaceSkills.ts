@@ -165,19 +165,40 @@ export function cachedSkillCatalog(
     catalogCache.set(source.host, byKey);
   }
   const key = cacheKey(source.root, extras);
-  const cached = byKey.get(key);
-  if (cached?.version === version) return cached.catalog;
-  const catalog = loadCatalog(source, signal, extras);
-  const entry = { version, catalog };
-  byKey.set(key, entry);
-  void catalog.catch(() => {
-    if (byKey?.get(key) === entry) byKey.delete(key);
-  });
-  if (byKey.size > 64) {
-    const first = byKey.keys().next();
-    if (!first.done && first.value !== key) byKey.delete(first.value);
+  let entry = byKey.get(key);
+  if (entry?.version !== version) {
+    // Decouple cached scan from any individual caller's AbortSignal so one aborted turn
+    // cannot poison a shared in-flight promise for concurrent callers.
+    const catalog = loadCatalog(source, emptySignal, extras);
+    entry = { version, catalog };
+    byKey.set(key, entry);
+    void catalog.catch(() => {
+      if (byKey?.get(key) === entry) byKey.delete(key);
+    });
+    if (byKey.size > 64) {
+      const first = byKey.keys().next();
+      if (!first.done && first.value !== key) byKey.delete(first.value);
+    }
   }
-  return catalog;
+  if (signal === emptySignal) return entry.catalog;
+  return new Promise<SkillCatalog>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry!.catalog.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function workspaceSkillCatalog(

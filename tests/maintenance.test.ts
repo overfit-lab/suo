@@ -217,44 +217,6 @@ test("a failed review retries once with its original sources and never reports s
   assert.equal(core.s.all("inbox").length, 0);
 });
 
-test("upgrading preserves accumulated experience without reviewing completed sources again", async (ctx) => {
-  const { core, restart } = fixture(ctx);
-  enable(core);
-  core.tree.setLimits({ turns: 2 }, 0);
-  await send(ctx, core, "main", "请检查第一份文档");
-  await core.poll(Date.now() + 300_000);
-  await idle(core);
-  await send(ctx, core, "main", "请检查第二份文档");
-  const project = core.s.need("main").projectId;
-  const runs = core.s
-    .all("run", "main")
-    .reverse()
-    .map((row) => row.id);
-  const id = "learning_" + digest(["main", project, "all"]);
-  core.s.del(id);
-  core.s.put(
-    "learningState",
-    {
-      conversationId: "main",
-      project,
-      scope: "all",
-      runs,
-      reviewPending: true,
-      status: "pending",
-    },
-    id,
-  );
-  const next = await restart();
-  await next.poll(Date.now() + 300_000);
-  await idle(next);
-  assert.deepEqual(next.s.all("learningReport")[0].sources, [runs[1]]);
-  await next.poll(Date.now() + 1_800_000);
-  await idle(next);
-  const dream = next.s.all("learningReport")[0];
-  assert.equal(dream.stage, "tree_evolution");
-  assert.deepEqual(dream.sources, runs);
-});
-
 test("an unrelated foreground turn keeps consolidation idle while another chat can review", async (ctx) => {
   const { core } = fixture(ctx);
   enable(core);

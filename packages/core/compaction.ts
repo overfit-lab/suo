@@ -41,6 +41,10 @@ export async function compactConversation(work: Life, conversationId: string) {
 export async function executeCompaction(work: Life, operation: Item) {
   const { s: store } = work;
   const { conversationId, id, afterSeq } = operation;
+  if (work.live.has(conversationId)) {
+    work.scheduleDrain();
+    return { message: "本轮结束后压缩上下文" };
+  }
   const session = currentSession(store, conversationId);
   const controller = new AbortController();
   work.active.set(id, controller);
@@ -84,7 +88,8 @@ export async function executeCompaction(work: Life, operation: Item) {
     });
     throw error;
   } finally {
-    work.live.delete(conversationId);
+    if (work.live.get(conversationId)?.id === id)
+      work.live.delete(conversationId);
     work.active.delete(id);
     store.emit("run.settled", conversationId, id);
     work.scheduleDrain();

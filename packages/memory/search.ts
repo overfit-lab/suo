@@ -1,11 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { uid } from "../storage/index.ts";
+import type { Store } from "../storage/index.ts";
 import { type Entry, Files } from "./files.ts";
-
-const schema = `CREATE VIRTUAL TABLE IF NOT EXISTS entries USING fts5(id UNINDEXED, stamp UNINDEXED, key, body, cjk)`;
-const columns = ["id", "stamp", "key", "body", "cjk"];
 
 function bigrams(text: string) {
   return (
@@ -75,233 +69,33 @@ function rank(
     .map((hit) => hit.row);
 }
 
-type IndexProblemKind = "corrupt" | "incompatible" | "unsupported";
-type IndexErrorKind = IndexProblemKind | "transient";
-
-class IndexProblem extends Error {
-  readonly kind: IndexProblemKind;
-
-  constructor(kind: IndexProblemKind, message: string) {
-    super(message);
-    this.kind = kind;
-  }
-}
-
-function sqliteFailure(error: unknown) {
-  if (
-    !error ||
-    typeof error !== "object" ||
-    !("code" in error) ||
-    error.code !== "ERR_SQLITE_ERROR"
-  )
-    return;
-  const errcode =
-    "errcode" in error && typeof error.errcode === "number"
-      ? error.errcode
-      : undefined;
-  const errstr =
-    "errstr" in error && typeof error.errstr === "string" ? error.errstr : "";
-  const message =
-    "message" in error && typeof error.message === "string"
-      ? error.message
-      : errstr;
-  return { errcode, message };
-}
-
-function errorCode(error: unknown) {
-  return error &&
-    typeof error === "object" &&
-    "code" in error &&
-    typeof error.code === "string"
-    ? error.code
-    : undefined;
-}
-
-const transientCodes = new Set([5, 6, 7, 10, 13, 14]);
-const corruptCodes = new Set([11, 26]);
-
-function classify(error: unknown): IndexErrorKind | undefined {
-  if (error instanceof IndexProblem) return error.kind;
-  const failure = sqliteFailure(error);
-  if (!failure) return undefined;
-  const code = failure.errcode;
-  const message = failure.message;
-  if (code !== undefined && transientCodes.has(code)) return "transient";
-  if (/database is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(message))
-    return "transient";
-  if (
-    (code !== undefined && corruptCodes.has(code)) ||
-    /database disk image is malformed|file is not a database/i.test(message)
-  )
-    return "corrupt";
-  if (/no such module:\s*fts5/i.test(message)) return "unsupported";
-  if (
-    /no such table:\s*entries|no such column|has \d+ columns but \d+ values|malformed match/i.test(
-      message,
-    )
-  )
-    return "incompatible";
-  // An arbitrary SQLite logic error is not proof of corruption; keep the index.
-  if (code === undefined || code === 1) return "transient";
-  return undefined;
-}
-
-function closeQuietly(db: DatabaseSync | undefined) {
-  try {
-    db?.close();
-  } catch {
-    // Already closed.
-  }
-}
-
-function withLock(dir: string, run: () => void) {
-  const lock = join(dir, ".fts.lock");
-  const deadline = Date.now() + 2000;
-  while (true) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST" || Date.now() >= deadline)
-        throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    }
-  }
-  try {
-    run();
-  } finally {
-    rmSync(lock, { force: true });
-  }
-}
-
-function replaceFile(temp: string, target: string) {
-  try {
-    renameSync(temp, target);
-  } catch (error) {
-    if (errorCode(error) !== "EEXIST") throw error;
-    rmSync(target, { force: true });
-    renameSync(temp, target);
-  }
-}
-
 export class SearchIndex {
-  db?: DatabaseSync;
-  private ftsUnavailable = false;
+  private store?: Store;
+  private syncedSignature = "";
 
-  close() {
-    closeQuietly(this.db);
-    this.db = undefined;
+  constructor(store?: Store) {
+    this.store = store;
   }
 
-  private open(files: Files) {
-    if (this.db) return this.db;
-    const db = new DatabaseSync(join(files.dir, ".fts.sqlite"));
-    try {
-      db.exec("PRAGMA secure_delete=ON");
-      db.exec(schema);
-      const found = new Set(
-        db
-          .prepare("PRAGMA table_info(entries)")
-          .all()
-          .map((row) => String(row.name)),
-      );
-      if (!columns.every((name) => found.has(name)))
-        throw new IndexProblem(
-          "incompatible",
-          "Memory search index schema is incompatible",
-        );
-    } catch (error) {
-      closeQuietly(db);
-      throw error;
-    }
-    this.db = db;
-    return db;
-  }
-
-  private rebuild(files: Files) {
-    this.close();
-    withLock(files.dir, () => {
-      const path = join(files.dir, ".fts.sqlite");
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        rmSync(path + suffix, { force: true });
-      const temp = join(files.dir, `.fts.${uid("rebuild")}.sqlite`);
-      let fresh: DatabaseSync | undefined;
-      try {
-        fresh = new DatabaseSync(temp);
-        fresh.exec("PRAGMA secure_delete=ON");
-        fresh.exec(schema);
-      } finally {
-        closeQuietly(fresh);
-      }
-      try {
-        replaceFile(temp, path);
-      } finally {
-        rmSync(temp, { force: true });
-      }
-    });
-  }
-
-  private memoryRank(
-    files: Files,
-    visible: Entry[],
-    query: string,
-    shared: boolean,
-  ) {
-    return rank(visible, query, (row) => files.text(row, shared), new Map());
-  }
-
-  search(files: Files, visible: Entry[], query: string, shared = false) {
-    // Public views use only approved outlines and never inspect the private index.
-    if (shared || this.ftsUnavailable)
-      return this.memoryRank(files, visible, query, shared);
-    try {
-      return this.lookup(files, visible, query);
-    } catch (error) {
-      const kind = classify(error);
-      if (kind === "transient")
-        return this.memoryRank(files, visible, query, shared);
-      if (kind === "unsupported") {
-        this.ftsUnavailable = true;
-        this.close();
-        return this.memoryRank(files, visible, query, shared);
-      }
-      if (kind !== "corrupt" && kind !== "incompatible") throw error;
-      try {
-        this.rebuild(files);
-      } catch (rebuildError) {
-        if (classify(rebuildError) === "unsupported")
-          this.ftsUnavailable = true;
-        this.close();
-        return this.memoryRank(files, visible, query, shared);
-      }
-      try {
-        return this.lookup(files, visible, query);
-      } catch (retryError) {
-        const again = classify(retryError);
-        if (again === "transient")
-          return this.memoryRank(files, visible, query, shared);
-        if (!again) throw retryError;
-        if (again === "unsupported") this.ftsUnavailable = true;
-        this.close();
-        return this.memoryRank(files, visible, query, shared);
-      }
-    }
-  }
-
-  private lookup(files: Files, visible: Entry[], query: string) {
-    const db = this.open(files);
+  private sync(files: Files) {
+    if (!this.store) return;
+    const signature = [...files.entries.values()]
+      .map((entry) => `${entry.id}:${entry.stamp}`)
+      .join("|");
+    if (signature === this.syncedSignature) return;
+    const db = this.store.db;
     const rows = new Map(
       db
-        .prepare("SELECT id, stamp FROM entries")
+        .prepare("SELECT id, stamp FROM memory_fts")
         .all()
-        .map((row) => [String(row.id), row.stamp]),
+        .map((row) => [String(row.id), String(row.stamp)]),
     );
-    const drop = db.prepare("DELETE FROM entries WHERE id=?");
-    const insert = db.prepare("INSERT INTO entries VALUES(?,?,?,?,?)");
-    db.exec("BEGIN");
-    try {
-      for (const id of rows.keys())
-        if (!files.entries.has(String(id))) drop.run(id);
+    const drop = db.prepare("DELETE FROM memory_fts WHERE id=?");
+    const insert = db.prepare("INSERT INTO memory_fts VALUES(?,?,?,?,?)");
+    this.store.tx(() => {
+      for (const id of rows.keys()) {
+        if (!files.entries.has(id)) drop.run(id);
+      }
       for (const row of files.entries.values()) {
         if (rows.get(row.id) === row.stamp) continue;
         drop.run(row.id);
@@ -314,32 +108,38 @@ export class SearchIndex {
           bigrams(row.key + " " + body).join(" "),
         );
       }
-      db.exec("COMMIT");
-    } catch (error) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // The transaction may have been rolled back by SQLite already.
-      }
-      throw error;
-    }
+    });
+    this.syncedSignature = signature;
+  }
+
+  private memoryRank(
+    files: Files,
+    visible: Entry[],
+    query: string,
+    shared: boolean,
+  ) {
+    return rank(visible, query, (row) => files.text(row, shared), new Map());
+  }
+
+  search(files: Files, visible: Entry[], query: string, shared = false) {
+    // Public views use only approved outlines and never inspect the private FTS index.
+    if (shared || !this.store)
+      return this.memoryRank(files, visible, query, shared);
     const expr = expression(query);
-    const matches = expr
-      ? db
-          .prepare(
-            "SELECT id, -rank AS weight FROM entries WHERE entries MATCH ?",
-          )
-          .all(expr)
-      : [];
-    const scores = new Map(
-      matches.map((r) => [String(r.id), Number(r.weight)]),
-    );
-    const results = db
+    if (!expr) return this.memoryRank(files, visible, query, shared);
+    this.sync(files);
+    const hits = this.store.db
       .prepare(
-        `SELECT id, body FROM entries WHERE instr(lower(key||char(10)||body),lower(?))>0 ${expr ? "OR rowid IN (SELECT rowid FROM entries WHERE entries MATCH ?)" : ""}`,
+        "SELECT id, body, -rank AS weight FROM memory_fts WHERE memory_fts MATCH ?",
       )
-      .all(query, ...(expr ? [expr] : []));
-    const texts = new Map(results.map((r) => [String(r.id), String(r.body)]));
+      .all(expr) as Array<{ id: string; body: string; weight: number }>;
+    if (!hits.length) return this.memoryRank(files, visible, query, shared);
+    const scores = new Map<string, number>();
+    const texts = new Map<string, string>();
+    for (const hit of hits) {
+      scores.set(String(hit.id), Number(hit.weight));
+      texts.set(String(hit.id), String(hit.body));
+    }
     return rank(
       visible.filter((row) => texts.has(row.id)),
       query,
@@ -348,28 +148,9 @@ export class SearchIndex {
     );
   }
 
-  forget(files: Files, id: string) {
-    if (this.ftsUnavailable || !existsSync(join(files.dir, ".fts.sqlite")))
-      return;
-    try {
-      this.open(files).prepare("DELETE FROM entries WHERE id=?").run(id);
-    } catch (error) {
-      const kind = classify(error);
-      if (!kind) throw error;
-      if (kind === "unsupported") {
-        this.ftsUnavailable = true;
-        this.close();
-        return;
-      }
-      if (kind === "corrupt" || kind === "incompatible") {
-        try {
-          this.rebuild(files);
-        } catch {
-          this.close();
-        }
-        return;
-      }
-      // Transient errors leave the record for reconciliation on the next lookup.
-    }
+  forget(_files: Files, id: string) {
+    if (!this.store) return;
+    this.store.db.prepare("DELETE FROM memory_fts WHERE id=?").run(id);
+    this.syncedSignature = "";
   }
 }

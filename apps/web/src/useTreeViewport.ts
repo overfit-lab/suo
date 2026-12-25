@@ -60,9 +60,19 @@ export function useTreeViewport(
   const anchor = useRef("");
   const pointers = useRef(new Map<number, Point>()).current;
   const start = useRef<Point>(null);
-  const reset = () => move(fit(svg.current!, layout));
-  const zoom = (factor: number, point = center(svg.current!)) =>
-    move((current) => zoomAt(current, current.scale * factor, point));
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const reset = useCallback(() => {
+    if (svg.current) move(fit(svg.current, layoutRef.current));
+  }, [svg]);
+  const zoom = useCallback(
+    (factor: number, point?: Point) => {
+      if (!svg.current) return;
+      const target = point ?? center(svg.current);
+      move((current) => zoomAt(current, current.scale * factor, target));
+    },
+    [svg],
+  );
   useLayoutEffect(() => {
     const previous = prior.current;
     const id = anchor.current;

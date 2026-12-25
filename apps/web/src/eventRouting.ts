@@ -75,6 +75,7 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
     case "workspace":
       return domains("shell");
     case "preferences":
+    case "settings":
       return domains("shell", "email", "qq");
     case "provider":
     case "modelProvider":
@@ -84,6 +85,7 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
     case "rule":
     case "ruleVersion":
     case "tree":
+    case "treeSettings":
       return domains(
         "automation",
         "botTree",
@@ -124,14 +126,8 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
       return domains("profile");
     case "usage":
       return domains("taskActivity");
-    case "decision":
-    case "learningState":
-    case "sleep":
-    case "session":
-    case "delivery":
-      return [];
     default:
-      return ALL_QUERY_KEYS;
+      return [];
   }
 }
 

@@ -27,13 +27,13 @@ test("revising a turn rewinds the same conversation and keeps forks independent"
     lastMessageId: last.id,
   };
   const before = s.cursor();
-  assert.throws(
+  await assert.rejects(
     () => chats.rewind(id, { ...body, lastMessageId: prefix[0].id }),
     /新消息/,
   );
   assert.equal(s.cursor(), before);
-  const rewound = chats.rewind(id, body);
-  assert.equal(chats.rewind(id, body).historyRevision, 1);
+  const rewound = await chats.rewind(id, body);
+  assert.equal((await chats.rewind(id, body)).historyRevision, 1);
   assert.equal(rewound.conversationId, id);
   assert.equal(rewound.messageId, undefined);
   assert.equal(s.queue().length, 0);
@@ -59,10 +59,10 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
     lastMessageId: first.messageId,
     clientMessageId: uid(),
   };
-  assert.throws(() => chats.rewind(id, rollback), /排队/);
+  await assert.rejects(() => chats.rewind(id, rollback), /排队/);
   await idle(core);
   const response = s.messages(id).at(-1)!;
-  assert.throws(() => chats.rewind(id, rollback), /新消息/);
+  await assert.rejects(() => chats.rewind(id, rollback), /新消息/);
   const file = chats.file(id, "资料.txt", Buffer.from("内容"));
   const original = chats.send(id, {
     ...input(""),
@@ -75,7 +75,7 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
     replyTo: original.messageId,
   });
   const foreign = s.add("main", "user", "其他聊天", {}, "web");
-  assert.throws(
+  await assert.rejects(
     () =>
       chats.rewind(id, {
         ...rollback,
@@ -84,7 +84,7 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
       }),
     /不属于/,
   );
-  assert.throws(
+  await assert.rejects(
     () =>
       chats.rewind(id, {
         ...rollback,
@@ -94,7 +94,7 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
       }),
     /仅未送达/,
   );
-  const retry = chats.rewind(id, {
+  const retry = await chats.rewind(id, {
     ...rollback,
     lastMessageId: failed.id,
     messageId: failed.id,
@@ -105,7 +105,7 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
   assert.deepEqual(resent.meta.files, [file.id]);
   assert.equal(resent.meta.replyTo, response.id);
   s.updateMessage(resent.id, "cancelled");
-  chats.rewind(id, {
+  await chats.rewind(id, {
     ...rollback,
     lastMessageId: failed.id,
     messageId: response.id,
@@ -113,7 +113,7 @@ test("rewind guards pending and stale writes, keeps the selected answer, and can
   });
   assert.equal(s.messages(id).at(-1)?.id, response.id);
   assert.equal(s.need(id).preview, response.text);
-  chats.rewind(id, {
+  await chats.rewind(id, {
     ...rollback,
     lastMessageId: response.id,
     clientMessageId: uid(),

@@ -58,14 +58,13 @@ const customSchema = z
         return (
           !url.username &&
           !url.password &&
-          !url.search &&
           !url.hash &&
-          (url.protocol === "https:" ||
-            (url.protocol === "http:" &&
-              ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+          ["https:", "http:"].includes(url.protocol)
         );
-      }, "Use an HTTPS or localhost URL without credentials or query parameters")
-      .transform((value) => value.replace(/\/+$/, "")),
+      }, "Use an HTTP(S) URL without embedded credentials")
+      .transform((value) =>
+        value.includes("?") ? value : value.replace(/\/+$/, ""),
+      ),
     api: z.enum([
       "openai-completions",
       "openai-responses",
@@ -83,7 +82,8 @@ const customSchema = z
       .min(1)
       .max(100),
     reasoning: z.boolean().default(false),
-    contextWindow: z.number().int().min(1024).max(10_000_000).default(128_000),
+    contextWindow: z.number().int().min(1024).max(10_000_000).optional(),
+    maxTokens: z.number().int().min(256).max(1_000_000).optional(),
   })
   .strict();
 type CustomDefinition = z.infer<typeof customSchema>;
@@ -113,7 +113,15 @@ export class Providers {
     }
   }
   private register(id: string, definition: CustomDefinition) {
-    const { name, api, baseUrl, models, reasoning, contextWindow } = definition;
+    const {
+      name,
+      api,
+      baseUrl,
+      models,
+      reasoning,
+      contextWindow,
+      maxTokens,
+    } = definition;
     this.catalog.setProvider(
       createProvider({
         id,
@@ -133,10 +141,10 @@ export class Providers {
           api,
           baseUrl,
           reasoning,
-          input: ["text"],
+          input: ["text", "image"],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: inferContextWindow(model) ?? contextWindow,
-          maxTokens: 4096,
+          contextWindow: contextWindow ?? inferContextWindow(model) ?? 128_000,
+          maxTokens: maxTokens ?? 16_384,
         })),
       }),
     );

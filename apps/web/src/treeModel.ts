@@ -1,7 +1,4 @@
-import {
-  ruleRequirements,
-  type Guard,
-} from "../../../packages/contracts/tree.ts";
+import type { Guard } from "../../../packages/contracts/tree.ts";
 import type { Tree, Node } from "../../../packages/behavior/index.ts";
 import type { Entry } from "../../../packages/behavior/root.ts";
 import type { LeafStats } from "../../../packages/behavior/activity.ts";
@@ -136,11 +133,7 @@ export function buildTree(
     const parent = groups.find((group) => group.id === draft.spec.parent)!;
     const old = source?.children!.find((item) => item.id === draft.id);
     const siblings = parent.children!;
-    const preview = custom(
-      draft,
-      old?.enabled,
-      ruleRequirements(definition, parent.entry!, draft.spec.phase),
-    );
+    const preview = custom(draft, old?.enabled);
     if (source === parent && old?.draft?.spec.order === draft.spec.order) {
       siblings[siblings.indexOf(old!)] = preview;
     } else {

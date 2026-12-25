@@ -1,5 +1,12 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { DatabaseSync } from "node:sqlite";
+import { DecisionStore } from "./decisions.ts";
+import { emitsDomainEvent } from "./eventKinds.ts";
+import {
+  EVENTS_RETENTION_LIMIT,
+  installSchema,
+  pruneEvents,
+} from "./schema.ts";
 import { installTimeline } from "./timeline.ts";
 import { join } from "node:path";
 import { mkdirSync, chmodSync } from "node:fs";
@@ -47,6 +54,8 @@ export class Store {
   db: DatabaseSync;
   events = new EventEmitter();
   home: string;
+  private decisionStore: DecisionStore;
+  private emittedSincePrune = 0;
   pending: {
     id: number;
     type: string;
@@ -63,59 +72,12 @@ export class Store {
     this.db = new DatabaseSync(file);
     chmodSync(file, 0o600);
     this.events.setMaxListeners(0);
-    this.db.exec(`
-      PRAGMA journal_mode=WAL;
-      PRAGMA synchronous=FULL;
-      PRAGMA busy_timeout=4000;
-      CREATE TABLE IF NOT EXISTS clock(id INTEGER PRIMARY KEY,value INTEGER);
-      CREATE TABLE IF NOT EXISTS items(
-        id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL,
-        conversation TEXT NOT NULL DEFAULT '',
-        updated INTEGER NOT NULL,
-        payload TEXT NOT NULL CHECK(json_valid(payload))
-      );
-      CREATE INDEX IF NOT EXISTS item_kind ON items(kind,updated DESC);
-      CREATE INDEX IF NOT EXISTS item_conversation ON items(kind,conversation,updated DESC);
-      CREATE INDEX IF NOT EXISTS item_status ON items(kind,json_extract(payload,'$.status'),conversation);
-      CREATE INDEX IF NOT EXISTS due_items ON items(kind,json_extract(payload,'$.status'),json_extract(payload,'$.at'));
-      CREATE INDEX IF NOT EXISTS decisions ON items(conversation,json_extract(payload,'$.title'),json_extract(payload,'$.phase'),updated DESC) WHERE kind='decision';
-      CREATE INDEX IF NOT EXISTS item_run ON items(conversation,kind,json_extract(payload,'$.runId')) WHERE kind IN ('operation','usage','native_step');
-      CREATE INDEX IF NOT EXISTS notice_time ON items(json_extract(payload,'$.created') DESC,id DESC) WHERE kind='inbox';
-      CREATE INDEX IF NOT EXISTS usage_time ON items(json_extract(payload,'$.lane'),json_extract(payload,'$.created')) WHERE kind='usage';
-      CREATE TABLE IF NOT EXISTS messages(
-        id TEXT PRIMARY KEY,
-        conversation TEXT NOT NULL,
-        seq INTEGER,
-        role TEXT,
-        text TEXT,
-        created INTEGER,
-        source TEXT,
-        status TEXT,
-        meta TEXT,
-        UNIQUE(conversation,seq)
-      );
-      CREATE INDEX IF NOT EXISTS queue ON messages(status,created);
-      CREATE VIRTUAL TABLE IF NOT EXISTS history USING fts5(text,tokenize='trigram');
-      CREATE TRIGGER IF NOT EXISTS ins AFTER INSERT ON messages BEGIN
-        INSERT INTO history(rowid,text) VALUES(new.rowid,new.text);
-      END;
-      CREATE TRIGGER IF NOT EXISTS del AFTER DELETE ON messages BEGIN
-        DELETE FROM history WHERE rowid=old.rowid;
-      END;
-      CREATE TRIGGER IF NOT EXISTS upd AFTER UPDATE OF text ON messages BEGIN
-        UPDATE history SET text=new.text WHERE rowid=old.rowid;
-      END;
-      CREATE TABLE IF NOT EXISTS events(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        at INTEGER,
-        type TEXT,
-        conversation TEXT,
-        ref TEXT
-      );
-      CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY,hash TEXT,response TEXT,at INTEGER);
-    `);
-    this.tx(() => installTimeline(this.db));
+    installSchema(this.db);
+    this.decisionStore = new DecisionStore(this.db);
+    this.tx(() => {
+      installTimeline(this.db);
+      pruneEvents(this.db, EVENTS_RETENTION_LIMIT);
+    });
     if (!this.get("preferences"))
       this.put(
         "settings",
@@ -191,13 +153,50 @@ export class Store {
     return rows.map((row) => parse(row)!);
   }
 
+  decision(id: string): Item | undefined {
+    return this.decisionStore.get(id);
+  }
+
   decisions(conversationId: string, event: string, phase: string): Item[] {
+    return this.decisionStore.query(conversationId, event, phase);
+  }
+
+  allDecisions(status?: string): Item[] {
+    return this.decisionStore.all(status);
+  }
+
+  putDecision(patch: Record<string, unknown>, id = uid("decision")): Item {
+    return this.decisionStore.put(patch, id);
+  }
+
+  patchDecision(id: string, changes: Record<string, unknown>): Item {
+    return this.decisionStore.patch(id, changes);
+  }
+
+  deleteDecision(id: string): void {
+    this.decisionStore.delete(id);
+  }
+
+  countActiveTasks(): number {
+    const row = record(
+      this.db
+        .prepare(
+          "SELECT count(*) AS n FROM items WHERE kind='task' AND json_extract(payload,'$.status') NOT IN ('completed','failed','cancelled')",
+        )
+        .get(),
+    );
+    return Number(row?.n ?? 0);
+  }
+
+  skillEvidence(skillId: string, limit = 30): Item[] {
     const rows = this.db
       .prepare(
-        `SELECT payload FROM items WHERE kind='decision' AND conversation=? AND json_extract(payload,'$.title')=? AND json_extract(payload,'$.phase')=? ORDER BY updated DESC,rowid DESC LIMIT 200`,
+        `SELECT payload FROM items
+         WHERE kind IN ('skillRun','skillTest') AND json_extract(payload,'$.skill')=?
+         ORDER BY updated DESC, rowid DESC LIMIT ?`,
       )
-      .all(conversationId, event, phase);
-    return rows.map((row) => parse(row)!).reverse();
+      .all(skillId, limit);
+    return rows.map((row) => parse(row)!);
   }
 
   all(kind: string, conversationId?: string, limit = -1): Item[] {
@@ -222,6 +221,7 @@ export class Store {
     id = uid(kind),
     rev?: number,
   ): Item {
+    ensure(kind !== "decision", "Use putDecision for decision records", 500);
     const old = this.get(id);
     ensure(!old || kind === old.kind, "Item kind does not match", 409);
     ensure(
@@ -246,11 +246,8 @@ export class Store {
     this.db
       .prepare("INSERT OR REPLACE INTO items VALUES(?,?,?,?,?)")
       .run(row.id, kind, scope, now, JSON.stringify(row));
-    this.emit(
-      kind + (old ? ".updated" : ".created"),
-      scope,
-      id,
-    );
+    if (emitsDomainEvent(kind))
+      this.emit(kind + (old ? ".updated" : ".created"), scope, id);
     return row;
   }
 
@@ -274,7 +271,7 @@ export class Store {
     const r = this.need(id);
     const scope = r.kind === "conversation" ? id : String(r.conversationId ?? "");
     this.db.prepare("DELETE FROM items WHERE id=?").run(id);
-    this.emit(r.kind + ".deleted", scope, id);
+    if (emitsDomainEvent(r.kind)) this.emit(r.kind + ".deleted", scope, id);
   }
 
   prefs(): Record<string, string> {
@@ -290,6 +287,10 @@ export class Store {
         .prepare("INSERT INTO events(at,type,conversation,ref) VALUES(?,?,?,?)")
         .run(at, type, conversationId, ref).lastInsertRowid,
     );
+    if (++this.emittedSincePrune >= 500) {
+      this.emittedSincePrune = 0;
+      pruneEvents(this.db, EVENTS_RETENTION_LIMIT);
+    }
     const event = { id, type, conversationId, ref, at };
     if (this.pending) this.pending.push(event);
     else this.events.emit("event", event);
@@ -297,7 +298,11 @@ export class Store {
 
   cursor(): number {
     const row = record(
-      this.db.prepare("SELECT IFNULL(max(id),0) n FROM events").get(),
+      this.db
+        .prepare(
+          "SELECT max(IFNULL((SELECT max(id) FROM events),0), IFNULL((SELECT seq FROM sqlite_sequence WHERE name='events'),0)) AS n",
+        )
+        .get(),
     );
     return Number(row?.n ?? 0);
   }

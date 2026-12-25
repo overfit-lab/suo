@@ -122,7 +122,7 @@ test("a nested condition, position change and unwrapping survive restart and cha
   next.tree.edit(wrapper.id, { op: "unwrap" }, 4);
   assert.equal(route("qq", "收到"), "handled");
   assert.match(
-    treeDiff(home, treeCommits(home, 0).commits[0].sha).diff,
+    treeDiff(next.s, treeCommits(next.s, 0).commits[0].sha).diff,
     /按来源回复/,
   );
 });
@@ -195,7 +195,7 @@ test("conditional context sources, policy checks and versioned switches take eff
   await action(core, "main", "rule.disable", { id: rule.id });
   assert.equal(memory("回顾"), false);
   assert.match(
-    treeDiff(home, treeCommits(home, 0).commits[0].sha).diff,
+    treeDiff(core.s, treeCommits(core.s, 0).commits[0].sha).diff,
     /"enabled": false/,
   );
   tree.edit(

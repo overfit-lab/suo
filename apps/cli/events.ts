@@ -65,11 +65,23 @@ export async function followChat(
           continue;
         }
         if (event.conversationId !== "main") continue;
-        if (event.type === "message.done" && event.ref) {
+        if (event.type === "run.settled" && event.ref) {
+          printed.delete(event.ref);
+        } else if (event.type === "message.done" && event.ref) {
           const { msg } = await client.get<{ msg: Message }>(
             "messages/" + event.ref,
           );
           show(msg);
+        } else if (
+          ["message.failed", "message.cancelled", "message.interrupted"].includes(
+            event.type,
+          ) &&
+          event.ref
+        ) {
+          const { msg } = await client.get<{ msg: Message }>(
+            "messages/" + event.ref,
+          );
+          if (msg.meta.runId) printed.delete(String(msg.meta.runId));
         } else if (
           event.type === "approval.created" ||
           event.type === "approval.forwarded"

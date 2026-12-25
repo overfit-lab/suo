@@ -6,7 +6,8 @@ import {
   parseBackend,
 } from "../../../packages/contracts/models.ts";
 import { prefValue } from "../../../packages/contracts/settings.ts";
-import { api, flash, query, refresh } from "./api";
+import { api, flash, refresh } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { Button } from "./components/ui/button";
 import { useProviders } from "./ProviderSettings";
 import { useBackendControls } from "./useBackendControls";
@@ -16,9 +17,11 @@ import type { Workspace } from "./main";
 export function AssistantSettings({
   work,
   save,
+  saveMany,
 }: {
   work: Workspace;
   save: (key: string, value: string) => Promise<void>;
+  saveMany: (values: Record<string, string>) => Promise<void>;
 }) {
   const { data } = work;
   const { data: providers = [] } = useProviders();
@@ -78,40 +81,36 @@ export function AssistantSettings({
   ];
 
   const choose = async (id: string, target: "default" | "worker") => {
-    if (target === "worker" && !id) {
-      await save("agent.worker", "");
-      if (workerModel) await save("agent.workerModel", "");
-      if (workerEffort) await save("agent.workerEffort", "");
-      return;
-    }
+    const values: Record<string, string> = {};
     if (target === "default") {
-      await save("agent.default", id);
-      if (defaultModel) await save("agent.model", "");
-      if (defaultEffort) await save("agent.effort", "");
+      values["agent.default"] = id;
+      if (defaultModel) values["agent.model"] = "";
+      if (defaultEffort) values["agent.effort"] = "";
     } else {
-      await save("agent.worker", id);
-      if (workerModel) await save("agent.workerModel", "");
-      if (workerEffort) await save("agent.workerEffort", "");
+      values["agent.worker"] = id;
+      if (workerModel) values["agent.workerModel"] = "";
+      if (workerEffort) values["agent.workerEffort"] = "";
     }
+    await saveMany(values);
   };
 
   const chooseModel = async (value: string, target: "default" | "worker") => {
+    const values: Record<string, string> = {};
     if (target === "default") {
-      await save("agent.model", value);
-      if (defaultEffort) await save("agent.effort", "");
+      values["agent.model"] = value;
+      if (defaultEffort) values["agent.effort"] = "";
     } else {
-      await save("agent.workerModel", value);
-      if (workerEffort) await save("agent.workerEffort", "");
+      values["agent.workerModel"] = value;
+      if (workerEffort) values["agent.workerEffort"] = "";
     }
+    await saveMany(values);
   };
 
   const lookup = async () => {
     setSearching(true);
     try {
       const found = await api<string[]>("assistants/refresh", {});
-      refresh();
-      for (const key of ["options", "agents", "models"])
-        void query.invalidateQueries({ queryKey: [key] });
+      await refresh(keysForDomains("shell", "options", "agents", "models"));
       flash(found.length ? `找到 ${found.length} 个助手` : "未找到本机助手");
     } finally {
       setSearching(false);

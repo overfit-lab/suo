@@ -107,7 +107,9 @@ export function context(
       title: file.title,
       text:
         file.size <= contextLimits.attachmentPreviewBytes &&
-        /\.(md|csv|txt|json|ts|js|html|log)$/i.test(file.title)
+        /\.(md|csv|txt|json|ya?ml|toml|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|sh|sql|xml|html|css|log)$/i.test(
+          file.title,
+        )
           ? this.readFile(id, conversation.id).slice(
               0,
               contextLimits.attachmentPreviewChars,
@@ -136,12 +138,8 @@ export function context(
     schedules: !include("schedules")
       ? undefined
       : this.s
-          .all("schedule", conversation.id, contextLimits.scheduleScan)
-          .filter(
-            (row) =>
-              row.status === "active" &&
-              row.at >= now - contextLimits.scheduleGraceMs,
-          )
+          .byStatus("schedule", "active", conversation.id)
+          .filter((row) => row.at >= now - contextLimits.scheduleGraceMs)
           .sort((left, right) => left.at - right.at)
           .slice(0, contextLimits.schedules)
           .map((row) => ({

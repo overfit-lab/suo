@@ -110,12 +110,12 @@ export class Budget {
   }
 
   tool() {
-    this.store.patch(this.id, { tools: ++this.usage.tools });
+    this.store.patchQuiet(this.id, { tools: ++this.usage.tools });
   }
 
   compact() {
     this.usage.compactions++;
-    this.store.patch(this.id, this.usage);
+    this.store.patchQuiet(this.id, this.usage);
   }
 
   request(kind: "reply" | "summary" = "reply") {
@@ -139,7 +139,7 @@ export class Budget {
       ? charge(this.store, this.taskId, 1, 0)
       : Infinity;
     if (kind === "summary") usage.summaryRequests++;
-    this.store.patch(this.id, {
+    this.store.patchQuiet(this.id, {
       requests: ++usage.requests,
       summaryRequests: usage.summaryRequests,
     });
@@ -159,7 +159,7 @@ export class Budget {
       charge(this.store, this.taskId, 0, usage.cost.total);
     this.usage.cost += usage.cost.total || 0;
     this.usage.reported = true;
-    this.store.patch(this.id, this.usage);
+    this.store.patchQuiet(this.id, this.usage);
   }
 
   recordContext(used?: number, window?: number) {

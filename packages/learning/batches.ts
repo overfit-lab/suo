@@ -4,7 +4,6 @@ import type { Job } from "./schedule.ts";
 import { learningNodeNames, type Stage } from "../contracts/learning.ts";
 import { mergeIds, saveState, visibleRunIds, writable } from "./state.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
-import { learningStateId, renamedStages } from "./identity.ts";
 
 export function outstanding(store: Store, conversationId?: string) {
   return ["queued", "running"].flatMap((status) =>
@@ -105,58 +104,7 @@ export function refreshLearning(store: Store) {
 }
 
 export function recoverLearning(store: Store) {
-  const states = store.all("learningState");
-  for (const state of states) {
-    for (const [old, stage] of renamedStages) {
-      if (state[old])
-        store.patch(state.id, {
-          [old]: undefined,
-          [stage]: state[stage] ?? state[old],
-        });
-    }
-  }
-  const previous = states.filter((row) => !Array.isArray(row.reviewRuns));
-  for (const row of previous) {
-    const conversation = { id: row.conversationId, projectId: row.project };
-    const target = learningStateId(conversation.id, conversation.projectId);
-    if (row.id !== target) continue;
-    const reports = store.all("learningReport", row.conversationId);
-    const reviewed = new Set(
-      reports
-        .filter(
-          (report) =>
-            (renamedStages.get(report.stage) ?? report.stage) ===
-              "memory_consolidation" && report.status === "completed",
-        )
-        .flatMap((report) => report.sources),
-    );
-    const runs: string[] = row.runs ?? [];
-    saveState(store, conversation, {
-      runs,
-      latestRun: runs.at(-1),
-      settledAt: store.get(runs.at(-1) ?? "")?.updated,
-      reviewRuns:
-        row.reviewPending || row.status === "done" || row.status === "running"
-          ? runs.filter((id) => !reviewed.has(id))
-          : [],
-      reviewPending: undefined,
-      scope: undefined,
-      at: undefined,
-      attempts: undefined,
-    });
-  }
-  for (const row of previous) {
-    const conversation = { id: row.conversationId, projectId: row.project };
-    const id = learningStateId(conversation.id, conversation.projectId);
-    if (id === row.id) continue;
-    const target = store.get(id);
-    saveState(store, conversation, {
-      changes: mergeIds(row.changes ?? [], target?.changes ?? [], "memories"),
-    });
-    store.del(row.id);
-  }
   for (const report of outstanding(store)) {
-    report.stage = renamedStages.get(report.stage) ?? report.stage;
     restoreBatch(store, report);
     store.patch(report.id, {
       status: "interrupted",

@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
 import type { FeedSubscription } from "../../../packages/contracts/feed.ts";
-import { api, flash, query, refresh, timestamp, type ShellSnapshot } from "./api";
+import { api, flash, query, timestamp, type ShellSnapshot } from "./api";
+import { queryKeys } from "./queryKeys";
 import { SettingsGroup, SettingRow } from "./SettingsParts";
 import { IconButton } from "./components/Actions";
 import { confirmChoice } from "./components/Decision";
@@ -18,7 +19,7 @@ import {
   DialogTitle,
 } from "./components/ui/dialog";
 
-const queryKey = ["feeds"];
+const queryKey = queryKeys.feeds();
 
 const sourceLabels: Record<string, string> = {
   rss: "RSS",
@@ -93,7 +94,6 @@ export function FeedSettings({
       setIntervalMinutes("15");
       setDialogOpen(false);
       await query.invalidateQueries({ queryKey });
-      refresh();
       flash(wasEditing ? "已更新订阅" : "已添加订阅");
     },
   });
@@ -102,7 +102,6 @@ export function FeedSettings({
     mutationFn: (id: string) => api("feeds/" + id, undefined, "DELETE"),
     onSuccess: async () => {
       await query.invalidateQueries({ queryKey });
-      refresh();
       flash("已取消订阅");
     },
   });
@@ -112,7 +111,6 @@ export function FeedSettings({
       api<{ count: number }>("feeds/poll", id ? { id } : {}),
     onSuccess: async (res) => {
       await query.invalidateQueries({ queryKey });
-      refresh();
       flash(res.count > 0 ? `发现 ${res.count} 条更新` : "当前已是最新");
     },
   });

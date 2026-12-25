@@ -1,6 +1,6 @@
-import { lstatSync } from "node:fs";
+import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { posix, relative } from "node:path";
+import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import {
   ExecutionError,
@@ -17,7 +17,10 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { defaultProjectId } from "../contracts/project.ts";
-import { checkWorkspaceGrowth } from "../projects/index.ts";
+import {
+  checkWorkspaceGrowthAsync,
+  recordWorkspaceUsageDelta,
+} from "../projects/index.ts";
 import { ensure, type Store } from "../storage/index.ts";
 import type { WorkspaceRef } from "../workspaces/types.ts";
 import { canonical, containsPath } from "../workspaces/paths.ts";
@@ -26,8 +29,6 @@ import {
   checkRelative,
   checkLocalRelative,
   explicitLocalPath,
-  credentialPath,
-  pathHasSensitiveSegment,
   resolveLocalPath,
 } from "../policy/paths.ts";
 import { localExecution, type ExecutionPolicy } from "./sandbox.ts";
@@ -66,24 +67,17 @@ async function runHostExec(
   if (job.state.output && options?.onOutput)
     options.onOutput(job.state.output, ctx, { stream: "stdout" });
   if (job.state.status === "timeout")
-    return err(new ExecutionError("timeout", `Command timed out after ${timeout} seconds`));
+    return err(
+      new ExecutionError("timeout", `Command timed out after ${timeout} seconds`),
+    );
   if (job.state.status === "cancelled")
     return err(new ExecutionError("aborted", "Command aborted"));
   return ok({ exitCode: job.state.exitCode ?? 1 });
 }
 
-function assertHidden(path: string) {
-  ensure(
-    !credentialPath(path) && !pathHasSensitiveSegment(path),
-    "Hidden paths and credentials are not accessible",
-    403,
-  );
-}
-
 function checkLocalInput(home: string, root: string, path: string) {
   if (!explicitLocalPath(path)) checkLocalRelative(path);
   const target = resolveLocalPath(root, path);
-  assertHidden(containsPath(root, target) ? relative(root, target) : target);
   assertLocalPathAccessible(home, root, target, canonical(target));
   return target;
 }
@@ -95,15 +89,10 @@ function localReadPath(
   limitSize = true,
 ) {
   const target = checkLocalInput(home, root, path);
-  const info = lstatSync(target, { throwIfNoEntry: false });
+  const info = statSync(target, { throwIfNoEntry: false });
   if (!info) return target;
-  ensure(!info.isSymbolicLink(), `Symbolic links are not accessible: ${path}`, 403);
   if (!info.isDirectory()) {
-    ensure(
-      info.isFile() && info.nlink === 1,
-      `Only regular files without hard links are supported: ${path}`,
-      403,
-    );
+    ensure(info.isFile(), `Only regular files are supported: ${path}`, 403);
     ensure(
       !limitSize || info.size <= HOST_LIMITS.fileBytes,
       `File exceeds the ${HOST_LIMITS.fileBytes}-byte limit: ${path}`,
@@ -115,14 +104,9 @@ function localReadPath(
 
 function localWritePath(home: string, root: string, path: string) {
   const target = checkLocalInput(home, root, path);
-  const info = lstatSync(target, { throwIfNoEntry: false });
+  const info = statSync(target, { throwIfNoEntry: false });
   if (info) {
-    ensure(!info.isSymbolicLink(), `Symbolic links cannot be modified: ${path}`, 403);
-    ensure(
-      info.isFile() && info.nlink === 1,
-      `Only regular files without hard links can be modified: ${path}`,
-      403,
-    );
+    ensure(info.isFile(), `Only regular files can be modified: ${path}`, 403);
   }
   return target;
 }
@@ -136,10 +120,24 @@ function createLocalWorkspaceEnv(
   const base = new NodeExecutionEnv({ cwd: root });
   const enforcedQuota =
     workspace.projectId === defaultProjectId && !workspace.isolated;
-  const overrides: Partial<ExecutionEnv> = {
+
+  const guardPath = (path: string) => checkLocalInput(store.home, root, path);
+
+  return {
+    id: base.id,
+    cwd: base.cwd,
+    absolutePath: (path, ctx) => {
+      guardPath(path);
+      return base.absolutePath(path, ctx);
+    },
+    joinPath: (parts, ctx) => base.joinPath(parts, ctx),
+    canonicalPath: (path, ctx) => {
+      guardPath(path);
+      return base.canonicalPath(path, ctx);
+    },
     async exists(path, context) {
       try {
-        checkLocalInput(store.home, root, path);
+        guardPath(path);
       } catch (error) {
         return err(
           new FileError(
@@ -175,14 +173,72 @@ function createLocalWorkspaceEnv(
       localReadPath(store.home, root, path, false);
       return base.fileInfo(path, context);
     },
+    async listDir(path, context) {
+      guardPath(path);
+      return base.listDir(path, context);
+    },
+    async openDirReader(path, context) {
+      guardPath(path);
+      return base.openDirReader(path, context);
+    },
+    async createDir(path, options, context) {
+      guardPath(path);
+      return base.createDir(path, options, context);
+    },
+    async remove(path, options, context) {
+      const target = guardPath(path);
+      let removedBytes = 0;
+      if (enforcedQuota && containsPath(root, target)) {
+        try {
+          const info = await stat(target);
+          if (info.isFile()) removedBytes = info.size;
+        } catch {
+          removedBytes = 0;
+        }
+      }
+      const res = await base.remove(path, options, context);
+      if (res.ok && removedBytes > 0)
+        recordWorkspaceUsageDelta(workspace.root, -removedBytes);
+      return res;
+    },
+    async renameFile(sourcePath, destinationPath, context) {
+      guardPath(sourcePath);
+      guardPath(destinationPath);
+      return base.renameFile(sourcePath, destinationPath, context);
+    },
     async appendFile(path, content, context) {
-      localWritePath(store.home, root, path);
-      return base.appendFile(path, content, context);
+      const target = localWritePath(store.home, root, path);
+      const delta =
+        typeof content === "string"
+          ? Buffer.byteLength(content)
+          : content.byteLength;
+      if (!enforcedQuota || !containsPath(root, target))
+        return base.appendFile(path, content, context);
+      return withQuotaLock(workspace.root, async () => {
+        await checkWorkspaceGrowthAsync(store, workspace, delta);
+        const res = await base.appendFile(path, content, context);
+        if (res.ok) recordWorkspaceUsageDelta(workspace.root, delta);
+        return res;
+      });
     },
     async truncateFile(path, size, context) {
       localWritePath(store.home, root, path);
       return base.truncateFile(path, size, context);
     },
+    async flushFile(path, context) {
+      guardPath(path);
+      return base.flushFile(path, context);
+    },
+    async flushDir(path, context) {
+      guardPath(path);
+      return base.flushDir(path, context);
+    },
+    watch(targets, options, context) {
+      for (const target of targets) guardPath(target.path);
+      return base.watch(targets, options, context);
+    },
+    createTempDir: (options, ctx) => base.createTempDir(options, ctx),
+    createTempFile: (options, ctx) => base.createTempFile(options, ctx),
     async writeFile(
       path: string,
       content: string | Uint8Array,
@@ -207,8 +263,11 @@ function createLocalWorkspaceEnv(
         } catch {
           previousBytes = 0;
         }
-        checkWorkspaceGrowth(store, workspace, newBytes - previousBytes);
-        return write();
+        const delta = newBytes - previousBytes;
+        await checkWorkspaceGrowthAsync(store, workspace, delta);
+        const res = await write();
+        if (res.ok) recordWorkspaceUsageDelta(workspace.root, delta);
+        return res;
       });
     },
     async exec(
@@ -220,17 +279,8 @@ function createLocalWorkspaceEnv(
       if (policy.mode === "native") return base.exec(command, options, ctx);
       return runHostExec(host, root, command, options, ctx, policy);
     },
+    cleanup: (ctx) => base.cleanup(ctx),
   };
-  return new Proxy(base, {
-    get(target, prop) {
-      if (prop in overrides) return overrides[prop as keyof ExecutionEnv];
-      const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-    set(target, prop, value) {
-      return Reflect.set(target, prop, value, target);
-    },
-  });
 }
 
 function createRemoteWorkspaceEnv(
@@ -341,11 +391,13 @@ function createRemoteWorkspaceEnv(
       const existing = await host.lstat(root, path);
       if (existing.exists)
         ensure(
-          existing.file && !existing.symlink && existing.nlink === 1,
+          existing.file,
           "Path does not exist or its type is not allowed",
           403,
         );
-      const prior = existing.exists ? await host.readText(root, path) : undefined;
+      const prior = existing.exists
+        ? await host.readText(root, path)
+        : undefined;
       await host.writeText(root, path, content, prior);
       return ok(undefined);
     },
@@ -363,7 +415,9 @@ function createRemoteWorkspaceEnv(
     openDirReader: (path) => unsupported(path),
     watch: () => unsupported(),
     async canonicalPath(path) {
-      const resolved = posix.isAbsolute(path) ? path : posix.resolve(root, path);
+      const resolved = posix.isAbsolute(path)
+        ? path
+        : posix.resolve(root, path);
       const rel = toRel(resolved);
       const parts = checkRelative(rel);
       return ok(joined(root, parts.length ? parts.join("/") : "."));

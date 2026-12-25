@@ -1,11 +1,4 @@
-import { Avatar } from "./Avatar";
-import { Progress, Usage } from "./Activity";
-import {
-  Message as ChatMessage,
-  MessageContent,
-  MessageFooter,
-} from "./components/ui/message";
-import { Bubble, BubbleContent } from "./components/ui/bubble";
+import { memo, useMemo } from "react";
 import {
   Forward,
   Pencil,
@@ -17,51 +10,93 @@ import {
   GitBranch,
   Reply as ReplyIcon,
 } from "lucide-react";
+import { Avatar } from "./Avatar";
+import { Progress, Usage } from "./Activity";
+import {
+  Message as ChatMessage,
+  MessageContent,
+  MessageFooter,
+} from "./components/ui/message";
+import { Bubble, BubbleContent } from "./components/ui/bubble";
 import { Reply } from "./Reply";
-import { action, flash, download, timestamp, type Message } from "./api";
+import {
+  action,
+  flash,
+  download,
+  timestamp,
+  type Item,
+  type Message,
+  type ShellSnapshot,
+} from "./api";
 import { Dropdown, IconButton } from "./components/Actions";
 import { Button } from "./components/ui/button";
 import { askValue, confirmChoice } from "./components/Decision";
 import { stateLabels } from "../../../packages/contracts/labels.ts";
-import type { ChatState } from "./useChat";
-export function renderMessage(
-  state: ChatState,
-  row: Message,
-  previous?: Pick<Message, "created">,
-  text = row.text,
-) {
+import type { PendingMessage } from "./messaging";
+import type { Revision } from "./confirmRevision";
+
+export interface ChatRowProps {
+  row: Message;
+  previousCreated?: number;
+  text: string;
+  assistantName: string;
+  data: ShellSnapshot;
+  chat: Item;
+  source?: Message;
+  quoted?: Message;
+  pending?: PendingMessage;
+  fileTitles: Record<string, string>;
+  isLatest: boolean;
+  isTarget: boolean;
+  hasRunning: boolean;
+  writable: boolean;
+  revisable: boolean;
+  day: Intl.DateTimeFormat;
+  clock: Intl.DateTimeFormat;
+  onQuote: (message: Message) => void;
+  onRevise: (message: Message, mode: Revision) => void;
+  onGo: (conversationId: string, messageId?: string) => void;
+  onCreate: (opts?: Record<string, unknown>) => Promise<void>;
+  onRetryPending: (clientMessageId: string) => void;
+  onEditPending: (clientMessageId: string) => void;
+  onDiscardPending: (clientMessageId: string) => void;
+}
+
+export const ChatRow = memo(function ChatRow({
+  row,
+  previousCreated,
+  text,
+  assistantName,
+  data,
+  chat,
+  source,
+  quoted,
+  pending,
+  fileTitles,
+  isLatest,
+  isTarget,
+  hasRunning,
+  writable,
+  revisable,
+  day,
+  clock,
+  onQuote,
+  onRevise,
+  onGo,
+  onCreate,
+  onRetryPending,
+  onEditPending,
+  onDiscardPending,
+}: ChatRowProps) {
   if (row.meta.taskReport) return null;
-  const {
-    data,
-    chat,
-    go,
-    create,
-    target,
-    quote,
-    busy,
-    textarea,
-    follow,
-    messages,
-    tail,
-    day,
-    clock,
-    writable,
-    revisable,
-    revise,
-  } = state;
+
   const user = row.role === "user";
   const optimistic = row.meta.pending === true;
-  const pending = optimistic
-    ? state.pending.find(
-        (item) => item.clientMessageId === row.meta.clientMessageId,
-      )
-    : undefined;
   const own =
     user &&
     !optimistic &&
     ["web", "cli", "qq"].includes(row.source) &&
     !row.meta.suppressed;
-  const source = !user && messages.find((msg) => msg.id === row.meta.replyTo);
   const inContext = row.seq > (chat.contextStart ?? 0);
   const canFork = chat.visibility === "private" && !chat.archived && inContext;
   const canResend =
@@ -71,8 +106,29 @@ export function renderMessage(
     ["failed", "interrupted"].includes(source.status) &&
     ["web", "cli", "qq"].includes(source.source) &&
     !source.meta.suppressed;
-  const quoted =
-    row.role === "user" && messages.find((msg) => msg.id === row.meta.replyTo);
+
+  const forwardTargets = useMemo(
+    () =>
+      row.status === "done"
+        ? data.conversations.filter(
+            (item) => !item.archived && item.id !== chat.id,
+          )
+        : [],
+    [row.status, data.conversations, chat.id],
+  );
+
+  const showDay =
+    day.format(row.created) !== day.format(previousCreated ?? Date.now());
+
+  const timeEl = !optimistic ? (
+    <time
+      title={timestamp(row.created, data.preferences.timezone)}
+      dateTime={new Date(row.created).toISOString()}
+    >
+      {clock.format(row.created)}
+    </time>
+  ) : null;
+
   return (
     <article
       id={"msg-" + row.id}
@@ -80,21 +136,17 @@ export function renderMessage(
         user
           ? "我的消息"
           : row.role === "assistant"
-            ? state.name + "的回复"
+            ? assistantName + "的回复"
             : "通知"
       }
-      className={row.role + (target === row.id ? " found" : "")}
-      key={row.id}
+      className={row.role + (isTarget ? " found" : "")}
     >
       {row.meta.switchedFrom && (
         <div className="day-label" data-suo-slot="assistant-switch">
           已切换助手
         </div>
       )}
-      {day.format(row.created) !==
-        day.format(previous?.created ?? Date.now()) && (
-        <div className="day-label">{day.format(row.created)}</div>
-      )}
+      {showDay && <div className="day-label">{day.format(row.created)}</div>}
       <ChatMessage align={user ? "end" : "start"}>
         {!user && <Avatar error={!!row.meta.error} />}
         <MessageContent className="message-body">
@@ -123,7 +175,7 @@ export function renderMessage(
                 <button
                   type="button"
                   onClick={() =>
-                    go(row.reference!.conversationId, row.reference!.id)
+                    onGo(row.reference!.conversationId, row.reference!.id)
                   }
                 >
                   <blockquote className="text-left">
@@ -135,7 +187,7 @@ export function renderMessage(
               {row.meta.files?.map((id: string) => (
                 <a className="attachment" key={id} href={download(id)}>
                   <FileText />
-                  {state.fileCatalog.find((file) => file.id === id)?.title ||
+                  {fileTitles[id] ||
                     pending?.attachments.find((file) => file.id === id)
                       ?.title ||
                     "下载附件"}
@@ -163,27 +215,21 @@ export function renderMessage(
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() =>
-                        state.retryPending(row.meta.clientMessageId)
-                      }
+                      onClick={() => onRetryPending(row.meta.clientMessageId)}
                     >
                       重试
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() =>
-                        state.editPending(row.meta.clientMessageId)
-                      }
+                      onClick={() => onEditPending(row.meta.clientMessageId)}
                     >
                       编辑
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() =>
-                        state.discardPending(row.meta.clientMessageId)
-                      }
+                      onClick={() => onDiscardPending(row.meta.clientMessageId)}
                     >
                       移除
                     </Button>
@@ -195,7 +241,7 @@ export function renderMessage(
                 <>
                   <small>排队中</small>
                   <div className="pending-actions">
-                    {state.running && (
+                    {hasRunning && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -210,9 +256,12 @@ export function renderMessage(
                       variant="ghost"
                       size="sm"
                       onClick={async () => {
-                        const text = await askValue("编辑排队消息", row.text);
-                        if (text?.trim() && text !== row.text)
-                          await action(chat.id, "queue", { id: row.id, text });
+                        const edited = await askValue("编辑排队消息", row.text);
+                        if (edited?.trim() && edited !== row.text)
+                          await action(chat.id, "queue", {
+                            id: row.id,
+                            text: edited,
+                          });
                       }}
                     >
                       编辑
@@ -234,153 +283,124 @@ export function renderMessage(
               )}
             </BubbleContent>
           </Bubble>
-          {!optimistic &&
-            (() => {
-              const timeEl = (
-                <time
-                  title={timestamp(row.created, data.preferences.timezone)}
-                  dateTime={new Date(row.created).toISOString()}
+          {!optimistic && (
+            <MessageFooter
+              className="message-actions"
+              data-latest={isLatest || undefined}
+            >
+              {!user && timeEl}
+              <div className="message-actions-primary">
+                {own && writable && canFork && (
+                  <IconButton
+                    label="修改并重发"
+                    disabled={!revisable}
+                    onClick={() => onRevise(row, "rewind")}
+                  >
+                    <Pencil />
+                  </IconButton>
+                )}
+                <IconButton
+                  label="复制"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(row.text);
+                    flash("已复制");
+                  }}
                 >
-                  {clock.format(row.created)}
-                </time>
-              );
-              return (
-                <MessageFooter
-                  className="message-actions"
-                  data-latest={row.id === tail?.id || undefined}
-                >
-                  {!user && timeEl}
-                  <div className="message-actions-primary">
-                    {own && writable && canFork && (
-                      <IconButton
-                        label="修改并重发"
-                        disabled={!revisable}
-                        onClick={() => revise(row, "rewind")}
-                      >
-                        <Pencil />
-                      </IconButton>
-                    )}
-                    <IconButton
-                      label="复制"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(row.text);
-                        flash("已复制");
-                      }}
+                  <Copy />
+                </IconButton>
+                {canResend && writable && canFork && (
+                  <IconButton
+                    label="重新发送"
+                    disabled={!revisable}
+                    onClick={() => onRevise(row, "retry")}
+                  >
+                    <RotateCcw />
+                  </IconButton>
+                )}
+                <Usage usage={row.activity?.usage} />
+              </div>
+              <div className="message-actions-secondary">
+                <span className="action-sep" aria-hidden="true" />
+                <IconButton label="引用" onClick={() => onQuote(row)}>
+                  <ReplyIcon />
+                </IconButton>
+                {forwardTargets.length > 0 && (
+                  <Dropdown
+                    items={forwardTargets.map((item) => ({
+                      id: item.id,
+                      label: item.title,
+                      onClick: async () => {
+                        if (
+                          !(await confirmChoice(
+                            `在「${item.title}」中引用这条消息？`,
+                            { accept: "引用" },
+                          ))
+                        )
+                          return;
+                        await action(chat.id, "conversation.reference", {
+                          messageId: row.id,
+                          id: item.id,
+                        });
+                        onGo(item.id);
+                      },
+                    }))}
+                  >
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="引用到聊天"
+                      title="引用到聊天"
                     >
-                      <Copy />
-                    </IconButton>
-                    {canResend && writable && canFork && (
-                      <IconButton
-                        label="重新发送"
-                        disabled={!revisable}
-                        onClick={() => revise(row, "retry")}
-                      >
-                        <RotateCcw />
-                      </IconButton>
-                    )}
-                    <Usage usage={row.activity?.usage} />
-                  </div>
-                  <div className="message-actions-secondary">
-                    <span className="action-sep" aria-hidden="true" />
+                      <Forward />
+                    </Button>
+                  </Dropdown>
+                )}
+                {writable &&
+                  inContext &&
+                  (own || (row.role === "assistant" && !isLatest)) && (
                     <IconButton
-                      label="引用"
-                      onClick={() => {
-                        quote(row);
-                        textarea.current?.focus();
-                      }}
+                      label="回退到这里"
+                      disabled={!revisable}
+                      onClick={() => onRevise(row, "rewind")}
                     >
-                      <ReplyIcon />
+                      <Undo2 />
                     </IconButton>
-                    {row.status === "done" &&
-                      data.conversations.some(
-                        (item) => !item.archived && item.id !== chat.id,
-                      ) && (
-                        <Dropdown
-                          items={data.conversations
-                            .filter(
-                              (item) => !item.archived && item.id !== chat.id,
-                            )
-                            .map((item) => ({
-                              id: item.id,
-                              label: item.title,
-                              onClick: async () => {
-                                if (
-                                  !(await confirmChoice(
-                                    `在「${item.title}」中引用这条消息？`,
-                                    { accept: "引用" },
-                                  ))
-                                )
-                                  return;
-                                await action(
-                                  chat.id,
-                                  "conversation.reference",
-                                  {
-                                    messageId: row.id,
-                                    id: item.id,
-                                  },
-                                );
-                                go(item.id);
-                              },
-                            }))}
-                        >
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            aria-label="引用到聊天"
-                            title="引用到聊天"
-                          >
-                            <Forward />
-                          </Button>
-                        </Dropdown>
-                      )}
-                    {writable &&
-                      inContext &&
-                      (own ||
-                        (row.role === "assistant" && row.id !== tail?.id)) && (
-                        <IconButton
-                          label="回退到这里"
-                          disabled={!revisable}
-                          onClick={() => revise(row, "rewind")}
-                        >
-                          <Undo2 />
-                        </IconButton>
-                      )}
-                    {canFork &&
-                      row.status === "done" &&
-                      !row.meta.suppressed &&
-                      !row.meta.error && (
-                        <>
-                          <IconButton
-                            label="仅带这条消息分叉"
-                            onClick={() =>
-                              create({
-                                sourceConversationId: chat.id,
-                                messageIds: [row.id],
-                              })
-                            }
-                          >
-                            <MessagesSquare />
-                          </IconButton>
-                          <IconButton
-                            label="从这里分叉"
-                            onClick={() =>
-                              create({
-                                sourceConversationId: chat.id,
-                                throughSeq: row.seq,
-                              })
-                            }
-                          >
-                            <GitBranch />
-                          </IconButton>
-                        </>
-                      )}
-                  </div>
-                  {user && timeEl}
-                </MessageFooter>
-              );
-            })()}
+                  )}
+                {canFork &&
+                  row.status === "done" &&
+                  !row.meta.suppressed &&
+                  !row.meta.error && (
+                    <>
+                      <IconButton
+                        label="仅带这条消息分叉"
+                        onClick={() =>
+                          void onCreate({
+                            sourceConversationId: chat.id,
+                            messageIds: [row.id],
+                          })
+                        }
+                      >
+                        <MessagesSquare />
+                      </IconButton>
+                      <IconButton
+                        label="从这里分叉"
+                        onClick={() =>
+                          void onCreate({
+                            sourceConversationId: chat.id,
+                            throughSeq: row.seq,
+                          })
+                        }
+                      >
+                        <GitBranch />
+                      </IconButton>
+                    </>
+                  )}
+              </div>
+              {user && timeEl}
+            </MessageFooter>
+          )}
         </MessageContent>
       </ChatMessage>
     </article>
   );
-}
+});

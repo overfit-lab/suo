@@ -13,11 +13,10 @@ import nativePath, {
 import { ensure, Problem, type Store } from "../storage/index.ts";
 import {
   invalidPathCharacters,
-  sensitivePath,
   workspaceDirectory,
 } from "../contracts/workspace.ts";
 import type { Directory } from "./types.ts";
-import { localSlashes } from "../policy/paths.ts";
+import { credentialPath, localSlashes } from "../policy/paths.ts";
 import { defaultProjectSettings } from "../contracts/project.ts";
 
 export function builtInWorkspace(store: Store) {
@@ -72,7 +71,7 @@ export function checkDirectory(store: Store, directory: string) {
     directory !== parse(directory).root &&
       !overlaps(directory, realpathSync(store.home)) &&
       !containsPath(directory, realpathSync(homedir())) &&
-      !directory.split(sep).some((part) => sensitivePath.test(part)) &&
+      !credentialPath(directory) &&
       !invalidPathCharacters.test(directory),
     "This directory is protected; choose an independent working directory",
     403,

@@ -9,7 +9,7 @@ export type {
   HostStat,
 } from "./types.ts";
 export { hostCapabilities } from "./types.ts";
-export { HOST_LIMITS, SNAPSHOT_LIMITS } from "./limits.ts";
+export { HOST_LIMITS } from "./limits.ts";
 export { localHost, localSkillRoot } from "./local.ts";
 export { RemoteHost, RemoteConnection } from "./remote.ts";
 export {

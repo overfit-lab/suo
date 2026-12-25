@@ -88,9 +88,11 @@ export function useTreeLayout(root: TreeItem, direction: Direction) {
   const [graph, place] = useState(() => arrange(root, direction));
   const stop = useRef<() => void>(null);
   const unbind = useRef<() => void>(null);
-  // A label edit or activity refresh should keep the positions from the last drag.
-  if (direction !== graph.direction || !sameBranches(graph.root, root))
-    place(arrange(root, direction));
+  const needsArrange =
+    direction !== graph.direction || !sameBranches(graph.root, root);
+  useLayoutEffect(() => {
+    if (needsArrange) place(arrange(root, direction));
+  }, [needsArrange, root, direction]);
   useLayoutEffect(
     () => () => {
       unbind.current?.();

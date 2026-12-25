@@ -10,20 +10,20 @@ export function storeConversationProjection(
 ): MemoryConversationProjection {
   return {
     retract(sourceMessageId) {
-      const ids = new Set([sourceMessageId]);
       const source = store.findMessage(sourceMessageId);
-      if (source) {
-        for (const row of store.messages(
-          source.conversationId,
-          Number.MAX_SAFE_INTEGER,
-          Number.MAX_SAFE_INTEGER,
-        ))
-          if (row.role !== "user" && row.meta.replyTo === sourceMessageId)
-            ids.add(row.id);
-      }
-      for (const id of ids) {
-        const row = store.findMessage(id);
-        if (row) store.updateMessage(id, row.status, { suppressed: true });
+      if (!source) return;
+      store.updateMessage(source.id, source.status, { suppressed: true });
+      const replies = store.db
+        .prepare(
+          `SELECT id, status FROM messages
+           WHERE conversation=? AND role!='user' AND json_extract(meta,'$.replyTo')=?`,
+        )
+        .all(source.conversationId, sourceMessageId) as Array<{
+        id: string;
+        status: string;
+      }>;
+      for (const reply of replies) {
+        store.updateMessage(reply.id, reply.status, { suppressed: true });
       }
     },
   };

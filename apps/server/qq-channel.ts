@@ -73,7 +73,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
   private retryTimer?: NodeJS.Timeout;
   private retryDelay = 1000;
   private listener?: (event: any) => void;
-  private outbound: Promise<void> = Promise.resolve();
+  private outboundByUser = new Map<string, Promise<void>>();
   private queued = new Set<string>();
   private unauthorized = new Map<string, number>();
 
@@ -139,6 +139,10 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     await this.start();
   }
 
+  private emitStatus() {
+    this.s.emit("channel.qq", QQ_CONVERSATION, "qq");
+  }
+
   async start() {
     if (this.running) return;
     this.stopping = false;
@@ -153,11 +157,13 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     if (!config.enabled) {
       this.connected = false;
       this.lastError = undefined;
+      this.emitStatus();
       return;
     }
     if (!config.appId || !config.appSecret) {
       this.connected = false;
       this.lastError = "请填写 AppID 和 AppSecret";
+      this.emitStatus();
       return;
     }
     this.attach();
@@ -176,10 +182,12 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
           if (this.transport !== transport) return;
           this.lastError = errorText(error);
           this.log.error("[qq] 网关错误：" + this.lastError);
+          this.emitStatus();
         },
       });
       this.retryDelay = 1000;
       this.lastError = undefined;
+      this.emitStatus();
       this.recoverOutbox();
     } catch (error) {
       if (this.transport === transport) {
@@ -188,6 +196,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         this.connected = false;
         this.lastError = errorText(error);
         this.log.error("[qq] 启动失败：" + this.lastError);
+        this.emitStatus();
         try {
           await transport.stop();
         } catch {}
@@ -200,7 +209,8 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     this.stopping = true;
     this.clearRetry();
     this.detach();
-    await this.outbound.catch(() => {});
+    await Promise.allSettled([...this.outboundByUser.values()]);
+    this.outboundByUser.clear();
     const transport = this.transport;
     this.transport = undefined;
     this.running = false;
@@ -212,6 +222,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         this.log.error("[qq] 停止失败：" + errorText(error));
       }
     }
+    this.emitStatus();
   }
 
   private handleStatus(status: QqTransportStatus, detail?: string) {
@@ -219,10 +230,13 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
       this.connected = true;
       this.lastError = undefined;
       this.retryDelay = 1000;
+      this.emitStatus();
+      this.recoverOutbox();
       return;
     }
     this.connected = false;
     if (detail) this.lastError = detail;
+    this.emitStatus();
     if (status === "closed" && !this.stopping) {
       this.running = false;
       this.log.error("[qq] 连接已关闭，准备重连");
@@ -265,6 +279,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     this.unauthorized.set(openid, this.now());
     while (this.unauthorized.size > MAX_UNAUTHORIZED)
       this.unauthorized.delete(this.unauthorized.keys().next().value!);
+    this.emitStatus();
   }
 
   private unauthorizedList(): QqUnauthorizedOpenid[] {
@@ -313,7 +328,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
     ref: string;
     conversationId: string;
   }) {
-    if (!this.running || this.stopping) return;
+    if (this.stopping || !this.config().enabled) return;
     if (
       type === "approval.created" ||
       (type === "message.done" && conversationId === QQ_CONVERSATION)
@@ -336,14 +351,19 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
   }
 
   private enqueue(delivery: QqDelivery) {
-    if (!this.running || this.stopping) return;
+    if (this.stopping) return;
     if (this.s.get("qq_sent_" + delivery.ref)) return;
-    if (!prepareQqReply(this.s, delivery, this.config(), this.now())) return;
+    const reply = prepareQqReply(this.s, delivery, this.config(), this.now());
+    if (!reply) return;
+    // Always persist to durable outbox even while temporarily reconnecting.
     const id = ensureQqDelivery(this.s, delivery);
     if (this.s.get(id)?.status === "sent") return;
+    if (!this.running || !this.transport) return;
     if (this.queued.has(id)) return;
     this.queued.add(id);
-    this.outbound = this.outbound
+    const laneKey = reply.openid || "__default__";
+    const prior = this.outboundByUser.get(laneKey) ?? Promise.resolve();
+    const next = prior
       .then(() => this.deliver(id))
       .catch((error) => {
         this.lastError = errorText(error);
@@ -352,7 +372,12 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         if (row?.kind === QQ_DELIVERY_KIND && row.status !== "sent")
           this.s.patch(id, { status: "failed", error: this.lastError });
       })
-      .finally(() => this.queued.delete(id));
+      .finally(() => {
+        this.queued.delete(id);
+        if (this.outboundByUser.get(laneKey) === next)
+          this.outboundByUser.delete(laneKey);
+      });
+    this.outboundByUser.set(laneKey, next);
   }
 
   private async deliver(id: string) {

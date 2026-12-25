@@ -1,9 +1,8 @@
 import type { Store } from "../storage/index.ts";
 
-export function loadFeedSeen(
-  s: Store,
-  feed: { id: string; seenIds?: unknown },
-) {
+export const MAX_STORED_SEEN_IDS = 2000;
+
+export function loadFeedSeen(s: Store, feed: { id: string }) {
   const key = "feedSeen_" + feed.id;
   const record = s.get(key);
   const storedIds: string[] =
@@ -12,15 +11,10 @@ export function loadFeedSeen(
           (value): value is string => typeof value === "string",
         )
       : [];
-  const legacyIds: string[] = Array.isArray(feed.seenIds)
-    ? feed.seenIds.filter(
-        (value): value is string => typeof value === "string",
-      )
-    : [];
   return {
     key,
     storedIds,
-    seenOrder: [...new Set([...storedIds, ...legacyIds])],
+    seenOrder: [...storedIds],
   };
 }
 
@@ -31,7 +25,9 @@ export function saveFeedSeen(
   ids: string[],
   now: number,
 ) {
-  s.put("feedSeen", { feedId, ids, updatedAt: now }, key);
+  const bounded =
+    ids.length > MAX_STORED_SEEN_IDS ? ids.slice(-MAX_STORED_SEEN_IDS) : ids;
+  s.put("feedSeen", { feedId, ids: bounded, updatedAt: now }, key);
 }
 
 export function deleteFeedSeen(s: Store, feedId: string) {

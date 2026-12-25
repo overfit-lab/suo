@@ -1,15 +1,10 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import {
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { skillProgramLimits } from "../contracts/skills.ts";
 import { ensure, Problem } from "../storage/index.ts";
+import { canonical } from "../workspaces/paths.ts";
 
 export type Entry = "program" | "test" | "check";
 
@@ -50,6 +45,56 @@ if (typeof mod.main !== "function") {
 const value = await mod.main(input);
 writeFileSync(resultFile, JSON.stringify({ value: value ?? null }));
 `;
+
+function sanitizedEnv(dir: string): NodeJS.ProcessEnv {
+  const allow = [
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "NODE_ENV",
+    "SystemRoot",
+    "WINDIR",
+    "COMSPEC",
+  ];
+  const env: NodeJS.ProcessEnv = {
+    HOME: dir,
+    TMPDIR: dir,
+    TEMP: dir,
+    TMP: dir,
+  };
+  for (const key of allow) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return env;
+}
+
+function skillArgs(
+  runnerFile: string,
+  entryFile: string,
+  resultFile: string,
+  cwd: string,
+  dir: string,
+): string[] {
+  const roots = [
+    ...new Set([cwd, canonical(cwd), dir, canonical(dir)]),
+  ];
+  const fsFlags = roots.flatMap((root) => [
+    `--allow-fs-read=${root}`,
+    `--allow-fs-write=${root}`,
+  ]);
+  const netFlag = process.allowedNodeEnvironmentFlags.has("--allow-net")
+    ? ["--allow-net"]
+    : [];
+  return [
+    "--permission",
+    ...fsFlags,
+    ...netFlag,
+    runnerFile,
+    entryFile,
+    resultFile,
+  ];
+}
 
 function killTree(child: ChildProcess) {
   if (!child.pid) return;
@@ -106,14 +151,16 @@ export async function runProgram(
     Buffer.byteLength(payload) <= maxInputBytes,
     "Skill input exceeds 2 MiB",
   );
-  const dir = mkdtempSync(join(tmpdir(), "suo-skill-"));
+  const rawDir = await mkdtemp(join(tmpdir(), "suo-skill-"));
+  const dir = canonical(rawDir);
+  const realCwd = canonical(cwd);
   try {
     const runnerFile = join(dir, "_runner.mjs");
     const resultFile = join(dir, "_result.json");
-    writeFileSync(runnerFile, RUNNER_SOURCE, "utf8");
+    await writeFile(runnerFile, RUNNER_SOURCE, "utf8");
     for (const name of ["program", "test", "check"] as const) {
       if (typeof skill[name] === "string" && skill[name].length > 0) {
-        writeFileSync(join(dir, `${name}.mjs`), skill[name], "utf8");
+        await writeFile(join(dir, `${name}.mjs`), skill[name], "utf8");
       }
     }
     const entryFile = join(dir, `${entry}.mjs`);
@@ -123,8 +170,58 @@ export async function runProgram(
     let stdout = "";
     let stderr = "";
 
-    const child = spawn(process.execPath, [runnerFile, entryFile, resultFile], {
-      cwd,
+    const nodeArgs = skillArgs(runnerFile, entryFile, resultFile, realCwd, dir);
+    const useBwrap =
+      process.env.SUO_LOCAL_EXECUTION === "sandbox" &&
+      process.platform === "linux";
+    const [command, argv] = useBwrap
+      ? [
+          "/usr/bin/bwrap",
+          [
+            "--unshare-user-try",
+            "--unshare-pid",
+            "--die-with-parent",
+            "--new-session",
+            "--ro-bind-try",
+            "/usr",
+            "/usr",
+            "--ro-bind-try",
+            "/lib",
+            "/lib",
+            "--ro-bind-try",
+            "/lib64",
+            "/lib64",
+            "--ro-bind-try",
+            "/bin",
+            "/bin",
+            "--ro-bind-try",
+            "/etc/resolv.conf",
+            "/etc/resolv.conf",
+            "--ro-bind-try",
+            "/etc/ssl",
+            "/etc/ssl",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--bind",
+            realCwd,
+            realCwd,
+            "--bind",
+            dir,
+            dir,
+            "--chdir",
+            realCwd,
+            "--",
+            process.execPath,
+            ...nodeArgs,
+          ],
+        ]
+      : [process.execPath, nodeArgs];
+
+    const child = spawn(command, argv, {
+      cwd: realCwd,
+      env: sanitizedEnv(dir),
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
@@ -178,11 +275,9 @@ export async function runProgram(
       }
       let raw: string;
       try {
-        ensure(
-          statSync(resultFile).size <= maxResultBytes,
-          "Skill result exceeds 2 MiB",
-        );
-        raw = readFileSync(resultFile, "utf8");
+        const info = await stat(resultFile);
+        ensure(info.size <= maxResultBytes, "Skill result exceeds 2 MiB");
+        raw = await readFile(resultFile, "utf8");
       } catch (error) {
         if (error instanceof Problem) throw error;
         throw new SkillProgramError(
@@ -208,6 +303,6 @@ export async function runProgram(
       signal.removeEventListener("abort", onAbort);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }

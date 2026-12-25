@@ -1,4 +1,4 @@
-import { useDeferredValue, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, MessageCircle, Search, X } from "lucide-react";
 import { api, timestamp, type Message } from "./api";
@@ -27,12 +27,21 @@ function Excerpt({ text, term }: { text: string; term: string }) {
 
 export function SearchPage({ data, go, initialSearch }: Workspace) {
   const [text, setText] = useState(initialSearch);
-  const term = useDeferredValue(text.trim());
+  const trimmed = text.trim();
+  const [term, setTerm] = useState(trimmed);
+  useEffect(() => {
+    if (!trimmed) {
+      setTerm("");
+      return;
+    }
+    const timer = window.setTimeout(() => setTerm(trimmed), 250);
+    return () => clearTimeout(timer);
+  }, [trimmed]);
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const chats = data.conversations.filter((chat) =>
-    term
-      ? chat.title.toLowerCase().includes(term.toLowerCase())
+    trimmed
+      ? chat.title.toLowerCase().includes(trimmed.toLowerCase())
       : !chat.archived,
   );
   const messages = useQuery({

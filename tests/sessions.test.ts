@@ -114,7 +114,7 @@ for (const mode of ["load", "expired"])
     assert.ok(next.methods.includes("session/load"));
     assert.equal(next.history, mode === "expired");
     const anchor = reopened.s.messages("main")[1];
-    reopened.conversations.rewind("main", {
+    await reopened.conversations.rewind("main", {
       clientMessageId: input("").clientMessageId,
       messageId: anchor.id,
       lastMessageId: second.id,

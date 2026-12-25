@@ -1,4 +1,4 @@
-import { memo, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, type ReactNode, type RefObject } from "react";
 import { Minus, Plus } from "lucide-react";
 import { nodeKinds } from "./treeKinds";
 import { TreeLegend } from "./TreeSymbols";
@@ -182,7 +182,13 @@ export function BehaviorCanvas({
     active,
     background,
   );
-  if (viewportRef) viewportRef.current = { zoom, reset };
+  useEffect(() => {
+    if (!viewportRef) return;
+    viewportRef.current = { zoom, reset };
+    return () => {
+      viewportRef.current = null;
+    };
+  }, [viewportRef, zoom, reset]);
   return (
     <div
       className="bt-stage"

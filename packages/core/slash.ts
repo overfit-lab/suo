@@ -51,11 +51,6 @@ export async function slash(
         .join("\n") || "暂无记录",
     );
   if (name === "/help") return result(slashHelp(audience));
-  ensure(
-    audience === "web" || !name.startsWith("/chat"),
-    "对话管理请使用 Web",
-    403,
-  );
   const assistant = conversation.backend || s.prefs()["agent.default"];
   if (name === "/permissions" && verb) {
     const selected = permissions.find(
@@ -69,7 +64,31 @@ export async function slash(
     });
     return result(`下一轮将使用${selected.name}。`);
   }
-  if (["/status", "/doctor", "/permissions"].includes(name)) {
+  if (name === "/doctor") {
+    const quick = s.db.prepare("PRAGMA quick_check").get() as
+      | { quick_check?: string }
+      | undefined;
+    const connectors = s.all("connector").map((row) => ({
+      id: row.id,
+      title: row.title,
+      enabled: !!row.enabled,
+      transport: core.mcp.summary(row).transport,
+      connected: core.mcp.pool.has(row.id),
+    }));
+    return result({
+      database: quick?.quick_check === "ok" ? "ok" : String(quick?.quick_check ?? "error"),
+      backend: assistant || null,
+      installedAdapters: core.runtime.installed(true),
+      configuredProviders: core.runtime.configured(),
+      memoryEntries: core.memory.files.entries.size,
+      memoryErrors: core.memory.files.errors.length,
+      connectors,
+      activeRuns: core.active.size,
+      queuedMessages: s.queue().length,
+      pendingApprovals: s.byStatus("approval", "pending").length,
+    });
+  }
+  if (["/status", "/permissions"].includes(name)) {
     const runContext = primaryRunContext(core, conversationId, {
       runId: "preview",
       source: "web",

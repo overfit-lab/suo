@@ -15,13 +15,12 @@ import type { RunContext } from "../contracts/run.ts";
 const command = z.string().trim().min(1).max(16000);
 const timeout = z.number().int().min(1).max(300).default(60);
 
-function report(id: string, job: HostJob, warnings?: string[]) {
+function report(id: string, job: HostJob) {
   return {
     id,
     status: job.state.status,
     exitCode: job.state.exitCode,
     truncated: job.state.truncated,
-    ...(warnings?.length ? { warnings } : {}),
     output: job.state.output,
   };
 }
@@ -30,6 +29,7 @@ export function processTools(
   expose: Expose,
   work: Life,
   run: RunContext,
+  turnSignal: AbortSignal,
   open: () => Promise<{ host: Host; root: string }>,
   track: Track | undefined,
   attachGuide?: (
@@ -44,16 +44,30 @@ export function processTools(
   const jobs = new Map<string, HostJob>();
   const foreground = new Set<AbortController>();
   let listening = false;
+
+  const hasActiveProcesses = () =>
+    foreground.size > 0 ||
+    [...jobs.values()].some((job) => job.state.status === "running");
+
+  const detachRevokeListener = () => {
+    if (!listening) return;
+    work.s.events.off("event", revoke);
+    listening = false;
+  };
+
+  const maybeDetachRevokeListener = () => {
+    if (!hasActiveProcesses()) detachRevokeListener();
+  };
+
   const stopAll = () => {
     for (const job of jobs.values())
       if (job.state.status === "running") job.cancel();
     for (const ctrl of foreground) ctrl.abort();
+    detachRevokeListener();
   };
+
   const revoke = (event: { ref?: string }) => {
-    if (
-      event.ref !== workspace.projectId &&
-      event.ref !== conversationId
-    )
+    if (event.ref !== workspace.projectId && event.ref !== conversationId)
       return;
     void (async () => {
       try {
@@ -70,15 +84,17 @@ export function processTools(
         // Workspace authorization changed while a process was running.
       }
       stopAll();
-      work.s.events.off("event", revoke);
-      listening = false;
     })();
   };
+
   const ensureRevokeListener = () => {
     if (listening) return;
     listening = true;
     work.s.events.on("event", revoke);
   };
+
+  turnSignal.addEventListener("abort", stopAll, { once: true });
+
   expose(
     shell,
     `Run a ${shell === "powershell" ? "PowerShell" : "Bash"} command in the workspace. background=true returns a process ID immediately; background processes end with this turn.`,
@@ -91,15 +107,13 @@ export function processTools(
       const { host, root } = await open();
       ensure(
         [...jobs.values()].filter((job) => job.state.status === "running")
-          .length + foreground.size < 4,
+          .length +
+          foreground.size <
+          4,
         "At most four processes can run at once",
       );
       ensureRevokeListener();
-      const warnings: string[] = [];
-      const finish =
-        grant.effect === "read"
-          ? undefined
-          : track?.(undefined, (items) => warnings.push(...items));
+      const finish = grant.effect === "read" ? undefined : await track?.();
       if (!a.background) {
         const callAbort = new AbortController();
         const onAbort = () => callAbort.abort();
@@ -116,13 +130,8 @@ export function processTools(
             callAbort.signal,
           );
           finished = true;
-          finish?.(true);
-          const withWarnings = warnings.length
-            ? { ...result, warnings }
-            : result;
-          return attachGuide
-            ? attachGuide(withWarnings, a.command, active)
-            : withWarnings;
+          await finish?.(true);
+          return attachGuide ? attachGuide(result, a.command, active) : result;
         } catch (error) {
           const isAbort =
             (error instanceof ExecutionError && error.code === "aborted") ||
@@ -132,7 +141,6 @@ export function processTools(
               status: "cancelled" as const,
               exitCode: null,
               truncated: false,
-              ...(warnings.length ? { warnings } : {}),
               output: "",
             };
           }
@@ -140,7 +148,8 @@ export function processTools(
         } finally {
           foreground.delete(callAbort);
           active.removeEventListener("abort", onAbort);
-          if (!finished) finish?.(false);
+          if (!finished) await finish?.(false);
+          maybeDetachRevokeListener();
         }
       }
       const id = uid("process");
@@ -154,12 +163,15 @@ export function processTools(
           workspace.ssh ? { mode: "native" } : localExecution(workspace.git),
         );
       } catch (error) {
-        finish?.(false);
+        await finish?.(false);
+        maybeDetachRevokeListener();
         throw error;
       }
-      if (finish) job.done = job.done.finally(finish);
+      job.done = job.done
+        .finally(() => finish?.(true))
+        .finally(maybeDetachRevokeListener);
       jobs.set(id, job);
-      return report(id, job, warnings);
+      return report(id, job);
     },
     { approval: "请求运行命令" },
   );

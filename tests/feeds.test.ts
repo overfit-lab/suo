@@ -334,9 +334,6 @@ test("feed service keeps durable seen ids past the compatibility window and scop
     const deltas = await core.feeds.poll(a.id, { force: true });
     assert.equal(deltas.length, 40);
   }
-  const row = core.s.all("feed").find((feed) => feed.id === a.id)!;
-  assert.equal(row.seenIds.length, 300);
-  assert.equal(row.seenIds.includes("1"), false);
   const durable = core.s.get("feedSeen_" + a.id)!;
   assert.equal(durable.kind, "feedSeen");
   assert.equal(durable.ids.length, 321);

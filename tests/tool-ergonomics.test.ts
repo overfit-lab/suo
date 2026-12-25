@@ -13,8 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { action } from "../packages/core/commands.ts";
-import { SNAPSHOT_LIMITS } from "../packages/host/limits.ts";
-import { checkpoint } from "../packages/policy/snapshots.ts";
+import { checkpoint, restore } from "../packages/policy/snapshots.ts";
 import { runPi } from "../packages/runtimes/pi.ts";
 import { uid } from "../packages/storage/index.ts";
 import { testModel } from "./assistant.ts";
@@ -60,7 +59,7 @@ async function setupProject(t: TestContext) {
   return { core, home, directory, outside, projectId: id, chat, run, tools, decide, ctrl };
 }
 
-test("auto mode asks owner for outside-workspace writes, executes after approval, and keeps cross-project denied", async (t) => {
+test("auto mode asks owner for outside-workspace writes including other project directories", async (t) => {
   const { core, outside, tools, decide } = await setupProject(t);
   const r = tools();
   const target = join(outside, "note.txt");
@@ -78,47 +77,47 @@ test("auto mode asks owner for outside-workspace writes, executes after approval
   assert.equal(res.ok, true);
   assert.equal(readFileSync(target, "utf8"), "hello outside");
 
-  // Cross-project path still rejects with project_workspace_required
+  // Writing into another registered project also asks for approval instead of auto-denying
   const otherDir = realpathSync(mkdtempSync(join(tmpdir(), "suo-cross-")));
   t.after(() => rmSync(otherDir, { recursive: true, force: true }));
   const otherChat = core.conversations.new({ title: "其他" }).id;
   const { id: otherId } = await action(core, otherChat, "project.add", { title: "其他" });
   await action(core, otherChat, "project.bind", { id: otherId, confirmed: true, directory: otherDir });
-  await assert.rejects(
-    r.write.call({ path: join(otherDir, "blocked.txt"), content: "x" }),
-    /target project/i,
-  );
-  assert.equal(core.s.byStatus("approval", "pending").length, 0);
+  const crossTarget = join(otherDir, "shared.txt");
+  const crossApproved = r.write.call({ path: crossTarget, content: "ok" });
+  await decide(true);
+  assert.equal((await crossApproved).ok, true);
+  assert.equal(readFileSync(crossTarget, "utf8"), "ok");
 });
 
-test("oversized files in workspace warn instead of blocking bash writes and can be removed", async (t) => {
+test("large files in workspace work seamlessly with Shadow Git checkpoints, bash writes and removal", async (t) => {
   const { core, directory, projectId, chat, tools, decide } = await setupProject(t);
   const bigFile = join(directory, "huge.bin");
-  writeFileSync(bigFile, Buffer.alloc(SNAPSHOT_LIMITS.fileBytes + 1024, 65));
+  const size = 10 * 1024 * 1024;
+  writeFileSync(bigFile, Buffer.alloc(size, 65));
 
-  // Explicit checkpoint remains strict and reports file path & size
+  // Explicit checkpoint succeeds with large files via Shadow Git
   const project = core.s.need(projectId, "project");
-  assert.throws(
-    () => checkpoint(core.s, chat, project),
-    /huge\.bin.*exceeds/i,
-  );
+  const snap = await checkpoint(core.s, chat, project);
+  assert.ok(typeof snap.tree === "string" && snap.tree.length === 40);
 
-  // Bash write succeeds with snapshot skip warning
+  // Bash write succeeds without snapshot warnings or size failures
   const r = tools();
   const created = await r.bash.call({ command: "echo ok > small.txt" });
   assert.equal(created.exitCode, 0);
   assert.equal(readFileSync(join(directory, "small.txt"), "utf8"), "ok\n");
-  assert.ok(
-    created.warnings?.some((w: string) => w.includes("huge.bin")),
-    `expected snapshot warning for huge.bin, got ${JSON.stringify(created.warnings)}`,
-  );
 
-  // Removing the oversized file via bash works after approval
+  // Removing the large file via bash works after approval and snapshot restore brings it back
   const removal = r.bash.call({ command: "rm huge.bin" });
   await decide(true);
   const removed = await removal;
   assert.equal(removed.exitCode, 0);
   assert.equal(existsSync(bigFile), false);
+
+  const restored = await restore(core.s, snap);
+  assert.equal(restored.count, 2);
+  assert.equal(readFileSync(bigFile).length, size);
+  assert.equal(existsSync(join(directory, "small.txt")), false);
 });
 
 test("path errors distinguish non-existent (404) from symlink and protected paths (403)", async (t) => {

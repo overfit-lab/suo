@@ -39,10 +39,6 @@ export function sshLabel(
   return `${ssh.user ? ssh.user + "@" : ""}${ssh.target}:${ssh.folder}`;
 }
 
-// Component-level path predicate. Keep packages/host/agent.py SENSITIVE identical.
-export const sensitivePath =
-  /^(?:\.|id_(?:rsa|ed25519|ecdsa)(?:\.|$)|credentials(?:\.|$)|secrets?(?:\.|$))|\.(?:key|pem|pfx|p12|kdbx|env)$/i;
-
 // Keep packages/host/agent.py INVALID identical.
 export const invalidPathCharacters =
   /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;

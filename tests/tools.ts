@@ -23,11 +23,11 @@ import { Subagents } from "../packages/execution/subagents.ts";
 export type ToolScope = BaseToolScope & { worker?: Item };
 
 
-export function commandEffect(
+export function commandDecision(
   store: Store,
   directory: string,
   command: string,
-): Effect {
+) {
   const intent = shellIntent(command, directory);
   const project = projectAt(store, undefined, directory);
   const run: RunContext = {
@@ -57,13 +57,24 @@ export function commandEffect(
     },
     shared: false,
   };
-  const decision = evaluatePolicy(store, run, {
-    tool: "bash",
-    verb: "exec",
-    effect: intent.effect,
-    targets: intent.targets,
-    directory,
-  });
+  return {
+    intent,
+    decision: evaluatePolicy(store, run, {
+      tool: "bash",
+      verb: "exec",
+      effect: intent.effect,
+      targets: intent.targets,
+      directory,
+    }),
+  };
+}
+
+export function commandEffect(
+  store: Store,
+  directory: string,
+  command: string,
+): Effect {
+  const { intent, decision } = commandDecision(store, directory, command);
   if (decision.verdict === "deny") throw new Problem(decision.message, 403);
   return intent.effect;
 }

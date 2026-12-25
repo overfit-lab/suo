@@ -14,9 +14,10 @@ export function workspaceAccessTools(
   work: Life,
   run: RunContext,
   expose: Expose,
+  signal: AbortSignal,
 ) {
   if (!run.workspace || run.capability.workspace === "none") return;
-  workspaceTools(expose, work, run);
+  workspaceTools(expose, work, run, signal);
 }
 
 export function createTaskTool(

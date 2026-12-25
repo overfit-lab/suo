@@ -53,6 +53,7 @@ export async function clockTick(
     ...cycle,
     controller: cycle?.controller ?? new AbortController(),
     facts: cycle?.facts ?? {},
+    precomputedFacts: facts,
     exclude,
     actions: cycle?.actions ?? {},
   };

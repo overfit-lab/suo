@@ -270,14 +270,28 @@ export function createPrimaryRun(work: Life, input: PrimaryRunInput) {
   return { run, context, lifecycle, stream };
 }
 
-export function waitForStoreEvent(store: Life["s"], signal: AbortSignal) {
+export function waitForStoreEvent(
+  store: Life["s"],
+  signal: AbortSignal,
+  predicate?: (event: {
+    type?: string;
+    conversationId?: string;
+    ref?: string;
+  }) => boolean,
+) {
   return new Promise<void>((resolve) => {
     const done = () => {
       store.events.off("event", onEvent);
       signal.removeEventListener("abort", done);
       resolve();
     };
-    const onEvent = () => done();
+    const onEvent = (event: {
+      type?: string;
+      conversationId?: string;
+      ref?: string;
+    }) => {
+      if (!predicate || predicate(event)) done();
+    };
     store.events.on("event", onEvent);
     signal.addEventListener("abort", done, { once: true });
     if (signal.aborted) done();

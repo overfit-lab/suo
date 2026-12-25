@@ -34,6 +34,27 @@ export function conversationFeed(
   } catch {
     contextWindow = undefined;
   }
+  const fileIds = new Set<string>();
+  for (const row of messages) {
+    const files = row.meta?.files;
+    if (Array.isArray(files)) {
+      for (const fileId of files)
+        if (typeof fileId === "string" && fileId) fileIds.add(fileId);
+    }
+  }
+  const fileTitles: Record<string, string> = {};
+  if (fileIds.size) {
+    for (const raw of s.db
+      .prepare(
+        `SELECT id, json_extract(payload,'$.title') AS title
+         FROM items WHERE kind='file' AND id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify([...fileIds]))) {
+      const row = raw as Record<string, unknown>;
+      if (typeof row.title === "string")
+        fileTitles[String(row.id)] = row.title;
+    }
+  }
   return {
     messages: messages.map((row) => ({
       ...row,
@@ -41,6 +62,7 @@ export function conversationFeed(
       activity: turns.get(activityId(row) ?? ""),
     })),
     live: live ? { ...live, activity: turns.get(live.id) } : null,
+    fileTitles,
     context: contextUsage(s, id, {
       window: contextWindow,
       external,

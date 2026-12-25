@@ -40,16 +40,28 @@ export async function createServer(home: string, dev = false) {
   });
   app.addHook("onRequest", async (req, reply) => {
     const { localAddress, remoteAddress, localPort } = req.socket;
-    const host = localPort === 80 ? "127.0.0.1" : `127.0.0.1:${localPort}`;
+    const isLoopback = (addr?: string) =>
+      addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+    const allowedHosts = new Set([
+      localPort === 80 ? "127.0.0.1" : `127.0.0.1:${localPort}`,
+      localPort === 80 ? "localhost" : `localhost:${localPort}`,
+      localPort === 80 ? "[::1]" : `[::1]:${localPort}`,
+    ]);
+    const reqHost = req.headers.host ?? "";
     ensure(
-      localAddress === "127.0.0.1" &&
-        remoteAddress === "127.0.0.1" &&
-        req.headers.host === host,
+      isLoopback(localAddress) &&
+        isLoopback(remoteAddress) &&
+        allowedHosts.has(reqHost),
       "仅允许本机访问",
       403,
     );
     const origin = req.headers.origin;
-    ensure(!origin || origin === `http://${host}`, "请求来源无效", 403);
+    ensure(
+      !origin ||
+        [...allowedHosts].some((host) => origin === `http://${host}`),
+      "请求来源无效",
+      403,
+    );
     reply
       .header("X-Content-Type-Options", "nosniff")
       .header("Referrer-Policy", "no-referrer")

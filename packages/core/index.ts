@@ -1,8 +1,14 @@
-import { mainConversationId } from "../contracts/conversation.ts";
-import { snapshotList } from "../policy/snapshots.ts";
-import { visibleNorms } from "../policy/norms.ts";
-import { timeline, heartbeat } from "../scheduler/timeline.ts";
-import { inboxCounts } from "./inbox.ts";
+import { heartbeat } from "../scheduler/timeline.ts";
+import { nextPollDelay } from "../scheduler/index.ts";
+import {
+  automationSnapshot,
+  calendarSnapshot,
+  fullSnapshot,
+  librarySnapshot,
+  shellSnapshot,
+  webSettingsSnapshot,
+  workSnapshot,
+} from "./snapshots.ts";
 import { rememberTurn } from "../learning/state.ts";
 import { settleTriggeredTask } from "../tasks/triggers.ts";
 import { claimTaskReport } from "../tasks/reports.ts";
@@ -18,17 +24,9 @@ import { type Inbound } from "../behavior/execute.ts";
 import { postMessage } from "../contracts/index.ts";
 import { isTerminalTaskStatus } from "../contracts/tasks.ts";
 import { Life, err } from "./life.ts";
-import { sanitize } from "../conversations/index.ts";
 import type {
-  AutomationSnapshot,
-  CalendarSnapshot,
   ChannelRuntime,
-  LibrarySnapshot,
   Message,
-  ShellSnapshot,
-  Snapshot,
-  WebSettingsSnapshot,
-  WorkSnapshot,
 } from "../contracts/index.ts";
 import { ensure } from "../storage/index.ts";
 import { closeSshHosts } from "../host/ssh.ts";
@@ -37,16 +35,46 @@ const foregroundLimit = 6;
 export class Suo extends Life {
   channels: Record<string, ChannelRuntime> = {};
   drainScheduled = false;
-  start() {
-    this.recover();
-    heartbeat(this.s, Date.now());
-    this.timer = setInterval(() => {
+  private started = false;
+  private onScheduleEvent = (event: { type?: string }) => {
+    if (
+      !this.started ||
+      this.closed ||
+      !event.type ||
+      !/^(?:schedule|intention|approval|occurrence|delivery)\./.test(event.type)
+    )
+      return;
+    this.armPoll();
+  };
+  private onWakeup = () => {
+    if (!this.started || this.closed) return;
+    this.armPoll();
+  };
+  private armPoll() {
+    if (this.closed || !this.started) return;
+    if (this.timer) clearTimeout(this.timer);
+    const delay = nextPollDelay(this, Date.now());
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      if (this.closed) return;
       heartbeat(this.s, Date.now());
       this.drain();
-      void this.poll().catch((error) => console.error(err(error)));
-    }, 1000);
+      void this.poll()
+        .catch((error) => console.error(err(error)))
+        .finally(() => this.armPoll());
+    }, delay);
     this.timer.unref();
+  }
+  start() {
+    this.started = true;
+    this.recover();
+    heartbeat(this.s, Date.now());
+    this.s.events.on("event", this.onScheduleEvent);
+    this.s.events.on("schedule.wakeup", this.onWakeup);
     this.drain();
+    void this.poll()
+      .catch((error) => console.error(err(error)))
+      .finally(() => this.armPoll());
     for (const channel of Object.values(this.channels))
       void Promise.resolve(channel.start()).catch((error) =>
         console.error(err(error)),
@@ -54,7 +82,10 @@ export class Suo extends Life {
   }
   async close() {
     this.closed = true;
-    clearInterval(this.timer);
+    this.started = false;
+    this.s.events.off("event", this.onScheduleEvent);
+    this.s.events.off("schedule.wakeup", this.onWakeup);
+    clearTimeout(this.timer);
     for (const channel of Object.values(this.channels))
       await Promise.resolve(channel.stop()).catch((error) =>
         console.error(err(error)),
@@ -67,103 +98,28 @@ export class Suo extends Life {
     const deadline = Date.now() + 15_000;
     while ((this.active.size || this.busy) && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
-    this.memory.index.db?.close();
     this.s.close();
   }
-  shell(): ShellSnapshot {
-    const s = this.s;
-    const conversations = s
-      .all("conversation")
-      .map(sanitize)
-      .sort(
-        (left, right) =>
-          Number(right.id === mainConversationId) - Number(left.id === mainConversationId) ||
-          Number(!!right.pinned) - Number(!!left.pinned) ||
-          (right.activity || right.created) - (left.activity || left.created),
-      );
-    const checks = new Map<string, (typeof conversations)[number]>();
-    for (const row of s.all("check", undefined, 300))
-      if (!checks.has(row.binding)) checks.set(row.binding, row);
-    const activeTaskCount = s
-      .all("task")
-      .filter(
-        (task) => !["completed", "failed", "cancelled"].includes(task.status),
-      ).length;
-    return {
-      conversations,
-      inbox: inboxCounts(s),
-      approvals: s.byStatus("approval", "pending"),
-      projects: s.all("project").map((project) => ({
-        ...project,
-        latestCheck: project.binding ? checks.get(project.binding) : undefined,
-      })),
-      preferences: s.prefs(),
-      backends: this.runtime.installed(),
-      workerBackends: this.runtime.workerBackends(),
-      providerNames: Object.fromEntries(
-        this.runtime.catalog
-          .getProviders()
-          .map((provider) => [provider.id, provider.name]),
-      ),
-      keys: this.runtime.configured(),
-      activeTaskCount,
-      cursor: s.cursor(),
-    };
+  shell() {
+    return shellSnapshot(this);
   }
-  work(): WorkSnapshot {
-    const s = this.s;
-    return {
-      tasks: s.all("task"),
-      attempts: s.all("attempt", undefined, 80),
-      commitments: s.all("commitment"),
-      intentions: s.all("intention"),
-    };
+  work() {
+    return workSnapshot(this);
   }
-  calendar(): CalendarSnapshot {
-    const s = this.s;
-    return {
-      schedules: s.all("schedule"),
-      occurrences: s.all("occurrence"),
-      timeline: timeline(s),
-    };
+  calendar() {
+    return calendarSnapshot(this);
   }
-  library(): LibrarySnapshot {
-    const s = this.s;
-    return {
-      files: s.all("file", undefined, 300),
-      snapshots: snapshotList(s),
-      norms: visibleNorms(s),
-      memoryErrors: this.memory.files.errors.length,
-    };
+  library() {
+    return librarySnapshot(this);
   }
-  automation(): AutomationSnapshot {
-    const s = this.s;
-    return {
-      rules: s.all("rule"),
-      skills: s.all("skill").map(sanitize),
-      connectors: s.all("connector").map((row) => this.mcp.summary(row)),
-    };
+  automation() {
+    return automationSnapshot(this);
   }
-  webSettings(): WebSettingsSnapshot {
-    return { searchServices: this.search.services() };
+  webSettings() {
+    return webSettingsSnapshot(this);
   }
-  snapshot(): Snapshot {
-    return {
-      ...this.shell(),
-      ...this.work(),
-      ...this.calendar(),
-      ...this.library(),
-      ...this.automation(),
-      ...this.webSettings(),
-      channels: Object.fromEntries(
-        Object.entries(this.channels).map(([name, channel]) => [
-          name,
-          channel.status(),
-        ]),
-      ),
-      feeds: this.feeds.list(),
-      email: this.email.status(),
-    };
+  snapshot() {
+    return fullSnapshot(this);
   }
   scheduleDrain() {
     if (this.closed || this.drainScheduled) return;

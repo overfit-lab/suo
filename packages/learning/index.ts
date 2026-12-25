@@ -6,7 +6,7 @@ import type { Cycle } from "../behavior/execute.ts";
 import type { Item } from "../contracts/index.ts";
 import type { Stage } from "../contracts/learning.ts";
 import { Budget } from "../core/budget.ts";
-import type { Life } from "../core/life.ts";
+import { err, type Life } from "../core/life.ts";
 import { ensure } from "../storage/index.ts";
 import { claim, restoreBatch } from "./batches.ts";
 import { distill } from "./compiler.ts";
@@ -58,6 +58,7 @@ function learning(work: Life, job: Job, now: number): Cycle {
   let commit: (() => void) | undefined;
   let includeDistill = false;
   let incomplete = false;
+  let reflectError: string | undefined;
   let batch: ReturnType<typeof snapshot> | undefined;
 
   const review = (stage: Stage, active: AbortSignal) => {
@@ -100,6 +101,8 @@ function learning(work: Life, job: Job, now: number): Cycle {
         } catch (error) {
           if (!evolution || signal.aborted) throw error;
           incomplete = true;
+          reflectError = err(error);
+          console.error("[learning] tree_evolution reflect failed:", reflectError);
         } finally {
           listener[Symbol.dispose]();
         }
@@ -177,7 +180,12 @@ function learning(work: Life, job: Job, now: number): Cycle {
           commit();
           const summary =
             (incomplete ? "已按现有记录整理 · " : "") + summarize(result);
-          s.patch(row.id, { status: "completed", result, summary });
+          s.patch(row.id, {
+            status: "completed",
+            result,
+            summary,
+            ...(reflectError ? { error: reflectError } : {}),
+          });
           if (
             !incomplete &&
             (result.skills.length ||

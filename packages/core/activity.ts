@@ -164,5 +164,36 @@ function readActivity(s: Store, conversationId: string, ids: string[]) {
       });
     }
   }
+  const receiptIds = new Set<string>();
+  for (const turn of turns.values()) {
+    for (const step of turn.steps) {
+      if (step.receipt?.id) receiptIds.add(step.receipt.id);
+    }
+  }
+  if (receiptIds.size) {
+    const resolved = new Map<string, { title?: string; status?: string }>();
+    for (const raw of s.db
+      .prepare(
+        `SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.status') AS status
+         FROM items WHERE id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify([...receiptIds]))) {
+      const row = raw as Record<string, unknown>;
+      resolved.set(String(row.id), {
+        title: typeof row.title === "string" ? row.title : undefined,
+        status: typeof row.status === "string" ? row.status : undefined,
+      });
+    }
+    for (const turn of turns.values()) {
+      for (const step of turn.steps) {
+        const id = step.receipt?.id;
+        if (!id) continue;
+        const target = resolved.get(id);
+        if (!target) continue;
+        if (target.title && !step.receipt!.title) step.receipt!.title = target.title;
+        if (target.status && !step.receipt!.status) step.receipt!.status = target.status;
+      }
+    }
+  }
   return turns;
 }

@@ -40,6 +40,7 @@ export interface LiveReply {
 export interface Feed {
   messages: Message[];
   live: LiveReply | null;
+  fileTitles?: Record<string, string>;
   context?: ContextUsage;
   historyRevision: number;
   revision?: number;

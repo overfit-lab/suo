@@ -7,7 +7,11 @@ import type { TreeItem } from "../apps/web/src/treeModel.ts";
 import { deriveProbeForItem } from "../apps/web/src/treeProbe.ts";
 import { entries, type Entry } from "../packages/behavior/root.ts";
 import { thresholds } from "../packages/contracts/learning.ts";
-import { treeCommits, treeDiff } from "../packages/behavior/versions.ts";
+import {
+  readTreeCommit,
+  treeCommits,
+  treeDiff,
+} from "../packages/behavior/versions.ts";
 import { fixture, idle } from "./fixture.ts";
 
 function indexTree(root: Entry) {
@@ -242,22 +246,21 @@ test("approvals skip inbox while feed, email and delegated chat replies deliver 
   );
 });
 
-test("one-file-per-node Git storage and tombstones keep deleted soft seed nodes absent across restart", async (t) => {
-  const { core, home, restart } = fixture(t);
-  assert.ok(existsSync(join(home, "tree", "manifest.json")));
-  assert.ok(existsSync(join(home, "tree", "nodes", "event_reminder.json")));
-  assert.ok(existsSync(join(home, "tree", "nodes", "plan_context.json")));
+test("SQLite tree versions and tombstones keep deleted soft seed nodes absent across restart", async (t) => {
+  const { core, restart } = fixture(t);
+  const initial = treeCommits(core.s, 0).commits[0];
+  assert.ok(initial);
+  const initialSnapshot = readTreeCommit(core.s, initial.sha);
+  const initialIds = [...entries(initialSnapshot.root)].map((node) => node.id);
+  assert.ok(initialIds.includes("event_reminder"));
+  assert.ok(initialIds.includes("plan_context"));
 
   core.tree.edit("plan_context", { op: "remove" }, core.tree.root().revision);
-  assert.ok(!existsSync(join(home, "tree", "nodes", "plan_context.json")));
-  const manifest = JSON.parse(
-    readFileSync(join(home, "tree", "manifest.json"), "utf8"),
-  );
-  assert.ok(manifest.tombstones.includes("plan_context"));
-  const latest = treeCommits(home, 0).commits[0];
+  const latest = treeCommits(core.s, 0).commits[0];
   assert.equal(latest.operation, "delete");
   assert.equal(latest.id, "plan_context");
-  assert.match(treeDiff(home, latest.sha).diff, /plan_context/);
+  assert.ok(readTreeCommit(core.s, latest.sha).tombstones.includes("plan_context"));
+  assert.match(treeDiff(core.s, latest.sha).diff, /plan_context/);
 
   const next = await restart();
   assert.ok(

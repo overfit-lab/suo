@@ -168,14 +168,6 @@ function workspaceBoundary(
     return;
   }
   if (target?.kind === "path") {
-    const owner = projectAt(store, intent.namespace, target.value);
-    if (owner && owner.id !== run.projectId)
-      return {
-        verdict: "deny",
-        code: "project_workspace_required",
-        message: `This path belongs to target project ${owner.title}; use that project's conversation or task`,
-        route: { type: "open_work", projectId: owner.id },
-      };
     if (inWorkspace(run, target.value, intent.namespace)) return;
     if (run.workspace?.isolated)
       return {

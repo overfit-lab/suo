@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -20,7 +21,7 @@ import { uid } from "../packages/storage/index.ts";
 import { fixture } from "./fixture.ts";
 
 function outside(ctx: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), "suo-folder-"));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "suo-folder-")));
   ctx.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }

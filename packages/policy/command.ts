@@ -18,7 +18,26 @@ const queries = new Set([
   "write-output",
   "echo",
   "whoami",
+  "select-string",
 ]);
+
+const deletions = new Set([
+  "remove-item",
+  "ri",
+  "del",
+  "erase",
+  "rd",
+  "rmdir",
+]);
+
+function tokenizePowerShell(command: string): string[] {
+  const tokens: string[] = [];
+  const pattern = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)'|(\S+)/g;
+  for (const match of command.matchAll(pattern)) {
+    tokens.push(match[1] ?? match[2] ?? match[3] ?? "");
+  }
+  return tokens;
+}
 
 export function commandTargets(
   tool: string,
@@ -30,25 +49,39 @@ export function commandTargets(
   if (tool !== "powershell")
     return shellTargets(command, root, programs, !!namespace);
   programs?.add("powershell");
-  const [first, ...args] = command.trim().split(/\s+/);
-  const program = first.toLowerCase().replace(/\.exe$/, "");
-  programs?.add(program);
-  const simple = /^[\w.-]+(?:[ \t]+[\w.\\/-]+)*$/u.test(command);
-  const known = programEffect(program, args);
+  const segments = command.split(/\s*(?:&&|\|\||;|\|)\s*/).filter(Boolean);
   const effects: Effect[] = [];
-  if (simple && queries.has(program)) effects.push("read");
-  else if (simple && program === "git") effects.push(known);
-  else effects.push("irreversible", known);
-  const effect = strongestEffect(effects);
-  const targets = [{ path: root, effect }];
-  if (credentialPath(command) || args.some(credentialPath))
-    targets.push({ path: root, effect: "credentials" });
-  if (effect !== "read") {
-    for (const arg of args) {
-      const value = arg.replace(/^["']|["';]$/g, "");
-      if (win32.isAbsolute(value) || /^(?:\.\.[\\/])+/.test(value))
-        targets.push({ path: win32.resolve(root, value), effect });
+  const targets: { path: string; effect: Effect }[] = [];
+  const hasSubexpression = /\$\(|`/.test(command);
+  const hasRedirect = /(?:^|[^-])>>?|\bOut-File\b|\bSet-Content\b|\bAdd-Content\b/i.test(
+    command,
+  );
+  for (const segment of segments) {
+    const [first = "", ...args] = tokenizePowerShell(segment.trim());
+    if (!first) continue;
+    const program = first.toLowerCase().replace(/\.exe$/, "");
+    programs?.add(program);
+    const effect: Effect = hasSubexpression
+      ? "irreversible"
+      : deletions.has(program)
+        ? "delete"
+        : queries.has(program)
+          ? hasRedirect
+            ? "change"
+            : "read"
+          : programEffect(program, args);
+    effects.push(effect);
+    if (effect !== "read") {
+      for (const arg of args) {
+        const value = arg.replace(/^["']|["';]$/g, "");
+        if (win32.isAbsolute(value) || /^(?:\.\.[\\/])+/.test(value))
+          targets.push({ path: win32.resolve(root, value), effect });
+      }
     }
   }
+  const overall = effects.length ? strongestEffect(effects) : "change";
+  targets.unshift({ path: root, effect: overall });
+  if (credentialPath(command))
+    targets.push({ path: root, effect: "credentials" });
   return targets;
 }

@@ -276,7 +276,13 @@ export function preferenceError(
 ): string | null {
   if (typeof rawValue !== "string") return "设置值必须是文本";
   const value = rawValue;
-  if (value.length >= 160) return "设置值过长";
+  const maxLength =
+    key === "persona" || key === "style"
+      ? 2000
+      : key.startsWith("agent.")
+        ? 300
+        : 160;
+  if (value.length > maxLength) return "设置值过长";
 
   const webRoute = /^web\.(.+)\.(search|browser)$/.exec(key);
   if (webRoute) {

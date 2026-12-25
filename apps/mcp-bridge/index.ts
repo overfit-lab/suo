@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 
+const RPC_TIMEOUT_MS = 120_000;
+
 const toolSchema = z.object({
   name: z.string(),
   description: z.string().optional().default(""),
@@ -25,7 +27,11 @@ const bridgeToken = process.env.SUO_BRIDGE_TOKEN;
 if (!bridgeUrl || !bridgeToken)
   throw new Error("MCP bridge requires SUO_BRIDGE_URL and SUO_BRIDGE_TOKEN");
 
-async function rpc(body: Record<string, unknown>): Promise<unknown> {
+let lastToolsDigest: string | null = null;
+
+async function rpc(
+  body: Record<string, unknown>,
+): Promise<{ data: unknown; toolsDigest: string | null }> {
   const response = await fetch(`${bridgeUrl}/bridge`, {
     method: "POST",
     headers: {
@@ -33,6 +39,7 @@ async function rpc(body: Record<string, unknown>): Promise<unknown> {
       authorization: `Bearer ${bridgeToken}`,
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
   });
   const data = (await response.json().catch(() => ({}))) as Record<
     string,
@@ -49,7 +56,10 @@ async function rpc(body: Record<string, unknown>): Promise<unknown> {
           : "Authorization expired"),
     );
   }
-  return data;
+  return {
+    data,
+    toolsDigest: response.headers.get("x-suo-tools-digest"),
+  };
 }
 
 const server = new McpServer({ name: "suo", version: "0.2.1" });
@@ -63,7 +73,9 @@ async function list(): Promise<{
   tools: BridgeTool[];
   resources: BridgeResource[];
 }> {
-  return listResponse.parse(await rpc({ op: "list" }));
+  const { data, toolsDigest } = await rpc({ op: "list" });
+  if (toolsDigest !== null) lastToolsDigest = toolsDigest;
+  return listResponse.parse(data);
 }
 
 function syncTools(entries: BridgeTool[]) {
@@ -74,10 +86,7 @@ function syncTools(entries: BridgeTool[]) {
     registered.delete(name);
   }
   for (const tool of entries) {
-    const signature = JSON.stringify([
-      tool.description,
-      tool.schema,
-    ]);
+    const signature = JSON.stringify([tool.description, tool.schema]);
     const existing = registered.get(tool.name);
     if (existing?.signature === signature) continue;
     existing?.remove();
@@ -86,12 +95,18 @@ function syncTools(entries: BridgeTool[]) {
       names.exposed(tool.name),
       { description: tool.description, inputSchema },
       async (args: unknown) => {
-        const data = await rpc({ op: "call", name: tool.name, args });
-        // Refreshing the tool list must not turn a completed call into an error.
-        try {
-          syncTools((await list()).tools);
-        } catch {
-          // Next successful call or reconnect refreshes stale schemas.
+        const { data, toolsDigest } = await rpc({
+          op: "call",
+          name: tool.name,
+          args,
+        });
+        // Only re-fetch tool schemas when the server signals the listed tool set changed.
+        if (toolsDigest !== null && toolsDigest !== lastToolsDigest) {
+          try {
+            syncTools((await list()).tools);
+          } catch {
+            // Next call or reconnect refreshes stale schemas.
+          }
         }
         return { content: [{ type: "text", text: JSON.stringify(data) }] };
       },
@@ -111,7 +126,7 @@ for (const item of initial.resources)
       contents: [
         {
           uri: uri.href,
-          text: JSON.stringify(await rpc({ op: "read", id: item.id })),
+          text: JSON.stringify((await rpc({ op: "read", id: item.id })).data),
         },
       ],
     }),

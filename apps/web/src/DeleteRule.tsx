@@ -7,6 +7,7 @@ import {
   type Item,
   type ShellSnapshot,
 } from "./api";
+import { keysForDomains } from "./queryKeys";
 import { IconButton } from "./components/Actions";
 import { confirmChoice } from "./components/Decision";
 import { Button } from "./components/ui/button";
@@ -52,7 +53,9 @@ export function DeleteRule({
       flash(`已删除「${rule.title}」`);
     } catch {
       // The API shows the reason, e.g. a change while confirmation was open.
-      refresh();
+      void refresh(
+        keysForDomains("automation", "botTree", "treeHistory", "treeCommits", "treeDiff"),
+      );
     } finally {
       setBusy(false);
     }

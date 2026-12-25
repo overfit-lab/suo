@@ -15,7 +15,7 @@ import type { Item } from "../contracts/index.ts";
 import { beginBudget, TaskLimit } from "../tasks/limits.ts";
 import { ensure } from "../storage/index.ts";
 import type { Life } from "../core/life.ts";
-import { Subagents } from "./subagents.ts";
+import { Subagents, type FollowUpEntry } from "./subagents.ts";
 import {
   RunLifecycle,
   finalizeOwnerWorkspaces,
@@ -45,9 +45,12 @@ export async function runSubagent(work: Life, initial: Item) {
     conversationId: current.conversationId,
   });
   const ctrl = lifecycle.controller;
+  const existingFollowUps: FollowUpEntry[] = Array.isArray(current.followUps)
+    ? current.followUps
+    : [];
   let run = s.patch(current.id, {
     status: "running",
-    receivedLength: String(current.goal).length,
+    followUps: existingFollowUps.map((item) => ({ ...item, consumed: true })),
     error: null,
   });
   let output = "";
@@ -120,9 +123,10 @@ export async function runSubagent(work: Life, initial: Item) {
       ...(extra.length ? { extra } : {}),
       ...(skills ? { skills } : {}),
       checkpoint: checkpointForAgent(run.checkpoint),
-      previousGoal: run.continuationAt
-        ? String(run.goal).slice(0, Number(run.continuationAt))
-        : undefined,
+      previousGoal:
+        typeof run.previousGoal === "string" && run.previousGoal
+          ? run.previousGoal
+          : undefined,
       previousResult: run.previousResult,
     };
     const backend = String(run.backend);
@@ -131,8 +135,9 @@ export async function runSubagent(work: Life, initial: Item) {
       "This assistant cannot run subagents right now; choose another assistant.",
     );
     let input =
-      String(run.goal).slice(Number(run.continuationAt || 0)).trim() ||
-      String(run.goal);
+      typeof run.pendingInput === "string" && run.pendingInput.trim()
+        ? run.pendingInput.trim()
+        : String(run.goal);
     let limit: TaskLimit | undefined;
     const runItem = s.need(run.id, "run");
     while (true) {
@@ -197,15 +202,18 @@ export async function runSubagent(work: Life, initial: Item) {
     }
     await children.close();
     const latest = s.need(run.id, "run");
-    if (
-      latest.goal.length > (latest.receivedLength ?? 0) &&
-      !limit &&
-      !ctrl.signal.aborted
-    ) {
+    const unconsumed: FollowUpEntry[] = (
+      Array.isArray(latest.followUps) ? latest.followUps : []
+    ).filter((item: FollowUpEntry) => !item.consumed);
+    if (unconsumed.length && !limit && !ctrl.signal.aborted) {
+      const followUpInput = unconsumed
+        .map((item) => `Follow-up requirement: ${item.text}`)
+        .join("\n\n");
       run = s.patch(run.id, {
         status: "queued",
+        previousGoal: String(latest.goal ?? ""),
+        pendingInput: followUpInput,
         previousResult: output,
-        continuationAt: latest.receivedLength ?? String(latest.goal).length,
         closed: false,
       });
       return;

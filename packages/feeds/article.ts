@@ -38,11 +38,20 @@ export interface FetchResult {
   contentType: string;
   finalUrl?: string;
   byteTruncated?: boolean;
+  notModified?: boolean;
+  etag?: string;
+  lastModified?: string;
+}
+
+export interface FetchConditionals {
+  etag?: string;
+  lastModified?: string;
 }
 
 export type FeedFetcher = (
   url: string,
   signal: AbortSignal,
+  conditionals?: FetchConditionals,
 ) => Promise<FetchResult>;
 
 interface CachedArticle {
@@ -75,16 +84,35 @@ export async function defaultFeedFetch(
   signal: AbortSignal,
   maxBytes = 512 * 1024,
   timeoutMs = 12_000,
+  conditionals?: FetchConditionals,
 ): Promise<FetchResult> {
   let url = publicUrl(rawUrl);
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const reqHeaders: Record<string, string> = {
+      accept:
+        "application/rss+xml, application/atom+xml, application/feed+json, application/json, text/html, text/plain;q=0.9",
+    };
+    if (hop === 0 && conditionals?.etag)
+      reqHeaders["if-none-match"] = conditionals.etag;
+    if (hop === 0 && conditionals?.lastModified)
+      reqHeaders["if-modified-since"] = conditionals.lastModified;
     const { status, headers, body } = await requestPage(url, deadline, {
-      headers: {
-        accept:
-          "application/rss+xml, application/atom+xml, application/feed+json, application/json, text/html, text/plain;q=0.9",
-      },
+      headers: reqHeaders,
     });
+    if (status === 304) {
+      return {
+        body: Buffer.alloc(0),
+        contentType: "",
+        finalUrl: url.href,
+        notModified: true,
+        etag: typeof headers.etag === "string" ? headers.etag : conditionals?.etag,
+        lastModified:
+          typeof headers["last-modified"] === "string"
+            ? headers["last-modified"]
+            : conditionals?.lastModified,
+      };
+    }
     if ([301, 302, 303, 307, 308].includes(status) && headers.location) {
       url = publicUrl(new URL(headers.location, url).href);
       continue;
@@ -96,6 +124,11 @@ export async function defaultFeedFetch(
       contentType: String(headers["content-type"] || ""),
       finalUrl: url.href,
       byteTruncated,
+      etag: typeof headers.etag === "string" ? headers.etag : undefined,
+      lastModified:
+        typeof headers["last-modified"] === "string"
+          ? headers["last-modified"]
+          : undefined,
     };
   }
   throw new Problem("Too many redirects");

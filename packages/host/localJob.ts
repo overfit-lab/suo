@@ -9,6 +9,55 @@ import {
 } from "./sandbox.ts";
 import type { Host, HostJob } from "./types.ts";
 
+class TailOutputBuffer {
+  private chunks: Buffer[] = [];
+  private retainedBytes = 0;
+  private dirty = false;
+  private cached = "";
+  private readonly maxTailBytes: number;
+
+  constructor(maxTailBytes: number) {
+    this.maxTailBytes = maxTailBytes;
+  }
+
+  push(chunk: Buffer) {
+    if (!chunk.length) return;
+    if (chunk.length >= this.maxTailBytes) {
+      this.chunks = [chunk.subarray(chunk.length - this.maxTailBytes)];
+      this.retainedBytes = this.chunks[0].length;
+    } else {
+      this.chunks.push(chunk);
+      this.retainedBytes += chunk.length;
+      while (this.retainedBytes > this.maxTailBytes && this.chunks.length > 1) {
+        const overflow = this.retainedBytes - this.maxTailBytes;
+        const head = this.chunks[0];
+        if (head.length <= overflow) {
+          this.chunks.shift();
+          this.retainedBytes -= head.length;
+        } else {
+          this.chunks[0] = head.subarray(overflow);
+          this.retainedBytes -= overflow;
+        }
+      }
+    }
+    this.dirty = true;
+  }
+
+  toString(): string {
+    if (!this.dirty) return this.cached;
+    const raw =
+      this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks);
+    // Advance past any truncated leading UTF-8 continuation bytes (0b10xxxxxx).
+    let start = 0;
+    while (start < raw.length && (raw[start] & 0b1100_0000) === 0b1000_0000) {
+      start++;
+    }
+    this.cached = raw.subarray(start).toString("utf8");
+    this.dirty = false;
+    return this.cached;
+  }
+}
+
 function runUnix(
   root: string,
   argv: string[],
@@ -54,10 +103,16 @@ export const localJob: Host["exec"] = (
     policy.mode === "sandbox"
       ? sandboxInvocation(root, command, policy.git)
       : undefined;
+  const tail = new TailOutputBuffer(HOST_LIMITS.outputTailBytes);
   const state: HostJob["state"] = {
     status: "running",
     exitCode: null,
-    output: "",
+    get output() {
+      return tail.toString();
+    },
+    set output(value: string) {
+      tail.push(Buffer.from(value, "utf8"));
+    },
     truncated: false,
   };
   const controller = new AbortController();
@@ -69,7 +124,6 @@ export const localJob: Host["exec"] = (
   const cancel = () => stop("cancelled");
   signal.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(() => stop("timeout"), seconds * 1000);
-  let buffer = Buffer.alloc(0);
   let size = 0;
   const append = (data: string | Uint8Array) => {
     const chunk = Buffer.from(data);
@@ -78,11 +132,8 @@ export const localJob: Host["exec"] = (
       state.truncated = true;
       return stop("output_limit");
     }
-    buffer = Buffer.concat([buffer, chunk]).subarray(
-      -HOST_LIMITS.outputTailBytes,
-    );
-    state.output = buffer.toString("utf8");
-    state.truncated = size > buffer.length;
+    tail.push(chunk);
+    state.truncated = size > HOST_LIMITS.outputTailBytes;
   };
   async function run() {
     const shell = workspaceShell(false);
@@ -95,8 +146,8 @@ export const localJob: Host["exec"] = (
       );
     const env = new NodeExecutionEnv({ cwd: root });
     const exec = env.exec.bind(env);
-    env.exec = (command, options, ctx) =>
-      exec(command, { ...options, spill: undefined }, ctx);
+    env.exec = (cmd, options, ctx) =>
+      exec(cmd, { ...options, spill: undefined }, ctx);
     const result = await runPiShell(
       shell,
       { command },

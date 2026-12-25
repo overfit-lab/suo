@@ -11,7 +11,6 @@ import type {
   WebSettingsSnapshot,
   WorkSnapshot,
 } from "../../../packages/contracts/index.ts";
-import { ALL_QUERY_KEYS } from "./queryKeys";
 
 export type {
   AutomationSnapshot,
@@ -73,7 +72,24 @@ export async function api<T>(
     if (method !== "GET") flash(reason);
     throw new ApiError(reason, { status: 0, code: "NETWORK" });
   }
-  const data: unknown = await res.json();
+  let data: unknown = undefined;
+  const contentType = res.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    try {
+      data = await res.json();
+    } catch {
+      data = undefined;
+    }
+  } else {
+    const raw = await res.text().catch(() => "");
+    if (raw) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        data = { message: raw.slice(0, 240) };
+      }
+    }
+  }
   if (!res.ok) {
     const error = (data && typeof data === "object" ? data : {}) as {
       message?: unknown;
@@ -83,7 +99,7 @@ export async function api<T>(
     const reason =
       typeof error.message === "string" && error.message
         ? error.message
-        : "请求失败";
+        : `请求失败 (HTTP ${res.status})`;
     if (method !== "GET") flash(reason);
     throw new ApiError(reason, {
       status: res.status,
@@ -105,8 +121,9 @@ export function assistantSetup(data: ShellSnapshot) {
 }
 
 export async function refresh(
-  keys: readonly (readonly unknown[])[] = ALL_QUERY_KEYS,
+  keys: readonly (readonly unknown[])[],
 ): Promise<void> {
+  if (!keys.length) return;
   await Promise.all(
     keys.map((queryKey) => query.invalidateQueries({ queryKey })),
   );
