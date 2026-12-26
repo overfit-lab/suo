@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "./fixture.ts";
+import { fixture, idle } from "./fixture.ts";
+import { QqChannel } from "../packages/qq/channel.ts";
 import { QqRateLimiter } from "../packages/qq/limiter.ts";
+import { FakeTransport, configureCore, until } from "./qqFixture.ts";
 import { chunkText, QQ_TEXT_LIMIT } from "../packages/qq/chunk.ts";
 import {
   QqRestClient,
@@ -418,4 +420,52 @@ test("QQ rate limiter persists passive counts and enforces active per-recipient 
   assert.match(perDay.reason || "", /每日/);
   clock += 86_400_000;
   assert.equal(send(second, "u", { allowActive: true }).allowed, true);
+});
+
+test("QQ channel stops retrying deliveries whose passive reply window has expired", async (ctx) => {
+  const { core, restart } = fixture(ctx);
+  core.runtime.run = async () => "迟到的回复";
+  configureCore(core, ["A"]);
+  const errors: string[] = [];
+  const logger = { info() {}, error: (line: string) => errors.push(line) };
+  let clock = 1_800_000_000_000;
+  const transport = new FakeTransport();
+  const qq = new QqChannel(core, {
+    transportFactory: () => transport,
+    now: () => clock,
+    sleep: async () => {},
+    logger,
+  });
+  await qq.start();
+  transport.emit({
+    openid: "A",
+    msgId: "expired-1",
+    text: "你好",
+    receivedAt: clock - 61 * 60 * 1000,
+  });
+  await idle(core);
+  await until(() =>
+    core.s.all("qqDelivery").some((row) => row.status === "skipped"),
+  );
+  assert.equal(transport.sent.length, 0);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /被动回复窗口已过期/);
+  // Reconnecting or restarting must not retry or log the expired delivery again.
+  transport.handlers?.status?.("disconnected");
+  transport.handlers?.status?.("connected");
+  await qq.stop();
+
+  const next = await restart();
+  const nextTransport = new FakeTransport();
+  const resumed = new QqChannel(next, {
+    transportFactory: () => nextTransport,
+    now: () => clock,
+    sleep: async () => {},
+    logger,
+  });
+  await resumed.start();
+  await idle(next);
+  assert.equal(errors.length, 1);
+  assert.equal(nextTransport.sent.length, 0);
+  await resumed.stop();
 });

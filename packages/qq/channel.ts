@@ -193,7 +193,7 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
       this.retryDelay = 1000;
       this.lastError = undefined;
       this.emitStatus();
-      this.recoverOutbox();
+      if (!this.connected) this.recoverOutbox();
     } catch (error) {
       if (this.transport === transport) {
         this.transport = undefined;
@@ -234,11 +234,12 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
 
   private handleStatus(status: QqTransportStatus, detail?: string) {
     if (status === "connected") {
+      const wasConnected = this.connected;
       this.connected = true;
       this.lastError = undefined;
       this.retryDelay = 1000;
       this.emitStatus();
-      this.recoverOutbox();
+      if (!wasConnected) this.recoverOutbox();
       return;
     }
     this.connected = false;
@@ -443,12 +444,11 @@ export class QqChannel implements ConfigurableChannelRuntime<ChannelStatus, unkn
         },
         now,
       );
-      if (!plan.allowed)
-        return {
-          ok: false,
-          kind: "failed",
-          reason: plan.reason || "超出频控",
-        };
+      if (!plan.allowed) {
+        const reason = plan.reason || "超出频控";
+        this.log.error(`[qq] 消息未送达 · ${delivery.ref}：${reason}`);
+        return { ok: false, kind: "skipped", reason };
+      }
       if (plan.waitMs > 0) {
         await this.sleep(Math.min(plan.waitMs, 1000));
         continue;
