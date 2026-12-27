@@ -51,6 +51,7 @@ import { Radio, RadioIndicator, RadioGroup } from "@ui-sdk/react/radio";
 import { RunSettings } from "./RunSettings";
 import { WebSettings } from "./WebSettings";
 import { QqSettings } from "./QqSettings";
+import { WeixinSettings } from "./WeixinSettings";
 import { FeedSettings } from "./FeedSettings";
 import { EmailSettings } from "./EmailSettings";
 import { McpSettings } from "./McpSettings";
@@ -76,6 +77,7 @@ const sectionGroups = [
   {
     title: "通道与连接",
     items: [
+      { value: "weixin", label: "微信", icon: MessageCircle },
       { value: "qq", label: "QQ 机器人", icon: MessageCircle },
       { value: "email", label: "电子邮件", icon: Mail },
       { value: "feeds", label: "订阅源", icon: Rss },
@@ -345,7 +347,7 @@ export function Settings(work: Workspace) {
           </div>
         </aside>
         <div className="settings-pane" key={current.value}>
-          {!["models", "qq", "email", "feeds", "connections"].includes(
+          {!["models", "weixin", "qq", "email", "feeds", "connections"].includes(
             current.value,
           ) && <h2>{current.label}</h2>}
           {current.value === "general" && <General work={work} save={save} />}
@@ -361,6 +363,9 @@ export function Settings(work: Workspace) {
           )}
           {current.value === "models" && <ProviderSettings {...work} />}
           {current.value === "web" && <WebSettings data={data} save={save} />}
+          {current.value === "weixin" && (
+            <WeixinSettings title={current.label} />
+          )}
           {current.value === "qq" && (
             <QqSettings data={data} title={current.label} />
           )}

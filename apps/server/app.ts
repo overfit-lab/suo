@@ -14,6 +14,7 @@ import { oauthPage } from "./oauthPage.ts";
 import { err } from "../../packages/core/life.ts";
 import { ensure, Problem } from "../../packages/storage/index.ts";
 import { QqChannel } from "../../packages/qq/channel.ts";
+import { WeixinChannel } from "../../packages/weixin/channel.ts";
 
 export const secret = () => randomBytes(32).toString("base64url");
 
@@ -29,7 +30,9 @@ export async function createServer(home: string, dev = false) {
   });
   const core = new Suo(home);
   const qq = new QqChannel(core);
+  const weixin = new WeixinChannel(core);
   core.channels.qq = qq;
+  core.channels.weixin = weixin;
   core.channels.email = core.email;
   const s = core.s;
   const cliToken = secret();
@@ -169,7 +172,7 @@ export async function createServer(home: string, dev = false) {
     }
   });
 
-  registerRoutes({ app, core, s, cliToken, prefix, dev, ui, qq, api });
+  registerRoutes({ app, core, s, cliToken, prefix, dev, ui, qq, weixin, api });
 
   if (dev) {
     const { createServer: makeVite } = await import("vite");

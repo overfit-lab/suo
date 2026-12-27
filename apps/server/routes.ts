@@ -4,6 +4,7 @@ import { existsSync, createReadStream } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import type { Suo } from "../../packages/core/index.ts";
 import type { QqChannel } from "../../packages/qq/channel.ts";
+import type { WeixinChannel } from "../../packages/weixin/channel.ts";
 import { createApi, type Api } from "./http.ts";
 import {
   conversationFeed,
@@ -45,6 +46,7 @@ interface RouteContext {
   dev: boolean;
   ui: string;
   qq: QqChannel;
+  weixin: WeixinChannel;
   api?: Api;
 }
 
@@ -99,6 +101,7 @@ export function registerRoutes({
   dev,
   ui,
   qq,
+  weixin,
   api: providedApi,
 }: RouteContext) {
   const api = providedApi ?? createApi(app, { prefix, cliToken, store: s });
@@ -156,6 +159,11 @@ export function registerRoutes({
 
   route("GET", "/channels/qq", () => qq.status());
   route("POST", "/channels/qq", ({ body }) => qq.configure(body));
+  route("GET", "/channels/weixin", () => weixin.status());
+  route("POST", "/channels/weixin", ({ body }) => weixin.configure(body));
+  route("POST", "/channels/weixin/login", () => weixin.startLogin());
+  route("POST", "/channels/weixin/login/cancel", () => weixin.cancelLogin());
+  route("POST", "/channels/weixin/logout", () => weixin.logout());
   route("GET", "/channels/email", () => core.email.status());
   route("POST", "/channels/email", ({ body }) =>
     core.email.configure(emailConfigureInput.parse(body)),

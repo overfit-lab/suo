@@ -2,6 +2,7 @@ import type { Activity } from "./activity.ts";
 import { taskTarget } from "./tasks.ts";
 import { z } from "zod";
 import type { QqChannelStatus } from "./qq.ts";
+import type { WeixinChannelStatus } from "./weixin.ts";
 import type { ChannelStatusBase } from "./channels.ts";
 import type { FeedSubscription } from "./feed.ts";
 import type { EmailStatus } from "./email.ts";
@@ -71,10 +72,16 @@ export interface Item {
 }
 
 export function isUserSource(source: string) {
-  return source === "web" || source === "cli" || source === "qq";
+  return (
+    source === "web" ||
+    source === "cli" ||
+    source === "qq" ||
+    source === "weixin"
+  );
 }
 
 export type ChannelStatus = QqChannelStatus;
+export type { WeixinChannelStatus };
 
 export interface Message {
   activity?: Activity;

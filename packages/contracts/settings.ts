@@ -244,6 +244,7 @@ export function restoredPreferences(): Record<string, string> {
     "agent.workerEffort": "",
     "learning.mode": "frozen",
     "qq.enabled": "off",
+    "weixin.enabled": "off",
     "email.enabled": "false",
     "web.localAllowlist": "",
   };

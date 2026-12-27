@@ -13,8 +13,9 @@ type Key = readonly unknown[];
 const channelDomains = (text: string): QueryDomain[] => {
   const lower = text.toLowerCase();
   if (lower.includes("email")) return ["email"];
+  if (lower.includes("weixin")) return ["weixin"];
   if (lower.includes("qq")) return ["qq"];
-  return ["email", "qq"];
+  return ["email", "qq", "weixin"];
 };
 
 function keysForEvent(event: ServerEvent): readonly Key[] {
@@ -76,7 +77,7 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
       return domains("shell");
     case "preferences":
     case "settings":
-      return domains("shell", "email", "qq");
+      return domains("shell", "email", "qq", "weixin");
     case "provider":
     case "modelProvider":
     case "key":
@@ -115,6 +116,8 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
       return domains("email");
     case "qq":
       return domains("qq");
+    case "weixin":
+      return domains("weixin");
     case "channel":
     case "channels":
       return domains(

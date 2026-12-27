@@ -4,18 +4,6 @@ import type { QqAttachment, QqMediaFileType } from "./types.ts";
 export const MAX_QQ_ATTACHMENTS = 12;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 
-/** QQ 开放平台各媒体类型上传上限（与官方 SDK 一致）。 */
-const QQ_MEDIA_MAX_BYTES: Record<QqMediaFileType, number> = {
-  1: 30 * 1024 * 1024,
-  2: 100 * 1024 * 1024,
-  3: 20 * 1024 * 1024,
-  4: 100 * 1024 * 1024,
-};
-
-export function qqMaxUploadBytes(fileType: QqMediaFileType) {
-  return QQ_MEDIA_MAX_BYTES[fileType];
-}
-
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 const VIDEO_EXTS = new Set([".mp4"]);
 const VOICE_EXTS = new Set([".silk"]);

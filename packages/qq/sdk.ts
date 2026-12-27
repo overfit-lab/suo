@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import type {
   QqIncoming,
   QqOutgoing,
@@ -7,11 +6,7 @@ import type {
   QqTransportHandlers,
 } from "./types.ts";
 import { qqApiBase, QqRestClient } from "./rest.ts";
-import {
-  normalizeSdkAttachments,
-  qqMaxUploadBytes,
-  sanitizeQqFileName,
-} from "./media.ts";
+import { normalizeSdkAttachments, sanitizeQqFileName } from "./media.ts";
 
 /** 群与单聊事件共用权限位；群消息在进入处理前会被无条件丢弃。 */
 const QQ_INTENTS = 1 << 25;
@@ -219,12 +214,6 @@ export function createSdkTransport(
     async send(message) {
       if (message.media && bot?.uploadMedia && rest.sendMediaInfo) {
         const { media } = message;
-        const maxBytes = qqMaxUploadBytes(media.fileType);
-        const info = await stat(media.filePath);
-        if (info.size > maxBytes)
-          throw new Error(
-            `发送附件超过 QQ 平台上限（${Math.round(maxBytes / (1024 * 1024))} MB）`,
-          );
         const uploaded = await bot.uploadMedia({
           target: { scope: "c2c", targetId: message.openid },
           fileType: media.fileType,

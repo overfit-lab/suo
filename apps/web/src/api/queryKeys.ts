@@ -21,8 +21,9 @@ export const queryKeys = {
   memoryIndex: (...rest: readonly unknown[]) => parts("memory-index", ...rest),
   learning: (...rest: readonly unknown[]) => parts("learning", ...rest),
   feeds: () => parts("feeds"),
-  channel: (kind: "qq" | "email") => parts("channels/" + kind),
+  channel: (kind: "qq" | "email" | "weixin") => parts("channels/" + kind),
   qq: () => parts("channels/qq"),
+  weixin: () => parts("channels/weixin"),
   email: () => parts("channels/email"),
   webSettings: () => parts("web-settings"),
   taskActivity: (...rest: readonly unknown[]) =>
@@ -60,6 +61,7 @@ export const queryDomains = {
   feeds: [queryKeys.feeds()],
   email: [queryKeys.email()],
   qq: [queryKeys.qq()],
+  weixin: [queryKeys.weixin()],
   webSettings: [queryKeys.webSettings()],
   taskActivity: [queryKeys.taskActivity()],
   search: [queryKeys.search()],

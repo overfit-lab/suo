@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { QqOutgoing, QqOutgoingMedia, QqStoredConfig } from "./types.ts";
-import { qqMaxUploadBytes, sanitizeQqFileName } from "./media.ts";
+import { sanitizeQqFileName } from "./media.ts";
 
 export const QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
 const QQ_API_BASE = "https://api.sgroup.qq.com";
@@ -130,11 +130,6 @@ export class QqRestClient {
 
   private async sendMedia(message: QqOutgoing, media: QqOutgoingMedia) {
     const bytes = await readFile(media.filePath);
-    const maxBytes = qqMaxUploadBytes(media.fileType);
-    if (bytes.length > maxBytes)
-      throw new Error(
-        `发送附件超过 QQ 平台上限（${Math.round(maxBytes / (1024 * 1024))} MB）`,
-      );
     const uploadPath = `/v2/users/${encodeURIComponent(message.openid)}/files`;
     const uploadBody: Record<string, unknown> = {
       file_type: media.fileType,
