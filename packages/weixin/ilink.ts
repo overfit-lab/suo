@@ -340,38 +340,47 @@ export function getUploadUrl(
   );
 }
 
-export async function sendTyping(
+export async function fetchTypingTicket(
   creds: Pick<WeixinCredentials, "baseUrl" | "botToken">,
   userId: string,
   contextToken: string,
   fetchImpl?: typeof fetch,
   signal?: AbortSignal,
+): Promise<string | undefined> {
+  if (!contextToken) return undefined;
+  const cfg = await ilinkPost<{ typing_ticket?: string }>(
+    creds,
+    "/ilink/bot/getconfig",
+    {
+      ilink_user_id: userId,
+      context_token: contextToken,
+      base_info: BASE_INFO,
+    },
+    { fetchImpl, signal, timeoutMs: 8_000 },
+  );
+  return typeof cfg?.typing_ticket === "string" && cfg.typing_ticket
+    ? cfg.typing_ticket
+    : undefined;
+}
+
+export async function sendTypingStatus(
+  creds: Pick<WeixinCredentials, "baseUrl" | "botToken">,
+  userId: string,
+  typingTicket: string,
+  status: 1 | 2,
+  fetchImpl?: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<void> {
-  if (!contextToken) return;
-  try {
-    const cfg = await ilinkPost<{ typing_ticket?: string }>(
-      creds,
-      "/ilink/bot/getconfig",
-      {
-        ilink_user_id: userId,
-        context_token: contextToken,
-        base_info: BASE_INFO,
-      },
-      { fetchImpl, signal, timeoutMs: 8_000 },
-    );
-    if (!cfg?.typing_ticket) return;
-    await ilinkPost(
-      creds,
-      "/ilink/bot/sendtyping",
-      {
-        ilink_user_id: userId,
-        typing_ticket: cfg.typing_ticket,
-        status: 1,
-        base_info: BASE_INFO,
-      },
-      { fetchImpl, signal, timeoutMs: 8_000 },
-    );
-  } catch {
-    // Typing indicators are best-effort.
-  }
+  if (!typingTicket) return;
+  await ilinkPost(
+    creds,
+    "/ilink/bot/sendtyping",
+    {
+      ilink_user_id: userId,
+      typing_ticket: typingTicket,
+      status,
+      base_info: BASE_INFO,
+    },
+    { fetchImpl, signal, timeoutMs: 8_000 },
+  );
 }

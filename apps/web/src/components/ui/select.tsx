@@ -3,7 +3,6 @@ import {
   Select as SdkSelect,
   SelectContent as SdkSelectContent,
   SelectGroup as SdkSelectGroup,
-  SelectGroupLabel,
   SelectItem as SdkSelectItem,
   SelectItemIndicator,
   SelectItemText,
@@ -120,11 +119,10 @@ function SelectContent({
 function SelectLabel({
   className,
   ...props
-}: Omit<React.ComponentProps<typeof SelectGroupLabel>, "className"> & {
-  className?: string;
-}) {
+}: React.ComponentProps<"div">) {
   return (
-    <SelectGroupLabel
+    <div
+      role="presentation"
       data-suo-slot="select-label"
       className={cn("px-2 py-1.5 text-xs text-muted-foreground", className)}
       {...props}

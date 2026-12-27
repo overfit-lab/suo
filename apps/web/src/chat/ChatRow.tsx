@@ -199,10 +199,13 @@ export const ChatRow = memo(function ChatRow({
                 <Reply text={text} error={row.meta.error} />
               )}
               {row.role === "user" &&
-                (row.source === "cli" || row.source === "qq") && (
+                (row.source === "cli" ||
+                  row.source === "qq" ||
+                  row.source === "weixin") && (
                   <div className="flex justify-end items-center gap-2 mt-1">
                     {row.source === "cli" && <small>来自终端</small>}
                     {row.source === "qq" && <small>来自 QQ</small>}
+                    {row.source === "weixin" && <small>来自微信</small>}
                   </div>
                 )}
               {optimistic && pending?.state === "sending" && (

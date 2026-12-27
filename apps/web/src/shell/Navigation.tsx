@@ -38,7 +38,14 @@ import { destinations, viewTitle, type ViewId } from "../api/destinations";
 import { RadioMenu, IconButton, type MenuItem } from "../components/Actions";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { action, api, refresh, type Item } from "../api/api";
+import {
+  action,
+  api,
+  botDisplayName,
+  chatDisplayTitle,
+  refresh,
+  type Item,
+} from "../api/api";
 import { keysForDomains } from "../api/queryKeys";
 import { askValue, confirmChoice } from "../components/Decision";
 import type { Workspace } from "../main";
@@ -138,6 +145,8 @@ export function buildChatMenu(work: Workspace) {
 }
 
 function ChatTypeIcon({ row, sub }: { row: Item; sub: boolean }) {
+  if (row.id === "main")
+    return <img src="/mark.svg" alt="" width={16} height={16} />;
   if (row.parentId) return <GitBranch aria-hidden="true" />;
   if (sub) return <Layers aria-hidden="true" />;
   return <MessageCircle aria-hidden="true" />;
@@ -145,6 +154,7 @@ function ChatTypeIcon({ row, sub }: { row: Item; sub: boolean }) {
 
 function NavRow({
   row,
+  displayTitle,
   sub,
   active,
   highlighted,
@@ -157,6 +167,7 @@ function NavRow({
   onOpen,
 }: {
   row: Item;
+  displayTitle: string;
   sub: boolean;
   active: boolean;
   highlighted: boolean;
@@ -194,7 +205,7 @@ function NavRow({
         >
           <ChatTypeIcon row={row} sub={sub} />
           <span className="truncate">
-            {row.title}
+            {displayTitle}
             {projectTitle && (
               <small className="nav-project">{projectTitle}</small>
             )}
@@ -324,6 +335,7 @@ export const WorkspaceNav = memo(function WorkspaceNav({
       <div key={row.id} className="nav-branch">
         <NavRow
           row={row}
+          displayTitle={chatDisplayTitle(row, data.preferences)}
           sub={sub}
           active={!panel && row.id === chat.id}
           highlighted={activeHighlight === row.id}
@@ -352,7 +364,7 @@ export const WorkspaceNav = memo(function WorkspaceNav({
         <button
           type="button"
           className="brand-home"
-          aria-label="前往主对话"
+          aria-label={`前往 ${botDisplayName(data.preferences)}`}
           onClick={() => openChat("main")}
         >
           <img src="/mark.svg" alt="" width="22" height="22" />

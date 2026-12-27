@@ -1,9 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { ConfigurableChannelRuntime } from "../contracts/channels.ts";
-import type {
-  WeixinChannelStatus,
-  WeixinUnauthorizedUser,
-} from "../contracts/weixin.ts";
+import type { WeixinChannelStatus } from "../contracts/weixin.ts";
 import {
   getUpdates,
   MSG_TYPE_USER,
@@ -13,6 +10,7 @@ import {
 import { WeixinLoginController } from "./login.ts";
 import {
   acceptWeixinMessage,
+  markdownToWeixinText,
   resolveWeixinEventReply,
   WEIXIN_CONVERSATION,
   type WeixinHost,
@@ -30,7 +28,6 @@ import {
   WeixinRecentTexts,
 } from "./state.ts";
 
-const MAX_UNAUTHORIZED = 20;
 const MIN_EMPTY_POLL_MS = 1_000;
 const STALE_TOKEN_PAUSE_MS = 60 * 60_000;
 const STALE_TOKEN_RECHECK_MS = 5_000;
@@ -84,11 +81,19 @@ export class WeixinChannel
     conversationId?: string;
     ref?: string;
   }) => void;
+  private deltaListener?: (event: {
+    conversationId?: string;
+    id?: string;
+    delta?: string;
+  }) => void;
 
   private contextTokens: Map<string, string>;
   private recentTexts: WeixinRecentTexts;
-  private unauthorized = new Map<string, number>();
   private sentEvents = new Set<string>();
+  private runBuffers = new Map<
+    string,
+    { userId: string; raw: string; sentRawLen: number }
+  >();
 
   constructor(core: WeixinHost, options: WeixinChannelOptions = {}) {
     this.core = core;
@@ -138,12 +143,6 @@ export class WeixinChannel
     return readWeixinConfig(this.s, this.core.runtime.credentials);
   }
 
-  private unauthorizedList(): WeixinUnauthorizedUser[] {
-    return [...this.unauthorized.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([userId, lastSeen]) => ({ userId, lastSeen }));
-  }
-
   private emitStatus() {
     try {
       this.s.emit("channel.weixin", WEIXIN_CONVERSATION, "weixin");
@@ -163,8 +162,6 @@ export class WeixinChannel
       userId: cfg.credentials?.userId || undefined,
       baseUrl: cfg.credentials?.baseUrl || undefined,
       tokenStale: this.tokenStale || undefined,
-      allowedUsers: cfg.allowedUsers,
-      unauthorizedUsers: this.unauthorizedList(),
       login: this.login.status(),
       ...(this.lastError ? { lastError: this.lastError } : {}),
     };
@@ -173,7 +170,6 @@ export class WeixinChannel
   async configure(input: unknown): Promise<WeixinChannelStatus> {
     const before = this.config();
     const after = saveWeixinConfig(this.s, this.core.runtime.credentials, input);
-    for (const id of after.allowedUsers) this.unauthorized.delete(id);
     if (before.enabled !== after.enabled || (after.enabled && !this.running)) {
       await this.stop();
       if (after.enabled) await this.start();
@@ -198,7 +194,6 @@ export class WeixinChannel
     await this.stop();
     clearWeixinCredentials(this.s, this.core.runtime.credentials);
     this.contextTokens.clear();
-    this.unauthorized.clear();
     this.tokenStale = false;
     this.lastError = undefined;
     this.emitStatus();
@@ -315,7 +310,7 @@ export class WeixinChannel
 
         for (const msg of msgs) {
           if (msg.message_type !== MSG_TYPE_USER) continue;
-          await this.handleInbound(creds, cfg.allowedUsers, msg, abort.signal);
+          await this.handleInbound(creds, msg, abort.signal);
         }
       } catch (error) {
         if (abort.signal.aborted) break;
@@ -331,7 +326,6 @@ export class WeixinChannel
 
   private async handleInbound(
     creds: WeixinCredentials,
-    allowedUsers: string[],
     msg: Parameters<typeof acceptWeixinMessage>[2],
     signal: AbortSignal,
   ): Promise<void> {
@@ -343,10 +337,8 @@ export class WeixinChannel
       saveWeixinContextTokens(this.s, this.contextTokens);
     }
 
-    if (allowedUsers.length > 0 && !allowedUsers.includes(userId)) {
-      this.recordUnauthorized(userId);
-      return;
-    }
+    // Start typing immediately upon receiving the message (before media download or LLM turn).
+    this.outbound.startTyping(userId);
 
     const result = await acceptWeixinMessage(
       this.core,
@@ -355,7 +347,10 @@ export class WeixinChannel
       this.recentTexts,
       { fetchImpl: this.fetchImpl, signal },
     );
-    if (result.duplicate) return;
+    if (result.duplicate) {
+      this.outbound.stopTyping(userId, false);
+      return;
+    }
 
     if (result.directReply) {
       this.outbound.enqueue({
@@ -366,27 +361,76 @@ export class WeixinChannel
       return;
     }
 
-    if (result.submittedMessageId) {
-      this.outbound.startTyping(userId);
+    if (!result.submittedMessageId) {
+      this.outbound.stopTyping(userId, true);
     }
   }
 
-  private recordUnauthorized(userId: string) {
-    this.unauthorized.set(userId, this.now());
-    while (this.unauthorized.size > MAX_UNAUTHORIZED) {
-      const oldest = [...this.unauthorized.entries()].sort(
-        (a, b) => a[1] - b[1],
-      )[0];
-      if (!oldest) break;
-      this.unauthorized.delete(oldest[0]);
+  private resolveWeixinRunUser(runId: string): string | undefined {
+    const existing = this.runBuffers.get(runId);
+    if (existing) return existing.userId;
+    const run = this.s.get(runId);
+    if (
+      !run ||
+      run.kind !== "run" ||
+      run.conversationId !== WEIXIN_CONVERSATION ||
+      typeof run.messageId !== "string"
+    ) {
+      return undefined;
     }
-    this.emitStatus();
+    const trigger = this.s.findMessage(run.messageId);
+    if (!trigger || trigger.source !== "weixin") return undefined;
+    const rows = this.s.all("weixinReply", WEIXIN_CONVERSATION, 40);
+    const match = rows.find((row) => row.messageId === trigger.id);
+    return typeof match?.userId === "string" && match.userId
+      ? match.userId
+      : undefined;
+  }
+
+  private flushEarlyAck(runId: string) {
+    const buf = this.runBuffers.get(runId);
+    if (!buf) return;
+    const unsent = buf.raw.slice(buf.sentRawLen);
+    const plain = markdownToWeixinText(unsent);
+    if (!plain) return;
+    buf.sentRawLen = buf.raw.length;
+    this.outbound.enqueue(
+      { userId: buf.userId, text: plain, files: [] },
+      { keepTyping: true },
+    );
   }
 
   private attachEvents() {
     this.detachEvents();
+    this.deltaListener = (event) => {
+      if (
+        event.conversationId !== WEIXIN_CONVERSATION ||
+        !event.id ||
+        !event.delta
+      ) {
+        return;
+      }
+      const userId = this.resolveWeixinRunUser(event.id);
+      if (!userId) return;
+      let buf = this.runBuffers.get(event.id);
+      if (!buf) {
+        buf = { userId, raw: "", sentRawLen: 0 };
+        this.runBuffers.set(event.id, buf);
+      }
+      buf.raw += event.delta;
+    };
     this.listener = (event) => {
       if (event.conversationId !== WEIXIN_CONVERSATION || !event.ref) return;
+      if (
+        event.type === "operation.created" ||
+        event.type === "native_step.created"
+      ) {
+        const op = this.s.get(event.ref);
+        if (typeof op?.runId === "string") {
+          this.flushEarlyAck(op.runId);
+        }
+        return;
+      }
       if (event.type !== "message.done" && event.type !== "approval.created") {
         return;
       }
@@ -399,15 +443,38 @@ export class WeixinChannel
         const first = this.sentEvents.values().next().value;
         if (first) this.sentEvents.delete(first);
       }
+      if (event.type === "message.done") {
+        const msg = this.s.findMessage(event.ref);
+        const runId = typeof msg?.meta?.runId === "string" ? msg.meta.runId : "";
+        const buf = runId ? this.runBuffers.get(runId) : undefined;
+        if (buf && buf.sentRawLen > 0 && msg?.text) {
+          const alreadySent = buf.raw.slice(0, buf.sentRawLen);
+          const remaining = msg.text.startsWith(alreadySent)
+            ? msg.text.slice(alreadySent.length)
+            : msg.text;
+          payload.text = markdownToWeixinText(remaining);
+        }
+        if (runId) this.runBuffers.delete(runId);
+        if (!payload.text && !payload.files.length) {
+          this.outbound.stopTyping(payload.userId, true);
+          return;
+        }
+      }
       this.outbound.enqueue(payload);
     };
+    this.s.events.on("delta", this.deltaListener);
     this.s.events.on("event", this.listener);
   }
 
   private detachEvents() {
+    if (this.deltaListener) {
+      this.s.events.off("delta", this.deltaListener);
+      this.deltaListener = undefined;
+    }
     if (this.listener) {
       this.s.events.off("event", this.listener);
       this.listener = undefined;
     }
+    this.runBuffers.clear();
   }
 }

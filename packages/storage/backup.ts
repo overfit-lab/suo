@@ -160,7 +160,7 @@ async function extract(path: string, home: string) {
         typeof name === "string" &&
           (homeDocuments.has(name) ||
             workspaceRecord(name) ||
-            /^(suo\.sqlite|(artifacts|tree)\/[\w./-]+|memory\/(archive\/)?[\p{L}\p{N}_-]+\.md)$/u.test(
+            /^(suo\.sqlite|tree\/[\w./-]+|artifacts\/[^\x00-\x1f]+|memory\/(archive\/)?[\p{L}\p{N}_-]+\.md)$/u.test(
               name,
             )) &&
           !name.split("/").includes("..") &&

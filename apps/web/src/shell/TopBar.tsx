@@ -13,7 +13,12 @@ import { InboxPopover } from "../inbox/InboxPopover";
 import { NeedsYouPopover } from "../inbox/NeedsYouPopover";
 import { Dropdown, IconButton, type MenuItem } from "../components/Actions";
 import { Button } from "../components/ui/button";
-import { action, type Item } from "../api/api";
+import {
+  action,
+  botDisplayName,
+  chatDisplayTitle,
+  type Item,
+} from "../api/api";
 import type { Workspace } from "../main";
 
 const chatScopedPanels = new Set(["memory", "tasks", "files"]);
@@ -51,6 +56,8 @@ export function TopBar({
     },
   ];
   const isChatScoped = !!panel && chatScopedPanels.has(panel);
+  const botName = botDisplayName(work.data.preferences);
+  const chatTitle = chatDisplayTitle(chat, work.data.preferences);
 
   return (
     <header className={`topbar ${panel ? "is-page" : ""}`}>
@@ -81,7 +88,7 @@ export function TopBar({
               </Dropdown>
               {isChatScoped && (
                 <span className="topbar-scope-hint truncate">
-                  {chat.title}
+                  {chatTitle}
                 </span>
               )}
             </div>
@@ -107,12 +114,12 @@ export function TopBar({
               onClick={toggle}
             >
               <img src="/mark.svg" alt="" width="18" height="18" />
-              <span className="brand-name">梭</span>
+              <span className="brand-name">{botName}</span>
               <ChevronRight className="pill-crumb" aria-hidden="true" />
             </Button>
             {chat.id === "new" ? (
               <span className="pill-island chat-pill chat-title">
-                {chat.title}
+                {chatTitle}
               </span>
             ) : (
               <Dropdown items={chatMenu(chat)} align="start">
@@ -120,9 +127,9 @@ export function TopBar({
                   variant="plain"
                   size="plain"
                   className="pill-island chat-pill chat-title"
-                  aria-label={`当前聊天选项 · ${chat.title}`}
+                  aria-label={`当前聊天选项 · ${chatTitle}`}
                 >
-                  <span className="truncate">{chat.title}</span>
+                  <span className="truncate">{chatTitle}</span>
                   <ChevronDown />
                 </Button>
               </Dropdown>

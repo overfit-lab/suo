@@ -1,35 +1,10 @@
-import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import {
-  CircleUserRound,
-  Clock3,
-  LogOut,
-  Plus,
-  QrCode,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { LogOut, QrCode, RefreshCw } from "lucide-react";
 import type { WeixinChannelStatus } from "../../../../packages/contracts/weixin.ts";
-import {
-  addWeixinAllowedUser,
-  removeWeixinAllowedUser,
-  WEIXIN_USER_ID_MAX_LENGTH,
-} from "../../../../packages/contracts/weixin.ts";
-import { api, flash, query, timestamp } from "../api/api";
+import { api, flash, query } from "../api/api";
 import { queryKeys } from "../api/queryKeys";
-import { IconButton } from "../components/Actions";
 import { confirmChoice } from "../components/Decision";
 import { Button } from "../components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
-import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
 import { SettingRow, SettingsGroup } from "./SettingsParts";
 import "./weixin-settings.css";
@@ -62,10 +37,13 @@ function loginCaption(state: WeixinChannelStatus["login"]["state"]): string {
   }
 }
 
-export function WeixinSettings({ title }: { title: string }) {
-  const [addingUser, setAddingUser] = useState(false);
-  const [draftUser, setDraftUser] = useState("");
-
+export function WeixinSettings({
+  title,
+  embedded = false,
+}: {
+  title?: string;
+  embedded?: boolean;
+}) {
   const { data: status, refetch } = useQuery({
     queryKey,
     queryFn: () => api<WeixinChannelStatus>(basePath),
@@ -81,13 +59,9 @@ export function WeixinSettings({ title }: { title: string }) {
   };
 
   const save = useMutation({
-    mutationFn: (changes: { enabled?: boolean; allowedUsers?: string[] }) =>
+    mutationFn: (changes: { enabled?: boolean }) =>
       api<WeixinChannelStatus>(basePath, changes),
-    onSuccess: async (next) => {
-      await updateCache(next);
-      setAddingUser(false);
-      setDraftUser("");
-    },
+    onSuccess: updateCache,
   });
 
   const startLogin = useMutation({
@@ -121,10 +95,6 @@ export function WeixinSettings({ title }: { title: string }) {
     logout.isPending;
   const scanning =
     status.login.state === "waiting" || status.login.state === "scanned";
-  const users = status.allowedUsers;
-  const recent = status.unauthorizedUsers.filter(
-    ({ userId }) => !users.includes(userId),
-  );
 
   async function handleLogout() {
     if (
@@ -138,38 +108,20 @@ export function WeixinSettings({ title }: { title: string }) {
     }
   }
 
-  async function handleRemoveUser(index: number) {
-    if (
-      await confirmChoice("移除后，这个账号将无法通过微信访问主对话。", {
-        title: "移除允许的微信账号？",
-        detail: users[index],
-        accept: "移除",
-        destructive: true,
-      })
-    ) {
-      save.mutate({ allowedUsers: removeWeixinAllowedUser(users, index) });
-    }
-  }
-
-  function handleAddSubmit(event: FormEvent) {
-    event.preventDefault();
-    const id = draftUser.trim();
-    if (!id) return;
-    save.mutate({ allowedUsers: addWeixinAllowedUser(users, id) });
-  }
-
   return (
     <>
-      <div className="settings-heading">
-        <h2>{title}</h2>
-        <span
-          role="status"
-          className="channel-status"
-          data-online={status.connected && !status.tokenStale}
-        >
-          {connectionLabel(status)}
-        </span>
-      </div>
+      {!embedded && (
+        <div className="settings-heading">
+          <h2>{title || "微信"}</h2>
+          <span
+            role="status"
+            className="channel-status"
+            data-online={status.connected && !status.tokenStale}
+          >
+            {connectionLabel(status)}
+          </span>
+        </div>
+      )}
 
       {status.tokenStale && (
         <div className="weixin-banner is-warn" role="alert">
@@ -192,7 +144,24 @@ export function WeixinSettings({ title }: { title: string }) {
         </div>
       )}
 
-      <SettingsGroup title="连接与登录">
+      <SettingsGroup title="微信">
+        <SettingRow
+          title="连接状态"
+          note={
+            status.configured
+              ? `已绑定你的微信号${status.botId ? ` (${status.botId})` : ""}`
+              : "扫码即可绑定，无需公网服务器，仅收发你与机器人的私聊。"
+          }
+        >
+          <span
+            role="status"
+            className="channel-status"
+            data-online={status.connected && !status.tokenStale}
+          >
+            {connectionLabel(status)}
+          </span>
+        </SettingRow>
+
         <SettingRow
           title="启用微信通道"
           note="在微信私聊里继续主对话，支持文字、图片、文件、引用与审批确认。"
@@ -205,14 +174,7 @@ export function WeixinSettings({ title }: { title: string }) {
           />
         </SettingRow>
 
-        <SettingRow
-          title="微信账号"
-          note={
-            status.configured
-              ? `已绑定机器人${status.botId ? ` (${status.botId})` : ""}`
-              : "扫码即可绑定，无需配置公网服务器或回调地址。"
-          }
-        >
+        <SettingRow title="账号登录">
           <div className="weixin-actions">
             <Button
               size="sm"
@@ -237,7 +199,9 @@ export function WeixinSettings({ title }: { title: string }) {
           </div>
         </SettingRow>
 
-        {(scanning || status.login.state === "expired" || status.login.state === "error") && (
+        {(scanning ||
+          status.login.state === "expired" ||
+          status.login.state === "error") && (
           <div className="weixin-qr-box" data-suo-slot="weixin-qr-box">
             {status.login.qrDataUrl && scanning && (
               <img
@@ -276,120 +240,6 @@ export function WeixinSettings({ title }: { title: string }) {
           </div>
         )}
       </SettingsGroup>
-
-      <SettingsGroup title="允许访问的账号">
-        <SettingRow
-          title="已授权用户"
-          note="扫码登录的账号会自动加入白名单；留空时仅允许已绑定的消息通过。"
-          stack
-        >
-          <div className="weixin-user-list">
-            {users.length === 0 ? (
-              <p className="weixin-muted">暂无已授权账号</p>
-            ) : (
-              users.map((userId, index) => (
-                <div key={userId} className="weixin-user-row">
-                  <CircleUserRound aria-hidden="true" />
-                  <code className="weixin-user-id">{userId}</code>
-                  <IconButton
-                    label={`移除 ${userId}`}
-                    disabled={busy}
-                    onClick={() => void handleRemoveUser(index)}
-                  >
-                    <Trash2 />
-                  </IconButton>
-                </div>
-              ))
-            )}
-            <div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => {
-                  setDraftUser("");
-                  setAddingUser(true);
-                }}
-              >
-                <Plus />
-                添加微信用户 ID
-              </Button>
-            </div>
-          </div>
-        </SettingRow>
-
-        {recent.length > 0 && (
-          <SettingRow
-            title="最近未授权来信"
-            note="点击「允许」将其加入白名单。"
-            stack
-          >
-            <div className="weixin-user-list">
-              {recent.map(({ userId, lastSeen }) => (
-                <div key={userId} className="weixin-user-row">
-                  <Clock3 aria-hidden="true" />
-                  <code className="weixin-user-id">{userId}</code>
-                  <span className="weixin-muted">{timestamp(lastSeen)}</span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() =>
-                      save.mutate({
-                        allowedUsers: addWeixinAllowedUser(users, userId),
-                      })
-                    }
-                  >
-                    允许
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </SettingRow>
-        )}
-      </SettingsGroup>
-
-      <Dialog
-        open={addingUser}
-        onOpenChange={(open) => {
-          if (!open && !busy) setAddingUser(false);
-        }}
-      >
-        <DialogContent>
-          <form onSubmit={handleAddSubmit}>
-            <DialogHeader>
-              <DialogTitle>添加允许的微信账号</DialogTitle>
-              <DialogDescription>
-                输入对方发送消息时记录的微信用户 ID。
-              </DialogDescription>
-            </DialogHeader>
-            <div className="weixin-dialog-field">
-              <Label htmlFor="weixin-user-id-input">微信用户 ID</Label>
-              <Input
-                id="weixin-user-id-input"
-                autoFocus
-                value={draftUser}
-                maxLength={WEIXIN_USER_ID_MAX_LENGTH}
-                placeholder="例如：wxid_..."
-                onValueChange={setDraftUser}
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setAddingUser(false)}
-              >
-                取消
-              </Button>
-              <Button type="submit" disabled={busy || !draftUser.trim()}>
-                添加
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

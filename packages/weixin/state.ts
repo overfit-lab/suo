@@ -1,8 +1,5 @@
 import type { Store } from "../storage/index.ts";
-import {
-  normalizeWeixinAllowedUsers,
-  weixinConfigInput,
-} from "../contracts/weixin.ts";
+import { weixinConfigInput } from "../contracts/weixin.ts";
 import { WEIXIN_API_BASE, type WeixinCredentials } from "./ilink.ts";
 
 const CREDENTIAL_TOKEN_KEY = "channel.weixin.botToken";
@@ -16,7 +13,6 @@ const settingKeys = {
   botId: "weixin.botId",
   userId: "weixin.userId",
   baseUrl: "weixin.baseUrl",
-  allowedUsers: "weixin.allowedUsers",
 } as const;
 
 export interface WeixinCredentialsStore {
@@ -27,20 +23,6 @@ export interface WeixinCredentialsStore {
 export interface WeixinStoredConfig {
   enabled: boolean;
   credentials?: WeixinCredentials;
-  allowedUsers: string[];
-}
-
-function parseAllowedUsers(raw?: string): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return normalizeWeixinAllowedUsers(
-      parsed.filter((item): item is string => typeof item === "string"),
-    );
-  } catch {
-    return [];
-  }
 }
 
 export function readWeixinConfig(
@@ -57,7 +39,6 @@ export function readWeixinConfig(
     credentials: botToken
       ? { botToken, botId, userId, baseUrl: baseUrl || WEIXIN_API_BASE }
       : undefined,
-    allowedUsers: parseAllowedUsers(prefs[settingKeys.allowedUsers]),
   };
 }
 
@@ -73,13 +54,6 @@ export function saveWeixinConfig(
     const prefs = {
       ...s.prefs(),
       [settingKeys.enabled]: nextEnabled ? "on" : "off",
-      ...(body.allowedUsers === undefined
-        ? {}
-        : {
-            [settingKeys.allowedUsers]: JSON.stringify(
-              normalizeWeixinAllowedUsers(body.allowedUsers),
-            ),
-          }),
     };
     s.patch("preferences", { values: prefs });
     return readWeixinConfig(s, credentials);
@@ -93,17 +67,12 @@ export function saveWeixinCredentials(
 ): WeixinStoredConfig {
   credentials.set(CREDENTIAL_TOKEN_KEY, creds.botToken.trim());
   return s.tx(() => {
-    const current = readWeixinConfig(s, credentials);
-    const nextAllowed = creds.userId
-      ? normalizeWeixinAllowedUsers([...current.allowedUsers, creds.userId])
-      : current.allowedUsers;
     const prefs = {
       ...s.prefs(),
       [settingKeys.enabled]: "on",
       [settingKeys.botId]: creds.botId,
       [settingKeys.userId]: creds.userId,
       [settingKeys.baseUrl]: creds.baseUrl || WEIXIN_API_BASE,
-      [settingKeys.allowedUsers]: JSON.stringify(nextAllowed),
     };
     s.patch("preferences", { values: prefs });
     return readWeixinConfig(s, credentials);

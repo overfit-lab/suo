@@ -1,8 +1,9 @@
 import {
   extractWeixinIds,
+  fetchTypingTicket,
   ITEM_TYPE_TEXT,
   sendMessageItem,
-  sendTyping,
+  sendTypingStatus,
   WEIXIN_EXPIRED_HINT,
   weixinSendError,
   weixinStaleContext,
@@ -13,7 +14,8 @@ import { chunkWeixinText, type WeixinReplyPayload } from "./messages.ts";
 import { saveWeixinContextTokens, type WeixinRecentTexts } from "./state.ts";
 import type { Store } from "../storage/index.ts";
 
-const TYPING_INTERVAL_MS = 4_000;
+const TYPING_INTERVAL_MS = 10_000;
+const TYPING_MAX_MS = 10 * 60_000;
 
 export interface WeixinOutboundOptions {
   store: Store;
@@ -25,73 +27,145 @@ export interface WeixinOutboundOptions {
   onError: (message: string) => void;
 }
 
+interface TypingSession {
+  stop: (sendCancel: boolean) => void;
+  ticket?: string;
+}
+
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
 export class WeixinOutbound {
   private opts: WeixinOutboundOptions;
   private queues = new Map<string, Promise<void>>();
-  private typing = new Map<string, () => void>();
+  private typing = new Map<string, TypingSession>();
+  private tickets = new Map<string, { token: string; ticket: string }>();
 
   constructor(opts: WeixinOutboundOptions) {
     this.opts = opts;
   }
 
   startTyping(userId: string): void {
-    this.stopTyping(userId);
+    this.stopTyping(userId, false);
     const creds = this.opts.getCredentials();
     const token = this.opts.contextTokens.get(userId);
     if (!creds || !token) return;
 
-    let active = true;
-    const pulse = () => {
-      if (!active) return;
+    const abort = new AbortController();
+    const parentSignal = this.opts.getSignal();
+    const onParentAbort = () => abort.abort();
+    parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+
+    const session: TypingSession = {
+      stop: (sendCancel: boolean) => {
+        if (abort.signal.aborted) return;
+        abort.abort();
+        clearInterval(timer);
+        clearTimeout(autoStop);
+        parentSignal?.removeEventListener("abort", onParentAbort);
+        if (this.typing.get(userId) === session) {
+          this.typing.delete(userId);
+        }
+        if (sendCancel && session.ticket) {
+          const latestCreds = this.opts.getCredentials();
+          if (latestCreds) {
+            void sendTypingStatus(
+              latestCreds,
+              userId,
+              session.ticket,
+              2,
+              this.opts.fetchImpl,
+              this.opts.getSignal(),
+            ).catch(() => {});
+          }
+        }
+      },
+    };
+    this.typing.set(userId, session);
+
+    const pulse = async () => {
+      if (abort.signal.aborted) return;
       const latestCreds = this.opts.getCredentials();
       const latestToken = this.opts.contextTokens.get(userId);
-      if (latestCreds && latestToken) {
-        void sendTyping(
+      if (!latestCreds || !latestToken) return;
+      try {
+        const cached = this.tickets.get(userId);
+        let ticket =
+          cached && cached.token === latestToken ? cached.ticket : undefined;
+        if (!ticket) {
+          ticket = await fetchTypingTicket(
+            latestCreds,
+            userId,
+            latestToken,
+            this.opts.fetchImpl,
+            abort.signal,
+          );
+          if (abort.signal.aborted || !ticket) return;
+          this.tickets.set(userId, { token: latestToken, ticket });
+        }
+        session.ticket = ticket;
+        if (abort.signal.aborted) return;
+        await sendTypingStatus(
           latestCreds,
           userId,
-          latestToken,
+          ticket,
+          1,
           this.opts.fetchImpl,
-          this.opts.getSignal(),
+          abort.signal,
         );
+      } catch {
+        // Typing indicators are best-effort; aborted calls exit quietly.
       }
     };
-    pulse();
-    const timer = setInterval(pulse, TYPING_INTERVAL_MS);
+
+    void pulse();
+    const timer = setInterval(() => void pulse(), TYPING_INTERVAL_MS);
     timer.unref?.();
-    const autoStop = setTimeout(() => stop(), 120_000);
+    const autoStop = setTimeout(() => session.stop(true), TYPING_MAX_MS);
     autoStop.unref?.();
-    const stop = () => {
-      if (!active) return;
-      active = false;
-      clearInterval(timer);
-      clearTimeout(autoStop);
-      if (this.typing.get(userId) === stop) {
-        this.typing.delete(userId);
-      }
-    };
-    this.typing.set(userId, stop);
   }
 
-  stopTyping(userId: string): void {
-    const stop = this.typing.get(userId);
-    if (stop) stop();
+  stopTyping(userId: string, sendCancel = true): void {
+    const session = this.typing.get(userId);
+    if (session) session.stop(sendCancel);
   }
 
   stopAllTyping(): void {
-    for (const stop of this.typing.values()) stop();
+    for (const session of [...this.typing.values()]) session.stop(false);
     this.typing.clear();
   }
 
-  enqueue(payload: WeixinReplyPayload): void {
+  enqueue(
+    payload: WeixinReplyPayload,
+    options: { keepTyping?: boolean } = {},
+  ): void {
     const { userId } = payload;
-    this.stopTyping(userId);
+    let cancelTicket: string | undefined;
+    if (!options.keepTyping) {
+      cancelTicket = this.typing.get(userId)?.ticket;
+      // Abort any in-flight status=1 typing pulse BEFORE sending the reply
+      // so a slow pulse can never land after sendmessage.
+      this.stopTyping(userId, false);
+    }
     const prev = this.queues.get(userId) ?? Promise.resolve();
     const next = prev
       .catch(() => {})
-      .then(() => this.deliver(payload))
+      .then(async () => {
+        await this.deliver(payload);
+        if (!options.keepTyping && cancelTicket && !this.typing.has(userId)) {
+          const creds = this.opts.getCredentials();
+          if (creds) {
+            await sendTypingStatus(
+              creds,
+              userId,
+              cancelTicket,
+              2,
+              this.opts.fetchImpl,
+              this.opts.getSignal(),
+            ).catch(() => {});
+          }
+        }
+      })
       .catch((error) => this.opts.onError(errorText(error)))
       .finally(() => {
         if (this.queues.get(userId) === next) {

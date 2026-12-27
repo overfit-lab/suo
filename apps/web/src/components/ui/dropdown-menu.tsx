@@ -4,7 +4,6 @@ import {
   MenuCheckboxItem,
   MenuContent,
   MenuGroup,
-  MenuGroupLabel,
   MenuItem,
   MenuItemIndicator,
   MenuRadioGroup,
@@ -192,12 +191,12 @@ function DropdownMenuLabel({
   className,
   inset,
   ...props
-}: Omit<React.ComponentProps<typeof MenuGroupLabel>, "className"> & {
-  className?: string;
+}: React.ComponentProps<"div"> & {
   inset?: boolean;
 }) {
   return (
-    <MenuGroupLabel
+    <div
+      role="presentation"
       data-suo-slot="dropdown-menu-label"
       data-inset={inset}
       className={cn(

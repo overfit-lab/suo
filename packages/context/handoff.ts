@@ -4,7 +4,7 @@ import type { TurnContext, HistoryRow } from "./assembly.ts";
 import { journalLimits } from "./timeline.ts";
 import { formatTime } from "./time.ts";
 
-export function messageOrigin(source?: string) {
+export function externalOrigin(source?: string) {
   switch (source) {
     case "automation":
       return "Automation event";
@@ -12,9 +12,17 @@ export function messageOrigin(source?: string) {
       return "Chat handoff";
     case "worker":
       return "Background task";
+    case "qq":
+      return "send via QQ";
+    case "weixin":
+      return "send via WeChat";
     default:
-      return "User";
+      return "";
   }
+}
+
+export function messageOrigin(source?: string) {
+  return externalOrigin(source) || "User";
 }
 
 export function historyText(row: HistoryRow, timezone?: string) {

@@ -8,7 +8,14 @@ import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } fro
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
-import { api, query, flash, type Item, type ShellSnapshot } from "./api/api";
+import {
+  api,
+  botDisplayName,
+  query,
+  flash,
+  type Item,
+  type ShellSnapshot,
+} from "./api/api";
 import { conversationPatchPayload } from "../../../packages/contracts/http.ts";
 import type { ConversationPatch } from "../../../packages/contracts/http.ts";
 import { Chat } from "./chat/Chat";
@@ -222,7 +229,9 @@ function App() {
       <div className="app-status">
         <h1>此聊天已不可用</h1>
         <p>请检查链接或选择其他聊天。</p>
-        <Button onClick={() => go("main")}>返回主对话</Button>
+        <Button onClick={() => go("main")}>
+          返回{botDisplayName(data.preferences)}
+        </Button>
       </div>
     );
   if (!data || !chat || !workspace || !chatMenu)

@@ -4,8 +4,8 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { Home, MessageCircle, Moon, Search, SquarePen, Sun } from "lucide-react";
-import { action } from "../api/api";
+import { MessageCircle, Moon, Search, SquarePen, Sun } from "lucide-react";
+import { action, botDisplayName } from "../api/api";
 import { destinations } from "../api/destinations";
 import {
   Command,
@@ -58,11 +58,11 @@ export function CommandPalette({
               <>
                 <CommandGroup>
                   <CommandItem
-                    value={`主对话 ${mainChat.title} main home`}
+                    value={`${botDisplayName(data.preferences)} 主对话 main home`}
                     onSelect={() => run(() => go("main"))}
                   >
-                    <Home />
-                    <span>{mainChat.title || "主对话"}</span>
+                    <img src="/mark.svg" alt="" width={16} height={16} />
+                    <span>{botDisplayName(data.preferences)}</span>
                     {mainChat.lastSeq > (mainChat.read || 0) && (
                       <i className="command-palette-unread" aria-label="未读" />
                     )}

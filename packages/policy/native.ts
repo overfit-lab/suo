@@ -25,7 +25,11 @@ export function nativePermission(
       if (kind === "execute") {
         if (run.mode === "plan") return false;
         const command =
-          typeof args.command === "string" ? args.command : "";
+          typeof args.command === "string"
+            ? args.command
+            : typeof args.cmd === "string"
+              ? args.cmd
+              : "";
         await work.checkAction(
           run,
           "native_execute",

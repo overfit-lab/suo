@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { resolveArtifactPath } from "../conversations/files.ts";
 import { digest, type Store } from "../storage/index.ts";
 import type {
   QqHost,
@@ -145,7 +145,7 @@ function resolveReplyMedia(s: Store, fileIds: unknown): QqOutgoingMedia[] {
         : "附件";
     media.push({
       fileType: qqMediaFileType(fileName),
-      filePath: join(s.home, "artifacts", file.id),
+      filePath: resolveArtifactPath(s.home, file),
       fileName,
     });
   }

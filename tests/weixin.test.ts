@@ -25,6 +25,10 @@ import {
   WeixinRecentTexts,
 } from "../packages/weixin/state.ts";
 import { WeixinChannel } from "../packages/weixin/channel.ts";
+import { messageOrigin } from "../packages/context/handoff.ts";
+import { contextOrigin } from "../packages/context/sections.ts";
+import { assertLocalPathAccessible, canonical } from "../packages/shared/paths.ts";
+import { join } from "node:path";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(
@@ -224,9 +228,16 @@ test("WeixinChannel completes QR login, saves encrypted token, handles stale con
   assert.equal(st.configured, true);
   assert.equal(st.connected, true);
   assert.equal(st.botId, "bot_abc");
-  assert.deepEqual(st.allowedUsers, ["owner_wx"]);
   assert.deepEqual(sentTokens, ["stale_ctx_tok", ""]);
   assert.equal(loadWeixinContextTokens(core.s).has("owner_wx"), false);
+
+  assert.equal(messageOrigin("qq"), "send via QQ");
+  assert.equal(messageOrigin("weixin"), "send via WeChat");
+  assert.equal(messageOrigin("web"), "User");
+  assert.equal(contextOrigin("qq"), "send via QQ");
+  assert.equal(contextOrigin("weixin"), "send via WeChat");
+  assert.equal(contextOrigin("web"), "");
+  assert.equal(contextOrigin("cli"), "");
 
   const afterLogout = await channel.logout();
   assert.equal(afterLogout.configured, false);
@@ -268,4 +279,145 @@ test("WeixinChannel pauses polling on -14 stale bot token without spinning", asy
   assert.equal(polls, 1);
   assert.equal(channel.status().tokenStale, true);
   assert.equal(channel.status().connected, false);
+});
+
+test("WeixinChannel starts typing immediately, flushes early ack on tool call, and sends cancel typing after final reply", async (t) => {
+  const { core } = fixture(t);
+  saveWeixinCredentials(core.s, core.runtime.credentials, {
+    botToken: "tok_typing",
+    baseUrl: "https://ilinkai.weixin.qq.com",
+    botId: "bot_typing",
+    userId: "owner_wx",
+  });
+
+  const events: string[] = [];
+  let deliveredInbound = false;
+  const mockFetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url.includes("/ilink/bot/getupdates")) {
+      if (!deliveredInbound) {
+        deliveredInbound = true;
+        return jsonResponse({
+          errcode: 0,
+          get_updates_buf: "c1",
+          msgs: [
+            {
+              message_id: "m_typing_1",
+              message_type: MSG_TYPE_USER,
+              from_user_id: "owner_wx",
+              context_token: "ctx_typing_1",
+              item_list: [{ type: ITEM_TYPE_TEXT, text_item: { text: "帮我查一下" } }],
+            },
+          ],
+        });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+        );
+      });
+    }
+    if (url.includes("/ilink/bot/getconfig")) {
+      events.push("getconfig");
+      return jsonResponse({ typing_ticket: "ticket_123" });
+    }
+    if (url.includes("/ilink/bot/sendtyping")) {
+      events.push(`typing:${body.status}`);
+      return jsonResponse({ ret: 0 });
+    }
+    if (url.includes("/ilink/bot/sendmessage")) {
+      const text = body.msg?.item_list?.[0]?.text_item?.text ?? "";
+      events.push(`send:${text}`);
+      return jsonResponse({ ret: 0, errcode: 0 });
+    }
+    return jsonResponse({ ret: 0 });
+  }) as typeof fetch;
+
+  let finishTurn!: () => void;
+  const turnGate = new Promise<void>((resolve) => {
+    finishTurn = resolve;
+  });
+  core.runtime.run = async (req) => {
+    req.delta("我看看");
+    const op = core.s.put("operation", {
+      conversationId: "main",
+      runId: req.runId,
+      title: "search",
+      status: "running",
+    });
+    core.s.emit("operation.created", "main", op.id);
+    await turnGate;
+    req.delta("\n\n查到了，一切正常。");
+    return "我看看\n\n查到了，一切正常。";
+  };
+
+  const channel = new WeixinChannel(core, {
+    fetchImpl: mockFetch,
+    sleep: async () => {},
+    logger: { info: () => {}, error: () => {} },
+  });
+  t.after(() => channel.stop());
+
+  await channel.start();
+  // Wait for initial typing status=1 AND early ack before tool finishes
+  for (
+    let i = 0;
+    i < 50 && !(events.includes("typing:1") && events.includes("send:我看看"));
+    i++
+  ) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.ok(events.includes("getconfig"));
+  assert.ok(events.includes("typing:1"));
+  assert.ok(events.includes("send:我看看"));
+  assert.equal(events.includes("typing:2"), false);
+
+  // Now let the tool & turn complete -> remaining text sent, then typing:2 cancel
+  finishTurn();
+  for (let i = 0; i < 50 && !events.includes("typing:2"); i++) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.ok(events.includes("send:查到了，一切正常。"));
+  assert.equal(
+    events.filter((e) => e.startsWith("send:")).length,
+    2,
+    "early ack should not be duplicated in final reply",
+  );
+  assert.equal(events[events.length - 1], "typing:2");
+});
+
+test("artifacts preserve original filename and extension and are readable by local tools", (t) => {
+  const { core, home } = fixture(t);
+  const saved = core.conversations.file(
+    "main",
+    "screenshot.png",
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    false,
+  );
+  const filePath = core.conversations.path(saved.id);
+  assert.ok(filePath.endsWith("/screenshot.png"));
+  assert.doesNotThrow(() =>
+    assertLocalPathAccessible(
+      home,
+      join(home, "workspace"),
+      filePath,
+      canonical(filePath),
+    ),
+  );
+  // Private assistant DB inside ~/.suo remains protected
+  const dbPath = join(home, "suo.sqlite");
+  assert.throws(
+    () =>
+      assertLocalPathAccessible(
+        home,
+        join(home, "workspace"),
+        dbPath,
+        canonical(dbPath),
+      ),
+    /Private assistant data is not accessible/,
+  );
 });

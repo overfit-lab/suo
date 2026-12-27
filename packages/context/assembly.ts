@@ -115,6 +115,7 @@ export function clock(s: Store, now = Date.now()) {
 }
 
 import type { forkContext } from "./fork.ts";
+import { resolveArtifactPath } from "../conversations/files.ts";
 import type { Memory } from "../memory/index.ts";
 
 export interface ContextConversationHost {
@@ -177,6 +178,7 @@ export function context(
     return {
       id,
       title: file.title,
+      path: resolveArtifactPath(this.s.home, file),
       text:
         file.size <= contextLimits.attachmentPreviewBytes &&
         /\.(md|csv|txt|json|ya?ml|toml|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|sh|sql|xml|html|css|log)$/i.test(

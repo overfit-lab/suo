@@ -156,8 +156,11 @@ export function assertLocalPathAccessible(
   real: string,
   options?: { fullAccess?: boolean },
 ) {
+  const artifacts = canonical(join(home, "artifacts"));
   ensure(
-    !containsPath(canonical(home), real) || containsPath(canonical(root), real),
+    !containsPath(canonical(home), real) ||
+      containsPath(canonical(root), real) ||
+      containsPath(artifacts, real),
     `Private assistant data is not accessible: ${target}`,
     403,
   );

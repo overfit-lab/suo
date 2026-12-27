@@ -8,7 +8,15 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
-import { action, api, flash, refresh, type Item } from "../api/api";
+import {
+  action,
+  api,
+  botDisplayName,
+  chatDisplayTitle,
+  flash,
+  refresh,
+  type Item,
+} from "../api/api";
 import { keysForDomains } from "../api/queryKeys";
 import { Button } from "../components/ui/button";
 import {
@@ -31,8 +39,12 @@ export function NeedsYouPopover({ work }: { work: Workspace }) {
 
   if (total === 0) return null;
 
-  const chatTitle = (conversationId: string) =>
-    data.conversations.find((c) => c.id === conversationId)?.title ?? "主对话";
+  const chatTitle = (conversationId: string) => {
+    const found = data.conversations.find((c) => c.id === conversationId);
+    return found
+      ? chatDisplayTitle(found, data.preferences)
+      : botDisplayName(data.preferences);
+  };
 
   async function resolveApproval(row: Item, allow: boolean) {
     setBusyId(row.id);

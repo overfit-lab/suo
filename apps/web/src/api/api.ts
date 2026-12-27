@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { assistantName } from "../../../../packages/contracts/profile.ts";
 import { toast } from "sonner";
 import type {
   AutomationSnapshot,
@@ -140,6 +141,12 @@ export function action<T = unknown>(
 }
 
 export const download = (id: string) => `/api/v1/artifacts/${id}/versions/1`;
+export const botDisplayName = (prefs?: Record<string, string>) =>
+  prefs?.persona?.trim() || assistantName;
+export const chatDisplayTitle = (
+  row: { id: string; title?: string },
+  prefs?: Record<string, string>,
+) => (row.id === "main" ? botDisplayName(prefs) : row.title || "未命名聊天");
 export const timestamp = (time: number, zone?: string) =>
   new Date(time).toLocaleString("zh-CN", {
     timeZone: zone,

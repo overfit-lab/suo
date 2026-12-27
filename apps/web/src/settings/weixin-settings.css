@@ -1,3 +1,51 @@
+.channel-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--side);
+}
+
+.channel-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.channel-tab:hover {
+  color: var(--ink);
+}
+
+.channel-tab[aria-selected="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--card-shadow);
+}
+
+.channel-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--control-line);
+  flex: none;
+}
+
+.channel-tab-dot[data-online="true"] {
+  background: var(--signal);
+}
+
 .weixin-actions {
   display: inline-flex;
   align-items: center;
@@ -47,51 +95,4 @@
   font-size: 13px;
   color: var(--muted);
   text-align: center;
-}
-
-.weixin-user-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-
-.weixin-user-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--side);
-  font-size: 13px;
-}
-
-.weixin-user-row svg {
-  width: 15px;
-  height: 15px;
-  color: var(--muted);
-  flex: none;
-}
-
-.weixin-user-id {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-}
-
-.weixin-muted {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.weixin-dialog-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 14px 0;
 }

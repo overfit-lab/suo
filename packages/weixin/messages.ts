@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { resolveArtifactPath } from "../conversations/files.ts";
 import { digest, type Store } from "../storage/index.ts";
 import type { WeixinCredentialsStore } from "./state.ts";
 import { WeixinRecentTexts } from "./state.ts";
@@ -335,7 +335,7 @@ export function resolveWeixinEventReply(
         continue;
       }
       files.push({
-        filePath: join(s.home, "artifacts", row.id),
+        filePath: resolveArtifactPath(s.home, row),
         fileName:
           typeof row.title === "string" && row.title.trim()
             ? row.title.trim()

@@ -1,5 +1,6 @@
 import { contextLimits } from "./limits.ts";
 import { formatCurrentTime } from "./time.ts";
+import { externalOrigin } from "./handoff.ts";
 import { bytesPerToken, textTokens } from "./tokens.ts";
 import type { TurnContext } from "./assembly.ts";
 
@@ -81,16 +82,7 @@ export function instructionLimit(window = Infinity) {
 }
 
 export function contextOrigin(source?: string) {
-  switch (source) {
-    case "automation":
-      return "Automation event";
-    case "delegate":
-      return "Chat handoff";
-    case "worker":
-      return "Background task";
-    default:
-      return "User";
-  }
+  return externalOrigin(source);
 }
 
 export const sectionTitles: Record<ContextSectionId, string> = {
@@ -341,23 +333,24 @@ export function contextSections(
   add("instructions", context.instructions);
   add("quote", context.quote);
   add("files", context.files);
-  if (input !== "")
+  if (input !== "") {
+    const origin = contextOrigin(context.source);
+    const title = origin ? `Current request · ${origin}` : "Current request";
+    const text = sectionBody(title, input);
     sections.push({
       id: "input",
-      title: `Current request · ${contextOrigin(context.source)}`,
+      title,
       value: input,
-      text: sectionBody(`Current request · ${contextOrigin(context.source)}`, input),
+      text,
       rendered: true,
       tokens: 0,
-      bytes:
-        Buffer.byteLength(
-          sectionBody(`Current request · ${contextOrigin(context.source)}`, input),
-        ) + sectionSeparatorBytes,
+      bytes: Buffer.byteLength(text) + sectionSeparatorBytes,
       budget: null,
       limit: Infinity,
       weight: 1,
       required: true,
     });
+  }
 
   const rendered = sections.filter((section) => section.rendered);
   const required = rendered.filter((section) => section.required);
