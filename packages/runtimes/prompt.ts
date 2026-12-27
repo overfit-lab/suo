@@ -111,7 +111,7 @@ export function systemPrompt(
     );
   if (interactive && has("react"))
     lines.push(
-      `You may occasionally use ${name("react")} with a single emoji when a quick reaction fits naturally (such as 👀 while checking something, or 👍 / 😄 in casual chat).`,
+      `Emoji reactions\nUse ${name("react")} with a single emoji to react to the user's message like a real person — when something is funny, surprising, touching, or worth acknowledging. When you take on a request or start looking something up, react with 👌 or 👀 so the user immediately sees you're on it. Use it selectively when it genuinely fits.`,
     );
   if (has("history_search"))
     lines.push(
