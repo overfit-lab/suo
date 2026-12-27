@@ -1,21 +1,30 @@
 import { defaultProjectId } from "../../../../packages/contracts/project";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArrowUpRight,
+  CalendarDays,
   ChevronDown,
+  CircleCheckBig,
   Ellipsis,
+  FileStack,
   FolderOpen,
   GitBranch,
   Layers,
   MessageCircle,
   MessagesSquare,
+  Moon,
+  NotebookPen,
   PanelLeftClose,
   Pencil,
   Pin,
   Search,
+  Settings2,
+  Sparkles,
   SquarePen,
+  Sun,
   Trash2,
+  Workflow,
   X,
 } from "lucide-react";
 import {
@@ -25,20 +34,28 @@ import {
   MenuItem as SdkMenuItem,
   MenuTrigger,
 } from "@ui-sdk/react/menu";
-import { destinations, viewTitle } from "../api/destinations";
+import { destinations, viewTitle, type ViewId } from "../api/destinations";
 import { RadioMenu, IconButton, type MenuItem } from "../components/Actions";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { api, refresh, type Item } from "../api/api";
+import { action, api, refresh, type Item } from "../api/api";
 import { keysForDomains } from "../api/queryKeys";
 import { askValue, confirmChoice } from "../components/Decision";
 import type { Workspace } from "../main";
 import { buildChatTree } from "../chat/chatList";
 import { getCollapsedChats, removeDraft, setCollapsedChats } from "../api/storage";
 
-export function navigation(work: Workspace, toggle: () => void) {
-  const { chat, show, go, edit, create } = work;
-  const pageMenu = destinations
+const sidebarModules: { id: ViewId; icon: typeof CircleCheckBig }[] = [
+  { id: "tasks", icon: CircleCheckBig },
+  { id: "calendar", icon: CalendarDays },
+  { id: "memory", icon: NotebookPen },
+  { id: "tree", icon: Workflow },
+  { id: "skills", icon: Sparkles },
+  { id: "files", icon: FileStack },
+];
+
+export function buildPageMenu(show: Workspace["show"]): MenuItem[] {
+  return destinations
     .filter((page) => page.group !== "internal")
     .map(({ title, icon: Icon, group, id }) => ({
       group,
@@ -46,7 +63,11 @@ export function navigation(work: Workspace, toggle: () => void) {
       icon: <Icon />,
       onClick: () => show(id),
     }));
-  function menu(row: Item) {
+}
+
+export function buildChatMenu(work: Workspace) {
+  const { chat, go, edit, create } = work;
+  return function menu(row: Item) {
     const items: MenuItem[] = [
       {
         label: "重命名",
@@ -113,10 +134,7 @@ export function navigation(work: Workspace, toggle: () => void) {
         },
       );
     return items;
-  }
-
-  const sidebar = <WorkspaceNav {...{ work, toggle, menu }} />;
-  return { sidebar, pageMenu, menu };
+  };
 }
 
 function ChatTypeIcon({ row, sub }: { row: Item; sub: boolean }) {
@@ -241,7 +259,7 @@ function NavRow({
   );
 }
 
-function WorkspaceNav({
+export const WorkspaceNav = memo(function WorkspaceNav({
   work,
   toggle,
   menu,
@@ -250,7 +268,8 @@ function WorkspaceNav({
   toggle: () => void;
   menu: (row: Item) => MenuItem[];
 }) {
-  const { data, chat, go, show, create } = work;
+  const { data, chat, panel, theme, go, show, create } = work;
+  const isDark = theme === "dark";
   const [term, setTerm] = useState("");
   const [projectId, filterProject] = useState("");
   const [collapsed, setCollapsed] =
@@ -264,6 +283,12 @@ function WorkspaceNav({
     query,
     collapsed,
   });
+  const mainRow = !query
+    ? data.conversations.find((row) => row.id === "main" && !row.archived)
+    : undefined;
+  const recentRoots = mainRow
+    ? roots.filter((row) => row.id !== mainRow.id)
+    : roots;
 
   const activeHighlight =
     highlightIndex >= 0 && highlightIndex < flat.length
@@ -300,7 +325,7 @@ function WorkspaceNav({
         <NavRow
           row={row}
           sub={sub}
-          active={row.id === chat.id}
+          active={!panel && row.id === chat.id}
           highlighted={activeHighlight === row.id}
           projectTitle={projectTitle}
           items={menu(row)}
@@ -347,6 +372,30 @@ function WorkspaceNav({
         <SquarePen />
         新建聊天
       </Button>
+      {mainRow && (
+        <div className="sidebar-main-chat" data-suo-slot="sidebar-main-chat">
+          {entry(mainRow)}
+        </div>
+      )}
+      <nav className="sidebar-modules" aria-label="功能模块">
+        {sidebarModules.map(({ id, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className="sidebar-module"
+            aria-current={panel === id ? "page" : undefined}
+            onClick={() => void show(id)}
+          >
+            <Icon aria-hidden="true" />
+            <span>{viewTitle(id)}</span>
+            {id === "tasks" && data.activeTaskCount > 0 && (
+              <span className="sidebar-module-badge">
+                {data.activeTaskCount}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
       <div className="chat-filter">
         <Search />
         <Input
@@ -422,8 +471,13 @@ function WorkspaceNav({
         </RadioMenu>
       </div>
       <div className="chatlist">
-        {roots.map((row) => entry(row))}
-        {query && !roots.length && <p className="chat-empty">没有匹配的聊天</p>}
+        {recentRoots.map((row) => entry(row))}
+        {query && !recentRoots.length && (
+          <p className="chat-empty">没有匹配的聊天</p>
+        )}
+        {!query && !recentRoots.length && (
+          <p className="chat-empty">暂无其他聊天</p>
+        )}
         {query && (
           <Button
             className="search-history"
@@ -441,14 +495,37 @@ function WorkspaceNav({
           </Button>
         )}
       </div>
-      <Button
-        className="archive-link"
-        variant="ghost"
-        onClick={() => show("archive")}
-      >
-        <Archive />
-        {viewTitle("archive")}
-      </Button>
+      <footer className="sidebar-footer">
+        <Button
+          className="archive-link"
+          variant="ghost"
+          size="sm"
+          aria-current={panel === "archive" ? "page" : undefined}
+          onClick={() => show("archive")}
+        >
+          <Archive />
+          {viewTitle("archive")}
+        </Button>
+        <div className="sidebar-footer-actions">
+          <IconButton
+            label={isDark ? "切换到浅色外观" : "切换到深色外观"}
+            onClick={() =>
+              void action(chat.id, "config", {
+                values: { theme: isDark ? "light" : "dark" },
+              })
+            }
+          >
+            {isDark ? <Sun /> : <Moon />}
+          </IconButton>
+          <IconButton
+            label="打开设置"
+            aria-current={panel === "settings" ? "page" : undefined}
+            onClick={() => show("settings")}
+          >
+            <Settings2 />
+          </IconButton>
+        </div>
+      </footer>
     </aside>
   );
-}
+});

@@ -46,10 +46,11 @@
 }
 .inbox-detail-body {
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: 0;
+  box-shadow: var(--card-shadow);
   border-radius: 16px;
   padding: 20px 24px;
-  font-size: 15px;
+  font-size: var(--text-md);
   line-height: 1.75;
 }
 .inbox-detail-body .markdown > :first-child {
@@ -90,13 +91,13 @@
   font-weight: 600;
 }
 .page-content > h1 {
-  font-size: 26px;
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.025em;
   margin-bottom: 22px;
 }
 .page-content h2 {
-  font-size: 17px;
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 .page-single > section {
@@ -107,7 +108,7 @@
   background: var(--paper);
   border: 0;
   border-radius: 16px;
-  box-shadow: var(--surface-ring), var(--surface-depth);
+  box-shadow: var(--card-shadow);
   padding: 16px 20px;
   margin-bottom: 12px;
 }
@@ -242,7 +243,7 @@
   background: var(--paper);
   border: 0;
   border-radius: 18px;
-  box-shadow: var(--surface-ring), var(--surface-depth);
+  box-shadow: var(--card-shadow);
 }
 .page-split .page-list {
   grid-column: 1;
@@ -265,7 +266,8 @@
   margin: 0 0 18px;
   padding: 16px;
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: 0;
+  box-shadow: var(--card-shadow);
   border-radius: 14px;
 }
 .calendar-layout .page-list {

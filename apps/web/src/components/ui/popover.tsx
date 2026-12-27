@@ -1,19 +1,38 @@
-"use client";
-
 import * as React from "react";
+import {
+  Popover as SdkPopover,
+  PopoverContent as SdkPopoverContent,
+  PopoverDescription as SdkPopoverDescription,
+  PopoverTitle as SdkPopoverTitle,
+  PopoverTrigger as SdkPopoverTrigger,
+} from "@ui-sdk/react/popover";
 import { cn } from "@/lib/utils";
-import { Popover as PopoverPrimitive } from "radix-ui";
 
-function Popover({
-  ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-suo-slot="popover" {...props} />;
+function Popover({ ...props }: React.ComponentProps<typeof SdkPopover>) {
+  return <SdkPopover {...props} />;
 }
 
 function PopoverTrigger({
+  asChild = false,
+  children,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-suo-slot="popover-trigger" {...props} />;
+}: Omit<React.ComponentProps<typeof SdkPopoverTrigger>, "render"> & {
+  asChild?: boolean;
+}) {
+  if (asChild && React.isValidElement(children)) {
+    return (
+      <SdkPopoverTrigger
+        data-suo-slot="popover-trigger"
+        render={children}
+        {...props}
+      />
+    );
+  }
+  return (
+    <SdkPopoverTrigger data-suo-slot="popover-trigger" {...props}>
+      {children}
+    </SdkPopoverTrigger>
+  );
 }
 
 function PopoverContent({
@@ -21,27 +40,21 @@ function PopoverContent({
   align = "center",
   sideOffset = 4,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: Omit<React.ComponentProps<typeof SdkPopoverContent>, "className"> & {
+  className?: string;
+}) {
   return (
-    <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content
-        data-suo-slot="popover-content"
-        align={align}
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          className,
-        )}
-        {...props}
-      />
-    </PopoverPrimitive.Portal>
+    <SdkPopoverContent
+      data-suo-slot="popover-content"
+      align={align}
+      sideOffset={sideOffset}
+      className={cn(
+        "z-50 w-72 origin-(--transform-origin) rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden transition-[opacity,transform] duration-150 data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0 motion-reduce:transition-none",
+        className,
+      )}
+      {...props}
+    />
   );
-}
-
-function PopoverAnchor({
-  ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
-  return <PopoverPrimitive.Anchor data-suo-slot="popover-anchor" {...props} />;
 }
 
 function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
@@ -54,9 +67,14 @@ function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
+function PopoverTitle({
+  className,
+  ...props
+}: Omit<React.ComponentProps<typeof SdkPopoverTitle>, "className"> & {
+  className?: string;
+}) {
   return (
-    <div
+    <SdkPopoverTitle
       data-suo-slot="popover-title"
       className={cn("font-medium", className)}
       {...props}
@@ -67,9 +85,11 @@ function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
 function PopoverDescription({
   className,
   ...props
-}: React.ComponentProps<"p">) {
+}: Omit<React.ComponentProps<typeof SdkPopoverDescription>, "className"> & {
+  className?: string;
+}) {
   return (
-    <p
+    <SdkPopoverDescription
       data-suo-slot="popover-description"
       className={cn("text-muted-foreground", className)}
       {...props}
@@ -81,7 +101,6 @@ export {
   Popover,
   PopoverTrigger,
   PopoverContent,
-  PopoverAnchor,
   PopoverHeader,
   PopoverTitle,
   PopoverDescription,

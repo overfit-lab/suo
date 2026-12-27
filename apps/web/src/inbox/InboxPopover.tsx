@@ -83,14 +83,17 @@ export function InboxPopover({
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <IconButton
-          label="打开收件箱"
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="打开收件箱"
+          title="打开收件箱"
           className="capsule-nav"
           aria-expanded={open}
         >
           <Tray />
           {!!badgeCount && <span className="capsule-dot" aria-hidden="true" />}
-        </IconButton>
+        </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"

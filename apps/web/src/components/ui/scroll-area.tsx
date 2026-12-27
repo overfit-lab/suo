@@ -1,8 +1,12 @@
-"use client";
-
 import * as React from "react";
+import {
+  ScrollArea as SdkScrollArea,
+  ScrollAreaContent,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from "@ui-sdk/react/scroll-area";
 import { cn } from "@/lib/utils";
-import { ScrollArea as ScrollAreaPrimitive } from "radix-ui";
 
 function ScrollArea({
   className,
@@ -10,31 +14,35 @@ function ScrollArea({
   viewportProps,
   horizontal = false,
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
-  viewportProps?: React.ComponentProps<typeof ScrollAreaPrimitive.Viewport>;
+}: Omit<React.ComponentProps<typeof SdkScrollArea>, "className"> & {
+  className?: string;
+  viewportProps?: Omit<
+    React.ComponentProps<typeof ScrollAreaViewport>,
+    "className"
+  > & { className?: string };
   horizontal?: boolean;
 }) {
+  const { className: viewportClassName, ...restViewport } = viewportProps ?? {};
   return (
-    <ScrollAreaPrimitive.Root
+    <SdkScrollArea
       type="auto"
       data-suo-slot="scroll-area"
-      className={cn("relative", className)}
+      className={cn("relative border-0 rounded-none", className)}
       {...props}
     >
-      <ScrollAreaPrimitive.Viewport
-        {...viewportProps}
+      <ScrollAreaViewport
+        {...restViewport}
         data-suo-slot="scroll-area-viewport"
         className={cn(
-          "size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1",
-          viewportProps?.className,
+          "size-full rounded-[inherit] outline-none",
+          viewportClassName,
         )}
       >
-        {children}
-      </ScrollAreaPrimitive.Viewport>
+        <ScrollAreaContent className="p-0">{children}</ScrollAreaContent>
+      </ScrollAreaViewport>
       <ScrollBar />
       {horizontal && <ScrollBar orientation="horizontal" />}
-      <ScrollAreaPrimitive.Corner />
-    </ScrollAreaPrimitive.Root>
+    </SdkScrollArea>
   );
 }
 
@@ -42,26 +50,21 @@ function ScrollBar({
   className,
   orientation = "vertical",
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.ScrollAreaScrollbar>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaScrollbar>, "className"> & {
+  className?: string;
+}) {
   return (
-    <ScrollAreaPrimitive.ScrollAreaScrollbar
+    <ScrollAreaScrollbar
       data-suo-slot="scroll-area-scrollbar"
       orientation={orientation}
-      className={cn(
-        "flex touch-none p-px transition-colors select-none",
-        orientation === "vertical" &&
-          "h-full w-2.5 border-l border-l-transparent",
-        orientation === "horizontal" &&
-          "h-2.5 flex-col border-t border-t-transparent",
-        className,
-      )}
+      className={cn("select-none", className)}
       {...props}
     >
-      <ScrollAreaPrimitive.ScrollAreaThumb
+      <ScrollAreaThumb
         data-suo-slot="scroll-area-thumb"
-        className="relative flex-1 rounded-full bg-border"
+        className="rounded-full"
       />
-    </ScrollAreaPrimitive.ScrollAreaScrollbar>
+    </ScrollAreaScrollbar>
   );
 }
 

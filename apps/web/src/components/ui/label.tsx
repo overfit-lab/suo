@@ -1,15 +1,15 @@
-"use client";
-
-import * as React from "react";
+import type { ComponentProps } from "react";
+import { Label as SdkLabel } from "@ui-sdk/react/label";
 import { cn } from "@/lib/utils";
-import { Label as LabelPrimitive } from "radix-ui";
 
 function Label({
   className,
   ...props
-}: React.ComponentProps<typeof LabelPrimitive.Root>) {
+}: Omit<ComponentProps<typeof SdkLabel>, "className"> & {
+  className?: string;
+}) {
   return (
-    <LabelPrimitive.Root
+    <SdkLabel
       data-suo-slot="label"
       className={cn(
         "flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50",

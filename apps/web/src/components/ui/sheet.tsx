@@ -1,46 +1,47 @@
-"use client";
-
 import * as React from "react";
-import { cn } from "@/lib/utils";
+import {
+  Dialog as SdkDialog,
+  DialogBackdrop,
+  DialogClose as SdkDialogClose,
+  DialogContent as SdkDialogContent,
+  DialogDescription as SdkDialogDescription,
+  DialogTitle as SdkDialogTitle,
+  DialogTrigger as SdkDialogTrigger,
+} from "@ui-sdk/react/dialog";
 import { XIcon } from "lucide-react";
-import { Dialog as SheetPrimitive } from "radix-ui";
+import { cn } from "@/lib/utils";
 
-function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  return <SheetPrimitive.Root data-suo-slot="sheet" {...props} />;
+function Sheet({ ...props }: React.ComponentProps<typeof SdkDialog>) {
+  return <SdkDialog {...props} />;
 }
 
 function SheetTrigger({
+  asChild = false,
+  children,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Trigger>) {
-  return <SheetPrimitive.Trigger data-suo-slot="sheet-trigger" {...props} />;
+}: Omit<React.ComponentProps<typeof SdkDialogTrigger>, "render"> & {
+  asChild?: boolean;
+}) {
+  if (asChild && React.isValidElement(children)) {
+    return (
+      <SdkDialogTrigger
+        data-suo-slot="sheet-trigger"
+        render={children}
+        {...props}
+      />
+    );
+  }
+  return (
+    <SdkDialogTrigger data-suo-slot="sheet-trigger" {...props}>
+      {children}
+    </SdkDialogTrigger>
+  );
 }
 
 function SheetClose({
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Close>) {
-  return <SheetPrimitive.Close data-suo-slot="sheet-close" {...props} />;
-}
-
-function SheetPortal({
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-suo-slot="sheet-portal" {...props} />;
-}
-
-function SheetOverlay({
-  className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
-  return (
-    <SheetPrimitive.Overlay
-      data-suo-slot="sheet-overlay"
-      className={cn(
-        "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
-        className,
-      )}
-      {...props}
-    />
-  );
+}: React.ComponentProps<typeof SdkDialogClose>) {
+  return <SdkDialogClose data-suo-slot="sheet-close" {...props} />;
 }
 
 function SheetContent({
@@ -49,38 +50,46 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content> & {
+}: Omit<
+  React.ComponentProps<typeof SdkDialogContent>,
+  "className" | "children"
+> & {
+  className?: string;
+  children?: React.ReactNode;
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
 }) {
   return (
-    <SheetPortal>
-      <SheetOverlay />
-      <SheetPrimitive.Content
+    <>
+      <DialogBackdrop
+        data-suo-slot="sheet-overlay"
+        className="fixed inset-0 z-50 bg-black/50 transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0"
+      />
+      <SdkDialogContent
         data-suo-slot="sheet-content"
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500",
+          "fixed z-50 m-0 flex max-h-none flex-col gap-4 rounded-none border-0 bg-background p-0 shadow-lg transition-[transform,opacity] duration-200 ease-out",
           side === "right" &&
-            "inset-y-0 right-0 h-full w-3/4 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-sm",
+            "inset-y-0 right-0 left-auto h-dvh w-3/4 border-l sm:max-w-sm data-starting-style:translate-x-full data-ending-style:translate-x-full",
           side === "left" &&
-            "inset-y-0 left-0 h-full w-3/4 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-sm",
+            "inset-y-0 left-0 right-auto h-dvh w-3/4 border-r sm:max-w-sm data-starting-style:-translate-x-full data-ending-style:-translate-x-full",
           side === "top" &&
-            "inset-x-0 top-0 h-auto border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
+            "inset-x-0 top-0 bottom-auto h-auto w-full border-b data-starting-style:-translate-y-full data-ending-style:-translate-y-full",
           side === "bottom" &&
-            "inset-x-0 bottom-0 h-auto border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+            "inset-x-0 bottom-0 top-auto h-auto w-full border-t data-starting-style:translate-y-full data-ending-style:translate-y-full",
           className,
         )}
         {...props}
       >
         {children}
         {showCloseButton && (
-          <SheetPrimitive.Close className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
+          <SdkDialogClose className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
             <XIcon className="size-4" />
             <span className="sr-only">关闭</span>
-          </SheetPrimitive.Close>
+          </SdkDialogClose>
         )}
-      </SheetPrimitive.Content>
-    </SheetPortal>
+      </SdkDialogContent>
+    </>
   );
 }
 
@@ -107,9 +116,11 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
 function SheetTitle({
   className,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Title>) {
+}: Omit<React.ComponentProps<typeof SdkDialogTitle>, "className"> & {
+  className?: string;
+}) {
   return (
-    <SheetPrimitive.Title
+    <SdkDialogTitle
       data-suo-slot="sheet-title"
       className={cn("font-semibold text-foreground", className)}
       {...props}
@@ -120,9 +131,11 @@ function SheetTitle({
 function SheetDescription({
   className,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Description>) {
+}: Omit<React.ComponentProps<typeof SdkDialogDescription>, "className"> & {
+  className?: string;
+}) {
   return (
-    <SheetPrimitive.Description
+    <SdkDialogDescription
       data-suo-slot="sheet-description"
       className={cn("text-sm text-muted-foreground", className)}
       {...props}

@@ -1,56 +1,66 @@
-"use client";
-
 import * as React from "react";
+import {
+  Tooltip as SdkTooltip,
+  TooltipArrow,
+  TooltipContent as SdkTooltipContent,
+  TooltipTrigger as SdkTooltipTrigger,
+} from "@ui-sdk/react/tooltip";
 import { cn } from "@/lib/utils";
-import { Tooltip as TooltipPrimitive } from "radix-ui";
 
-function TooltipProvider({
-  delayDuration = 0,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
-  return (
-    <TooltipPrimitive.Provider
-      data-suo-slot="tooltip-provider"
-      delayDuration={delayDuration}
-      {...props}
-    />
-  );
-}
-
-function Tooltip({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  return <TooltipPrimitive.Root data-suo-slot="tooltip" {...props} />;
+function Tooltip({ ...props }: React.ComponentProps<typeof SdkTooltip>) {
+  return <SdkTooltip {...props} />;
 }
 
 function TooltipTrigger({
+  asChild = false,
+  children,
   ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-suo-slot="tooltip-trigger" {...props} />;
+}: Omit<React.ComponentProps<typeof SdkTooltipTrigger>, "render" | "children"> & {
+  asChild?: boolean;
+  children?: React.ReactNode;
+}) {
+  if (asChild && React.isValidElement(children)) {
+    return (
+      <SdkTooltipTrigger
+        data-suo-slot="tooltip-trigger"
+        render={children}
+        {...props}
+      />
+    );
+  }
+  return (
+    <SdkTooltipTrigger data-suo-slot="tooltip-trigger" {...props}>
+      {children}
+    </SdkTooltipTrigger>
+  );
 }
 
 function TooltipContent({
   className,
-  sideOffset = 0,
+  sideOffset = 6,
   children,
   ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+}: Omit<
+  React.ComponentProps<typeof SdkTooltipContent>,
+  "className" | "children"
+> & {
+  className?: string;
+  children?: React.ReactNode;
+}) {
   return (
-    <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Content
-        data-suo-slot="tooltip-content"
-        sideOffset={sideOffset}
-        className={cn(
-          "z-50 w-fit origin-(--radix-tooltip-content-transform-origin) animate-in rounded-md bg-foreground px-3 py-1.5 text-xs text-balance text-background fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
-          className,
-        )}
-        {...props}
-      >
-        {children}
-        <TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground" />
-      </TooltipPrimitive.Content>
-    </TooltipPrimitive.Portal>
+    <SdkTooltipContent
+      data-suo-slot="tooltip-content"
+      sideOffset={sideOffset}
+      className={cn(
+        "z-50 w-fit rounded-md bg-foreground px-2.5 py-1.5 text-xs text-balance text-background shadow-sm transition-[opacity,transform] duration-150 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 motion-reduce:transition-none",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <TooltipArrow className="fill-foreground" />
+    </SdkTooltipContent>
   );
 }
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };
+export { Tooltip, TooltipTrigger, TooltipContent };

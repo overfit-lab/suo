@@ -57,11 +57,24 @@
     0 1px 3px rgb(15 23 42 / 0.08);
   --surface-ring: inset 0 0 0 1px hsl(40 8% 90.5% / 0.85);
   --surface-depth: 0 4px 18px -8px hsl(240 10% 16% / 0.12);
+  --card-shadow: var(--surface-ring), var(--surface-depth);
   --shadow:
     var(--surface-ring),
     0 10px 30px -8px rgb(15 23 42 / 0.14),
     0 2px 6px -1px rgb(15 23 42 / 0.06);
   --glass: rgb(255 255 255 / 0.72);
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15.5px;
+  --text-lg: 17px;
+  --text-title: 24px;
+  --text-display: 30px;
+  --z-base: 1;
+  --z-sticky: 2;
+  --z-floating: 6;
+  --z-overlay: 40;
+  --z-modal: 50;
   --ui-background: var(--paper);
   --ui-foreground: var(--ink);
   --ui-primary: var(--brand);
@@ -129,14 +142,7 @@ body,
   min-width: 0;
   min-height: 0;
 }
-/* Radix uses an intrinsic-width table to measure horizontal overflow.
-   Column layouts should wrap their contents to the viewport instead. */
-.page-scroll > div,
-.log > div {
-  display: block !important;
-  width: 100%;
-  min-width: 0 !important;
-}
+/* Keep scroll viewport content constrained to container width. */
 .page-scroll,
 .log,
 .sidebar,
@@ -144,7 +150,7 @@ body,
 .modal-body,
 .menu,
 [data-suo-slot="command-list"],
-[data-radix-select-viewport] {
+[data-suo-slot="select-content"] {
   overscroll-behavior: contain;
   scroll-padding-block: 14px;
 }
@@ -202,11 +208,11 @@ time,
   color: var(--muted);
 }
 small {
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 h1 {
   font-weight: 600;
-  font-size: 30px;
+  font-size: var(--text-display);
 }
 .shell,
 .app-status {
@@ -238,7 +244,6 @@ main {
 .row,
 .actions,
 .tabs,
-header,
 .line,
 .message-actions {
   display: flex;

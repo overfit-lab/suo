@@ -25,11 +25,7 @@ import { Button } from "../components/ui/button";
 import { ComposerOptions } from "./ComposerOptions";
 import { ContextMeter } from "./ContextMeter";
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "../components/ui/popover";
+import { Popover, PopoverContent } from "../components/ui/popover";
 import { Textarea } from "../components/ui/textarea";
 import {
   Command,
@@ -248,20 +244,26 @@ export function ChatComposer({
       <div className="composer">
         <Popover
           open={suggestions.length > 0}
-          onOpenChange={(open) => {
+          onOpenChange={(open, details) => {
+            if (
+              !open &&
+              details.reason === "outside-press" &&
+              details.event?.target === textarea.current
+            ) {
+              details.cancel();
+              return;
+            }
             if (!open) suggest(false);
           }}
         >
           <PopoverContent
             className="commands"
+            anchor={textarea.current}
+            initialFocus="none"
+            finalFocus="none"
             side="top"
             align="start"
             collisionPadding={10}
-            onOpenAutoFocus={(event) => event.preventDefault()}
-            onCloseAutoFocus={(event) => event.preventDefault()}
-            onInteractOutside={(event) => {
-              if (event.target === textarea.current) event.preventDefault();
-            }}
           >
             <Command
               className="h-auto"
@@ -316,53 +318,49 @@ export function ChatComposer({
               ))}
             </div>
           )}
-          <PopoverAnchor asChild>
-            <Textarea
-              ref={textarea}
-              aria-label="消息"
-              placeholder={`给${name}发消息，输入 / 查看快捷操作`}
-              readOnly={busy}
-              rows={1}
-              value={text}
-              onValueChange={change}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229)
-                  return;
-                if (event.key === "Escape") suggest(false);
-                if (
-                  suggestions.length &&
-                  !event.shiftKey &&
-                  (event.key === "ArrowDown" || event.key === "ArrowUp")
-                ) {
-                  event.preventDefault();
-                  const current = Math.max(
-                    0,
-                    suggestions.findIndex((item) => item.command === highlight),
-                  );
-                  const delta = event.key === "ArrowDown" ? 1 : -1;
-                  highlightCommand(
-                    suggestions[
-                      (current + delta + suggestions.length) %
-                        suggestions.length
-                    ].command,
-                  );
+          <Textarea
+            ref={textarea}
+            aria-label="消息"
+            placeholder={`给${name}发消息，输入 / 查看快捷操作`}
+            readOnly={busy}
+            rows={1}
+            value={text}
+            onValueChange={change}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229)
+                return;
+              if (event.key === "Escape") suggest(false);
+              if (
+                suggestions.length &&
+                !event.shiftKey &&
+                (event.key === "ArrowDown" || event.key === "ArrowUp")
+              ) {
+                event.preventDefault();
+                const current = Math.max(
+                  0,
+                  suggestions.findIndex((item) => item.command === highlight),
+                );
+                const delta = event.key === "ArrowDown" ? 1 : -1;
+                highlightCommand(
+                  suggestions[
+                    (current + delta + suggestions.length) % suggestions.length
+                  ].command,
+                );
+                return;
+              }
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                if (suggestions.length) {
+                  const item =
+                    suggestions.find((entry) => entry.command === highlight) ||
+                    suggestions[0];
+                  chooseSuggestion(item);
                   return;
                 }
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  if (suggestions.length) {
-                    const item =
-                      suggestions.find(
-                        (entry) => entry.command === highlight,
-                      ) || suggestions[0];
-                    chooseSuggestion(item);
-                    return;
-                  }
-                  void send();
-                }
-              }}
-            />
-          </PopoverAnchor>
+                void send();
+              }
+            }}
+          />
         </Popover>
         <div className="toolbar">
           <input

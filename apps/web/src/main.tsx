@@ -4,10 +4,9 @@ import { useEvents } from "./api/useEvents";
 import { useShell } from "./api/queries";
 import { Sheet, SheetContent, SheetTitle } from "./components/ui/sheet";
 import { Toaster } from "./components/ui/sonner";
-import { TooltipProvider } from "./components/ui/tooltip";
-import { lazy, Suspense, useRef, useState, useEffect } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "./components/ui/button";
 import { api, query, flash, type Item, type ShellSnapshot } from "./api/api";
 import { conversationPatchPayload } from "../../../packages/contracts/http.ts";
@@ -16,7 +15,7 @@ import { Chat } from "./chat/Chat";
 import { DecisionHost } from "./components/Decision";
 import "./styles/styles.css";
 import "./settings/projects.css";
-import { navigation } from "./shell/Navigation";
+import { buildChatMenu, buildPageMenu, WorkspaceNav } from "./shell/Navigation";
 import { TopBar } from "./shell/TopBar";
 import { getSidebar, setSidebar } from "./api/storage";
 import { useResolvedTheme, type ResolvedTheme } from "./styles/theme";
@@ -24,6 +23,11 @@ import { useResolvedTheme, type ResolvedTheme } from "./styles/theme";
 const loadPanel = () =>
   import("./shell/Panel").then((mod) => ({ default: mod.Panel }));
 const Panel = lazy(loadPanel);
+const CommandPalette = lazy(() =>
+  import("./shell/CommandPalette").then((mod) => ({
+    default: mod.CommandPalette,
+  })),
+);
 
 function preloadPages() {
   void loadPanel();
@@ -46,14 +50,11 @@ export interface Workspace extends Omit<
   create: (opts?: any) => Promise<void>;
   target: string;
 }
-function focusSheet(event: Event) {
-  event.preventDefault();
-  if (event.target instanceof HTMLElement) event.target.focus();
-}
 
 function App() {
   const { data, error, refetch } = useShell();
   const [mobile, drawer] = useState(false),
+    [paletteOpen, setPaletteOpen] = useState(false),
     [side, setSide] = useState<string | undefined>(getSidebar()),
     [online, connect] = useState(false);
   const collapsed = side ? side === "closed" : true;
@@ -67,31 +68,42 @@ function App() {
       ? draft.chat
       : data?.conversations.find((row) => row.id === nav.chatId) ??
         (route.chatId ? undefined : data?.conversations[0]);
-  async function create(opts: any = {}) {
-    draft.open(opts);
-  }
-  async function edit(changes: ConversationPatch, row = chat) {
-    if (!row) return;
-    if (row.id === "new") {
-      draft.edit(changes);
-      return;
-    }
-    await api<Item>(
-      "conversations/" + row.id,
-      conversationPatchPayload(changes, row),
-      "PATCH",
-    );
-    await refetch();
-    if (changes.archived && row.id === chat?.id) go("main");
-  }
-  function toggle() {
-    if (matchMedia("(max-width: 760px)").matches) drawer(!mobile);
+  const create = useCallback(
+    async (opts: any = {}) => {
+      draft.open(opts);
+    },
+    [draft],
+  );
+  const edit = useCallback(
+    async (changes: ConversationPatch, row = chat) => {
+      if (!row) return;
+      if (row.id === "new") {
+        draft.edit(changes);
+        return;
+      }
+      await api<Item>(
+        "conversations/" + row.id,
+        conversationPatchPayload(changes, row),
+        "PATCH",
+      );
+      await refetch();
+      if (changes.archived && row.id === chat?.id) go("main");
+    },
+    [chat, draft, go, refetch],
+  );
+  const toggle = useCallback(() => {
+    if (matchMedia("(max-width: 760px)").matches) drawer((open) => !open);
     else {
-      const next = collapsed ? "open" : "closed";
-      setSidebar(next);
-      setSide(next);
+      setSide((prev) => {
+        const isClosed = prev ? prev === "closed" : true;
+        const next = isClosed ? "open" : "closed";
+        setSidebar(next);
+        return next;
+      });
     }
-  }
+  }, []);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const pageMenu = useMemo(() => buildPageMenu(show), [show]);
   const shortcuts = useRef({
     escape: () => {},
     search: () => {},
@@ -100,10 +112,11 @@ function App() {
   });
   shortcuts.current = {
     escape: () => {
-      if (mobile) drawer(false);
+      if (paletteOpen) setPaletteOpen(false);
+      else if (mobile) drawer(false);
       else if (panel) void back();
     },
-    search: () => void show("search"),
+    search: () => setPaletteOpen((open) => !open),
     create: () => void create(),
     toggle,
   };
@@ -162,6 +175,48 @@ function App() {
   useEffect(() => {
     document.title = chat ? (title || chat.title) + " · 梭" : "梭";
   }, [title, chat?.title]);
+  const inlineApprovals = useMemo(
+    () =>
+      data && chat
+        ? data.approvals.filter((row) => row.conversationId === chat.id)
+        : [],
+    [data, chat],
+  );
+  const workspace = useMemo<Workspace | undefined>(
+    () =>
+      data && chat
+        ? {
+            draft,
+            data,
+            theme,
+            inlineApprovals,
+            chat,
+            ...nav,
+            edit,
+            create,
+            section: route.section,
+            provider: route.provider,
+            target: route.message,
+          }
+        : undefined,
+    [
+      draft,
+      data,
+      theme,
+      inlineApprovals,
+      chat,
+      nav,
+      edit,
+      create,
+      route.section,
+      route.provider,
+      route.message,
+    ],
+  );
+  const chatMenu = useMemo(
+    () => (workspace ? buildChatMenu(workspace) : undefined),
+    [workspace],
+  );
   if (data && !chat)
     return (
       <div className="app-status">
@@ -170,7 +225,7 @@ function App() {
         <Button onClick={() => go("main")}>返回主对话</Button>
       </div>
     );
-  if (!data || !chat)
+  if (!data || !chat || !workspace || !chatMenu)
     return (
       <div className="app-status">
         <img src="/mark.svg" alt="" width={46} />
@@ -186,22 +241,9 @@ function App() {
         )}
       </div>
     );
-  const workspace: Workspace = {
-    draft,
-    data,
-    theme,
-    inlineApprovals: data.approvals.filter(
-      (row) => row.conversationId === chat.id,
-    ),
-    chat,
-    ...nav,
-    edit,
-    create,
-    section: route.section,
-    provider: route.provider,
-    target: route.message,
-  };
-  const { sidebar, pageMenu, menu } = navigation(workspace, toggle);
+  const sidebar = (
+    <WorkspaceNav work={workspace} toggle={toggle} menu={chatMenu} />
+  );
   return (
     <div
       className={`shell ${collapsed ? "closed" : ""}`}
@@ -212,8 +254,8 @@ function App() {
           <SheetContent
             aria-describedby={undefined}
             side="left"
+            initialFocus="content"
             className="navigation-sheet"
-            onOpenAutoFocus={focusSheet}
             showCloseButton={false}
           >
             <SheetTitle className="sr-only">聊天导航</SheetTitle>
@@ -230,7 +272,8 @@ function App() {
           collapsed={collapsed}
           toggle={toggle}
           pageMenu={pageMenu}
-          chatMenu={menu}
+          chatMenu={chatMenu}
+          onOpenPalette={openPalette}
         />
         <Chat {...workspace} key={chat.id} />
         {panel && (
@@ -252,6 +295,15 @@ function App() {
           </Suspense>
         )}
       </main>
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            work={workspace}
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -261,9 +313,7 @@ function mount() {
   });
   createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={query}>
-      <TooltipProvider delayDuration={500}>
-        <App />
-      </TooltipProvider>
+      <App />
       <DecisionHost />
       <Toaster duration={3000} />
     </QueryClientProvider>,

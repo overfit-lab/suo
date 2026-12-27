@@ -7,6 +7,11 @@ import {
   Plus,
   Settings2,
 } from "lucide-react";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import type { Workspace } from "../main";
 import { Button } from "../components/ui/button";
 import {
@@ -43,6 +48,9 @@ export function WorkspaceBar({ work }: { work: Workspace }) {
   const project = data.projects.find((p) => p.id === active.projectId);
   const mode: Mode =
     active.workspaceMode === "isolated" ? "isolated" : "shared";
+  const currentMode = modes.find((item) => item.value === mode) ?? modes[0];
+  const showMode = project?.projectKind !== "ssh";
+
   function choose(changes: { projectId?: string; workspaceMode?: Mode }) {
     void draft.edit({
       projectId: active.projectId,
@@ -50,6 +58,7 @@ export function WorkspaceBar({ work }: { work: Workspace }) {
       ...changes,
     });
   }
+
   return (
     <div
       className="workspace-bar"
@@ -67,6 +76,11 @@ export function WorkspaceBar({ work }: { work: Workspace }) {
           >
             {project ? <ProjectIcon project={project} /> : <Folder />}
             <span className="truncate">{project?.title ?? "选择项目"}</span>
+            {!isNew && showMode && (
+              <span className="workspace-mode-summary">
+                · {currentMode.label}
+              </span>
+            )}
             <ChevronDown />
           </Button>
         </DropdownMenuTrigger>
@@ -103,12 +117,21 @@ export function WorkspaceBar({ work }: { work: Workspace }) {
                 ),
             )
           ) : (
-            <DropdownMenuItem
-              onSelect={() => void work.create({ projectId: active.projectId })}
-            >
-              <Plus />
-              在此项目新建对话
-            </DropdownMenuItem>
+            <>
+              {showMode && (
+                <DropdownMenuLabel className="menu-heading">
+                  当前为{currentMode.label}，切换方式请新建对话
+                </DropdownMenuLabel>
+              )}
+              <DropdownMenuItem
+                onSelect={() =>
+                  void work.create({ projectId: active.projectId })
+                }
+              >
+                <Plus />
+                在此项目新建对话
+              </DropdownMenuItem>
+            </>
           )}
           <DropdownMenuSeparator />
           {isNew && (
@@ -127,28 +150,24 @@ export function WorkspaceBar({ work }: { work: Workspace }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {project?.projectKind !== "ssh" && (
-        <div
-          className="workspace-mode"
-          role="radiogroup"
+      {isNew && showMode && (
+        <SegmentedControl
+          className="workspace-mode-switch"
           aria-label="工作方式"
-          data-locked={!isNew}
+          value={mode}
+          onValueChange={(next) => {
+            if (next === "shared" || next === "isolated")
+              choose({ workspaceMode: next });
+          }}
         >
+          <SegmentedControlIndicator />
           {modes.map(({ value, label, description, Icon }) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={mode === value}
-              disabled={!isNew}
-              title={description}
-              onClick={() => isNew && choose({ workspaceMode: value })}
-            >
-              <Icon aria-hidden />
+            <SegmentedControlItem key={value} value={value} title={description}>
+              <Icon aria-hidden="true" />
               <span>{label}</span>
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
       )}
     </div>
   );

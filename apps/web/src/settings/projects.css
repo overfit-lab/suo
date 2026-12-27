@@ -7,7 +7,7 @@
 }
 .project-menu.menu {
   width: min(315px, 92vw);
-  max-height: min(70dvh, var(--radix-dropdown-menu-content-available-height));
+  max-height: min(70dvh, var(--available-height, 70dvh));
   overflow: auto;
 }
 .project-name,

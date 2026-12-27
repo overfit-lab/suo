@@ -233,12 +233,12 @@ blockquote {
   margin: 0 4px;
   flex: none;
 }
-.message-actions button {
+.message-actions button:not([popover] *) {
   width: 28px;
   height: 27px;
   border-radius: 8px;
 }
-.message-actions svg {
+.message-actions svg:not([popover] *) {
   width: 14.5px;
   height: 14.5px;
 }
@@ -267,7 +267,7 @@ blockquote {
     opacity: 0.72;
   }
   .thread
-    article:is(:hover, :focus-within, :has([data-state="open"]))
+    article:is(:hover, :focus-within, :has([data-open]))
     :is(.message-actions-primary, .message-actions-secondary) {
     opacity: 1;
   }

@@ -1,6 +1,11 @@
 import { useEffect, useState, useDeferredValue } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NotebookPen, Plus, Search, X } from "lucide-react";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import { stateLabels } from "../../../../packages/contracts/labels";
 import { api, type MemoryItem } from "../api/api";
 import { Button } from "../components/ui/button";
@@ -97,23 +102,19 @@ export function Library(state: PanelState) {
             onValueChange={setTerm}
           />
         </div>
-        <div
+        <SegmentedControl
           className="library-filter-group"
-          role="group"
           aria-label={title + "状态"}
+          value={status || "all"}
+          onValueChange={(next) => setStatus(next === "all" ? "" : (next ?? ""))}
         >
-          {[["", "全部"], ...options].map(([key, label]) => (
-            <Button
-              key={key}
-              size="sm"
-              variant="ghost"
-              aria-pressed={status === key}
-              onClick={() => setStatus(key)}
-            >
+          <SegmentedControlIndicator />
+          {[["all", "全部"], ...options].map(([key, label]) => (
+            <SegmentedControlItem key={key} value={key}>
               {label}
-            </Button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
       </div>
 
       {result && result.invalidFiles > 0 && (

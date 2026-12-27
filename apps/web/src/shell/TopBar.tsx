@@ -1,38 +1,21 @@
 import { useState } from "react";
 import {
   ArrowLeft,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
-  CircleCheckBig,
   Ellipsis,
-  MessageCircle,
   Moon,
   Search,
   Settings2,
-  Sparkles,
-  SquarePen,
   Sun,
-  Workflow,
 } from "lucide-react";
 import { InboxPopover } from "../inbox/InboxPopover";
 import { Dropdown, IconButton, type MenuItem } from "../components/Actions";
 import { Button } from "../components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../components/ui/popover";
-import { action, ended, type Item } from "../api/api";
-import { viewTitle } from "../api/destinations";
+import { action, type Item } from "../api/api";
 import type { Workspace } from "../main";
 
-const capsuleLinks = [
-  { id: "calendar", icon: CalendarDays },
-  { id: "tasks", icon: CircleCheckBig },
-  { id: "tree", icon: Workflow },
-  { id: "skills", icon: Sparkles },
-] as const;
+const chatScopedPanels = new Set(["memory", "tasks", "files"]);
 
 export function TopBar({
   work,
@@ -41,6 +24,7 @@ export function TopBar({
   toggle,
   pageMenu,
   chatMenu,
+  onOpenPalette,
 }: {
   work: Workspace;
   online: boolean;
@@ -48,12 +32,10 @@ export function TopBar({
   toggle: () => void;
   pageMenu: MenuItem[];
   chatMenu: (row: Item) => MenuItem[];
+  onOpenPalette: () => void;
 }) {
-  const { data, chat, panel, title, go, show, back, backLabel, create } = work;
-  const [chatsOpen, setChatsOpen] = useState(false);
+  const { chat, panel, title, show, back, backLabel } = work;
   const [inboxOpen, setInboxOpen] = useState(false);
-  const activeChats = data.conversations.filter((row) => !row.archived);
-  const activeTasks = data.activeTaskCount;
   const isDark = work.theme === "dark";
   const toggleTheme = () => {
     const next = isDark ? "light" : "dark";
@@ -67,6 +49,7 @@ export function TopBar({
       onClick: toggleTheme,
     },
   ];
+  const isChatScoped = !!panel && chatScopedPanels.has(panel);
 
   return (
     <header className={`topbar ${panel ? "is-page" : ""}`}>
@@ -79,7 +62,7 @@ export function TopBar({
                 size="plain"
                 className="brand-mark-btn"
                 aria-label="展开侧栏"
-                title="所有聊天"
+                title="导航与聊天 (Ctrl B)"
                 onClick={toggle}
               >
                 <img src="/mark.svg" alt="" width="18" height="18" />
@@ -95,6 +78,11 @@ export function TopBar({
                   <ChevronDown />
                 </Button>
               </Dropdown>
+              {isChatScoped && (
+                <span className="topbar-scope-hint truncate">
+                  {chat.title}
+                </span>
+              )}
             </div>
             <Button
               variant="plain"
@@ -113,7 +101,7 @@ export function TopBar({
               size="plain"
               aria-label="展开侧栏"
               aria-expanded={!collapsed}
-              title="所有聊天 (Ctrl B)"
+              title="导航与聊天 (Ctrl B)"
               className="pill-island brand-pill opener"
               onClick={toggle}
             >
@@ -142,103 +130,30 @@ export function TopBar({
         )}
       </div>
       <div className="topbar-right">
-        {!online ? (
+        {!online && (
           <div role="status" className="pill-island status-pill warning">
             <span className="status-dot" aria-hidden="true" />
             <span>重连中…</span>
           </div>
-        ) : (
-          <Popover open={chatsOpen} onOpenChange={setChatsOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="plain"
-                size="plain"
-                className="pill-island status-pill"
-                aria-label="查看活跃聊天"
-              >
-                <span className="status-dot" aria-hidden="true" />
-                <span className="status-label">活跃聊天: </span>
-                <span>{activeChats.length}</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              sideOffset={8}
-              className="topbar-popover active-chats-popover"
-            >
-              <div className="topbar-popover-header">
-                <span>活跃聊天 ({activeChats.length})</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-2 text-xs"
-                  onClick={() => {
-                    setChatsOpen(false);
-                    toggle();
-                  }}
-                >
-                  全部聊天
-                </Button>
-              </div>
-              <div className="topbar-popover-list">
-                {activeChats.slice(0, 10).map((row) => (
-                  <button
-                    type="button"
-                    key={row.id}
-                    className="active-chat-item"
-                    aria-current={
-                      !panel && row.id === chat.id ? "page" : undefined
-                    }
-                    onClick={() => {
-                      setChatsOpen(false);
-                      go(row.id);
-                    }}
-                  >
-                    <MessageCircle className="size-3.5 text-muted-foreground shrink-0" />
-                    <span className="truncate">{row.title}</span>
-                    {row.lastSeq > (row.read || 0) && <i />}
-                  </button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
         )}
+        <Button
+          variant="plain"
+          size="plain"
+          className="pill-island palette-trigger"
+          aria-label="快速跳转与搜索"
+          title="快速跳转与搜索 (Ctrl K)"
+          onClick={onOpenPalette}
+        >
+          <Search aria-hidden="true" />
+          <span className="palette-trigger-label">快速跳转</span>
+          <kbd>Ctrl K</kbd>
+        </Button>
         <nav className="pill-island action-capsule" aria-label="快捷导航">
-          {capsuleLinks.map(({ id, icon: Icon }) => (
-            <IconButton
-              key={id}
-              label={"打开" + viewTitle(id)}
-              className="capsule-nav"
-              aria-current={panel === id ? "page" : undefined}
-              onClick={() => show(id)}
-            >
-              <Icon />
-              {id === "tasks" && activeTasks > 0 && (
-                <span className="capsule-dot" aria-hidden="true" />
-              )}
-            </IconButton>
-          ))}
           <InboxPopover
             work={work}
             open={inboxOpen}
             onOpenChange={setInboxOpen}
           />
-          <span className="pill-sep" aria-hidden="true" />
-          <IconButton
-            label="另开聊天"
-            className="quick-chat"
-            onClick={() => create()}
-          >
-            <SquarePen />
-          </IconButton>
-          <IconButton
-            label="打开搜索"
-            className="capsule-nav"
-            aria-current={panel === "search" ? "page" : undefined}
-            onClick={() => show("search")}
-          >
-            <Search />
-          </IconButton>
           <IconButton
             label="打开设置"
             className="capsule-nav"

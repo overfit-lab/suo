@@ -1,11 +1,13 @@
 .topbar {
   position: relative;
+  display: flex;
+  align-items: center;
   height: var(--bar-height);
   flex: none;
   padding: 0 18px;
   gap: 10px;
   justify-content: space-between;
-  z-index: 6;
+  z-index: var(--z-floating);
   background: var(--surface);
 }
 .topbar-left,
@@ -83,9 +85,40 @@
   height: 28px;
   padding-inline: 6px 4px;
   border-radius: 999px;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   font-weight: 560;
   color: var(--ink);
+}
+.topbar-scope-hint {
+  max-width: 18cqw;
+  padding: 0 8px 0 6px;
+  border-left: 1px solid var(--line);
+  font-size: var(--text-xs);
+  font-weight: 450;
+  color: var(--muted);
+}
+.palette-trigger {
+  padding: 0 8px 0 11px;
+  gap: 7px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.palette-trigger svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.palette-trigger:hover {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--control-line);
+}
+.palette-trigger kbd {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--side);
+  border-color: var(--line);
 }
 .chat-pill {
   padding: 0 12px 0 14px;
@@ -94,7 +127,7 @@
   gap: 6px;
 }
 .chat-pill:is(button):hover,
-.chat-pill[data-state="open"] {
+.chat-pill[data-open] {
   background: var(--paper);
   border-color: var(--control-line);
 }
@@ -165,38 +198,25 @@
   padding: 0 4px;
   gap: 2px;
 }
-@media (hover: hover) {
-  .topbar:not(.is-page) .action-capsule {
-    opacity: 0.82;
-    transition:
-      opacity 0.2s ease,
-      background-color 0.16s ease,
-      border-color 0.16s ease;
-  }
-  .topbar:not(.is-page):is(:hover, :focus-within) .action-capsule,
-  .topbar:not(.is-page) .action-capsule:has([data-state="open"]) {
-    opacity: 1;
-  }
-}
-.action-capsule button {
+.action-capsule button:not([popover] *) {
   position: relative;
   width: 30px;
   height: 30px;
   border-radius: 999px;
   color: var(--muted);
 }
-.action-capsule button svg {
+.action-capsule button:not([popover] *) svg {
   width: 16px;
   height: 16px;
 }
-.action-capsule button:hover,
-.action-capsule button[data-state="open"],
-.action-capsule button[aria-pressed="true"],
-.action-capsule button[aria-current="page"] {
+.action-capsule button:not([popover] *):hover,
+.action-capsule button:not([popover] *)[data-open],
+.action-capsule button:not([popover] *)[aria-pressed="true"],
+.action-capsule button:not([popover] *)[aria-current="page"] {
   color: var(--ink);
   background: var(--hover);
 }
-.action-capsule button[aria-current="page"] {
+.action-capsule button:not([popover] *)[aria-current="page"] {
   background: var(--selected);
 }
 .capsule-dot {
@@ -338,12 +358,15 @@
   font-size: 13px;
 }
 @media (max-width: 960px) {
-  .status-label {
+  .palette-trigger-label,
+  .palette-trigger kbd,
+  .topbar-scope-hint {
     display: none;
   }
-  .action-capsule .capsule-nav,
-  .action-capsule .pill-sep {
-    display: none;
+  .palette-trigger {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
   }
 }
 @media (max-width: 760px) {

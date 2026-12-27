@@ -94,17 +94,10 @@ function DecisionForm({ active }: { active: Pending }) {
       }}
     >
       <DialogContent
+        initialFocus="input,textarea,button"
         showCloseButton={false}
         className={"modal decision" + (active.detail ? " wide" : "")}
         {...(!active.message && { "aria-describedby": undefined })}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          const element = (
-            event.target as HTMLElement
-          ).querySelector<HTMLElement>("input,textarea,button");
-          element?.focus();
-          if (element instanceof HTMLInputElement) element.select();
-        }}
       >
         <header>
           <DialogTitle>{active.title}</DialogTitle>

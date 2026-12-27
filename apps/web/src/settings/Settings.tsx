@@ -56,20 +56,41 @@ import { EmailSettings } from "./EmailSettings";
 import { McpSettings } from "./McpSettings";
 import "./settings.css";
 
-const sections = [
-  { value: "general", label: "通用", icon: Settings2 },
-  { value: "profile", label: "个性设定", icon: Fingerprint },
-  { value: "assistants", label: "助手", icon: Bot },
-  { value: "models", label: "模型服务", icon: Boxes },
-  { value: "qq", label: "QQ 机器人", icon: MessageCircle },
-  { value: "email", label: "电子邮件", icon: Mail },
-  { value: "feeds", label: "订阅源", icon: Rss },
-  { value: "web", label: "联网", icon: Globe },
-  { value: "projects", label: "项目", icon: FolderOpen },
-  { value: "runs", label: "跟进与额度", icon: Timer },
-  { value: "learning", label: "记忆与学习", icon: Brain },
-  { value: "connections", label: "应用连接", icon: Cable },
-];
+const sectionGroups = [
+  {
+    title: "基础",
+    items: [
+      { value: "general", label: "通用", icon: Settings2 },
+      { value: "profile", label: "个性设定", icon: Fingerprint },
+    ],
+  },
+  {
+    title: "助手与能力",
+    items: [
+      { value: "assistants", label: "助手", icon: Bot },
+      { value: "models", label: "模型服务", icon: Boxes },
+      { value: "web", label: "联网", icon: Globe },
+      { value: "learning", label: "记忆与学习", icon: Brain },
+    ],
+  },
+  {
+    title: "通道与连接",
+    items: [
+      { value: "qq", label: "QQ 机器人", icon: MessageCircle },
+      { value: "email", label: "电子邮件", icon: Mail },
+      { value: "feeds", label: "订阅源", icon: Rss },
+      { value: "connections", label: "应用连接", icon: Cable },
+    ],
+  },
+  {
+    title: "工作区与运行",
+    items: [
+      { value: "projects", label: "项目", icon: FolderOpen },
+      { value: "runs", label: "跟进与额度", icon: Timer },
+    ],
+  },
+] as const;
+const sections = sectionGroups.flatMap((group) => [...group.items]);
 const themes = themeIds.map((value) => ({
   value,
   label: themeLabels[value],
@@ -287,18 +308,32 @@ export function Settings(work: Workspace) {
               }}
             />
             {!matches.length && <p role="status">试试其他分类名称</p>}
-            {matches.map(({ value, label, icon: Icon }) => (
-              <div key={value}>
-                <Button
-                  variant="ghost"
-                  onClick={() => open(value)}
-                  aria-current={current.value === value ? "page" : undefined}
-                >
-                  <Icon />
-                  {label}
-                </Button>
-              </div>
-            ))}
+            {sectionGroups.map((group) => {
+              const items = group.items.filter((item) =>
+                item.label
+                  .toLowerCase()
+                  .includes(keyword.trim().toLowerCase()),
+              );
+              if (!items.length) return null;
+              return (
+                <div key={group.title} className="settings-nav-group">
+                  <span className="settings-nav-heading">{group.title}</span>
+                  {items.map(({ value, label, icon: Icon }) => (
+                    <Button
+                      key={value}
+                      variant="ghost"
+                      onClick={() => open(value)}
+                      aria-current={
+                        current.value === value ? "page" : undefined
+                      }
+                    >
+                      <Icon />
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              );
+            })}
           </nav>
           <div className="settings-mobile">
             <Choice

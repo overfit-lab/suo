@@ -54,13 +54,13 @@
   margin-top: 8px;
   color: var(--muted);
 }
-.toolbar button {
+.toolbar button:not([popover] *) {
   font-size: 13px;
   border-radius: 999px;
   gap: 6px;
   height: 32px;
 }
-.toolbar svg {
+.toolbar svg:not([popover] *) {
   width: 16px;
   height: 16px;
 }
@@ -80,7 +80,7 @@
   color: var(--ink);
   background: var(--hover);
 }
-.toolbar button svg:last-child:not(:only-child) {
+.toolbar button:not([popover] *) svg:last-child:not(:only-child) {
   width: 12px;
 }
 .toolbar .assistant-picker {
@@ -157,7 +157,7 @@
   color: var(--muted);
   text-align: center;
 }
-.toolbar button[data-state="open"] {
+.toolbar button:not([popover] *)[data-open] {
   background: var(--selected);
   color: var(--ink);
 }
