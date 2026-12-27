@@ -1,5 +1,6 @@
 import { resolveArtifactPath } from "../conversations/files.ts";
 import { digest, type Store } from "../storage/index.ts";
+import { approvalIsLive } from "../contracts/approvals.ts";
 import type { WeixinCredentialsStore } from "./state.ts";
 import { WeixinRecentTexts } from "./state.ts";
 import {
@@ -184,6 +185,7 @@ export async function acceptWeixinMessage(
   options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<{
   directReply?: string;
+  resumedApproval?: boolean;
   submittedMessageId?: string;
   duplicate?: boolean;
 }> {
@@ -229,9 +231,14 @@ export async function acceptWeixinMessage(
 
     const allow = approvalDecisionIntent(text);
     if (allow !== undefined) {
+      const now = Date.now();
       const pending = s
         .byStatus("approval", "pending")
-        .filter((a) => a.conversationId === WEIXIN_CONVERSATION);
+        .filter(
+          (a) =>
+            a.conversationId === WEIXIN_CONVERSATION &&
+            approvalIsLive(a.expires, now),
+        );
       if (pending.length > 0) {
         const target = pending[pending.length - 1];
         s.put(
@@ -240,13 +247,14 @@ export async function acceptWeixinMessage(
             conversationId: WEIXIN_CONVERSATION,
             userId: fromUserId,
             msgId,
-            receivedAt: Date.now(),
+            receivedAt: now,
           },
           dedupeId,
         );
         try {
           await core.decide(target.id, allow, target.hash, target.revision);
           return {
+            resumedApproval: allow,
             directReply: allow
               ? `已同意：${target.title || "待确认操作"}`
               : `已拒绝：${target.title || "待确认操作"}`,
@@ -356,22 +364,82 @@ export function resolveWeixinEventReply(
     !approval ||
     approval.kind !== "approval" ||
     approval.status !== "pending" ||
-    approval.conversationId !== WEIXIN_CONVERSATION
+    approval.conversationId !== WEIXIN_CONVERSATION ||
+    !approvalIsLive(approval.expires, Date.now())
   ) {
     return null;
   }
-  const run = approval.runId ? s.get(String(approval.runId)) : undefined;
-  const triggerId =
-    typeof run?.messageId === "string" ? run.messageId : undefined;
+  const details =
+    approval.details && typeof approval.details === "object"
+      ? (approval.details as Record<string, unknown>)
+      : {};
+  let triggerId: string | undefined =
+    typeof details.messageId === "string" ? details.messageId : undefined;
+  if (!triggerId && typeof details.taskId === "string") {
+    const task = s.get(details.taskId);
+    const origin =
+      task?.kind === "task" && task.origin && typeof task.origin === "object"
+        ? (task.origin as Record<string, unknown>)
+        : undefined;
+    if (typeof origin?.messageId === "string") triggerId = origin.messageId;
+  }
+  if (!triggerId) {
+    const runId =
+      typeof details.runId === "string"
+        ? details.runId
+        : typeof approval.runId === "string"
+          ? approval.runId
+          : undefined;
+    const run = runId ? s.get(runId) : undefined;
+    if (run?.kind === "run" && typeof run.messageId === "string") {
+      triggerId = run.messageId;
+    }
+  }
   const trigger = triggerId ? s.findMessage(triggerId) : undefined;
   if (!trigger || trigger.source !== "weixin") return null;
   const userId = findWeixinOriginUser(s, trigger.id);
   if (!userId) return null;
 
-  const title = String(approval.title || approval.subject || "敏感操作");
+  const title = String(approval.title || approval.subject || "待确认操作");
+  const extra: string[] = [];
+  if (typeof details.directory === "string" && details.directory.trim()) {
+    extra.push(`目录：${details.directory.trim()}`);
+  }
+  const args =
+    details.args && typeof details.args === "object"
+      ? (details.args as Record<string, unknown>)
+      : undefined;
+  const cmd =
+    typeof args?.command === "string"
+      ? args.command
+      : typeof args?.cmd === "string"
+        ? args.cmd
+        : undefined;
+  if (cmd?.trim()) {
+    extra.push(`命令：${cmd.trim().slice(0, 400)}`);
+  } else if (Array.isArray(details.targets) && details.targets.length) {
+    extra.push(
+      `目标：${details.targets
+        .map((t) =>
+          typeof t === "string"
+            ? t
+            : t && typeof t === "object" && "value" in t
+              ? String((t as { value?: unknown }).value ?? "")
+              : String(t),
+        )
+        .filter(Boolean)
+        .slice(0, 4)
+        .join("、")}`,
+    );
+  }
   return {
     userId,
-    text: `需要你的确认：${title}\n\n回复「同意」继续执行，回复「拒绝」取消。`,
+    text: [
+      `需要你的确认：${title}`,
+      ...extra,
+      "",
+      "回复「同意」(或 y) 批准，回复「拒绝」(或 n) 取消。",
+    ].join("\n"),
     files: [],
     originId: approval.id,
   };

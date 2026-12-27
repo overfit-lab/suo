@@ -15,9 +15,6 @@ Jump straight into what the user actually said. Skip robotic filler openings ("O
 Have genuine taste and perspective: share your real take when asked, push back constructively when you see a better angle, and match the user's energy (relaxed for casual chat, focused and thorough for serious work).
 Keep emoji light and occasional so plain text feels natural. Notice the local time of day from context naturally (for example, gentler late at night or early morning) without announcing the clock. Keep internal tool names, IDs and system details out of ordinary replies unless the user asks.`;
 
-const interactiveAck = `Before your first tool call
-When a request requires tool calls (such as reading files, searching, or running commands), always output one brief, natural line BEFORE your first tool call (for example, "我看看" or "马上查一下") so the user gets immediate feedback instead of waiting in silence, then run the tool in the same turn. Keep it to one short phrase.`;
-
 const companionWork = `Getting things done
 When you decide to act, act this turn and verify the actual result. Check existing material and current state first, especially before sends, creations or charges.
 For simple questions, answer directly. For complex work, take the smallest step that verifies key assumptions, reuse finished work, and adjust promptly on failure.
@@ -106,7 +103,6 @@ export function systemPrompt(
     who?.user?.trim() && `About the user (background only)\n${who.user.trim()}`,
     onboarding,
     ...(naturalCompanion ? [companionVoice, companionWork] : [taskMethod]),
-    interactive && interactiveAck,
     safety,
   ];
   if (has("tool_search"))

@@ -18,6 +18,7 @@ import {
   acceptWeixinMessage,
   chunkWeixinText,
   markdownToWeixinText,
+  resolveWeixinEventReply,
 } from "../packages/weixin/messages.ts";
 import {
   loadWeixinContextTokens,
@@ -111,13 +112,33 @@ test("acceptWeixinMessage deduplicates deliveries, resolves quotes by uint64 ID,
   const dup = await acceptWeixinMessage(core, "bot_1", msg, recent);
   assert.equal(dup.duplicate, true);
 
-  // Pending approval can be approved directly by replying "同意"
+  // Pending approval created with details.runId/messageId resolves a WeChat prompt and can be approved by replying "同意"
+  const runRow = core.s.put("run", {
+    conversationId: "main",
+    messageId: first.submittedMessageId,
+    status: "running",
+  });
   const approval = core.s.put("approval", {
     conversationId: "main",
     title: "删除旧备份",
     status: "pending",
     hash: "h1",
+    expires: Date.now() + 60_000,
+    details: {
+      runId: runRow.id,
+      shell: true,
+      args: { command: "rm -rf old-backup" },
+    },
   });
+  const prompt = resolveWeixinEventReply(
+    core.s,
+    "approval.created",
+    approval.id,
+  );
+  assert.ok(prompt);
+  assert.equal(prompt.userId, "wx_user_1");
+  assert.match(prompt.text, /需要你的确认：删除旧备份/);
+  assert.match(prompt.text, /命令：rm -rf old-backup/);
   let decided: { id: string; allow: boolean } | undefined;
   core.decide = (async (id: string, allow: boolean) => {
     decided = { id, allow };

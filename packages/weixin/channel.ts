@@ -353,11 +353,14 @@ export class WeixinChannel
     }
 
     if (result.directReply) {
-      this.outbound.enqueue({
-        userId,
-        text: result.directReply,
-        files: [],
-      });
+      this.outbound.enqueue(
+        {
+          userId,
+          text: result.directReply,
+          files: [],
+        },
+        { keepTyping: !!result.resumedApproval },
+      );
       return;
     }
 
