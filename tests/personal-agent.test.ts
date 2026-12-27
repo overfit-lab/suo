@@ -234,3 +234,18 @@ test("externalTurn formats earlier conversation as readable dialogue instead of 
   assert.match(rendered, /Assistant: 嗨，有什么事？/);
   assert.doesNotMatch(rendered, /\[\{"speaker":/);
 });
+
+test("react tool attaches deduplicated emoji reactions to the triggering user message", async (ctx) => {
+  const { core } = fixture(ctx);
+  core.runtime.run = async (req) => {
+    assert.ok(req.tools.react, "react tool should be exposed on primary turn");
+    await req.tools.react.call({ emoji: "👀" });
+    await req.tools.react.call({ emoji: "👀" });
+    await req.tools.react.call({ emoji: "👍" });
+    return "搞定了";
+  };
+  const { messageId } = core.conversations.send("main", input("帮我看看这个"));
+  await core.turn(core.s.msg(messageId));
+  const msg = core.s.msg(messageId);
+  assert.deepEqual(msg.meta.reactions, ["👀", "👍"]);
+});

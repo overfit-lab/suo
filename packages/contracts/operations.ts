@@ -99,6 +99,7 @@ const entries = {
   conversation_send: conversationChange,
   history_search: read({ primary: true, receipt: "count" }),
   message_get: read({ receipt: "content" }),
+  react: read({ primary: true }),
   notify_owner: change({ primary: true }),
   message_send: change(),
 

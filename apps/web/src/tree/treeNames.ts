@@ -91,6 +91,7 @@ export const operationNames = {
   intention_list: "查看跟进计划",
   history_search: "搜索聊天记录",
   message_get: "阅读消息",
+  react: "表情回应",
   memory_search: "搜索记忆",
   memory_get: "读取记忆",
   memory_propose: "添加记忆",

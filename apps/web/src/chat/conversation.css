@@ -318,3 +318,30 @@ button.to-latest {
     gap: 0;
   }
 }
+
+.message-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.message-reactions.is-user {
+  justify-content: flex-end;
+}
+
+.message-reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 13px;
+  line-height: 1;
+  box-shadow: var(--card-shadow);
+  user-select: none;
+}

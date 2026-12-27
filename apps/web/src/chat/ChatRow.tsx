@@ -208,6 +208,24 @@ export const ChatRow = memo(function ChatRow({
                     {row.source === "weixin" && <small>来自微信</small>}
                   </div>
                 )}
+              {Array.isArray(row.meta.reactions) &&
+                row.meta.reactions.length > 0 && (
+                  <div
+                    className={
+                      "message-reactions" + (user ? " is-user" : "")
+                    }
+                    data-suo-slot="message-reactions"
+                    aria-label="表情回应"
+                  >
+                    {row.meta.reactions
+                      .filter((item): item is string => typeof item === "string")
+                      .map((emoji) => (
+                        <span key={emoji} className="message-reaction-pill">
+                          {emoji}
+                        </span>
+                      ))}
+                  </div>
+                )}
               {optimistic && pending?.state === "sending" && (
                 <small className="pending-note">发送中…</small>
               )}

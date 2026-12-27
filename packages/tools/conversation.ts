@@ -56,6 +56,37 @@ export function conversationTools(
       reference: conversations.reference(message),
     };
   });
+  if (run.role === "primary" && run.messageId) {
+    expose(
+      "react",
+      "Add a single emoji reaction to the user's message when a quick reaction fits naturally (for example 👀 while checking something, or 👍 / 😄 in casual chat).",
+      {
+        emoji: z
+          .string()
+          .trim()
+          .min(1)
+          .max(16)
+          .describe("Single emoji reaction, e.g. 👀, 👍, 😄, 🤔, ❤️"),
+      },
+      (a) => {
+        const target = s.findMessage(run.messageId!);
+        ensure(
+          target && target.conversationId === conversationId,
+          "No message available to react to",
+        );
+        const existing = Array.isArray(target.meta.reactions)
+          ? target.meta.reactions.filter(
+              (item: unknown): item is string => typeof item === "string",
+            )
+          : [];
+        const reactions = existing.includes(a.emoji)
+          ? existing
+          : [...existing, a.emoji].slice(-8);
+        s.updateMessage(target.id, target.status, { reactions });
+        return { ok: true, emoji: a.emoji };
+      },
+    );
+  }
 
   const listTitles = {
     task: ["tasks", "task"],

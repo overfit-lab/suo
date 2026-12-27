@@ -47,6 +47,7 @@ export function subjectOf(
   if (operationSpec(name)?.shell) return commandSummary(args.command);
   if (["read", "edit", "write", "ls", "find", "grep"].includes(name))
     return fileLabel(args.path);
+  if (name === "react" && typeof args.emoji === "string") return args.emoji;
   if (name === "artifact_get" && typeof args.id === "string")
     return s.get(args.id)?.title;
   if (name === "skill_run" && typeof args.id === "string")

@@ -99,6 +99,7 @@ export const modelOperationNames = {
   intention_list: "List follow-ups",
   history_search: "Search conversation history",
   message_get: "Read message",
+  react: "React with emoji",
   memory_search: "Search memories",
   memory_get: "Read memory",
   memory_propose: "Propose memory",

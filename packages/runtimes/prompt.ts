@@ -109,6 +109,10 @@ export function systemPrompt(
     lines.push(
       `Use ${name("tool_search")} only when you need an unlisted tool.`,
     );
+  if (interactive && has("react"))
+    lines.push(
+      `You may occasionally use ${name("react")} with a single emoji when a quick reaction fits naturally (such as 👀 while checking something, or 👍 / 😄 in casual chat).`,
+    );
   if (has("history_search"))
     lines.push(
       `When continuing, check existing messages first and use ${name("history_search")} for missing history; re-verify external state that may have changed.`,
