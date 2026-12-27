@@ -8,6 +8,7 @@ import {
   Pin,
   PinOff,
   Trash2,
+  X,
 } from "lucide-react";
 import { action, timestamp, type Item, type MemoryItem } from "../api/api";
 import { Button } from "../components/ui/button";
@@ -87,6 +88,11 @@ export function MemoryCard({
               {stateLabels[row.status]}
             </small>
           )}
+          {row.status === "confirmed" && row.pendingContent && (
+            <small data-suo-slot="row-status" data-status="active">
+              待确认修订
+            </small>
+          )}
         </div>
         <time
           className="memory-time"
@@ -99,6 +105,35 @@ export function MemoryCard({
       <div className="memory-card-body">
         <Reply text={row.content} />
       </div>
+      {row.pendingContent && (
+        <div className="memory-pending-revision" data-suo-slot="memory-pending">
+          <div className="memory-pending-head">
+            <span>建议修订为</span>
+            <div className="memory-pending-actions">
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void run("confirm")}
+              >
+                <Check />
+                确认修订
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void run("dismiss")}
+              >
+                <X />
+                放弃修订
+              </Button>
+            </div>
+          </div>
+          <div className="memory-pending-body">
+            <Reply text={row.pendingContent} />
+          </div>
+        </div>
+      )}
       <footer className="memory-card-foot">
         {row.status === "proposed" && (
           <Button

@@ -41,6 +41,7 @@ const header = z
     archive_reason: z.string().optional(),
     outline: z.string().optional(),
     sealed_payload: z.string().optional(),
+    pending_content: contentSchema.optional(),
     pinned: z.boolean().optional(),
     revision: z.number().int().positive().default(1),
     id: z

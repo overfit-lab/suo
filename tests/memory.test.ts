@@ -378,3 +378,81 @@ test("memory FTS index stays synchronized in main SQLite across edits and restar
   const next = await restart();
   assert.equal(next.memory.recall("main", { query: "检索内容" }).total, 1);
 });
+
+test("memory_propose proposes a revision for an existing confirmed key and applies it on confirmation", (ctx) => {
+  const { core } = fixture(ctx);
+  const { memory } = core;
+  const original = memory.add("main", {
+    scope: "private",
+    key: "gpu_servers_conventions",
+    content: "GPU 服务器默认使用 cuda:0",
+  });
+  assert.equal(original.status, "confirmed");
+  assert.equal(original.revision, 1);
+
+  // Direct owner add with conflicting content still rejects with 409.
+  assert.throws(() =>
+    memory.add("main", {
+      scope: "private",
+      key: "gpu_servers_conventions",
+      content: "直接覆盖应拒绝",
+    }),
+  );
+
+  // Agent proposal with existing key (even omitting scope) creates a pending revision.
+  const proposed = memory.add(
+    "main",
+    {
+      key: "gpu_servers_conventions",
+      content: "GPU 服务器默认使用 cuda:0\n训练任务前先检查 nvidia-smi",
+    },
+    "run_rev_1",
+  );
+  assert.equal(proposed.id, original.id);
+  assert.equal(proposed.status, "confirmed");
+  assert.equal(proposed.content, "GPU 服务器默认使用 cuda:0");
+  assert.equal(
+    proposed.pendingContent,
+    "GPU 服务器默认使用 cuda:0\n训练任务前先检查 nvidia-smi",
+  );
+  assert.equal(
+    memory.page("main", { status: "proposed" }).items.some((m) => m.id === original.id),
+    true,
+  );
+
+  // Confirming applies the revision and increments revision.
+  const confirmed = memory.change("main", "confirm", {
+    id: original.id,
+    expectedRevision: proposed.revision,
+  });
+  assert.ok("content" in confirmed);
+  assert.equal(confirmed.revision, original.revision + 1);
+  assert.equal(
+    confirmed.content,
+    "GPU 服务器默认使用 cuda:0\n训练任务前先检查 nvidia-smi",
+  );
+  assert.equal(confirmed.pendingContent, undefined);
+  assert.equal(memory.recall("main", { query: "nvidia" }).total, 1);
+
+  // Another revision can be dismissed without losing the confirmed content.
+  const second = memory.add(
+    "main",
+    {
+      scope: "private",
+      key: "gpu_servers_conventions",
+      content: "临时修订建议",
+    },
+    "run_rev_2",
+  );
+  assert.equal(second.pendingContent, "临时修订建议");
+  const dismissed = memory.change("main", "dismiss", {
+    id: original.id,
+    expectedRevision: second.revision,
+  });
+  assert.ok("content" in dismissed);
+  assert.equal(dismissed.pendingContent, undefined);
+  assert.equal(
+    dismissed.content,
+    "GPU 服务器默认使用 cuda:0\n训练任务前先检查 nvidia-smi",
+  );
+});

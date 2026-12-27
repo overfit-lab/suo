@@ -108,6 +108,9 @@ export class Memory {
         : shared && row.outline
           ? row.outline
           : row.preview,
+      ...(row.pending_content && !shared
+        ? { pendingContent: row.pending_content }
+        : {}),
       source: row.source_message_id,
       provenance: row.provenance,
     };
@@ -259,20 +262,56 @@ export class Memory {
       key,
     };
     this.files.refresh();
-    const old = this.files.byAddress.get(address(target));
+    const old =
+      this.files.byAddress.get(address(target)) ??
+      (runId && args.key && !args.scope
+        ? this.resolve(conversationId, args.key, false)
+        : undefined);
     if (old) {
       ensure(
         queryVisible(conversationId, old, this.conversation(conversationId)) &&
-          !old.archived &&
-          this.files.read(old).body === args.content,
+          !old.archived,
         "Memory already exists; check it before updating",
         409,
       );
-      if (!runId && old.status === "proposed") {
-        this.change(conversationId, "confirm", { id: old.id });
-        return this.get(conversationId, old.id);
+      const { head, body } = this.files.read(old);
+      if (body === args.content) {
+        if (!runId && old.status === "proposed") {
+          this.change(conversationId, "confirm", { id: old.id });
+          return this.get(conversationId, old.id);
+        }
+        return this.view(old, true, this.isShared(conversationId));
       }
-      return this.view(old, true, this.isShared(conversationId));
+      ensure(
+        !!runId,
+        "Memory already exists; check it before updating",
+        409,
+      );
+      if (old.status === "proposed") {
+        const updated = this.files.write(
+          {
+            ...head,
+            id: old.id,
+            updated: now,
+            source_message_id:
+              this.store.get(runId)?.messageId ?? head.source_message_id,
+          },
+          args.content,
+          old,
+        );
+        return this.changed(conversationId, updated, false);
+      }
+      const revised = this.files.write(
+        {
+          ...head,
+          id: old.id,
+          updated: now,
+          pending_content: args.content,
+        },
+        body,
+        old,
+      );
+      return this.changed(conversationId, revised, false);
     }
     const row = this.files.write(
       {
@@ -384,13 +423,27 @@ export class Memory {
     };
     let text = body;
     if (op === "confirm") {
-      ensure(row.status === "proposed", "Select a proposed memory");
-      Object.assign(next, {
-        status: "confirmed",
-        provenance: "owner_verified",
-        approved_at: now,
-        approved_by: "owner",
-      });
+      if (row.status === "proposed") {
+        Object.assign(next, {
+          status: "confirmed",
+          provenance: "owner_verified",
+          approved_at: now,
+          approved_by: "owner",
+        });
+      } else if (head.pending_content !== undefined) {
+        text = contentSchema.parse(head.pending_content);
+        delete next.pending_content;
+        Object.assign(next, {
+          provenance: "owner_verified",
+          approved_at: now,
+          approved_by: "owner",
+        });
+      } else {
+        ensure(false, "Select a proposed memory");
+      }
+    } else if (op === "dismiss") {
+      ensure(head.pending_content !== undefined, "Select a pending revision");
+      delete next.pending_content;
     } else if (op === "archive") {
       next.archived_at = now;
       delete next.pinned;
@@ -402,7 +455,10 @@ export class Memory {
       );
       next.pinned = true;
     } else if (op === "unpin") delete next.pinned;
-    else if (op === "update") text = contentSchema.parse(args.content);
+    else if (op === "update") {
+      text = contentSchema.parse(args.content);
+      delete next.pending_content;
+    }
     else if (op === "move") {
       const targetScope = scopes.parse(args.scope);
       Object.assign(next, this.location(conversationId, targetScope), {

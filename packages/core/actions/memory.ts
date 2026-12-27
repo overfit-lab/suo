@@ -2,6 +2,7 @@ import type { ActionHandler } from "./types.ts";
 
 const memoryChanges = [
   "confirm",
+  "dismiss",
   "archive",
   "restore",
   "forget",

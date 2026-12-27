@@ -66,8 +66,14 @@ export function selectMemoryEntries(
   const includeArchive = options.includeArchive ?? true;
   const rows = entries.filter((entry) => {
     if (!includeArchive && entry.archived) return false;
-    if (options.status !== undefined)
+    if (options.status !== undefined) {
+      if (options.status === "proposed")
+        return (
+          queryStatus(entry) === "proposed" ||
+          (!entry.archived && entry.pending_content !== undefined)
+        );
       return queryStatus(entry) === options.status;
+    }
     return options.includeProposed || entry.status === "confirmed";
   });
   const query = options.query?.trim() ?? "";

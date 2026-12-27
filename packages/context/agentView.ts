@@ -36,7 +36,7 @@ export function memoryForAgent(
   row: Pick<
     MemoryItem,
     "id" | "address" | "key" | "scope" | "status" | "revision"
-  > & { content?: string },
+  > & { content?: string; pendingContent?: string },
 ) {
   return {
     id: row.id,
@@ -46,6 +46,9 @@ export function memoryForAgent(
     status: row.status,
     revision: row.revision,
     ...(row.content !== undefined ? { content: row.content } : {}),
+    ...(row.pendingContent !== undefined
+      ? { pendingContent: row.pendingContent }
+      : {}),
   };
 }
 

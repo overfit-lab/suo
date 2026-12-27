@@ -80,6 +80,7 @@ export interface MemoryItem {
   updated: number;
   created: number;
   content: string;
+  pendingContent?: string;
   source?: string;
   provenance?: "own" | "peer" | "owner_verified";
 }
