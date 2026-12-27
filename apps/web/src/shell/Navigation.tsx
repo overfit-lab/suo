@@ -1,4 +1,5 @@
 import { defaultProjectId } from "../../../../packages/contracts/project";
+import { QuotaGlance } from "./QuotaGlance";
 import { memo, useEffect, useRef, useState } from "react";
 import {
   Archive,
@@ -19,7 +20,6 @@ import {
   Pencil,
   Pin,
   Search,
-  Settings2,
   Sparkles,
   SquarePen,
   Sun,
@@ -517,13 +517,7 @@ export const WorkspaceNav = memo(function WorkspaceNav({
           >
             {isDark ? <Sun /> : <Moon />}
           </IconButton>
-          <IconButton
-            label="打开设置"
-            aria-current={panel === "settings" ? "page" : undefined}
-            onClick={() => show("settings")}
-          >
-            <Settings2 />
-          </IconButton>
+          <QuotaGlance />
         </div>
       </footer>
     </aside>

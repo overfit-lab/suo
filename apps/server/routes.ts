@@ -118,6 +118,8 @@ export function registerRoutes({
     return core.runtime.agents(parsed.background === "true");
   });
   route("GET", "/providers", () => core.runtime.providers());
+  route("GET", "/quotas", () => core.runtime.quotas.get(false));
+  route("POST", "/quotas/refresh", () => core.runtime.quotas.get(true));
   route("POST", "/providers", ({ body }) => core.runtime.save(body));
   route("POST", "/search-keys", ({ body }) => {
     const { provider, key } = searchKeyInput.parse(body);

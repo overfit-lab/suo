@@ -10,9 +10,14 @@ export type Selection = {
   effort?: string | null;
   permission?: string | null;
 };
-type Choice = { value: string; name: string; description?: string | null };
-type Group = { currentValue: string; options: Choice[] };
+export type Choice = { value: string; name: string; description?: string | null };
+export type Group = { currentValue: string; options: Choice[] };
 export type Controls = Partial<Record<keyof Selection, Group>>;
+export interface AcpCatalog {
+  model?: Group;
+  efforts: Record<string, Group>;
+  updatedAt: number;
+}
 type Config = {
   id: string;
   category?: string | null;
@@ -161,4 +166,92 @@ export async function configure(
     if (group?.options.length) controls[key] = group;
   }
   return controls;
+}
+
+export function controlsFromCatalog(
+  catalog: AcpCatalog,
+  model?: string,
+): Controls {
+  const result: Controls = {};
+  const activeModel = model || catalog.model?.currentValue || "";
+  if (catalog.model?.options.length) {
+    result.model = {
+      ...catalog.model,
+      currentValue: activeModel || catalog.model.currentValue,
+    };
+  }
+  const effort =
+    (activeModel ? catalog.efforts[activeModel] : undefined) ??
+    (catalog.model?.currentValue
+      ? catalog.efforts[catalog.model.currentValue]
+      : undefined) ??
+    catalog.efforts[""];
+  if (effort?.options.length) result.effort = effort;
+  return result;
+}
+
+export async function probeCatalog(
+  session: Session,
+  request: (
+    method: string,
+    params: Record<string, string>,
+  ) => Promise<{ configOptions?: Config[] }>,
+  mapping: AdapterPermissionMapping = defaultPermissionMapping,
+  options?: { maxModels?: number; timeoutMs?: number },
+): Promise<AcpCatalog> {
+  const modelControl = resolve(session, "model", mapping);
+  const efforts: Record<string, Group> = {};
+  const recordEffort = (modelId: string, current: Session) => {
+    const effort = resolve(current, "effort", mapping)?.group;
+    if (effort?.options.length) efforts[modelId] = effort;
+  };
+  const initialModel = modelControl?.group.currentValue ?? "";
+  recordEffort(initialModel, session);
+
+  if (modelControl?.id && modelControl.group.options.length > 1) {
+    const maxModels = options?.maxModels ?? 32;
+    const deadline = Date.now() + (options?.timeoutMs ?? 5_000);
+    const seen = new Set<string>(initialModel ? [initialModel] : []);
+    let probed = 0;
+    for (const choice of modelControl.group.options) {
+      if (!choice.value || seen.has(choice.value)) continue;
+      seen.add(choice.value);
+      if (probed >= maxModels) break;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      probed++;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const result = await Promise.race([
+          request("session/set_config_option", {
+            sessionId: session.sessionId,
+            configId: modelControl.id,
+            value: choice.value,
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("probe_timeout")),
+              remaining,
+            );
+          }),
+        ]);
+        if (Array.isArray(result?.configOptions)) {
+          recordEffort(choice.value, {
+            ...session,
+            configOptions: result.configOptions,
+          });
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message === "probe_timeout") break;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  }
+
+  return {
+    model: modelControl?.group.options.length ? modelControl.group : undefined,
+    efforts,
+    updatedAt: Date.now(),
+  };
 }

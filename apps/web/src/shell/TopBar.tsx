@@ -10,6 +10,7 @@ import {
   Sun,
 } from "lucide-react";
 import { InboxPopover } from "../inbox/InboxPopover";
+import { NeedsYouPopover } from "../inbox/NeedsYouPopover";
 import { Dropdown, IconButton, type MenuItem } from "../components/Actions";
 import { Button } from "../components/ui/button";
 import { action, type Item } from "../api/api";
@@ -136,6 +137,7 @@ export function TopBar({
             <span>重连中…</span>
           </div>
         )}
+        <NeedsYouPopover work={work} />
         <Button
           variant="plain"
           size="plain"

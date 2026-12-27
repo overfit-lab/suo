@@ -1,6 +1,8 @@
 import { ensure, uid, Problem } from "../storage/index.ts";
 import {
   configure,
+  probeCatalog,
+  type AcpCatalog,
   type Controls,
   type Selection,
   type Session,
@@ -74,6 +76,7 @@ export class AcpSession {
   private closed = false;
   private stderr = "";
   private controls: Controls = {};
+  private catalog?: AcpCatalog;
   private idleTimer?: ReturnType<typeof setTimeout>;
   private active?: TurnHooks;
 
@@ -272,13 +275,22 @@ export class AcpSession {
         (await instance.conn.agent.request<Session>("session/new", payload));
       instance.sessionId = session.sessionId;
       instance.resumed = !!resumed;
+      const send = (method: string, params: Record<string, string>) =>
+        instance.conn.agent.request<{ configOptions?: Session["configOptions"] }>(
+          method,
+          params,
+        );
+      if (probe) {
+        instance.catalog = await probeCatalog(session, send, opts.permission);
+      }
       instance.controls = await configure(
         session,
         { ...opts.selection },
-        (method, params) => instance.conn.agent.request(method, params),
+        send,
         !probe,
         opts.permission,
       );
+      if (!probe) runtime.recordAcpControls(opts.backend, instance.controls);
       return instance;
     } catch (error) {
       instance.close();
@@ -295,6 +307,10 @@ export class AcpSession {
 
   get initialControls() {
     return this.controls;
+  }
+
+  get probedCatalog() {
+    return this.catalog;
   }
 
   get isResumed() {

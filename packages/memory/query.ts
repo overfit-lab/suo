@@ -56,6 +56,10 @@ export function queryVisibleEntries(
  * catalog(): visibility is applied before filtering, then FTS/in-memory rank or
  * pinned/updated ordering.
  */
+export function isExpired(entry: Entry, nowSec = Math.floor(Date.now() / 1000)) {
+  return entry.expires_at !== undefined && entry.expires_at <= nowSec;
+}
+
 export function selectMemoryEntries(
   files: Files,
   index: SearchIndex,
@@ -64,15 +68,18 @@ export function selectMemoryEntries(
   options: MemoryQueryOptions,
 ) {
   const includeArchive = options.includeArchive ?? true;
+  const nowSec = Math.floor(Date.now() / 1000);
   const rows = entries.filter((entry) => {
-    if (!includeArchive && entry.archived) return false;
+    const expired = isExpired(entry, nowSec);
+    if (!includeArchive && (entry.archived || expired)) return false;
     if (options.status !== undefined) {
       if (options.status === "proposed")
         return (
           queryStatus(entry) === "proposed" ||
-          (!entry.archived && entry.pending_content !== undefined)
+          (!entry.archived && !expired && entry.pending_content !== undefined)
         );
-      return queryStatus(entry) === options.status;
+      if (options.status === "archived") return entry.archived || expired;
+      return !expired && queryStatus(entry) === options.status;
     }
     return options.includeProposed || entry.status === "confirmed";
   });

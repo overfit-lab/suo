@@ -346,6 +346,75 @@
 .inbox-popover-item[data-unread="true"] .inbox-popover-copy > span {
   font-weight: 600;
 }
+.needs-you-trigger {
+  gap: 6px;
+}
+.needs-you-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.needs-you-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.needs-you-popover {
+  width: min(356px, calc(100vw - 24px));
+}
+.needs-you-list {
+  gap: 8px;
+  padding: 2px 2px 4px;
+}
+.needs-you-section {
+  display: grid;
+  gap: 4px;
+}
+.needs-you-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 2px;
+  font-size: var(--text-xs);
+  font-weight: 560;
+  color: var(--muted);
+}
+.needs-you-section-title svg {
+  width: 13px;
+  height: 13px;
+}
+.needs-you-item {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--side);
+}
+.needs-you-item-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink);
+}
+.needs-you-item-copy small {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+.needs-you-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.needs-you-item-actions > button:last-child {
+  margin-left: auto;
+}
+@media (max-width: 960px) {
+  .needs-you-label {
+    display: none;
+  }
+}
 .pending {
   align-self: center;
   margin: 0 10px 6px;

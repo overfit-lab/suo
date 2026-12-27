@@ -8,6 +8,17 @@ export interface ServerEvent {
 
 export const replySeparator = "\n\n";
 
+export const silentReplyToken = "SILENT_OK";
+
+export function isSilentReply(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    trimmed === silentReplyToken ||
+    trimmed === `${silentReplyToken}.` ||
+    trimmed === `${silentReplyToken}。`
+  );
+}
+
 export interface ReplyPart {
   offset: number;
   afterSeq: number;

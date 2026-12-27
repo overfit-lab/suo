@@ -43,6 +43,15 @@ export const memoryInput = {
     .optional()
     .describe("Optional short unique name for lookup and updates"),
   scope: memoryScopes.optional(),
+  expiresAt: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      "Optional ISO 8601 expiration date or timestamp for temporary memories",
+    ),
 };
 
 export const queryInput = {
@@ -81,6 +90,9 @@ export interface MemoryItem {
   created: number;
   content: string;
   pendingContent?: string;
+  originSentAt?: number;
+  originTimezone?: string;
+  expiresAt?: number;
   source?: string;
   provenance?: "own" | "peer" | "owner_verified";
 }

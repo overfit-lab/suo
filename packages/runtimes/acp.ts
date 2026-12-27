@@ -1,6 +1,6 @@
 import { ensure, digest } from "../storage/index.ts";
 import { webPolicy } from "../shared/net.ts";
-import type { Controls } from "./options.ts";
+import type { AcpCatalog } from "./options.ts";
 import { systemPrompt, externalTurn } from "./prompt.ts";
 import { inferContextWindow } from "../context/usage.ts";
 import { join, resolve } from "node:path";
@@ -15,20 +15,20 @@ import {
   adapterPermission,
 } from "./adapters.ts";
 
-type Probe = Pick<Request, "runId" | "backend" | "signal" | "selection"> & {
-  probe: true;
+type CatalogProbe = Pick<Request, "runId" | "backend" | "signal"> & {
+  catalog: true;
 };
 
-export function runAcp(runtime: Runtimes, req: Probe): Promise<Controls>;
+export function runAcp(runtime: Runtimes, req: CatalogProbe): Promise<AcpCatalog>;
 export function runAcp(
   runtime: Runtimes,
   req: Request | Reflection,
 ): Promise<string>;
 export async function runAcp(
   runtime: Runtimes,
-  req: Request | Reflection | Probe,
-): Promise<string | Controls> {
-  const probe = "probe" in req;
+  req: Request | Reflection | CatalogProbe,
+): Promise<string | AcpCatalog> {
+  const catalogProbe = "catalog" in req;
   const reflection = "instruction" in req;
   const conversation = "context" in req;
   const adapter = runtime.adapters[req.backend];
@@ -48,7 +48,7 @@ export async function runAcp(
   const web = webPolicy(
     runtime.store?.prefs() ?? {},
     req.backend,
-    reflection ? false : probe ? undefined : req.allowWeb,
+    reflection ? false : catalogProbe ? undefined : req.allowWeb,
   );
   const setup = { web, remote };
   const env: NodeJS.ProcessEnv = {
@@ -59,7 +59,7 @@ export async function runAcp(
   const meta = adapterMeta(descriptor, { ...setup, disabled });
   const system = reflection
     ? req.instruction
-    : probe
+    : catalogProbe
       ? ""
       : systemPrompt(
           req.context,
@@ -71,7 +71,7 @@ export async function runAcp(
           ? "\nUse the provided Suo workspace tools for file and shell operations; native file and shell tools are unavailable."
           : "");
   const persistentKey = binding?.directory;
-  const selection = req.selection;
+  const selection = "selection" in req ? req.selection : undefined;
   const resumeKey = digest([
     req.backend,
     adapter,
@@ -105,7 +105,7 @@ export async function runAcp(
     persistentKey,
     signal: req.signal,
   };
-  if (probe) {
+  if (catalogProbe) {
     const session = await AcpSession.open(
       runtime,
       openOpts,
@@ -114,7 +114,18 @@ export async function runAcp(
       () => {},
     );
     try {
-      return session.initialControls;
+      return (
+        session.probedCatalog ?? {
+          model: session.initialControls.model,
+          efforts: session.initialControls.effort
+            ? {
+                [session.initialControls.model?.currentValue ?? ""]:
+                  session.initialControls.effort,
+              }
+            : {},
+          updatedAt: Date.now(),
+        }
+      );
     } finally {
       session.close();
     }

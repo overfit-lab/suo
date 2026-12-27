@@ -136,7 +136,7 @@ export async function compactPi(
   backend: string,
   directory: string,
   sessionId: string,
-  req: Pick<Request, "signal" | "budget">,
+  req: Pick<Request, "signal" | "budget"> & { instructions?: string },
 ) {
   const { models, name } = runtime.piModel(backend);
   const key = runtime.key(name);
@@ -160,7 +160,7 @@ export async function compactPi(
     req.signal.throwIfAborted();
     req.signal.addEventListener("abort", stop, { once: true });
     try {
-      const task = await root.compact(undefined, context);
+      const task = await root.compact(req.instructions, context);
       const { outcome } = (await harness.waitForTask(task, context)).state;
       req.signal.throwIfAborted();
       ensure(outcome.status === "completed", "上下文压缩失败，请稍后再试");

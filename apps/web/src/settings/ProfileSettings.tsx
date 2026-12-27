@@ -8,6 +8,10 @@ import {
   type ProfileKey,
   type ProfileDocument,
 } from "../../../../packages/contracts/profile.ts";
+import {
+  toneIds,
+  toneLabels,
+} from "../../../../packages/contracts/settings.ts";
 import { api, flash } from "../api/api";
 import { Button } from "../components/ui/button";
 
@@ -20,7 +24,12 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../components/ui/dialog";
-import { SettingRow, SettingsGroup, PreferenceInput } from "./SettingsParts";
+import {
+  Choice,
+  SettingRow,
+  SettingsGroup,
+  PreferenceInput,
+} from "./SettingsParts";
 import { confirmChoice } from "../components/Decision";
 
 const documents = {
@@ -167,6 +176,20 @@ export function ProfileSettings({
   return (
     <>
       <SettingsGroup title="交流偏好">
+        <SettingRow
+          title="对话气质"
+          note="自然陪伴像熟人一样交流；极简专业直接干练、只讲重点。"
+        >
+          <Choice
+            label="对话气质"
+            value={prefs.tone || "natural"}
+            options={toneIds.map((value) => ({
+              value,
+              label: toneLabels[value],
+            }))}
+            change={(value) => void save("tone", value)}
+          />
+        </SettingRow>
         {(
           [
             ["persona", "助手名称", assistantName],

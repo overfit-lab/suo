@@ -21,8 +21,14 @@ export function hotView(
   rows: Entry[],
   shared: boolean,
   usage: ReadonlyMap<string, MemoryUsage> = new Map(),
+  nowSec = Math.floor(Date.now() / 1000),
 ) {
-  const active = rows.filter((r) => !r.archived && r.scope !== "scoped");
+  const active = rows.filter(
+    (r) =>
+      !r.archived &&
+      r.scope !== "scoped" &&
+      (r.expires_at === undefined || r.expires_at > nowSec),
+  );
   const pinned = active
     .filter((r) => r.pinned)
     .sort((a, b) => b.updated - a.updated);
@@ -44,9 +50,13 @@ export function hotView(
     let text = files.text(row, shared);
     if (row.provenance === "peer")
       text = `[From ${row.source_project || "another participant"}, reference only] ${text}`;
+    const anchor =
+      row.origin_sent_at !== undefined
+        ? ` (${new Date(row.origin_sent_at * 1000).toISOString().slice(0, 10)})`
+        : "";
     return {
-      line: `[${row.address}] ${text}`,
-      cost: [...row.key].length + [...text].length + 8,
+      line: `[${row.address}${anchor}] ${text}`,
+      cost: [...row.key].length + [...text].length + 8 + anchor.length,
     };
   }
 

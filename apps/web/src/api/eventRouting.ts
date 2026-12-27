@@ -107,7 +107,7 @@ function keysForEvent(event: ServerEvent): readonly Key[] {
     case "connector":
       return domains("automation");
     case "memory":
-      return domains("memory", "memoryIndex", "library");
+      return domains("memory", "memoryIndex", "library", "shell");
     case "feed":
     case "feeds":
       return domains("feeds");

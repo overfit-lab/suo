@@ -88,11 +88,20 @@ export function reference(this: { s: Store }, row: Message) {
   return null;
 }
 
-function identity(s: Store, personal: boolean) {
-  const { persona, name, style, language } = s.prefs();
+function identity(s: Store, personal: boolean): {
+  name: string;
+  owner: string;
+  tone?: "natural" | "concise";
+  style: string;
+  language: string;
+  soul: string;
+  user: string | undefined;
+} {
+  const { persona, name, style, language, tone } = s.prefs();
   return {
     name: persona || assistantName,
     owner: name,
+    tone: tone === "concise" ? "concise" : "natural",
     style,
     language,
     soul: readProfile(s, "soul").text,

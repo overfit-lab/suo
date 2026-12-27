@@ -89,6 +89,11 @@ export function consolidateMemories(
   result: Outcomes,
 ) {
   const apply = learningCapabilities(work.s.prefs()["learning.mode"]).autoApply;
+  if (apply) {
+    for (const id of work.memory.expireStale(conversationId)) {
+      result.archived.push(id);
+    }
+  }
   const referenced = new Set<string>();
   for (const rule of work.s.all("rule")) references(rule.spec.root, referenced);
   const seen = new Set<string>();

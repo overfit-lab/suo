@@ -43,6 +43,13 @@ export const themeLabels: Record<ThemePreference, string> = {
   system: "跟随系统",
 };
 
+export const toneIds = ["natural", "concise"] as const;
+export type TonePreference = (typeof toneIds)[number];
+export const toneLabels: Record<TonePreference, string> = {
+  natural: "自然陪伴",
+  concise: "极简专业",
+};
+
 export const learningModeIds = [
   "on",
   "review_first",
@@ -137,6 +144,7 @@ const specs = {
   name: text("", { page: "general" }),
   language: text("", { page: "general" }),
   persona: text("", { page: "general" }),
+  tone: choice(toneIds, toneLabels, "natural", { page: "general" }),
   style: text("", { page: "general" }),
   quiet: text("22:00-08:00", { page: "runs" }),
   approvalTimeoutMinutes: integer(0, 10080, "", { page: "runs", unit: "分钟" }),

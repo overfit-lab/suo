@@ -75,6 +75,9 @@ export class Suo extends Life {
     void this.memory.files
       .refreshAsync()
       .catch((error) => console.error(err(error)));
+    void this.runtime
+      .warmAcpCatalogs()
+      .catch((error) => console.error(err(error)));
     void this.poll()
       .catch((error) => console.error(err(error)))
       .finally(() => this.armPoll());

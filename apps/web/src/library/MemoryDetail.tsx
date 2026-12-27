@@ -93,6 +93,11 @@ export function MemoryCard({
               待确认修订
             </small>
           )}
+          {row.expiresAt !== undefined && (
+            <span className="memory-scope-pill">
+              有效期至 {timestamp(row.expiresAt, timezone)}
+            </span>
+          )}
         </div>
         <time
           className="memory-time"

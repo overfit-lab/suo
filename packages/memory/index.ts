@@ -4,7 +4,7 @@ import type { MemoryItem } from "../contracts/memory.ts";
 import { memoryAddSchema, memoryPageSchema, memoryRecallSchema } from "../contracts/memory.ts";
 import { Files, address, contentSchema, keySchema, scopes, type Entry, type Head } from "./files.ts";
 import { SearchIndex } from "./search.ts";
-import { queryStatus, queryVisible, queryVisibleEntries, selectMemoryEntries } from "./query.ts";
+import { isExpired, queryStatus, queryVisible, queryVisibleEntries, selectMemoryEntries } from "./query.ts";
 import { enqueue } from "../events/index.ts";
 import { storeConversationProjection, type MemoryConversationProjection } from "./retract.ts";
 import { hotView, type MemoryUsage } from "./context.ts";
@@ -110,6 +110,13 @@ export class Memory {
           : row.preview,
       ...(row.pending_content && !shared
         ? { pendingContent: row.pending_content }
+        : {}),
+      ...(row.origin_sent_at !== undefined
+        ? { originSentAt: row.origin_sent_at * 1000 }
+        : {}),
+      ...(row.origin_tz ? { originTimezone: row.origin_tz } : {}),
+      ...(row.expires_at !== undefined
+        ? { expiresAt: row.expires_at * 1000 }
         : {}),
       source: row.source_message_id,
       provenance: row.provenance,
@@ -233,10 +240,11 @@ export class Memory {
           .filter((row) => row.key === ref)
           .sort((left, right) => priority[right.scope] - priority[left.scope]);
     const current = this.conversation(conversationId);
+    const nowSec = clock();
     return candidates.find(
       (row) =>
         row.status === "confirmed" &&
-        (includeArchive || !row.archived) &&
+        (includeArchive || (!row.archived && !isExpired(row, nowSec))) &&
         queryVisible(conversationId, row, current),
     );
   }
@@ -256,6 +264,24 @@ export class Memory {
     );
     const args = memoryAddSchema.parse(input);
     const now = clock();
+    let expiresAtSec: number | undefined;
+    if (args.expiresAt !== undefined) {
+      const parsedMs = Date.parse(args.expiresAt);
+      ensure(Number.isFinite(parsedMs), "Provide a valid ISO date for expiresAt");
+      expiresAtSec = Math.floor(parsedMs / 1000);
+    }
+    const sourceMessageId = runId
+      ? this.store.get(runId)?.messageId
+      : undefined;
+    const sourceMessage = sourceMessageId
+      ? this.store.findMessage(sourceMessageId)
+      : undefined;
+    const originSentAt = sourceMessage
+      ? Math.floor(sourceMessage.created / 1000)
+      : undefined;
+    const originTz = sourceMessage
+      ? this.store.prefs().timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
+      : undefined;
     const key = args.key || digest(args.content).slice(0, 16);
     const target = {
       ...this.location(conversationId, args.scope || "conversation"),
@@ -293,8 +319,10 @@ export class Memory {
             ...head,
             id: old.id,
             updated: now,
-            source_message_id:
-              this.store.get(runId)?.messageId ?? head.source_message_id,
+            source_message_id: sourceMessageId ?? head.source_message_id,
+            origin_sent_at: originSentAt ?? head.origin_sent_at,
+            origin_tz: originTz ?? head.origin_tz,
+            ...(expiresAtSec !== undefined ? { expires_at: expiresAtSec } : {}),
           },
           args.content,
           old,
@@ -307,6 +335,7 @@ export class Memory {
           id: old.id,
           updated: now,
           pending_content: args.content,
+          ...(expiresAtSec !== undefined ? { expires_at: expiresAtSec } : {}),
         },
         body,
         old,
@@ -320,9 +349,10 @@ export class Memory {
         revision: 1,
         generated_key: !args.key,
         source: conversationId,
-        source_message_id: runId
-          ? this.store.get(runId)?.messageId
-          : undefined,
+        source_message_id: sourceMessageId,
+        origin_sent_at: originSentAt,
+        origin_tz: originTz,
+        expires_at: expiresAtSec,
         recorded_at: now,
         updated: now,
         visibility: "private",
@@ -528,6 +558,25 @@ export class Memory {
       memoryIndex,
       unavailable: unavailable.length ? unavailable : undefined,
     };
+  }
+
+  expireStale(conversationId: string, nowSec = clock()) {
+    const { entries } = this.visibleEntries(conversationId);
+    const archived: string[] = [];
+    for (const row of entries) {
+      if (
+        row.archived ||
+        row.expires_at === undefined ||
+        row.expires_at > nowSec
+      )
+        continue;
+      this.change(conversationId, "archive", {
+        id: row.id,
+        expectedRevision: row.revision,
+      });
+      archived.push(row.id);
+    }
+    return archived;
   }
 
   removeConversation(conversationId: string) {

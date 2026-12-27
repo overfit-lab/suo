@@ -27,7 +27,7 @@ import { registry } from "../tools/index.ts";
 import { turnWorkspace } from "../context/guidance.ts";
 import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
-import { replySeparator } from "../contracts/events.ts";
+import { isSilentReply, replySeparator } from "../contracts/events.ts";
 import { ensure } from "../storage/index.ts";
 
 export function canQueueAgent(
@@ -238,6 +238,18 @@ export async function agentReply(
       .all("file", conversation.id)
       .filter((file) => file.runId === run.id)
       .map((file) => file.id);
+    if (
+      !interactive &&
+      message.source === "automation" &&
+      !files.length &&
+      isSilentReply(output)
+    ) {
+      s.tx(() => {
+        if (!isolated) s.updateMessage(message.id, "done", { suppressed: true });
+        s.patch(run.id, { silent: true });
+      });
+      return undefined;
+    }
     return s.tx(() => {
       if (!isolated) s.updateMessage(message.id, "done");
       const response = s.add(

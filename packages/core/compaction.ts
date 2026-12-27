@@ -5,6 +5,7 @@ import { currentSession } from "../runtimes/conversationSession.ts";
 import { compactPi } from "../runtimes/pi.ts";
 import { sessionRoot } from "../runtimes/session.ts";
 import { Budget } from "../autonomy/budget.ts";
+import { compactionInstructions } from "../context/identifiers.ts";
 import { rememberPreLoss } from "../learning/signals.ts";
 import type { Life } from "./life.ts";
 import type { Item } from "../contracts/index.ts";
@@ -69,6 +70,11 @@ export async function executeCompaction(work: Life, operation: Item) {
       return { message: "对话已变化，已跳过本次压缩" };
     }
     store.patch(id, { status: "running" });
+    const instructions = compactionInstructions({
+      messages: store.messages(conversationId, undefined, 80),
+      commitments: store.byStatus("commitment", "active", conversationId),
+      tasks: store.all("task", conversationId, 20),
+    });
     const applied = await compactPi(
       work.runtime,
       session.backend,
@@ -77,6 +83,7 @@ export async function executeCompaction(work: Life, operation: Item) {
       {
         signal: controller.signal,
         budget: new Budget(store, id, conversationId, "interactive"),
+        instructions,
       },
     );
     controller.signal.throwIfAborted();

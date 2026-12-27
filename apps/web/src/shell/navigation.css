@@ -308,12 +308,12 @@
   gap: 2px;
   color: var(--muted);
 }
-.sidebar-footer-actions button {
+.sidebar-footer-actions > button {
   width: 30px;
   height: 30px;
   border-radius: 8px;
 }
-.sidebar-footer-actions button svg {
+.sidebar-footer-actions > button svg {
   width: 15px;
   height: 15px;
 }

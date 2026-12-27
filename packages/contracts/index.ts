@@ -92,10 +92,31 @@ export interface Message {
 
 export type InboxFilter = "active" | "unread" | "archive";
 
+export interface NeedsYouTask {
+  id: string;
+  conversationId: string;
+  title: string;
+  question?: string;
+  updated: number;
+}
+
+export interface NeedsYouMemory {
+  id: string;
+  conversationId: string;
+  key: string;
+  name?: string;
+  content: string;
+  pendingContent?: string;
+  revision: number;
+  updated: number;
+}
+
 export interface ShellSnapshot {
   conversations: Item[];
   inbox: { total: number; unread: number };
   approvals: Item[];
+  waitingTasks: NeedsYouTask[];
+  pendingMemories: NeedsYouMemory[];
   projects: Item[];
   preferences: Record<string, string>;
   backends: string[];

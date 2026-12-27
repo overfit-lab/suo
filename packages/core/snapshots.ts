@@ -31,10 +31,38 @@ export function shellSnapshot(core: Suo): ShellSnapshot {
   for (const row of s.all("check", undefined, 300))
     if (!checks.has(row.binding)) checks.set(row.binding, row);
   const activeTaskCount = s.countActiveTasks();
+  const waitingTasks = s
+    .all("task")
+    .filter((task) => task.status === "waiting_input")
+    .map((task) => ({
+      id: task.id,
+      conversationId: String(task.conversationId || mainConversationId),
+      title: String(task.title ?? ""),
+      question: task.question ? String(task.question) : undefined,
+      updated: Number(task.updated ?? task.created ?? 0),
+    }));
+  const pendingMemories = core.memory
+    .owner(undefined, false)
+    .filter(
+      (row) => row.status === "proposed" || row.pendingContent !== undefined,
+    )
+    .slice(0, 30)
+    .map((row) => ({
+      id: row.id,
+      conversationId: row.conversationId || mainConversationId,
+      key: row.key,
+      name: row.name,
+      content: row.content,
+      pendingContent: row.pendingContent,
+      revision: row.revision,
+      updated: row.updated,
+    }));
   return {
     conversations,
     inbox: inboxCounts(s),
     approvals: s.byStatus("approval", "pending"),
+    waitingTasks,
+    pendingMemories,
     projects: s.all("project").map((project) => ({
       ...project,
       latestCheck: project.binding ? checks.get(project.binding) : undefined,
