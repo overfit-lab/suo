@@ -26,7 +26,7 @@ test("memory consolidation ignores trivial short turns until threshold or substa
   core.runtime.reflect = async () => {
     reflectCalls++;
     return JSON.stringify({
-      memories: [{ title: "总结默认控制在三条以内", confidence: "explicit" }],
+      memories: [{ content: "总结默认控制在三条以内", confidence: "explicit" }],
     });
   };
   await turn(core, "今天帮我看下日历");
@@ -43,20 +43,20 @@ test("memory consolidation ignores trivial short turns until threshold or substa
   assert.equal(report.stage, "memory_consolidation");
   const [mem] = core.memory.owner("main");
   assert.equal(mem.status, "confirmed");
-  assert.equal(mem.title, "总结默认控制在三条以内");
+  assert.equal(mem.content, "总结默认控制在三条以内");
 });
 
 test("explicit preference update archives superseded conflicting memories automatically", async (t) => {
   const { core } = setup(t);
   const old = core.memory.add("main", {
-    title: "汇报使用详细长段落",
+    content: "汇报使用详细长段落",
     scope: "conversation",
   });
   core.runtime.reflect = async () =>
     JSON.stringify({
       memories: [
         {
-          title: "汇报改为简洁要点列表",
+          content: "汇报改为简洁要点列表",
           confidence: "explicit",
           supersedes: [old.id],
         },
@@ -69,7 +69,7 @@ test("explicit preference update archives superseded conflicting memories automa
   const rows = core.memory.owner("main", true);
   assert.equal(rows.find((row) => row.id === old.id)?.status, "archived");
   assert.equal(
-    rows.find((row) => row.title === "汇报改为简洁要点列表")?.status,
+    rows.find((row) => row.content === "汇报改为简洁要点列表")?.status,
     "confirmed",
   );
 });
@@ -79,7 +79,7 @@ test("pre-loss hooks rescue pending memories immediately before clearContext or 
   const peer = core.conversations.new({ title: "临时项目" }).id;
   core.runtime.reflect = async () =>
     JSON.stringify({
-      memories: [{ title: "该项目部署前先备份数据库" }],
+      memories: [{ content: "该项目部署前先备份数据库" }],
     });
   await turn(core, "帮我记一下这个项目的部署注意事项", peer);
   clearContext(core.s, peer);
@@ -221,9 +221,9 @@ test("manual /evolve command triggers targeted reflection stages directly", asyn
   await turn(core, "记录一下我偏好简洁回复");
   core.runtime.reflect = async () =>
     JSON.stringify({
-      memories: [{ title: "偏好简洁回复", confidence: "explicit" }],
+      memories: [{ content: "偏好简洁回复", confidence: "explicit" }],
     });
   const res = await slash(core, "main", "/evolve memory");
   assert.match(res.text ?? "", /1 条记忆/);
-  assert.equal(core.memory.owner("main")[0].title, "偏好简洁回复");
+  assert.equal(core.memory.owner("main")[0].content, "偏好简洁回复");
 });

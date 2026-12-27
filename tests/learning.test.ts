@@ -41,7 +41,7 @@ test("after restart memory consolidation only proposes memories and later evolut
   core.runtime.reflect = async (req) => {
     assert.match(req.input, /构建失败/);
     return JSON.stringify({
-      memories: [{ title: "构建结果按平台分组" }],
+      memories: [{ content: "构建结果按平台分组" }],
       skills: [draft, draft, { title: "不完整" }],
     });
   };
@@ -106,11 +106,11 @@ test("review requests use a fresh tool-free provider call, respect quota, and ca
 
 test("memory consolidation counts distinct modified memories, archives exact duplicates by scope and keeps referenced facts", async (t) => {
   const { core } = setup(t);
-  const memory = (key: string, title: string, scope = "conversation") =>
-    core.memory.add("main", { key, title, scope });
+  const memory = (key: string, content: string, scope = "conversation") =>
+    core.memory.add("main", { key, content, scope });
   const first = memory("第一条", "周报每周五提交");
   for (let i = 0; i < 6; i++)
-    core.memory.change("main", "update", { id: first.id, title: first.title });
+    core.memory.change("main", "update", { id: first.id, content: first.content });
   await tick(core);
   assert.equal(core.s.all("learningReport").length, 0);
   const linked = memory("链接", "周报每周五提交");
@@ -141,7 +141,7 @@ test("memory pressure wakes consolidation once. Review-first preserves every ori
     values: { "learning.mode": "review_first" },
   });
   for (const key of ["甲", "乙"])
-    core.memory.add("main", { key, title: "记".repeat(1600) });
+    core.memory.add("main", { key, content: "记".repeat(1600) });
   await tick(core);
   assert.equal(core.s.all("learningReport")[0].result.duplicates.length, 1);
   assert.equal(
@@ -224,7 +224,7 @@ test("review respects shared, plan, frozen, suppressed history and cancellation 
   await core.poll(Date.now() + 300_000);
   assert.equal(core.s.all("learningReport")[0].status, "running");
   await config({ "learning.mode": "off" });
-  pending.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
+  pending.resolve(JSON.stringify({ memories: [{ content: "构建报告按平台分组" }] }));
   await idle(core);
   assert.equal(core.s.all("learningReport")[0].status, "cancelled");
   assert.equal(core.s.all("skill").length, 0);
@@ -247,7 +247,7 @@ test("an ACP review uses its own read-only session without a bridge or chat outp
     { timeout: 15000 },
   );
   assert.equal(core.s.all("learningReport")[0].status, "completed");
-  assert.equal(core.memory.owner("main")[0].title, "测试结果按状态分组");
+  assert.equal(core.memory.owner("main")[0].content, "测试结果按状态分组");
   assert.equal(core.s.messages("main").length, 2);
   assert.equal(core.s.all("approval").length, 0);
 });
@@ -265,7 +265,7 @@ test("a changed threshold wakes waiting work, merging only untouched duplicate p
   assert.equal(core.s.all("skill").length, 1);
   assert.equal(core.s.all("skill")[0].versions.length, 2);
   const fact = core.memory.add("main", {
-    title: "简报先列任务完成度",
+    content: "简报先列任务完成度",
     scope: "scoped",
   });
   const id = core.tree.save("main", "简报", {
@@ -303,7 +303,7 @@ test("review reuses confirmed facts in scoped rules, respects review-first and d
   });
   const fact = core.memory.add("main", {
     key: "周报时间",
-    title: "每周三提交",
+    content: "每周三提交",
     scope: "scoped",
   });
   core.tree.save("main", "技能需确认", {
@@ -367,7 +367,7 @@ test("a running review keeps its snapshot while foreground messages form a new b
       assert.equal(core.s.all("learningReport")[0].status, "running");
     }
   } finally {
-    wait.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
+    wait.resolve(JSON.stringify({ memories: [{ content: "构建报告按平台分组" }] }));
   }
   await idle(core);
   const first = core.s.all("learningReport")[0];
@@ -448,7 +448,7 @@ test("read receipts and metadata updates preserve one review and one notificatio
   core.s.patch("main", { title: "更改标题", pinned: true });
   await core.poll(Date.now() + 300_000);
   assert.equal(core.s.all("learningReport").length, 1);
-  hold.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
+  hold.resolve(JSON.stringify({ memories: [{ content: "构建报告按平台分组" }] }));
   await idle(core);
   const first = core.s.all("learningReport")[0];
   assert.equal(first.status, "completed");
@@ -466,7 +466,7 @@ test("a suppressed source invalidates a snapshot before applying suggestions", a
   core.runtime.reflect = () => hold.promise;
   await core.poll(Date.now() + 300_000);
   core.s.updateMessage(id, "done", { suppressed: true });
-  hold.resolve(JSON.stringify({ memories: [{ title: "构建报告按平台分组" }] }));
+  hold.resolve(JSON.stringify({ memories: [{ content: "构建报告按平台分组" }] }));
   await idle(core);
   await tick(core);
   assert.deepEqual(

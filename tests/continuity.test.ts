@@ -211,7 +211,7 @@ test("persona is stable across turns while memory, rule output and the current r
   s.patch("preferences", {
     values: { ...s.prefs(), persona: "小桐", style: "回答时先给数字" },
   });
-  const memory = core.memory.add("main", { title: "蓝色水杯" });
+  const memory = core.memory.add("main", { content: "蓝色水杯" });
   core.tree.save("main", "资料", {
     phase: "context",
     on: "message",
@@ -269,7 +269,7 @@ test("read-only and limited turns only advertise operations available on this re
 
 test("disabled personal_context omits memory and personal profile while keeping conversation history", async (ctx) => {
   const { core, send } = conversation(ctx);
-  core.memory.add("main", { key: "代号", title: "秘密记忆888" });
+  core.memory.add("main", { key: "代号", content: "秘密记忆888" });
   await send("处理纸张222", reply("处理完了333"));
   core.tree.toggle("personal_context", false, core.tree.root().revision);
   const { messages } = await send("继续");

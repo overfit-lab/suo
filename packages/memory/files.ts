@@ -13,13 +13,13 @@ import { join } from "node:path";
 import { z } from "zod";
 import { digest, ensure, uid, type Store } from "../storage/index.ts";
 import {
-  memoryBodySchema as bodySchema,
+  memoryContentSchema as contentSchema,
   memoryKeySchema as keySchema,
   memoryScopes as scopes,
 } from "../contracts/memory.ts";
 
 // Adapted from The Harness, harness_agent/memory/state.py. See LICENSE.
-export { bodySchema, keySchema, scopes };
+export { contentSchema, keySchema, scopes };
 const header = z
   .object({
     key: keySchema,
@@ -120,7 +120,44 @@ function parse(data: string) {
   );
   ensure(match, "Check the memory file format");
   const meta = memoryMetadata(match[1]);
-  return { head: header.parse(meta), body: bodySchema.parse(match[2]) };
+  return { head: header.parse(meta), body: contentSchema.parse(match[2]) };
+}
+
+function fileStamp(stat: {
+  dev: bigint;
+  ino: bigint;
+  ctimeNs: bigint;
+  mtimeNs: bigint;
+  size: bigint;
+}) {
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join("-");
+}
+
+function buildEntry(
+  file: string,
+  archived: boolean,
+  mtimeMs: bigint,
+  stamp: string,
+  raw: string,
+  cached?: Entry,
+): Entry {
+  const { head, body } = parse(raw);
+  const { sealed_payload, ...publicHead } = head;
+  return {
+    ...publicHead,
+    visibility: sealed_payload ? "private" : head.visibility,
+    revision:
+      cached && cached.revision >= head.revision
+        ? cached.revision + 1
+        : head.revision,
+    updated: head.updated ?? Number(mtimeMs) / 1000,
+    id: head.id || memoryId(address(head)),
+    address: address(head),
+    file,
+    archived,
+    preview: [...body].slice(0, 48).join(""),
+    stamp,
+  };
 }
 
 export type Entry = Head & {
@@ -227,29 +264,23 @@ export class Files {
         try {
           const stat = await lstat(path, { bigint: true });
           ensure(stat.isFile() && stat.size < 1000000n, "Invalid memory file");
-          const stamp = [stat.ctimeNs, stat.mtimeNs, stat.size].join("-");
+          const stamp = fileStamp(stat);
           const cached = this.stamps.get(file);
           if (cached?.stamp === stamp) {
             files.set(file, cached);
             continue;
           }
-          const { head, body } = parse(await readFile(path, "utf8"));
-          const { sealed_payload, ...publicHead } = head;
-          files.set(file, {
-            ...publicHead,
-            visibility: sealed_payload ? "private" : head.visibility,
-            revision:
-              cached && cached.revision >= head.revision
-                ? cached.revision + 1
-                : head.revision,
-            updated: head.updated ?? Number(stat.mtimeMs) / 1000,
-            id: head.id || memoryId(address(head)),
-            address: address(head),
+          files.set(
             file,
-            archived: !!prefix,
-            preview: [...body].slice(0, 48).join(""),
-            stamp,
-          });
+            buildEntry(
+              file,
+              !!prefix,
+              stat.mtimeMs,
+              stamp,
+              await readFile(path, "utf8"),
+              cached,
+            ),
+          );
         } catch {
           errors.push(file);
         }
@@ -271,29 +302,23 @@ export class Files {
         try {
           const stat = lstatSync(path, { bigint: true });
           ensure(stat.isFile() && stat.size < 1000000n, "Invalid memory file");
-          const stamp = [stat.ctimeNs, stat.mtimeNs, stat.size].join("-");
+          const stamp = fileStamp(stat);
           const cached = this.stamps.get(file);
           if (cached?.stamp === stamp) {
             files.set(file, cached);
             continue;
           }
-          const { head, body } = parse(readFileSync(path, "utf8"));
-          const { sealed_payload, ...publicHead } = head;
-          files.set(file, {
-            ...publicHead,
-            visibility: sealed_payload ? "private" : head.visibility,
-            revision:
-              cached && cached.revision >= head.revision
-                ? cached.revision + 1
-                : head.revision,
-            updated: head.updated ?? Number(stat.mtimeMs) / 1000,
-            id: head.id || memoryId(address(head)),
-            address: address(head),
+          files.set(
             file,
-            archived: !!prefix,
-            preview: [...body].slice(0, 48).join(""),
-            stamp,
-          });
+            buildEntry(
+              file,
+              !!prefix,
+              stat.mtimeMs,
+              stamp,
+              readFileSync(path, "utf8"),
+              cached,
+            ),
+          );
         } catch {
           errors.push(file);
         }
@@ -328,7 +353,7 @@ export class Files {
 
   write(meta: Head, text: string, prior?: Entry) {
     const head = header.parse(meta);
-    const body = bodySchema.parse(text);
+    const body = contentSchema.parse(text);
     const file =
       (head.archived_at ? "archive/" : "") +
       (prior && address(prior) === address(head)
@@ -350,7 +375,9 @@ export class Files {
       body +
       "\n";
     writeMemoryFile(path, data);
+    this.stamps.delete(file);
     if (prior && prior.file !== file) {
+      this.stamps.delete(prior.file);
       rmSync(join(this.dir, prior.file), { force: true });
     }
     this.refresh();

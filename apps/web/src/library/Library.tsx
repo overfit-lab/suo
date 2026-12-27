@@ -2,7 +2,7 @@ import { useEffect, useState, useDeferredValue } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NotebookPen, Plus, Search, X } from "lucide-react";
 import { stateLabels } from "../../../../packages/contracts/labels";
-import { api, type Item } from "../api/api";
+import { api, type MemoryItem } from "../api/api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Empty, EmptyDescription } from "../components/ui/empty";
@@ -25,7 +25,7 @@ export function Library(state: PanelState) {
   const { data: result, isError } = useQuery({
     queryKey: queryKeys.memory(chat.id, search, status, page),
     queryFn: () =>
-      api<{ total: number; items: Item[]; invalidFiles: number }>(
+      api<{ total: number; items: MemoryItem[]; invalidFiles: number }>(
         `memory/${chat.id}?q=${encodeURIComponent(search)}${status ? "&status=" + status : ""}&offset=${page * size}&limit=${size}`,
       ),
   });

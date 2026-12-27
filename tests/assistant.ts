@@ -26,9 +26,9 @@ export function installAssistant(core: Suo) {
     }
     if (!tools.create_task) return "只读";
     if (input.startsWith("记住 ")) {
-      const title = input.slice(3);
-      await tools.memory_propose.call({ title });
-      return `记下了，${title}`;
+      const content = input.slice(3);
+      await tools.memory_propose.call({ content });
+      return `记下了，${content}`;
     }
     if (files.length || input.startsWith("待办 ")) {
       const title = input.slice(3);

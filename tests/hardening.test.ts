@@ -70,7 +70,6 @@ test("async isolated task creation and async memory refresh work cleanly", async
   assert.equal(existsSync(ws.root), false);
 
   const mem = core.memory.add("main", {
-    title: "异步刷新测试",
     key: "async-refresh",
     content: "初始记忆内容",
   });

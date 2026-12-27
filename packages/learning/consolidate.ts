@@ -2,7 +2,7 @@ import { setRuleState } from "../behavior/versions.ts";
 import { promotionEligible, type Evidence } from "../skills/evidence.ts";
 import { auditSkills } from "../behavior/skillNodes.ts";
 import type { Node } from "../behavior/evaluator.ts";
-import type { Item } from "../contracts/index.ts";
+import type { MemoryItem } from "../contracts/index.ts";
 import type { LearningHost } from "./types.ts";
 import { learningCapabilities } from "../contracts/policies.ts";
 import { digest } from "../storage/index.ts";
@@ -85,7 +85,7 @@ export function consolidate(
 export function consolidateMemories(
   work: LearningHost,
   conversationId: string,
-  memories: Item[],
+  memories: MemoryItem[],
   result: Outcomes,
 ) {
   const apply = learningCapabilities(work.s.prefs()["learning.mode"]).autoApply;
@@ -107,7 +107,7 @@ export function consolidateMemories(
       row.project,
       row.conversation,
       entry.visibility,
-      row.title,
+      row.content,
     ]);
     if (seen.has(key)) {
       result.duplicates.push(row.id);

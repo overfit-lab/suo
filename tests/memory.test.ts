@@ -26,11 +26,11 @@ test("memory recall follows scope, precedence, confirmation and archive visibili
   const same = core.conversations.new({ projectId: project.id });
   const other = core.conversations.new({});
   for (const scope of ["conversation", "private", "project", "scoped"]) {
-    memory.add(base.id, { scope, key: "语言", title: scope });
-    assert.equal(memory.get(base.id, "语言").title, scope);
+    memory.add(base.id, { scope, key: "语言", content: scope });
+    assert.equal(memory.get(base.id, "语言").content, scope);
   }
   assert.equal(
-    memory.get(same.id, `project:${project.id}:语言`).title,
+    memory.get(same.id, `project:${project.id}:语言`).content,
     "project",
   );
   assert.throws(() => memory.get(other.id, `project:${project.id}:语言`));
@@ -39,7 +39,7 @@ test("memory recall follows scope, precedence, confirmation and archive visibili
   assert.equal(memory.hot(base.id).memory.length, 3);
   assert.equal(memory.hot(base.id, [mounted.id, mounted.id]).memory.length, 4);
   memory.change(base.id, "archive", mounted);
-  assert.equal(memory.get(base.id, "语言").title, "project");
+  assert.equal(memory.get(base.id, "语言").content, "project");
   assert.throws(() => memory.get(base.id, mounted.id));
   assert.equal(memory.recall(base.id, { includeArchive: true }).total, 4);
   memory.change(base.id, "restore", mounted);
@@ -49,7 +49,7 @@ test("memory recall follows scope, precedence, confirmation and archive visibili
       expectedRevision: mounted.revision,
     }),
   );
-  const proposal = memory.add(base.id, { title: "待确认内容" }, "agent");
+  const proposal = memory.add(base.id, { content: "待确认内容" }, "agent");
   assert.equal(memory.recall(base.id, { query: "待确认" }).total, 0);
   memory.change(base.id, "confirm", proposal);
   assert.equal(memory.recall(base.id, { query: "待确认" }).total, 1);
@@ -65,13 +65,13 @@ test("long term entries stay searchable when global and project context budgets 
   });
   for (const scope of ["project", "private"])
     for (const key of ["a", "b", "c"])
-      memory.add("main", { scope, key, title: key.repeat(1700) + " 乐谱归档" });
+      memory.add("main", { scope, key, content: key.repeat(1700) + " 乐谱归档" });
   const hot = memory.hot("main");
   assert.equal(hot.memory.length, 2);
   assert.equal(hot.memoryIndex?.count, 4);
   assert.equal(memory.recall("main", { query: "乐谱归档" }).total, 6);
   assert.equal(memory.recall("main", { offset: 4, limit: 1 }).items.length, 1);
-  assert.throws(() => memory.add("main", { title: "字".repeat(2001) }));
+  assert.throws(() => memory.add("main", { content: "字".repeat(2001) }));
 });
 
 test("actively recalled memories rise into the hot zone ahead of stale entries", (ctx) => {
@@ -80,17 +80,17 @@ test("actively recalled memories rise into the hot zone ahead of stale entries",
   const old = memory.add("main", {
     scope: "private",
     key: "core-pref",
-    title: "核心偏好 " + "甲".repeat(1600),
+    content: "核心偏好 " + "甲".repeat(1600),
   });
   memory.add("main", {
     scope: "private",
     key: "recent-1",
-    title: "近期笔记一 " + "乙".repeat(1600),
+    content: "近期笔记一 " + "乙".repeat(1600),
   });
   memory.add("main", {
     scope: "private",
     key: "recent-2",
-    title: "近期笔记二 " + "丙".repeat(1600),
+    content: "近期笔记二 " + "丙".repeat(1600),
   });
 
   const before = memory.hot("main");
@@ -110,14 +110,14 @@ test("pinned memories stay in the hot zone ahead of newer entries and clear pin 
   const pinned = memory.add("main", {
     scope: "private",
     key: "always-cn",
-    title: "始终使用中文回复 " + "甲".repeat(800),
+    content: "始终使用中文回复 " + "甲".repeat(800),
   });
   memory.change("main", "pin", pinned);
   for (let i = 1; i <= 3; i++) {
     memory.add("main", {
       scope: "private",
       key: `note-${i}`,
-      title: `近期记录${i} ` + "乙".repeat(1200),
+      content: `近期记录${i} ` + "乙".repeat(1200),
     });
   }
 
@@ -136,7 +136,8 @@ test("pinned memories stay in the hot zone ahead of newer entries and clear pin 
     expectedRevision: page.items[0].revision,
     scope: "scoped",
   });
-  assert.equal("pinned" in moved && moved.pinned, false);
+  assert.ok("pinned" in moved);
+  assert.equal(moved.pinned, false);
   assert.throws(() => next.memory.change("main", "pin", moved));
 });
 
@@ -153,7 +154,7 @@ test("markdown edits update multilingual recall and malformed entries stay isola
   assert.equal(core.memory.recall("main", { query: "赏花" }).total, 0);
   const next = await restart();
   const row = next.memory.get("main", "travel");
-  assert.equal(row.title, "奈良公园");
+  assert.equal(row.content, "奈良公园");
   assert.equal(next.snapshot().memoryErrors, 1);
   next.memory.change("main", "forget", row);
   assert.equal(next.memory.recall("main", { query: "奈良" }).total, 0);
@@ -170,7 +171,7 @@ test("a context rule mounts a stable memory only when it matches and respects la
   const row = memory.add("main", {
     scope: "scoped",
     key: "review",
-    title: "重点核对授权",
+    content: "重点核对授权",
   });
   tree.save("main", "核对规范", {
     phase: "context",
@@ -247,7 +248,7 @@ sealed_payload: "密封内容"
   assert.match(memory.hot("main").memory[0], /密封内容/);
   assert.equal(memory.recall("main", { query: "密封内容" }).total, 1);
   assert.equal(memory.recall(room.id, { query: "密封内容" }).total, 0);
-  assert.equal(memory.get(room.id, "plan").title, "公开摘要");
+  assert.equal(memory.get(room.id, "plan").content, "公开摘要");
   assert.doesNotMatch(
     JSON.stringify([
       memory.hot(room.id),
@@ -266,7 +267,7 @@ test("project memory lends unused context space and archived items remain discov
   const { core } = fixture(ctx);
   const { memory } = core;
   for (const key of ["a", "b", "c"])
-    memory.add("main", { key, title: key.repeat(1800) + " 约定" });
+    memory.add("main", { key, content: key.repeat(1800) + " 约定" });
   assert.equal(memory.hot("main").memory.length, 2);
   const row = memory.get("main", "c");
   memory.change("main", "archive", row);
@@ -280,22 +281,22 @@ test("project memory lends unused context space and archived items remain discov
 test("chat memories survive restart and deleting a chat removes only its own memories", async (ctx) => {
   const { core, restart } = fixture(ctx);
   const chat = core.conversations.new({});
-  const title = "原文".repeat(1000);
-  core.memory.add(chat.id, { title, scope: "conversation" });
+  const content = "原文".repeat(1000);
+  core.memory.add(chat.id, { content, scope: "conversation" });
   core.memory.add(chat.id, {
     scope: "private",
     key: "保留",
-    title: "独立条目",
+    content: "独立条目",
   });
   const again = await restart();
   const parts = again.memory.owner(chat.id).filter((r) => r.scope === "conversation");
   assert.deepEqual(
-    parts.map((r) => r.title),
-    [title],
+    parts.map((r) => r.content),
+    [content],
   );
   again.conversations.remove(chat.id);
   assert.deepEqual(
-    again.memory.owner().map((r) => r.title),
+    again.memory.owner().map((r) => r.content),
     ["独立条目"],
   );
 });
@@ -330,7 +331,7 @@ project: "workspace"
   memory.change("main", "update", {
     id: entry.id,
     expectedRevision: entry.revision,
-    title: entry.title + "\n第三行",
+    content: entry.content + "\n第三行",
   });
   const edited = readFileSync(path, "utf8");
   assert.match(edited, /project: "workspace"/);
@@ -341,12 +342,12 @@ project: "workspace"
 test("memory page and recall share query ranking, filters and pinned ordering", (ctx) => {
   const { core } = fixture(ctx);
   const { memory } = core;
-  for (const [key, title] of [
+  for (const [key, content] of [
     ["alpha", "共同检索 甲"],
     ["beta", "共同检索 乙"],
     ["gamma", "无关条目"],
   ] as const)
-    memory.add("main", { scope: "private", key, title });
+    memory.add("main", { scope: "private", key, content });
   memory.change("main", "pin", memory.get("main", "beta"));
   const recalled = memory.recall("main", { query: "共同检索" });
   const page = memory.page("main", { query: "共同检索" });
@@ -364,13 +365,13 @@ test("memory FTS index stays synchronized in main SQLite across edits and restar
   const added = memory.add("main", {
     scope: "private",
     key: "sync-test",
-    title: "单一索引同步测试",
+    content: "单一索引同步测试",
   });
   assert.equal(memory.recall("main", { query: "单一索引" }).total, 1);
   memory.change("main", "update", {
     id: added.id,
     expectedRevision: added.revision,
-    title: "更新后的检索内容",
+    content: "更新后的检索内容",
   });
   assert.equal(memory.recall("main", { query: "单一索引" }).total, 0);
   assert.equal(memory.recall("main", { query: "检索内容" }).total, 1);

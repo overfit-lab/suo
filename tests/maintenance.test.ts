@@ -114,7 +114,7 @@ test("an isolated ACP process can wait while the same chat completes another for
   }
   await idle(core);
   assert.equal(core.s.all("learningReport")[0].status, "completed");
-  assert.equal(core.memory.owner("main")[0].title, "测试结果按状态分组");
+  assert.equal(core.memory.owner("main")[0].content, "测试结果按状态分组");
   assert.equal(core.s.messages("main").length, 4);
 });
 
@@ -164,7 +164,7 @@ test("stopping the ACP lane discards queued work and ignores late completions", 
   const { core, held, requests } = await ready(ctx, true);
   assert.equal(core.maintenance.stop(), 2);
   await idle(core);
-  held.resolve(JSON.stringify({ memories: [{ title: "已停止的整理结果" }] }));
+  held.resolve(JSON.stringify({ memories: [{ content: "已停止的整理结果" }] }));
   await core.poll(Date.now() + 300_000);
   await idle(core);
   assert.equal(requests.length, 1);

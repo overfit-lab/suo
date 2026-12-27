@@ -4,7 +4,7 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
-import { action, flash, type Item } from "../api/api";
+import { action, flash, type Item, type MemoryItem } from "../api/api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
@@ -24,18 +24,18 @@ export function MemoryEditor({
   onSaved,
 }: {
   chat: Item;
-  row?: Item;
+  row?: MemoryItem;
   onCancel: () => void;
-  onSaved: (saved?: Item) => void;
+  onSaved: (saved?: MemoryItem) => void;
 }) {
   const isEdit = !!row;
   const [name, setName] = useState(row?.name ?? "");
-  const [scope, setScope] = useState(row?.scope ?? "private");
-  const [body, setBody] = useState(row?.title ?? "");
+  const [scope, setScope] = useState<string>(row?.scope ?? "private");
+  const [content, setContent] = useState(row?.content ?? "");
   const [tab, setTab] = useState<"write" | "preview">("write");
   const [busy, setBusy] = useState(false);
 
-  const length = Array.from(body.trim()).length;
+  const length = Array.from(content.trim()).length;
   const overLimit = length > maxChars;
   const canSave = length > 0 && !overLimit && !busy;
 
@@ -43,14 +43,14 @@ export function MemoryEditor({
     if (!canSave) return;
     setBusy(true);
     try {
-      const trimmedBody = body.trim();
+      const trimmedContent = content.trim();
       const trimmedName = name.trim();
       if (!isEdit) {
         const created = (await action(chat.id, "memory.add", {
-          title: trimmedBody,
+          content: trimmedContent,
           key: trimmedName || undefined,
           scope,
-        })) as Item | undefined;
+        })) as MemoryItem | undefined;
         flash("已保存记忆");
         onSaved(created);
         return;
@@ -69,14 +69,14 @@ export function MemoryEditor({
           expectedRevision: current.revision,
           scope,
           ...(nameChanged ? { key: trimmedName } : {}),
-        })) as Item;
+        })) as MemoryItem;
       }
-      if (trimmedBody !== row.title) {
+      if (trimmedContent !== row.content) {
         current = (await action(chat.id, "memory.update", {
           id: current.id,
           expectedRevision: current.revision,
-          title: trimmedBody,
-        })) as Item;
+          content: trimmedContent,
+        })) as MemoryItem;
       }
       flash("已保存修改");
       onSaved(current);
@@ -139,13 +139,13 @@ export function MemoryEditor({
         <Textarea
           autoFocus
           required
-          name="title"
+          name="content"
           className="memory-textarea"
           aria-label="记忆内容"
           placeholder="添加记忆"
-          value={body}
+          value={content}
           disabled={busy}
-          onValueChange={setBody}
+          onValueChange={setContent}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -156,8 +156,8 @@ export function MemoryEditor({
         />
       ) : (
         <div className="memory-preview" data-suo-slot="memory-preview">
-          {body.trim() ? (
-            <Reply text={body} />
+          {content.trim() ? (
+            <Reply text={content} />
           ) : (
             <p className="memory-preview-empty">暂无可预览的内容</p>
           )}

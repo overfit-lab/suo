@@ -61,7 +61,7 @@ test("authenticated backup round trip preserves history while disabling automati
   const memory = core.memory.add("main", {
     scope: "private",
     key: "偏好",
-    title: "用中文回复",
+    content: "用中文回复",
   });
   for (const key of ["soul", "user"])
     writeProfile(core.s, key, {
@@ -95,7 +95,7 @@ test("authenticated backup round trip preserves history while disabling automati
       assert.equal(readProfile(next.s, key).text, "设定 " + key);
     assert.equal(next.s.messages("main")[0].text, "test");
     assert.equal(next.s.queue().length, 0);
-    assert.equal(next.memory.get("main", memory.id).title, "用中文回复");
+    assert.equal(next.memory.get("main", memory.id).content, "用中文回复");
     assert.equal(next.runtime.key(custom.id), undefined);
     assert.notEqual(next.runtime.key("opencode-go"), token);
     assert.equal(next.s.need(rule.id).enabled, false);

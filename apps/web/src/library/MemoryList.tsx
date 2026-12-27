@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, type Item } from "../api/api";
+import { api, type MemoryItem } from "../api/api";
 import { queryKeys } from "../api/queryKeys";
 
 export function useMemoryCatalog(chat: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.memoryIndex(chat),
-    queryFn: () => api<Item[]>(`memory/${chat}/index`),
+    queryFn: () => api<MemoryItem[]>(`memory/${chat}/index`),
     enabled,
   });
 }

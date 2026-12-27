@@ -162,7 +162,7 @@ export function conversationTools(
   if (writable) {
     expose(
       "memory_propose",
-      "Submit a memory for user confirmation; it takes effect once confirmed.",
+      "Submit a durable memory (Markdown content with optional key and scope) for user confirmation; it takes effect once confirmed.",
       memoryInput,
       (a) => work.memory.add(conversationId, a, run.runId),
     );

@@ -192,7 +192,7 @@ test("quiet hours and the autonomous budget defer follow-ups while scheduled not
       values: { ...s.prefs(), timezone: "UTC", quiet, dailyAutonomous },
     });
   const follow = intend(s, "main", { title: "跟进", on: "memory.confirmed" });
-  core.memory.add("main", { title: "周三评审" });
+  core.memory.add("main", { content: "周三评审" });
   core.schedule("main", "预定提醒", now);
   const stamp = new Date(now).toISOString().slice(11, 16);
   prefs(stamp + "-" + new Date(now + 60000).toISOString().slice(11, 16), 1);

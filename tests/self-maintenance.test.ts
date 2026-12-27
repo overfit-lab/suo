@@ -27,7 +27,7 @@ test("six experiences are curated locally, then one quiet batch supplies memorie
     calls.push(data.turns.length);
     if (calls.length === 2) assert.ok(data.experiences.length > 0);
     return JSON.stringify({
-      memories: [{ title: `按项目分组${calls.length}` }],
+      memories: [{ content: `按项目分组${calls.length}` }],
       skills: [{ title: "整理项目", description: "列出项目进展和风险" }],
     });
   };
@@ -64,7 +64,7 @@ test("six experiences are curated locally, then one quiet batch supplies memorie
   assert.deepEqual(calls, [12, 12]);
   assert.equal(s.all("skill")[0].title, "整理项目");
   assert.equal(
-    core.memory.owner("main").some((row) => row.title === "按项目分组2"),
+    core.memory.owner("main").some((row) => row.content === "按项目分组2"),
     false,
   );
 });

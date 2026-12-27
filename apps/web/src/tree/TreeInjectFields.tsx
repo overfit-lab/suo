@@ -50,7 +50,7 @@ export function TreeInjectFields({
     : [];
   const confirmed = catalog.filter((entry) => entry.status === "confirmed");
   const memoryLabel = (id: string) =>
-    confirmed.find((entry) => entry.id === id)?.title ?? id;
+    confirmed.find((entry) => entry.id === id)?.content ?? id;
   function setMemory(next: string[]) {
     patch({ memory: next.length ? next : undefined });
   }
@@ -96,7 +96,7 @@ export function TreeInjectFields({
               )}
               {confirmed.map((entry) => (
                 <NativeSelectOption key={entry.id} value={entry.id}>
-                  {entry.title}
+                  {entry.content}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -127,7 +127,7 @@ export function TreeInjectFields({
               </NativeSelectOption>
               {remaining.map((entry) => (
                 <NativeSelectOption key={entry.id} value={entry.id}>
-                  {entry.title}
+                  {entry.content}
                 </NativeSelectOption>
               ))}
             </NativeSelect>

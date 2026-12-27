@@ -44,11 +44,14 @@ export async function slash(
     text: typeof data === "string" ? data : JSON.stringify(data, null, 2),
     open,
   });
-  const list = (rows: Item[]) =>
+  const list = (
+    rows: Array<{ id: string; status?: string; title?: string; content?: string }>,
+  ) =>
     result(
       rows
         .map(
-          (row) => `${row.id}  ${row.title}  ${stateLabels[row.status] || ""}`,
+          (row) =>
+            `${row.id}  ${row.title ?? row.content ?? ""}  ${stateLabels[row.status ?? ""] || ""}`,
         )
         .join("\n") || "暂无记录",
     );
@@ -221,15 +224,27 @@ export async function slash(
             : s.all(kind),
     );
   }
-  const resolveId = (type: string, key: string) => {
+  const resolveMemory = (key: string) => {
+    const found = core.memory
+      .owner(conversationId)
+      .filter(
+        (row) =>
+          row.id === key ||
+          row.id.startsWith(key) ||
+          row.key === key ||
+          row.address === key ||
+          row.content === key,
+      );
+    ensure(key && found.length === 1, "找不到目标或名称重复");
+    return found[0];
+  };
+  const resolveId = (type: string, key: string): Item => {
     const rows: Item[] =
-      type === "memory"
-        ? core.memory.owner(conversationId)
-        : type === "chat"
-          ? s.all("conversation")
-          : type === "task"
-            ? s.all("task", conversationId)
-            : s.all(type);
+      type === "chat"
+        ? s.all("conversation")
+        : type === "task"
+          ? s.all("task", conversationId)
+          : s.all(type);
     const found = rows.filter(
       (row) => row.id === key || row.id.startsWith(key) || row.title === key,
     );
@@ -324,8 +339,13 @@ export async function slash(
     };
   if (!commands.includes(cmd)) throw new Problem("未知命令，请使用 /help 查看");
   const kind = name.slice(1);
-  const target = resolveId(kind === "mcp" ? "connector" : kind, first);
+  const target =
+    kind === "memory"
+      ? resolveMemory(first)
+      : resolveId(kind === "mcp" ? "connector" : kind, first);
   if (verb === "show") return result(target);
+  const targetLabel =
+    "title" in target ? target.title : target.name || target.content;
   if (
     ["bind", "forget", "test", "enable", "approve", "rollback"].includes(
       verb,
@@ -334,7 +354,7 @@ export async function slash(
   )
     return {
       confirm: true,
-      text: `${cmd} · ${target.title} ${rest.join(" ")}`,
+      text: `${cmd} · ${targetLabel} ${rest.join(" ")}`,
     };
   const operation = kind === "task" ? "task.control" : `${kind}.${verb}`;
   return result(

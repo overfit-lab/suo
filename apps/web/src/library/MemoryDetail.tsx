@@ -9,7 +9,7 @@ import {
   PinOff,
   Trash2,
 } from "lucide-react";
-import { action, timestamp, type Item } from "../api/api";
+import { action, timestamp, type Item, type MemoryItem } from "../api/api";
 import { Button } from "../components/ui/button";
 import { confirmAction } from "../components/Decision";
 import { Reply } from "../chat/Reply";
@@ -23,7 +23,7 @@ export function MemoryCard({
   timezone,
 }: {
   chat: Item;
-  row: Item;
+  row: MemoryItem;
   timezone?: string;
 }) {
   const [editing, setEditing] = useState(false);
@@ -97,7 +97,7 @@ export function MemoryCard({
         </time>
       </header>
       <div className="memory-card-body">
-        <Reply text={row.title} />
+        <Reply text={row.content} />
       </div>
       <footer className="memory-card-foot">
         {row.status === "proposed" && (

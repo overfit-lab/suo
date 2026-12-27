@@ -83,7 +83,7 @@ export function systemPrompt(
     lines.push(
       `Use ${name("memory_search")} for durable facts.` +
         (has("memory_propose")
-          ? ` When asked to remember something, check duplicates first and save a concise fact with ${name("memory_propose")}.`
+          ? ` When asked to remember something, check duplicates first and save it with ${name("memory_propose")} using a short key when helpful and clear Markdown content (concise for simple preferences, structured multi-line when details warrant it).`
           : ""),
     );
   if (has("skill_learn"))

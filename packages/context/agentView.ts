@@ -1,4 +1,4 @@
-import type { Item, Message } from "../contracts/index.ts";
+import type { Item, MemoryItem, Message } from "../contracts/index.ts";
 import { skillReadiness, skillView } from "../skills/definition.ts";
 import {
   formatAgo,
@@ -32,7 +32,12 @@ export type AgentMessage = {
   files: string[] | undefined;
 };
 
-export function memoryForAgent(row: Record<string, unknown>) {
+export function memoryForAgent(
+  row: Pick<
+    MemoryItem,
+    "id" | "address" | "key" | "scope" | "status" | "revision"
+  > & { content?: string },
+) {
   return {
     id: row.id,
     address: row.address,
@@ -40,7 +45,7 @@ export function memoryForAgent(row: Record<string, unknown>) {
     scope: row.scope,
     status: row.status,
     revision: row.revision,
-    ...(row.title !== undefined ? { title: row.title } : {}),
+    ...(row.content !== undefined ? { content: row.content } : {}),
   };
 }
 

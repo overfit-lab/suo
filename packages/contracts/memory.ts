@@ -13,7 +13,7 @@ export const memoryKeySchema = z
   .max(160)
   .regex(/^[^\p{C}:]+$/u);
 
-export const memoryBodySchema = z
+export const memoryContentSchema = z
   .string()
   .trim()
   .min(1)
@@ -36,8 +36,12 @@ export const includeArchive = z
   .describe("Include archived");
 
 export const memoryInput = {
-  title: memoryBodySchema,
-  key: memoryKeySchema.optional(),
+  content: memoryContentSchema.describe(
+    `Memory body in Markdown (up to ${memoryEntryChars} chars); keep simple facts concise or use structured multi-line Markdown when details warrant it`,
+  ),
+  key: memoryKeySchema
+    .optional()
+    .describe("Optional short unique name for lookup and updates"),
   scope: memoryScopes.optional(),
 };
 
@@ -55,6 +59,30 @@ export const queryInput = {
 
 export const memoryStatus = z.enum(["confirmed", "proposed", "archived"]);
 export type MemoryStatus = z.infer<typeof memoryStatus>;
+export type MemoryScope = z.infer<typeof memoryScopes>;
+export type MemoryTier = "archived" | "scoped" | "pinned" | "hot" | "cold";
+
+export interface MemoryItem {
+  id: string;
+  kind: "memory";
+  conversationId: string;
+  key: string;
+  name?: string;
+  address: string;
+  scope: MemoryScope;
+  project?: string;
+  conversation: string;
+  status: MemoryStatus;
+  pinned: boolean;
+  tier: MemoryTier;
+  recallCount: number;
+  revision: number;
+  updated: number;
+  created: number;
+  content: string;
+  source?: string;
+  provenance?: "own" | "peer" | "owner_verified";
+}
 
 export const memoryQueryInput = {
   ...queryInput,

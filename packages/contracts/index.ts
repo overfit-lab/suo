@@ -25,6 +25,12 @@ export type {
   FeedSourceType,
   FeedArticleResult,
 } from "./feed.ts";
+export type {
+  MemoryItem,
+  MemoryScope,
+  MemoryStatus,
+  MemoryTier,
+} from "./memory.ts";
 export type { EmailStatus, EmailConfigureInput } from "./email.ts";
 export {
   idSchema,

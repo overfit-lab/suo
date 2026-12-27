@@ -58,9 +58,9 @@ test("Pi session omits unchanged skills, guide, and memories across turns and re
     ".agents/skills/demo/SKILL.md",
     "---\nname: demo-skill\ndescription: 演示技能-GAMMA\n---\nbody",
   );
-  core.memory.add("main", { key: "m1", title: "记忆一-DELTA" });
-  core.memory.add("main", { key: "m2", title: "记忆二-EPSILON" });
-  core.memory.add("main", { key: "m3", title: "记忆三-ZETA" });
+  core.memory.add("main", { key: "m1", content: "记忆一-DELTA" });
+  core.memory.add("main", { key: "m2", content: "记忆二-EPSILON" });
+  core.memory.add("main", { key: "m3", content: "记忆三-ZETA" });
 
   // Turn 1: fresh session delivers full tracked context.
   const firstPrompt = await send(core, "第一轮提问");
@@ -92,7 +92,7 @@ test("Pi session omits unchanged skills, guide, and memories across turns and re
   assert.doesNotMatch(thirdPrompt, /记忆一-DELTA/);
 
   // Turn 4: adding one memory sends only a line-level Added diff, not existing memories.
-  reopened.memory.add("main", { key: "m4", title: "记忆四-ETA" });
+  reopened.memory.add("main", { key: "m4", content: "记忆四-ETA" });
   const fourthPrompt = await send(reopened, "新增一条记忆后");
   assert.equal(reopened.s.all("runtimeSession")[0].sessionId, firstSessionId);
   assert.match(fourthPrompt, /Added:/);
@@ -117,7 +117,7 @@ test("manual Pi compaction clears delivered context so the next turn re-injects 
   const { core, home, send } = setupPi(ctx);
   const workspace = join(home, "workspace");
   put(workspace, "AGENTS.md", "压缩后需恢复的指南");
-  core.memory.add("main", { key: "k1", title: "压缩后需恢复的记忆" });
+  core.memory.add("main", { key: "k1", content: "压缩后需恢复的记忆" });
   for (let i = 0; i < 16; i++)
     core.s.add(
       "main",
@@ -144,7 +144,7 @@ test("automatic Pi compaction clears delivered context so the next turn re-injec
   const { core, home, send, setHandler } = setupPi(ctx);
   const workspace = join(home, "workspace");
   put(workspace, "AGENTS.md", "自动压缩后需恢复的指南");
-  core.memory.add("main", { key: "k1", title: "自动压缩后需恢复的记忆" });
+  core.memory.add("main", { key: "k1", content: "自动压缩后需恢复的记忆" });
   for (let i = 0; i < 18; i++)
     core.s.add(
       "main",

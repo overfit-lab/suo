@@ -1,8 +1,8 @@
 import { invalidateSessions } from "../storage/sessions.ts";
 import { Store, digest, ensure, uid } from "../storage/index.ts";
-import type { Item } from "../contracts/index.ts";
+import type { MemoryItem } from "../contracts/memory.ts";
 import { memoryAddSchema, memoryPageSchema, memoryRecallSchema } from "../contracts/memory.ts";
-import { Files, address, bodySchema, keySchema, scopes, type Entry, type Head } from "./files.ts";
+import { Files, address, contentSchema, keySchema, scopes, type Entry, type Head } from "./files.ts";
 import { SearchIndex } from "./search.ts";
 import { queryStatus, queryVisible, queryVisibleEntries, selectMemoryEntries } from "./query.ts";
 import { enqueue } from "../events/index.ts";
@@ -75,7 +75,7 @@ export class Memory {
     );
   }
 
-  private view(row: Entry, includeBody = true, shared = false, hotIds?: ReadonlySet<string>): Item {
+  private view(row: Entry, includeContent = true, shared = false, hotIds?: ReadonlySet<string>): MemoryItem {
     const use = this.store.get("use_" + row.id);
     const tier = row.archived
       ? "archived"
@@ -103,7 +103,7 @@ export class Memory {
       revision: row.revision,
       updated: row.updated * 1000,
       created: (row.recorded_at ?? row.updated) * 1000,
-      title: includeBody
+      content: includeContent
         ? this.files.text(row, shared)
         : shared && row.outline
           ? row.outline
@@ -208,7 +208,7 @@ export class Memory {
       total: found.length,
       items: found.slice(offset, offset + limit).map((row) => {
         if (!query) {
-          const { title, ...meta } = this.view(row, false);
+          const { content, ...meta } = this.view(row, false);
           return meta;
         }
         this.usage(row, "recall");
@@ -253,7 +253,7 @@ export class Memory {
     );
     const args = memoryAddSchema.parse(input);
     const now = clock();
-    const key = args.key || digest(args.title).slice(0, 16);
+    const key = args.key || digest(args.content).slice(0, 16);
     const target = {
       ...this.location(conversationId, args.scope || "conversation"),
       key,
@@ -264,7 +264,7 @@ export class Memory {
       ensure(
         queryVisible(conversationId, old, this.conversation(conversationId)) &&
           !old.archived &&
-          this.files.read(old).body === args.title,
+          this.files.read(old).body === args.content,
         "Memory already exists; check it before updating",
         409,
       );
@@ -290,7 +290,7 @@ export class Memory {
         provenance: runId ? "own" : "owner_verified",
         status: runId ? "proposed" : "confirmed",
       },
-      args.title,
+      args.content,
     );
     return this.changed(conversationId, row);
   }
@@ -318,7 +318,13 @@ export class Memory {
   change(
     conversationId: string,
     op: string,
-    args: Record<string, unknown>,
+    args: {
+      id?: unknown;
+      expectedRevision?: unknown;
+      content?: unknown;
+      scope?: unknown;
+      key?: unknown;
+    },
   ) {
     this.files.refresh();
     const entryId = String(args.id ?? "");
@@ -396,7 +402,7 @@ export class Memory {
       );
       next.pinned = true;
     } else if (op === "unpin") delete next.pinned;
-    else if (op === "update") text = bodySchema.parse(args.title);
+    else if (op === "update") text = contentSchema.parse(args.content);
     else if (op === "move") {
       const targetScope = scopes.parse(args.scope);
       Object.assign(next, this.location(conversationId, targetScope), {
