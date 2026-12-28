@@ -294,25 +294,23 @@ test("A subdirectory inside the active workspace remains editable even when boun
   assert.equal(readFileSync(join(directory, path), "utf8"), "changed\n");
 });
 
-test("background tasks keep their creation permission while new tasks follow later changes", async (t) => {
+test("spawned child sessions keep their creation permission while new sessions follow later changes", async (t) => {
   const { core, set, tools, decide } = await setup(t);
   const create = (origin = tools()) =>
-    origin.create_task.call({
+    origin.spawn_session.call({
       title: "测试",
-      goal: "统计",
-      auto: false,
-      capability: { workspace: "shell" },
+      prompt: "统计",
     });
   const early = await create();
   set("full");
   const full = await create();
-  assert.equal(core.s.need(early.id).mode, "auto");
-  assert.equal(core.s.need(full.id).mode, "full");
+  assert.equal(core.s.need(early.id).permission, "auto");
+  assert.equal(core.s.need(full.id).permission, "full");
   set("ask");
   const askedCall = create();
   await decide(true);
   const asked = await askedCall;
-  assert.equal(core.s.need(asked.id).mode, "ask");
+  assert.equal(core.s.need(asked.id).permission, "ask");
 });
 
 test("Full Access calls an authorized application once and respects later revocation", async (t) => {

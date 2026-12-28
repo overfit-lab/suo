@@ -32,7 +32,7 @@ test("approval leaves wait for a decision before effects and deny without execut
   core.tree.save(
     "main",
     "建任务前审批",
-    { phase: "before_action", on: "create_task", root: { type: "ask" } },
+    { phase: "before_action", on: "spawn_session", root: { type: "ask" } },
     undefined,
     undefined,
     true,
@@ -45,20 +45,25 @@ test("approval leaves wait for a decision before effects and deny without execut
     ),
   );
   for (const allow of [false, true]) {
-    const response = tools.create_task.call({
+    const response = tools.spawn_session.call({
       title: "测试",
-      goal: "测试",
-      auto: false,
+      prompt: "测试",
     });
     const request = core.s
       .all("approval")
       .find((item) => item.status === "pending")!;
-    assert.equal(core.s.all("task").length, 0);
+    assert.equal(
+      core.s.all("conversation").filter((c) => c.parentId === "main").length,
+      0,
+    );
     await core.decide(request.id, allow, request.hash, request.revision);
     if (allow) await response;
     else await assert.rejects(response, /not authorized/);
   }
-  assert.equal(core.s.all("task").length, 1);
+  assert.equal(
+    core.s.all("conversation").filter((c) => c.parentId === "main").length,
+    1,
+  );
 });
 const definition = {
   name: "网关",
@@ -399,14 +404,17 @@ test("permission switches never auto-grant and fresh guard decisions cover pendi
   assert.throws(() => core.approval("main", "native", "请求", {}));
   core.tree.save("main", "禁止创建", {
     phase: "before_action",
-    on: "create_task",
+    on: "spawn_session",
     root: { type: "stop" },
   });
   await action(core, "main", "config", { values: { "learning.mode": "off" } });
   const tools = registry(core, "main", uid(), new AbortController().signal);
   await assert.rejects(
-    tools.create_task.call({ title: "demo", goal: "demo" }),
+    tools.spawn_session.call({ title: "demo", prompt: "demo" }),
     /阻止/,
   );
-  assert.equal(core.s.all("task").length, 0);
+  assert.equal(
+    core.s.all("conversation").filter((c) => c.parentId === "main").length,
+    0,
+  );
 });

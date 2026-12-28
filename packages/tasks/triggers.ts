@@ -204,8 +204,7 @@ export function returnResult(
     (ownerRevision !== undefined &&
       destination.historyRevision !== ownerRevision) ||
     source.parentId !== owner ||
-    source.visibility !== destination.visibility ||
-    source.projectId !== destination.projectId
+    source.visibility !== destination.visibility
   )
     return;
   enqueue(store, owner, {

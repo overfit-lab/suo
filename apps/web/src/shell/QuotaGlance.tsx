@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Gauge, RefreshCw } from "lucide-react";
-import type {
-  QuotaAccount,
-  QuotasResponse,
-  QuotaWindow,
-} from "../../../../packages/contracts/quotas.ts";
+import type { QuotasResponse } from "../../../../packages/contracts/quotas.ts";
 import { api } from "../api/api";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "../components/ui/popover";
+import {
+  accountSummary,
+  orderQuotaWindows,
+  primaryQuotaSummary,
+  windowRemainingPercent,
+} from "./quotaSummary";
 import "./quotaGlance.css";
 
 const QUOTA_QUERY_KEY = ["quotas"] as const;
@@ -61,44 +63,6 @@ function fullResetTime(iso: string | undefined, nowMs: number): string {
   return `${mm}/${dd} ${hh}:${mi} 重置`;
 }
 
-function groupWindows(windows: QuotaWindow[]): QuotaWindow[] {
-  const order = new Map<string, number>();
-  windows.forEach((w, i) => {
-    const key = w.group ?? "";
-    if (!order.has(key)) order.set(key, i);
-  });
-  if (order.size < 2) return windows;
-  return [...windows].sort(
-    (a, b) => (order.get(a.group ?? "") ?? 0) - (order.get(b.group ?? "") ?? 0),
-  );
-}
-
-function accountSummary(account: QuotaAccount): {
-  left: number;
-  window: QuotaWindow;
-} | null {
-  const byGroup = new Map<string, { left: number; window: QuotaWindow }>();
-  for (const w of account.windows) {
-    if (
-      w.name.includes(" · ") &&
-      account.windows.some((o) => !o.name.includes(" · "))
-    ) {
-      continue;
-    }
-    const left = Math.max(0, Math.min(100, Math.round(100 - w.used)));
-    const key = w.group ?? "";
-    const existing = byGroup.get(key);
-    if (!existing || left < existing.left) {
-      byGroup.set(key, { left, window: w });
-    }
-  }
-  let best: { left: number; window: QuotaWindow } | null = null;
-  for (const item of byGroup.values()) {
-    if (!best || item.left > best.left) best = item;
-  }
-  return best;
-}
-
 function barTone(left: number): "ok" | "warn" | "low" {
   if (left <= LOW_LEFT_PCT) return "low";
   if (left <= 30) return "warn";
@@ -125,18 +89,18 @@ export function QuotaGlance() {
   const accounts = data?.accounts ?? [];
   const nowMs = Date.now();
 
-  let lowestLeft: number | null = null;
+  const primary = primaryQuotaSummary(accounts);
+  const headlineLeft = primary?.left ?? null;
   const tipLines: string[] = [];
   for (const account of accounts) {
     const s = accountSummary(account);
     if (!s) continue;
-    if (lowestLeft === null || s.left < lowestLeft) lowestLeft = s.left;
     const reset = shortResetTime(s.window.resetsAt, nowMs);
     tipLines.push(
       `${account.name} · ${windowLabel(s.window.name)} · 剩 ${s.left}%${reset ? ` · ${reset}` : ""}`,
     );
   }
-  const low = lowestLeft !== null && lowestLeft <= LOW_LEFT_PCT;
+  const low = headlineLeft !== null && headlineLeft <= LOW_LEFT_PCT;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -145,15 +109,15 @@ export function QuotaGlance() {
           type="button"
           className={
             "quota-trigger" +
-            (lowestLeft !== null ? " has-pct" : "") +
+            (headlineLeft !== null ? " has-pct" : "") +
             (low ? " is-low" : "")
           }
           aria-label="查看订阅用量"
           title={tipLines.length ? tipLines.join("\n") : "查看订阅用量"}
         >
           <Gauge aria-hidden="true" />
-          {lowestLeft !== null && (
-            <span className="quota-trigger-pct">{lowestLeft}%</span>
+          {headlineLeft !== null && (
+            <span className="quota-trigger-pct">{headlineLeft}%</span>
           )}
         </button>
       </PopoverTrigger>
@@ -184,7 +148,7 @@ export function QuotaGlance() {
               const subtitle = [account.account, account.plan]
                 .filter(Boolean)
                 .join(" · ");
-              const ordered = groupWindows(account.windows);
+              const ordered = orderQuotaWindows(account.windows);
               let currentGroup = "";
               return (
                 <div key={account.id}>
@@ -201,10 +165,7 @@ export function QuotaGlance() {
                     {ordered.map((w, wIdx) => {
                       const showGroup = w.group && w.group !== currentGroup;
                       if (w.group) currentGroup = w.group;
-                      const left = Math.max(
-                        0,
-                        Math.min(100, Math.round(100 - w.used)),
-                      );
+                      const left = windowRemainingPercent(w);
                       const reset = shortResetTime(w.resetsAt, nowMs);
                       const full = fullResetTime(w.resetsAt, nowMs);
                       const tone = barTone(left);

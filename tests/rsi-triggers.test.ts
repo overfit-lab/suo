@@ -31,12 +31,12 @@ test("memory consolidation ignores trivial short turns until threshold or substa
   };
   await turn(core, "今天帮我看下日历");
   await turn(core, "好的知道了谢谢");
-  await core.poll(Date.now() + 300_000);
+  await core.poll(Date.now() + 305_000);
   await idle(core);
   assert.equal(reflectCalls, 0);
 
   await turn(core, "以后所有项目汇报都用三条结论开头");
-  await core.poll(Date.now() + 300_000);
+  await core.poll(Date.now() + 305_000);
   await idle(core);
   assert.equal(reflectCalls, 1);
   const [report] = core.s.all("learningReport");
@@ -64,7 +64,7 @@ test("explicit preference update archives superseded conflicting memories automa
     });
   const longText = "这是一段详细的项目复盘说明。".repeat(45);
   await turn(core, longText);
-  await core.poll(Date.now() + 300_000);
+  await core.poll(Date.now() + 305_000);
   await idle(core);
   const rows = core.memory.owner("main", true);
   assert.equal(rows.find((row) => row.id === old.id)?.status, "archived");
@@ -108,8 +108,9 @@ test("skill extraction triggers after a completed background task or failing ski
       await req.tools.result_submit.call({ summary: "已完成日志分析" });
       return "已完成日志分析";
     }
-    if (req.input.includes("分析日志")) {
-      await req.tools.create_task.call({ title: "分析日志", goal: "分析日志" });
+    if (!req.context.reports && req.input.includes("分析日志")) {
+      core.task("main", "分析日志", { auto: true });
+      core.scheduleDrain();
       return "已交办后台任务";
     }
     return "收到";
@@ -132,7 +133,7 @@ test("skill extraction triggers after a completed background task or failing ski
   // First poll delivers task.completed report; let the report turn finish, then poll after quiet window.
   await core.poll(Date.now());
   await idle(core);
-  await core.poll(Date.now() + 300_000);
+  await core.poll(Date.now() + 305_000);
   await idle(core);
   assert.equal(stageSeen, "skill_extraction");
   const [report] = core.s.all("learningReport");

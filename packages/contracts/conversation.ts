@@ -39,7 +39,14 @@ export const createConversation = z
     projectId: idSchema.optional(),
     workspaceMode: z.enum(workspaceModes).default("shared"),
     forkFrom: forkSource.optional(),
+    parentId: idSchema.optional(),
     backend: z.string().max(180).optional(),
+    model: z.string().min(1).max(300).nullable().optional(),
+    effort: z.string().min(1).max(100).nullable().optional(),
+    permission: z.string().min(1).max(180).optional(),
+    preset: z.string().trim().min(1).max(48).optional(),
+    background: z.boolean().optional(),
+    isolatedContext: z.boolean().optional(),
   })
   .strict();
 export type CreateConversationInput = z.infer<typeof createConversation>;
@@ -63,6 +70,8 @@ export const conversationChanges = z
     title: z.string().trim().min(1).max(120),
     pinned: z.boolean(),
     archived: z.boolean(),
+    parentId: idSchema.nullable(),
+    background: z.boolean(),
     backend: z.string().max(180),
     model: z.string().min(1).max(300).nullable(),
     effort: z.string().min(1).max(100).nullable(),
@@ -99,6 +108,11 @@ export type ConversationRecord = {
   historyRevision: number;
   agentRevision: number;
   backend?: string;
+  model?: string | null;
+  effort?: string | null;
+  preset?: string;
+  background?: boolean;
+  isolatedContext?: boolean;
   forkPoint?: ForkPoint;
   by?: string;
 };

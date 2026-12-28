@@ -128,7 +128,8 @@ test(
         return "完成";
       }
       if (request.input === "核对") {
-        await request.tools.create_task.call({ title: "核对", goal: "核对" });
+        await core.tasks.create("main", { title: "核对", goal: "核对" }, {});
+        core.scheduleDrain();
         return "已交办";
       }
       return "收到追问";

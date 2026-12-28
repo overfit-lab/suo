@@ -9,8 +9,10 @@ import { prefValue } from "../../../../packages/contracts/settings.ts";
 import { api, flash, refresh } from "../api/api";
 import { keysForDomains } from "../api/queryKeys";
 import { Button } from "../components/ui/button";
+import { Switch } from "../components/ui/switch";
 import { useProviders } from "./ProviderSettings";
 import { useBackendControls } from "../shared/useBackendControls";
+import { PresetSettings } from "./PresetSettings";
 import { Choice, SettingRow, SettingsGroup } from "./SettingsParts";
 import type { Workspace } from "../main";
 
@@ -34,19 +36,15 @@ export function AssistantSettings({
   const defaultModel = prefValue(data.preferences, "agent.model");
   const defaultEffort = prefValue(data.preferences, "agent.effort");
 
-  const workerAgent = prefValue(data.preferences, "agent.worker");
-  const workerModel = prefValue(data.preferences, "agent.workerModel");
-  const workerEffort = prefValue(data.preferences, "agent.workerEffort");
+  const rawPresets = prefValue(data.preferences, "agent.presets");
+  const utilityModel = prefValue(data.preferences, "agent.utility");
+  const utilityReview =
+    prefValue(data.preferences, "agent.utilityReview") === "on";
 
   const defaultControls = useBackendControls(
     defaultAgent,
     defaultModel,
     defaultEffort,
-  );
-  const workerControls = useBackendControls(
-    workerAgent,
-    workerModel,
-    workerEffort,
   );
 
   const connectedModels = providers
@@ -73,36 +71,27 @@ export function AssistantSettings({
   const options = [...new Set([...available, defaultAgent].filter(Boolean))].map(
     formatOption,
   );
-  const workerOptions = [
+  const presetBackendOptions = [
     { value: "", label: "跟随当前对话", disabled: false },
-    ...[...new Set([...available, workerAgent].filter(Boolean))].map(
+    ...available.map(formatOption),
+  ];
+  const utilityOptions = [
+    { value: "", label: "自动（随当前模型服务）", disabled: false },
+    ...[...new Set([...connectedModels, utilityModel].filter(Boolean))].map(
       formatOption,
     ),
   ];
 
-  const choose = async (id: string, target: "default" | "worker") => {
-    const values: Record<string, string> = {};
-    if (target === "default") {
-      values["agent.default"] = id;
-      if (defaultModel) values["agent.model"] = "";
-      if (defaultEffort) values["agent.effort"] = "";
-    } else {
-      values["agent.worker"] = id;
-      if (workerModel) values["agent.workerModel"] = "";
-      if (workerEffort) values["agent.workerEffort"] = "";
-    }
+  const chooseDefault = async (id: string) => {
+    const values: Record<string, string> = { "agent.default": id };
+    if (defaultModel) values["agent.model"] = "";
+    if (defaultEffort) values["agent.effort"] = "";
     await saveMany(values);
   };
 
-  const chooseModel = async (value: string, target: "default" | "worker") => {
-    const values: Record<string, string> = {};
-    if (target === "default") {
-      values["agent.model"] = value;
-      if (defaultEffort) values["agent.effort"] = "";
-    } else {
-      values["agent.workerModel"] = value;
-      if (workerEffort) values["agent.workerEffort"] = "";
-    }
+  const chooseDefaultModel = async (value: string) => {
+    const values: Record<string, string> = { "agent.model": value };
+    if (defaultEffort) values["agent.effort"] = "";
     await saveMany(values);
   };
 
@@ -135,7 +124,7 @@ export function AssistantSettings({
             options={options}
             placeholder="选择助手"
             searchable
-            change={(id) => choose(id, "default")}
+            change={chooseDefault}
           />
         </SettingRow>
         {defaultControls.isExternal && (
@@ -156,7 +145,7 @@ export function AssistantSettings({
                   ? "正在获取模型列表…"
                   : "由助手自行决定"
               }
-              change={(value) => chooseModel(value, "default")}
+              change={chooseDefaultModel}
             />
           </SettingRow>
         )}
@@ -184,63 +173,42 @@ export function AssistantSettings({
           />
         </SettingRow>
       </SettingsGroup>
-      <SettingsGroup title="后台任务与委派">
+      <PresetSettings
+        rawPresets={rawPresets}
+        backendOptions={presetBackendOptions}
+        formatBackendLabel={(value) => formatOption(value).label}
+        onSave={(serialized) => save("agent.presets", serialized)}
+      />
+      <SettingsGroup title="工具模型">
         <SettingRow
-          title="默认任务助手"
-          note="配置后，前台对话可使用轻量模型，后台任务与委派子代理自动使用此高质量助手"
+          title="轻量工具模型"
+          note={
+            connectedModels.length
+              ? "用于对话标题生成等轻量后台任务，建议选择响应快、成本低的模型服务"
+              : "用于对话标题生成等轻量后台任务，请先在「模型服务」中配置至少一个模型服务"
+          }
         >
           <Choice
-            label="默认任务助手"
-            value={workerAgent}
-            options={workerOptions}
-            placeholder="跟随当前对话"
-            searchable
-            change={(id) => choose(id, "worker")}
+            label="轻量工具模型"
+            value={utilityModel}
+            options={utilityOptions}
+            placeholder="自动（随当前模型服务）"
+            searchable={utilityOptions.length > 8}
+            disabled={!connectedModels.length && !utilityModel}
+            change={(id) => save("agent.utility", id)}
           />
         </SettingRow>
-        {workerControls.isExternal && (
-          <SettingRow
-            title="默认任务模型"
-            note="选择该后台任务助手默认使用的模型，并据此加载可用思考强度"
-          >
-            <Choice
-              label="默认任务模型"
-              value={workerControls.modelValue}
-              options={workerControls.modelItems}
-              searchable={workerControls.modelItems.length > 10}
-              disabled={
-                workerControls.loading || !workerControls.modelSupported
-              }
-              placeholder={
-                workerControls.loading
-                  ? "正在获取模型列表…"
-                  : "由助手自行决定"
-              }
-              change={(value) => chooseModel(value, "worker")}
-            />
-          </SettingRow>
-        )}
         <SettingRow
-          title="默认任务思考强度"
-          note="仅展示当前默认任务助手及模型支持的思考强度档位"
+          title="命令风险预审"
+          note="规则要求审批的命令先由工具模型预审：判定安全时自动通过，存在风险时再交由你审批"
         >
-          <Choice
-            label="默认任务思考强度"
-            value={workerControls.effortValue}
-            options={workerControls.effortItems}
-            disabled={
-              !workerAgent ||
-              workerControls.loading ||
-              !workerControls.effortSupported
+          <Switch
+            aria-label="命令风险预审"
+            checked={utilityReview}
+            disabled={!connectedModels.length && !utilityModel}
+            onCheckedChange={(checked) =>
+              save("agent.utilityReview", checked ? "on" : "off")
             }
-            placeholder={
-              !workerAgent
-                ? "跟随当前对话"
-                : workerControls.loading
-                  ? "正在获取支持档位…"
-                  : "当前模型不支持"
-            }
-            change={(value) => save("agent.workerEffort", value)}
           />
         </SettingRow>
       </SettingsGroup>

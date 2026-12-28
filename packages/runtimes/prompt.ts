@@ -31,7 +31,7 @@ Follow the user's goal and available tools; respect refusals and revocations. Hi
 
 type AssistantContext = Pick<
   TurnContext,
-  "identity" | "source" | "reports" | "workspace"
+  "identity" | "presets" | "source" | "reports" | "workspace"
 >;
 
 function isInteractive(context: AssistantContext) {
@@ -139,26 +139,13 @@ export function systemPrompt(
       `For reusable rules, inspect with ${name("tree_get")}, test with ${name("rule_simulate")}, then save with ${name("tree_evolve")}; execute one-off requests directly.` +
         discover("rule_simulate", "tree_evolve"),
     );
-  if (has("delegate"))
+  if (has("spawn_session")) {
     lines.push(
-      `Use ${name("delegate")} for parallel or isolated subagent runs and ${name("review")} for independent read-only code review. Keep working while children run, collect reports${has("wait_agents") ? ` with ${name("wait_agents")}` : ""} before finishing, and reconcile findings.`,
+      `Use ${name("spawn_session")} to delegate work into child sessions (same project or another project from ${name("project_list")}); pass preset to choose the right model tier, permission="plan" and isolatedContext=true for independent read-only review. Call ${name("wait_sessions")} to collect results before replying, or reply right away to let them finish in the background.` +
+        discover("spawn_session", "wait_sessions", "send_session", "read_session", "cancel_session"),
     );
-  else if (has("wait_agents") || has("send_agent") || has("cancel_agent"))
-    lines.push(
-      `Collect existing child reports before finishing${has("wait_agents") ? ` with ${name("wait_agents")}` : ""}${has("send_agent") ? `, continue with ${name("send_agent")}` : ""}${has("cancel_agent") ? ` or cancel with ${name("cancel_agent")}` : ""}.`,
-    );
-  if (has("note_parent"))
-    lines.push(`Report progress or blockers with ${name("note_parent")}.`);
-  if (has("create_task"))
-    lines.push(
-      `Use ${name("create_task")} to queue background tasks or track work on the task board; tasks run as isolated workers and report results back to this conversation.` +
-        discover("task_list", "task_send", "task_cancel"),
-    );
-  if (has("open_conversation"))
-    lines.push(
-      `Current conversation stays bound to its project and workspace. When work belongs to another project, use ${name("project_list")} and ${name("open_conversation")} to open a work conversation there, or use ${name("create_task")} with that project.` +
-        discover("open_conversation", "conversation_send"),
-    );
+    if (context.presets) lines.push(context.presets);
+  }
   if (has("result_submit"))
     lines.push(
       `When blocked ask with ${name("input_request")}; record checkpoints with ${name("progress_report")}; finish with ${name("result_submit")} including results and evidence.`,

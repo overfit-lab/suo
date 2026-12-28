@@ -54,114 +54,6 @@ test("binding a project creates no chat, each new chat keeps its project and can
   assert.equal(next.s.all("conversation").length, 2);
 });
 
-test("a delegated task gets a fresh child, reports to its parent and uses a private Git worktree by default", async (t) => {
-  const { core, open, tools, directory } = await setup(t);
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", directory, ...args]);
-  git("init", "-q");
-  writeFileSync(join(directory, "note"), "first");
-  git("add", "note");
-  git(
-    "-c",
-    "user.email=test@example.org",
-    "-c",
-    "user.name=Test",
-    "commit",
-    "-qm",
-    "base",
-  );
-  writeFileSync(join(directory, "note"), "draft");
-  const chat = open();
-  const worker = await tools(chat).delegate.call({
-    task: "review",
-  });
-  core.runtime.run = async (req) => {
-    assert.equal(req.context.source, "delegate");
-    req.budget!.request();
-    const file = await req.tools.read.call({ path: "note" });
-    assert.equal(file.text, "draft");
-    await req.tools.edit.call({
-      path: "note",
-      edits: [{ oldText: "draft", newText: "ready" }],
-    });
-    const shell = process.platform === "win32" ? req.tools.powershell : req.tools.bash;
-    const status = await shell.call({
-      command: "git status --porcelain",
-    });
-    assert.equal(status.exitCode, 0, status.output);
-    assert.match(status.output, /M note/);
-    const branch = await shell.call({ command: "git branch --show-current" });
-    assert.match(branch.output, /^suo\//);
-    await req.tools.note_parent.call({ note: "reviewed" });
-    await req.tools.result_submit.call({ summary: "done" });
-    return "done";
-  };
-  await core.background(core.s.need(worker.id));
-  const result = core.s.need(worker.id);
-  assert.equal(result.status, "completed", result.error);
-  assert.equal(result.spent.calls, 1);
-  assert.equal(result.conversationId, chat);
-  assert.ok(result.parentRunId);
-  assert.equal(result.progress, "reviewed");
-  assert.equal(result.result, "done");
-  assert.ok(!core.s.messages(chat).some((m) => m.text === "reviewed"));
-  const isolated = core.s.need(result.workspaceId);
-  assert.equal(
-    readFileSync(join(isolated.root, "note"), "utf8"),
-    "ready",
-  );
-  assert.match(git("worktree", "list").toString(), /copies/);
-  assert.equal(readFileSync(join(directory, "note"), "utf8"), "draft");
-});
-
-test("nested delegation charges model usage to every ancestor and shares a selected workspace", async (t) => {
-  const { core, open, tools, directory } = await setup(t);
-  const chat = open();
-  const parent = await tools(chat).delegate.call({
-    task: "parent",
-    workspace: "shared",
-  });
-  core.s.patch(parent.id, { budget: { calls: 2, cost: 1 } });
-  let id: string = "";
-  core.runtime.run = async (req) => {
-    req.budget!.request();
-    if (req.input === "parent") {
-      const child = await req.tools.delegate.call({
-        task: "child",
-        workspace: "shared",
-        model: testModel,
-      });
-      id = child.id;
-      assert.equal(child.budget.calls, 1);
-      await req.tools.wait_agents.call({ ids: child.id });
-    } else {
-      req.budget!.record({
-        input: 2,
-        output: 3,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cost: { total: 0.2 },
-      });
-      assert.throws(() => req.budget!.request(), { status: "budget_exhausted" });
-      await req.tools.write.call({ path: "child", content: "shared" });
-      await req.tools.note_parent.call({ note: "child progress" });
-    }
-    await req.tools.result_submit.call({ summary: "done" });
-    return "done";
-  };
-  await core.background(core.s.need(parent.id));
-  for (let i = 0; i < 400 && core.active.size; i++) await wait(10);
-  const task = core.s.need(parent.id);
-  const child = core.s.need(id);
-  assert.equal(task.status, "completed", task.error);
-  assert.equal(child.status, "completed", child.error);
-  assert.equal(child.parentRunId, task.id);
-  assert.deepEqual(task.spent, { calls: 2, cost: 0.2 });
-  assert.deepEqual(child.spent, { calls: 1, cost: 0.2 });
-  assert.equal(readFileSync(join(directory, "child"), "utf8"), "shared");
-  assert.equal(child.progress, "child progress");
-});
-
 test("owner approval is scoped to a project and effect, survives restart and is revocable", async (t) => {
   const { core, open, tools, restart, project } = await setup(t);
   const chat = open();
@@ -200,7 +92,12 @@ test("unbinding invalidates live grants and queued tasks, program rules can deny
     programs: [{ glob: "tou*", level: "deny" }],
   });
   await assert.rejects(live.bash.call({ command: "touch x" }), /disabled/);
-  const task = await live.delegate.call({ task: "write", workspace: "shared" });
+  const task = core.task(chat, "write", {
+    projectId: project.id,
+    workspaceMode: "shared",
+    auto: true,
+    capability: { workspace: "write" },
+  });
   await action(core, chat, "project.unbind", { id: project.id });
   await assert.rejects(live.read.call({ path: "note" }), /authorization changed/);
   assert.equal(tools(chat).write, undefined);
@@ -270,7 +167,7 @@ test("a declared folder check records the first outcome and a new one on file ch
   assert.equal(await check(5000, 2), "changed");
 });
 
-test("an isolated chat keeps its own files across restart and shares them only with its delegates", async (t) => {
+test("an isolated chat keeps its own files across restart", async (t) => {
   const { core, open, tools, project, directory, restart } = await setup(t);
   writeFileSync(join(directory, "base"), "shared");
   const chat = await core.conversations.create({
@@ -281,12 +178,6 @@ test("an isolated chat keeps its own files across restart and shares them only w
   await isolated.write.call({ path: "private", content: "only here" });
   await assert.rejects(tools(open()).read.call({ path: "private" }));
   assert.equal((await isolated.read.call({ path: "base" })).text, "shared");
-  const task = await isolated.delegate.call({
-    task: "inspect",
-    workspace: "shared",
-  });
-  const worker = registry(core, chat.id, uid(), t.signal, { worker: task });
-  assert.equal((await worker.read.call({ path: "private" })).text, "only here");
   const next = await restart();
   assert.equal(
     (

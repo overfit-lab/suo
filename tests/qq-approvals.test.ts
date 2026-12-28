@@ -288,16 +288,19 @@ test("QQ sends the assistant's batch report to the delegating account after the 
   await qq.start();
   core.runtime.run = async ({ context, tools }) => {
     if (context.reports) return "汇总完毕";
-    if (!tools.create_task) {
+    if (tools.result_submit) {
       await tools.result_submit.call({ summary: "完成" });
       return "完成";
     }
+    const msgId = core.s.messages("main").at(-1)?.id;
+    const batchId = "batch_qq";
     for (const title of ["甲", "乙"])
-      await tools.create_task.call({
-        title,
-        goal: title,
-        notify: "on_all_done",
-      });
+      await core.tasks.create(
+        "main",
+        { title, goal: title, notify: "on_all_done" },
+        { messageId: msgId, batchId },
+      );
+    core.scheduleDrain();
     return "已交办";
   };
   transport.emit({

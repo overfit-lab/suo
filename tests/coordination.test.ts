@@ -25,27 +25,22 @@ test(
       const body = (await new Request(url, init).json()) as Payload;
       requests.push(body);
       const names = body.tools?.map((tool) => tool.function.name) ?? [];
-      if (names.includes("result_submit")) {
+      if (requests.length > 1 && body.messages.some((m) => String(m.content).includes("查公开资料"))) {
         started.resolve();
         await release.promise;
-        if (body.messages.at(-1)?.role === "tool") return reply("完成");
-        return reply([
-          { name: "result_submit", args: { summary: "查到 27 条" } },
-        ]);
+        return reply("查到 27 条");
       }
       if (requests.length === 1)
         return reply([
           { name: "time_get" },
           {
-            name: "create_task",
+            name: "spawn_session",
             args: {
               title: "查资料",
-              goal: "查公开资料",
-              capability: { web: true },
+              prompt: "查公开资料",
             },
           },
         ]);
-      if (!names.includes("create_task")) return reply("共 27 条");
       return reply(
         body.messages.at(-1)?.role === "tool"
           ? "资料查好后我会汇报"
@@ -60,40 +55,23 @@ test(
       );
       assert.equal(core.s.messages("main").at(-1)?.text, "资料查好后我会汇报");
       const tools = requests[0].tools!.map((tool) => tool.function.name);
-      assert.ok(tools.includes("create_task") && tools.includes("tool_search"));
+      assert.ok(tools.includes("spawn_session") && tools.includes("tool_search"));
       for (const name of ["bash", "web_search", "codemode"])
         assert.ok(tools.includes(name));
-      assert.ok(
-        requests.some(
-          (request) =>
-            request.tools?.some((t) => t.function.name === "result_submit") &&
-            request.tools.some((t) => t.function.name === "web_search"),
-        ),
-      );
       const second = core.submit("main", input("还在吗"), "cli");
       await ctx.waitFor(() =>
         assert.equal(core.s.msg(second.messageId).status, "done"),
       );
       assert.equal(core.s.messages("main").at(-1)?.text, "可以继续聊");
-      assert.equal(core.s.all("task")[0].status, "running");
     } finally {
       release.resolve();
     }
     await idle(core);
-    await core.poll();
-    await idle(core);
-    await core.poll();
-    assert.equal(core.s.messages("main").at(-1)?.text, "共 27 条");
-    assert.equal(
-      requests.filter(
-        (request) =>
-            !request.tools?.some((t) =>
-              ["create_task", "result_submit"].includes(t.function.name),
-            ),
-      ).length,
-      1,
-    );
-    assert.match(requests.at(-1)!.messages.at(-1)!.content, /查到 27 条/);
+    const children = core.s
+      .all("conversation")
+      .filter((row) => row.parentId === "main");
+    assert.equal(children.length, 1);
+    assert.equal(core.s.messages(children[0].id).at(-1)?.text, "查到 27 条");
   },
 );
 
@@ -170,18 +148,22 @@ test("sub chats report as a batch and independent chats keep their results", asy
       reports.push(request);
       return "汇总完毕";
     }
-    if (!request.tools.create_task) {
-      if (request.tools.result_submit) {
-        await request.tools.result_submit.call({ summary: request.input });
-      }
+    if (request.tools.result_submit) {
+      await request.tools.result_submit.call({ summary: request.input });
       return request.input;
     }
+    const batchId = "batch_coord";
     for (const [title, notify] of [
       ["甲", "on_all_done"],
       ["乙", "on_all_done"],
       ["丙", "none"],
-    ])
-      await request.tools.create_task.call({ title, notify, goal: title });
+    ] as const)
+      await core.tasks.create(
+        "main",
+        { title, notify, goal: title, auto: true },
+        { batchId },
+      );
+    core.scheduleDrain();
     return "已交办";
   };
   core.submit("main", input("分头处理"), "web");

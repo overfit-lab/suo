@@ -9,6 +9,11 @@ import {
   QuotaService,
   resolveOpenCodeGoBase,
 } from "../packages/runtimes/quotas.ts";
+import {
+  accountSummary,
+  orderQuotaWindows,
+  primaryQuotaSummary,
+} from "../apps/web/src/shell/quotaSummary.ts";
 
 test("parseOpenCodeGoUsage extracts rolling, weekly and monthly meters", () => {
   assert.equal(
@@ -189,4 +194,116 @@ test("QuotaService caches within TTL and debounces rapid manual refreshes", asyn
   const refreshed = await service.get(true);
   assert.equal(reads, 2);
   assert.equal(refreshed.accounts[0].windows[0].used, 20);
+});
+
+test("accountSummary prioritizes 5-hour quota over weekly and monthly even when monthly is lower", () => {
+  const summary = accountSummary({
+    id: "opencode-go",
+    provider: "opencode-go",
+    name: "OpenCode Go",
+    windows: [
+      { name: "5 hours", used: 15 },
+      { name: "Weekly", used: 40 },
+      { name: "Monthly", used: 75 },
+    ],
+  });
+  assert.ok(summary);
+  assert.equal(summary.window.name, "5 hours");
+  assert.equal(summary.left, 85);
+});
+
+test("accountSummary falls back to weekly when no 5-hour window exists", () => {
+  const summary = accountSummary({
+    id: "sub",
+    provider: "sub",
+    name: "Sub",
+    windows: [
+      { name: "Weekly", used: 30 },
+      { name: "Monthly", used: 80 },
+    ],
+  });
+  assert.ok(summary);
+  assert.equal(summary.window.name, "Weekly");
+  assert.equal(summary.left, 70);
+});
+
+test("accountSummary surfaces an exhausted longer window within the same group", () => {
+  const summary = accountSummary({
+    id: "opencode-go",
+    provider: "opencode-go",
+    name: "OpenCode Go",
+    windows: [
+      { name: "5 hours", used: 0 },
+      { name: "Weekly", used: 100 },
+      { name: "Monthly", used: 60 },
+    ],
+  });
+  assert.ok(summary);
+  assert.equal(summary.window.name, "Weekly");
+  assert.equal(summary.left, 0);
+});
+
+test("accountSummary prefers 5-hour group over weekly-only group across model groups", () => {
+  const summary = accountSummary({
+    id: "agy",
+    provider: "agy",
+    name: "Antigravity",
+    windows: [
+      { name: "Weekly", group: "Gemini Models", used: 5 },
+      { name: "5 hours", group: "Gemini Models", used: 20 },
+      { name: "Weekly", group: "Claude and GPT models", used: 0 },
+    ],
+  });
+  assert.ok(summary);
+  assert.equal(summary.window.name, "5 hours");
+  assert.equal(summary.window.group, "Gemini Models");
+  assert.equal(summary.left, 80);
+});
+
+test("primaryQuotaSummary chooses shortest window tier first and lowest remaining within that tier", () => {
+  const primary = primaryQuotaSummary([
+    {
+      id: "monthly-only",
+      provider: "other",
+      name: "Monthly Only",
+      windows: [{ name: "Monthly", used: 90 }],
+    },
+    {
+      id: "codex",
+      provider: "codex",
+      name: "Codex",
+      windows: [
+        { name: "5 hours", used: 25 },
+        { name: "7 days", used: 60 },
+      ],
+    },
+    {
+      id: "claude",
+      provider: "claude",
+      name: "Claude Code",
+      windows: [
+        { name: "5 hours", used: 45 },
+        { name: "7 days", used: 20 },
+      ],
+    },
+  ]);
+  assert.ok(primary);
+  assert.equal(primary.window.name, "5 hours");
+  assert.equal(primary.left, 55);
+});
+
+test("orderQuotaWindows puts shorter windows first within each group", () => {
+  const ordered = orderQuotaWindows([
+    { name: "Weekly", group: "Gemini Models", used: 5 },
+    { name: "5 hours", group: "Gemini Models", used: 20 },
+    { name: "Weekly", group: "Claude and GPT models", used: 0 },
+  ]);
+  assert.deepEqual(
+    ordered.map((w) => `${w.group}:${w.name}`),
+    [
+      "Gemini Models:5 hours",
+      "Gemini Models:Weekly",
+      "Claude and GPT models:Weekly",
+    ],
+  );
 });

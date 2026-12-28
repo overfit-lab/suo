@@ -141,36 +141,17 @@ test("path errors distinguish non-existent (404) from symlink and protected path
   );
 });
 
-test("delegate drops incompatible inherited effort and fails fast on explicit invalid model or effort", async (t) => {
+test("spawn_session inherits preset and supports explicit effort override", async (t) => {
   const { core, chat, tools } = await setupProject(t);
-  core.s.patch(chat, { effort: "xhigh" });
-  const originalPiModel = core.runtime.piModel.bind(core.runtime);
-  const base = originalPiModel(testModel);
-  core.runtime.piModel = (backend: string) => {
-    if (backend === testModel) return { ...base, levels: ["low", "medium"] };
-    return originalPiModel(backend);
-  };
-  t.after(() => {
-    core.runtime.piModel = originalPiModel;
-  });
-
+  core.s.patch(chat, { effort: "medium" });
   const r = tools();
-  // Default delegate drops incompatible inherited effort ("xhigh") instead of failing
-  const started = await r.delegate.call({ task: "check status" });
-  assert.equal(started.status, "queued");
-  assert.equal(core.s.need(started.id, "run").effort, undefined);
-
-  // Explicit unsupported effort fails fast with supported levels
-  await assert.rejects(
-    r.delegate.call({ task: "check status", effort: "xhigh" }),
-    /supported levels: low, medium/i,
-  );
-
-  // Explicit unregistered model fails fast with actionable message
-  await assert.rejects(
-    r.delegate.call({ task: "check status", model: "nonexistent-model-xyz" }),
-    /not registered.*omit model/i,
-  );
+  const started = (await r.spawn_session.call({
+    title: "检查状态",
+    prompt: "check status",
+    effort: "low",
+  })) as { id: string; status: string };
+  assert.ok(["queued", "running", "idle"].includes(started.status));
+  assert.equal(core.s.need(started.id, "conversation").effort, "low");
 });
 
 test("runPi passes large read output through pi-durable without 16KB outer truncation and preserves continuation diagnostics", async (t) => {

@@ -43,7 +43,7 @@ test("local ACP omits duplicate basic file/shell tools and workspace AGENTS.md w
   ]) {
     assert.equal(acpTools[name], undefined, `local ACP should not expose ${name}`);
   }
-  assert.ok(acpTools.create_task, "local ACP keeps create_task");
+  assert.ok(acpTools.spawn_session, "local ACP keeps spawn_session");
   assert.ok(acpTools.memory_search, "local ACP keeps Meta-Harness tools");
   assert.ok(acpTools.tree_get, "local ACP keeps behavior tree tools");
 

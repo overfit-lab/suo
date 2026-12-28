@@ -470,7 +470,7 @@ test(
       (await rpc({ op: "list" })).tools.map((tool: any) => tool.name);
     const before = await names();
     assert.ok(before.includes("tool_search"));
-    assert.ok(before.includes("create_task"));
+    assert.ok(before.includes("spawn_session"));
     assert.ok(!before.includes("tree_evolve"));
     assert.ok(!before.includes("schedule_list"));
     const found = await rpc({

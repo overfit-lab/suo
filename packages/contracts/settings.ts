@@ -5,6 +5,7 @@ import {
   workspaceLimits,
   type QuotaKey,
 } from "./policies.ts";
+import { validateAgentPresets } from "./presets.ts";
 import {
   skillTimeoutDefaults,
   skillTimeoutMax,
@@ -171,9 +172,11 @@ const specs = {
   "agent.default": text("", { page: "assistant" }),
   "agent.model": text("", { page: "assistant" }),
   "agent.effort": choice(effortValues, {}, "", { page: "assistant" }),
-  "agent.worker": text("", { page: "assistant" }),
-  "agent.workerModel": text("", { page: "assistant" }),
-  "agent.workerEffort": choice(effortValues, {}, "", { page: "assistant" }),
+  "agent.presets": text("", { page: "assistant" }),
+  "agent.utility": text("", { page: "assistant" }),
+  "agent.utilityReview": choice(["on", "off"], { on: "开启", off: "关闭" }, "off", {
+    page: "assistant",
+  }),
   "search.provider": choice(
     searchProviderSettingIds,
     searchProviderSettingLabels,
@@ -239,9 +242,9 @@ export function restoredPreferences(): Record<string, string> {
     "agent.default": "",
     "agent.model": "",
     "agent.effort": "",
-    "agent.worker": "",
-    "agent.workerModel": "",
-    "agent.workerEffort": "",
+    "agent.presets": "",
+    "agent.utility": "",
+    "agent.utilityReview": "off",
     "learning.mode": "frozen",
     "qq.enabled": "off",
     "weixin.enabled": "off",
@@ -288,13 +291,15 @@ export function preferenceError(
   if (typeof rawValue !== "string") return "设置值必须是文本";
   const value = rawValue;
   const maxLength =
-    key === "persona" || key === "style"
-      ? 2000
-      : key === "web.localAllowlist"
-        ? 1000
-        : key.startsWith("agent.")
-          ? 300
-          : 160;
+    key === "agent.presets"
+      ? 16000
+      : key === "persona" || key === "style"
+        ? 2000
+        : key === "web.localAllowlist"
+          ? 1000
+          : key.startsWith("agent.")
+            ? 300
+            : 160;
   if (value.length > maxLength) return "设置值过长";
 
   const webRoute = /^web\.(.+)\.(search|browser)$/.exec(key);
@@ -314,11 +319,18 @@ export function preferenceError(
     case "text": {
       if (key === "quiet" && value && !quietPattern.test(value))
         return "请核对免打扰时段";
-      if ((key === "agent.default" || key === "agent.worker") && value) {
+      if (key === "agent.default" && value) {
         const known =
           (context.installedBackends?.() ?? []).includes(value) ||
           (context.availableModels?.() ?? []).includes(value);
         if (!known) return "找不到所选助手，请刷新助手列表";
+      }
+      if (key === "agent.presets" && value) {
+        return validateAgentPresets(value, context);
+      }
+      if (key === "agent.utility" && value) {
+        const known = (context.availableModels?.() ?? []).includes(value);
+        if (!known) return "找不到所选工具模型，请检查模型服务配置";
       }
       return null;
     }
@@ -337,11 +349,15 @@ export function preferenceError(
       if (!spec.options?.includes(value)) {
         if (key === "learning.mode") return "学习模式无效";
         if (key === "search.provider") return "未知搜索服务";
-        if (key === "agent.effort" || key === "agent.workerEffort")
-          return "思考强度无效";
+        if (key === "agent.effort") return "思考强度无效";
         if (key === "proactive") return "请选择主动跟进方式";
         if (key === "tellBudget") return "请选择剩余额度提示方式";
-        if (key === "web.fetch" || key === "web.browser") return "无效开关";
+        if (
+          key === "web.fetch" ||
+          key === "web.browser" ||
+          key === "agent.utilityReview"
+        )
+          return "无效开关";
         return "无效选项";
       }
       return null;

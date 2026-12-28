@@ -1,6 +1,7 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { actionScope, allowed, sign } from "./norms.ts";
 import { evaluatePolicy, isFullAccess } from "./engine.ts";
+import { reviewShellCommand } from "./commandReview.ts";
 import { expireApproval } from "./expire.ts";
 import { waitForOwner } from "./native.ts";
 import { enqueue } from "../events/index.ts";
@@ -162,6 +163,27 @@ export async function checkAction(
   }
 
   if (decision.verdict === "ask" || forceAsk) {
+    let reviewReason: string | undefined;
+    const canPreReview =
+      shell &&
+      !required &&
+      scope.program !== "ask" &&
+      this.s.prefs()["agent.utilityReview"] === "on";
+    if (canPreReview) {
+      const review = await reviewShellCommand(this, run, intent, effect, signal);
+      signal.throwIfAborted();
+      if (review?.verdict === "allow") {
+        if (policy.approval)
+          checkApproval(
+            this,
+            run.conversationId ?? mainConversationId,
+            "native",
+            action,
+          );
+        return { effect, workspace, scope };
+      }
+      reviewReason = review?.reason;
+    }
     const verify = () => {
       signal.throwIfAborted();
       const after = buildIntent(run, name, details, policy).intent;
@@ -198,7 +220,11 @@ export async function checkAction(
       decision.verdict === "ask"
         ? decision.title
         : intent.approval || `请求${effectTitles[effect]}`,
-      { ...action, persistent },
+      {
+        ...action,
+        persistent,
+        ...(reviewReason ? { reviewReason } : {}),
+      },
       signal,
       persistent ? canPersist : undefined,
     );

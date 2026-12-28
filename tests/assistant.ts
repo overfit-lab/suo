@@ -24,7 +24,7 @@ export function installAssistant(core: Suo) {
       await tools.result_submit.call({ summary: "已汇总", files: [file.id] });
       return "已汇总";
     }
-    if (!tools.create_task) return "只读";
+    if (!tools.memory_propose) return "只读";
     if (input.startsWith("记住 ")) {
       const content = input.slice(3);
       await tools.memory_propose.call({ content });
@@ -32,12 +32,17 @@ export function installAssistant(core: Suo) {
     }
     if (files.length || input.startsWith("待办 ")) {
       const title = input.slice(3);
-      await tools.create_task.call({
-        title,
-        goal: input,
-        files: files.map((file: { id: string }) => file.id),
-        auto: !!files.length,
-      });
+      await core.tasks.create(
+        request.context.conversationId ?? "main",
+        {
+          title,
+          goal: input,
+          files: files.map((file: { id: string }) => file.id),
+          auto: !!files.length,
+        },
+        {},
+      );
+      core.scheduleDrain();
       return `已添加待办「${title}」。`;
     }
     return input;

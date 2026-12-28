@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ArrowLeft,
+  ArrowUpRight,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -133,6 +134,20 @@ export function TopBar({
                   <ChevronDown />
                 </Button>
               </Dropdown>
+            )}
+            {chat.id !== "new" && (chat.parentId || chat.background) && (
+              <Button
+                variant="plain"
+                size="plain"
+                className="pill-island back-chat"
+                title="将此子会话提升为顶层前台对话"
+                onClick={() =>
+                  void work.edit({ parentId: null, background: false }, chat)
+                }
+              >
+                <ArrowUpRight />
+                <span>转到前台</span>
+              </Button>
             )}
           </>
         )}

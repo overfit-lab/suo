@@ -2,6 +2,7 @@ import type { Item } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
 import type { EventInput } from "../events/index.ts";
 import type { Connectors } from "../mcp/index.ts";
+import type { Runtimes } from "../runtimes/index.ts";
 import type { Store } from "../storage/index.ts";
 import type { Workspaces } from "../workspaces/index.ts";
 import type { ActionGrant, ActionPolicy } from "./intent.ts";
@@ -40,6 +41,7 @@ export interface PolicyHost {
   workspaces: Workspaces;
   mcp: Connectors;
   tree: PolicyTreePort;
+  runtime: Runtimes;
   post(
     conversationId: string,
     input: EventInput,

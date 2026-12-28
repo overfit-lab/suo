@@ -104,6 +104,15 @@ export function buildChatMenu(work: Workspace) {
         onClick: () => void create({ sourceConversationId: row.id }),
       });
     }
+    if (row.parentId || row.background)
+      items.push({
+        label: "转到前台",
+        icon: <ArrowUpRight />,
+        onClick: () => {
+          void edit({ parentId: null, background: false }, row);
+          go(row.id);
+        },
+      });
     if (row.id !== "main")
       items.push({
         label: row.pinned ? "取消置顶" : "置顶",

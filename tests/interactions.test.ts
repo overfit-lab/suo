@@ -442,32 +442,46 @@ test("canonical model and effort resolver handles global defaults, chat override
     effort: "medium",
   });
 
-  // Global worker default separates fast foreground chat from strong background tasks
+  // Execution presets separate fast foreground chat from strong dispatched sessions
   const splitPrefs = {
     "agent.default": "pi/openai/gpt-4.1-mini",
     "agent.effort": "low",
-    "agent.worker": "pi/openai/gpt-5.4",
-    "agent.workerEffort": "high",
+    "agent.presets": JSON.stringify([
+      {
+        id: "deep",
+        name: "深度推理",
+        summary: "复杂任务",
+        backend: "pi/openai/gpt-5.4",
+        effort: "high",
+      },
+    ]),
   };
   assert.deepEqual(
     resolveConversationModel(splitPrefs, { backend: undefined, model: null, effort: null }),
     { backend: "pi/openai/gpt-4.1-mini", model: null, effort: "low" },
   );
   assert.deepEqual(
-    resolveTaskModel(splitPrefs, { backend: undefined, model: null, effort: null }, {}),
+    resolveTaskModel(splitPrefs, { backend: undefined, model: null, effort: null }, { preset: "deep" }),
     { backend: "pi/openai/gpt-5.4", model: null, effort: "high" },
   );
 
-  // Global ACP worker model + effort separates fast foreground chat from strong ACP tasks
+  // ACP execution preset separates fast foreground chat from strong ACP sessions
   const acpSplitPrefs = {
     "agent.default": "pi/openai/gpt-4.1-mini",
     "agent.effort": "low",
-    "agent.worker": "codex",
-    "agent.workerModel": "gpt-5-codex",
-    "agent.workerEffort": "high",
+    "agent.presets": JSON.stringify([
+      {
+        id: "coding",
+        name: "主力编码",
+        summary: "编码任务",
+        backend: "codex",
+        model: "gpt-5-codex",
+        effort: "high",
+      },
+    ]),
   };
   assert.deepEqual(
-    resolveTaskModel(acpSplitPrefs, { backend: undefined, model: null, effort: null }, {}),
+    resolveTaskModel(acpSplitPrefs, { backend: undefined, model: null, effort: null }, { preset: "coding" }),
     { backend: "codex", model: "gpt-5-codex", effort: "high" },
   );
 

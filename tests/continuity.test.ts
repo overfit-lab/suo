@@ -75,11 +75,11 @@ test("model-facing chat, task and history queries expose useful data without exe
     reply([
       {
         name: "tool_search",
-        args: { query: "conversation_get,task_list,message_get,task_get" },
+        args: { query: "list_sessions,task_list,message_get,task_get" },
       },
     ]),
     reply([
-      { name: "conversation_get", args: { id: "main" } },
+      { name: "list_sessions" },
       { name: "task_get", args: { id: task.id } },
       { name: "task_list" },
       { name: "history_search", args: { query: "确认代号青橙" } },
@@ -91,7 +91,7 @@ test("model-facing chat, task and history queries expose useful data without exe
   const [, ...results] = response.messages
     .filter((row) => row.role === "tool")
     .map((row) => JSON.parse(row.content));
-  assert.equal(results[0].id, "main");
+  assert.ok(Array.isArray(results[0]));
   for (const result of [results[1], results[2][0]]) {
     assert.equal(result.id, task.id);
     assert.equal(result.status, task.status);

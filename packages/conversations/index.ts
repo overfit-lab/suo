@@ -112,6 +112,11 @@ export class Conversations {
     workspaceId: string,
     by: string,
   ): Item {
+    const parentId = source?.id ?? opts.parentId;
+    const permission =
+      opts.permission && permissionValues.includes(opts.permission)
+        ? opts.permission
+        : (source?.permission ?? defaultPermission);
     return this.s.put(
       "conversation",
       newConversationRecord({
@@ -120,9 +125,14 @@ export class Conversations {
         projectId: project.id,
         workspaceMode: opts.workspaceMode,
         workspaceId,
-        parentId: source?.id,
-        permission: source?.permission ?? defaultPermission,
+        parentId,
+        permission,
         backend: opts.backend,
+        model: opts.model ?? undefined,
+        effort: opts.effort ?? undefined,
+        preset: opts.preset,
+        background: opts.background,
+        isolatedContext: opts.isolatedContext,
         forkPoint:
           source && opts.forkFrom
             ? forkPoint(this.s, source, opts.forkFrom)

@@ -12,6 +12,11 @@ type NewConversation = Pick<
   workspaceId?: string;
   parentId?: string;
   backend?: string;
+  model?: string | null;
+  effort?: string | null;
+  preset?: string;
+  background?: boolean;
+  isolatedContext?: boolean;
   forkPoint?: ForkPoint;
   by?: string;
 };
@@ -20,7 +25,17 @@ type NewConversation = Pick<
 export function newConversationRecord(
   fields: NewConversation,
 ): ConversationRecord {
-  const { backend, forkPoint, by, ...rest } = fields;
+  const {
+    backend,
+    model,
+    effort,
+    preset,
+    background,
+    isolatedContext,
+    forkPoint,
+    by,
+    ...rest
+  } = fields;
   return {
     visibility: "private",
     archived: false,
@@ -33,6 +48,11 @@ export function newConversationRecord(
     agentRevision: 0,
     ...rest,
     ...(backend ? { backend } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(preset ? { preset } : {}),
+    ...(background ? { background: true } : {}),
+    ...(isolatedContext ? { isolatedContext: true } : {}),
     ...(forkPoint ? { forkPoint } : {}),
     ...(by ? { by } : {}),
   };

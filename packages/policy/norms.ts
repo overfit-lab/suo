@@ -110,9 +110,13 @@ export function actionScope(
   const owner = task?.projectId ? s.get(String(task.projectId)) : project;
   ensure(
     authority !== "other" ||
-      !["open_conversation", "delegate", "review", "create_task"].includes(
-        String(details.name),
-      ),
+      ![
+        "spawn_session",
+        "open_conversation",
+        "delegate",
+        "review",
+        "create_task",
+      ].includes(String(details.name)),
     "Ask the owner to start tasks",
     403,
   );

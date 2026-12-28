@@ -33,6 +33,14 @@ export type Reflection = Pick<
   instruction: string;
   budget: Budget;
 };
+export interface UtilityCompletion {
+  backend: string;
+  systemPrompt: string;
+  input: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
 interface HarnessAdapter {
   window?: (backend: string) => number;
   scope: (backend: string) => unknown;
@@ -291,6 +299,39 @@ export class Runtimes extends Providers {
     req.signal.throwIfAborted();
     req.budget.record(reply.usage);
     ensure(reply.stopReason === "stop", "Review did not complete");
+    return contentText(reply.content);
+  }
+  async completeUtility(req: UtilityCompletion): Promise<string | null> {
+    if (this.lifecycle.signal.aborted || req.signal?.aborted) return null;
+    if (transportOf(req.backend) !== "pi") return null;
+    const { models, model, name, levels } = this.piModel(req.backend);
+    const apiKey = this.key(name);
+    if (!apiKey) return null;
+    const signals = [
+      this.lifecycle.signal,
+      AbortSignal.timeout(req.timeoutMs ?? 15_000),
+    ];
+    if (req.signal) signals.push(req.signal);
+    const signal = AbortSignal.any(signals);
+    const reasoning = levels.includes("minimal")
+      ? "minimal"
+      : levels.includes("low")
+        ? "low"
+        : undefined;
+    const reply = await models.completeSimple(
+      model,
+      {
+        systemPrompt: req.systemPrompt,
+        messages: [{ role: "user", timestamp: Date.now(), content: req.input }],
+      },
+      {
+        apiKey,
+        signal,
+        maxTokens: Math.min(model.maxTokens, req.maxTokens ?? 128),
+        ...(reasoning ? { reasoning } : {}),
+      },
+    );
+    if (signal.aborted || reply.stopReason === "error") return null;
     return contentText(reply.content);
   }
 

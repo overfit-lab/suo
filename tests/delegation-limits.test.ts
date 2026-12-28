@@ -14,15 +14,14 @@ import { uid } from "../packages/storage/index.ts";
 import { fixture, idle } from "./fixture.ts";
 import { backend, reply, type Payload } from "./chatStream.ts";
 
-test("delegate and review tool schemas omit budget", (t) => {
+test("spawn_session tool schema exposes preset and omits budget", (t) => {
   const { core } = fixture(t);
   const tools = registry(core, "main", uid(), t.signal);
-  for (const name of ["delegate", "review"] as const) {
-    const schema = tools[name].parameters as {
-      properties?: Record<string, unknown>;
-    };
-    assert.equal(schema.properties?.budget, undefined, `${name} exposed budget`);
-  }
+  const schema = tools.spawn_session.parameters as {
+    properties?: Record<string, unknown>;
+  };
+  assert.ok(schema.properties?.preset);
+  assert.equal(schema.properties?.budget, undefined);
 });
 
 test(
@@ -235,28 +234,4 @@ test("main chat session invalidation keeps worker sessions while task cancel and
 
   invalidateProjectSessions(core.s, project.id);
   assert.equal(core.s.get(otherWorkerSession.id), undefined);
-});
-
-test("a subagent is cancelled when its parent finishes early", async (t) => {
-  const { core } = fixture(t);
-  const parent = core.task("main", "父任务", { auto: true, notify: "none" });
-  let childId = "";
-  core.runtime.run = async (req) => {
-    req.budget!.request();
-    if (req.input === "父任务") {
-      const child = await req.tools.delegate.call({ task: "子审查" });
-      childId = child.id;
-      await req.tools.result_submit.call({ summary: "父任务已提前完成" });
-      return "父任务已提前完成";
-    }
-    await req.tools.progress_report.call({
-      progress: "已读完核心文件",
-      next: "补充测试结论",
-    });
-    return "子审查完成";
-  };
-  await idle(core);
-  assert.equal(core.s.need(parent.id).status, "completed");
-  assert.equal(core.s.need(childId).status, "cancelled");
-  assert.equal(core.s.need(childId).closed, true);
 });

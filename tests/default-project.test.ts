@@ -50,8 +50,7 @@ test("chats share a persistent file workspace while tasks receive only their req
   const location = await direct[shell].call({ command: "pwd" });
   assert.ok(location.output.includes(join(home, "workspace")), location.output);
   const path = "计划.md";
-  const worker = await direct.create_task.call({
-    title: "起草",
+  const worker = core.task("main", "起草", {
     goal: "整理计划",
     auto: false,
     capability: { workspace: "write" },

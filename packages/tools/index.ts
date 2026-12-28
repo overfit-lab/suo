@@ -1,8 +1,8 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { reportTools, taskArtifact } from "./reports.ts";
-import { createTaskTool, workspaceAccessTools } from "./access.ts";
-import { delegateTools } from "./delegate.ts";
+import { workspaceAccessTools } from "./access.ts";
 import { conversationTools } from "./conversation.ts";
+import { sessionTools } from "./sessions.ts";
 import { learningTools } from "./learning.ts";
 import { applicationTools } from "./applications.ts";
 import { invokeMcp, normalizeActionPolicy } from "../policy/approvals.ts";
@@ -282,33 +282,10 @@ export function registry(
     },
   );
 
-  if (conversationOnly && run.capability.createTasks)
-    createTaskTool(work, run, expose);
   if (conversationOnly) {
     if (run.capability.writeIdentity || authority === "owner")
       feedTools(work, expose);
     if (authority === "owner" && !planning) emailTools(work, expose);
-  }
-  if (
-    run.capability.spawnSubagents ||
-    run.role === "worker" ||
-    run.role === "subagent"
-  ) {
-    const subagents =
-      scope.subagents ??
-      (s.get(run.runId)?.kind === "run"
-        ? new Subagents(work, run, {
-            depth: Number(s.get(run.runId)?.depth ?? 0),
-            task,
-            modelCarrier: {
-              backend: task?.backend ?? conversation?.backend,
-              model: task?.model ?? conversation?.model,
-              effort: task?.effort ?? conversation?.effort,
-            },
-          })
-        : undefined);
-    if (subagents && (run.capability.spawnSubagents || subagents.hasOwned()))
-      delegateTools(work, run, expose, subagents);
   }
   if (run.role === "worker" || run.role === "subagent")
     reportTools(
@@ -318,8 +295,12 @@ export function registry(
       scope,
       expose,
     );
-  if (conversationOnly)
+  if (conversationOnly) {
     conversationTools(work, run, expose, own);
+    if (run.capability.openConversations || run.capability.spawnSubagents) {
+      sessionTools(work, run, expose);
+    }
+  }
 
   const project =
     conversation?.projectId ? s.get(String(conversation.projectId)) : undefined;

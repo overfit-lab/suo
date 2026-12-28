@@ -84,6 +84,18 @@ const entries = {
   schedule_cancel: identityChange,
   schedule_outcome: identityChange,
 
+  // Unified child sessions
+  spawn_session: change({
+    primary: true,
+    requires: ["conversations"],
+    receipt: "id",
+  }),
+  wait_sessions: read({ primary: true }),
+  send_session: conversationChange,
+  read_session: read({ primary: true }),
+  list_sessions: read({ primary: true, receipt: "count" }),
+  cancel_session: conversationChange,
+
   // Conversations, projects and agents
   conversation_list: read({ receipt: "count" }),
   conversation_get: read(),

@@ -1,3 +1,5 @@
+import { transportOf } from "../contracts/models.ts";
+import { findAgentPreset, parseAgentPresets } from "../contracts/presets.ts";
 import {
   effortValues,
   type EffortLevel,
@@ -53,37 +55,87 @@ export function resolveConversationModel(
   };
 }
 
-export function resolveTaskModel(
+export function resolveSessionModel(
   prefs: Record<string, string>,
   conversation: ModelCarrier,
-  opts: { backend?: string; model?: string; effort?: string },
+  opts: {
+    preset?: string;
+    backend?: string;
+    model?: string;
+    effort?: string;
+  } = {},
   parent?: ModelCarrier,
-): EffectiveModelSettings {
-  const workerBackend = prefs["agent.worker"] || "";
-  const workerModel = prefs["agent.workerModel"] || null;
-  const workerEffort = prefs["agent.workerEffort"] || null;
+): EffectiveModelSettings & { permission?: string; presetId?: string } {
   const conversationDefault = resolveConversationModel(prefs, conversation);
-  const base = workerBackend
-    ? { backend: workerBackend, model: workerModel, effort: workerEffort }
-    : conversationDefault;
   const inherited = parent
     ? {
-        backend: parent.backend || base.backend,
+        backend: parent.backend || conversationDefault.backend,
         model: parent.model || null,
-        effort: parent.effort ?? base.effort,
+        effort: parent.effort ?? conversationDefault.effort,
       }
-    : base;
-  const switchedBackend = !!opts.backend && opts.backend !== inherited.backend;
-  const switchedModel = !!opts.model && opts.model !== inherited.model;
-  const backend = opts.backend || inherited.backend;
+    : conversationDefault;
+  const preset = opts.preset
+    ? findAgentPreset(parseAgentPresets(prefs["agent.presets"]), opts.preset)
+    : undefined;
+  const presetBackend = preset?.backend || "";
+  const presetSwitchedBackend =
+    !!presetBackend && presetBackend !== inherited.backend;
+  const baseBackend = presetBackend || inherited.backend;
+  const baseModel = preset?.model
+    ? preset.model
+    : presetSwitchedBackend
+      ? null
+      : inherited.model;
+  const baseEffort =
+    preset?.effort !== undefined && preset.effort !== ""
+      ? preset.effort
+      : presetSwitchedBackend || (!!preset?.model && preset.model !== inherited.model)
+        ? null
+        : inherited.effort;
+
+  const switchedBackend = !!opts.backend && opts.backend !== baseBackend;
+  const switchedModel = !!opts.model && opts.model !== baseModel;
+  const backend = opts.backend || baseBackend;
   const model = switchedBackend
     ? opts.model || null
-    : opts.model || inherited.model;
+    : opts.model || baseModel;
   const effort =
     opts.effort !== undefined
       ? opts.effort || null
       : switchedBackend || switchedModel
         ? null
-        : inherited.effort;
+        : baseEffort;
+  return {
+    backend,
+    model,
+    effort,
+    ...(preset?.permission ? { permission: preset.permission } : {}),
+    ...(preset ? { presetId: preset.id } : {}),
+  };
+}
+
+export function resolveTaskModel(
+  prefs: Record<string, string>,
+  conversation: ModelCarrier,
+  opts: { preset?: string; backend?: string; model?: string; effort?: string },
+  parent?: ModelCarrier,
+): EffectiveModelSettings {
+  const { backend, model, effort } = resolveSessionModel(
+    prefs,
+    conversation,
+    opts,
+    parent,
+  );
   return { backend, model, effort };
+}
+
+export function resolveUtilityModel(
+  prefs: Record<string, string>,
+  fallbackBackend?: string,
+): string | null {
+  const configured = prefs["agent.utility"]?.trim() ?? "";
+  if (configured && transportOf(configured) === "pi") return configured;
+  const fallback = fallbackBackend?.trim() ?? "";
+  if (fallback && transportOf(fallback) === "pi") return fallback;
+  return null;
 }

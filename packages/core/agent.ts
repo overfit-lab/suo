@@ -29,6 +29,7 @@ import { isUserSource, type Item, type Message } from "../contracts/index.ts";
 import type { RunContext } from "../contracts/run.ts";
 import { isSilentReply, replySeparator } from "../contracts/events.ts";
 import { ensure } from "../storage/index.ts";
+import { generateConversationTitle } from "./titleGeneration.ts";
 
 export function canQueueAgent(
   work: Life,
@@ -250,7 +251,7 @@ export async function agentReply(
       });
       return undefined;
     }
-    return s.tx(() => {
+    const response = s.tx(() => {
       if (!isolated) s.updateMessage(message.id, "done");
       const response = s.add(
         conversation.id,
@@ -285,6 +286,16 @@ export async function agentReply(
         );
       return response;
     });
+    if (interactive && !isolated) {
+      void generateConversationTitle(work, {
+        conversationId: conversation.id,
+        messageId: message.id,
+        userText: message.text,
+        assistantText: output,
+        fallbackBackend: backend,
+      });
+    }
+    return response;
   } finally {
     subagents.listen();
     await subagents.close();

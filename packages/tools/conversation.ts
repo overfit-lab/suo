@@ -1,14 +1,12 @@
 import { mainConversationId } from "../contracts/conversation.ts";
 import { saveEntry, removeEntry, recordOutcome } from "../scheduler/entries.ts";
 import { repeats, scheduleKinds } from "../contracts/calendar.ts";
-import { forkSelection } from "../contracts/conversation.ts";
 import { taskTarget } from "../contracts/tasks.ts";
-import { dispatchTask } from "../tasks/triggers.ts";
 import { conversationListIds } from "../contracts/behavior.ts";
 import { z } from "zod";
 import type { ToolHost } from "./types.ts";
 import type { RunContext } from "../contracts/run.ts";
-import { ensure, uid } from "../storage/index.ts";
+import { ensure } from "../storage/index.ts";
 import { sanitize } from "../conversations/index.ts";
 import {
   memoryForAgent,
@@ -349,117 +347,4 @@ export function conversationTools(
     { background: z.boolean().optional().describe("Background-capable only") },
     (args) => work.runtime.agents(args.background),
   );
-
-  if (run.capability.openConversations) {
-    const related = () =>
-      s
-        .all("conversation")
-        .filter(
-          (row) =>
-            row.id === conversationId ||
-            (row.by === "agent" && row.parentId === conversationId),
-        );
-    expose(
-      "conversation_list",
-      "List conversations you created or manage.",
-      {},
-      () =>
-        related().map((row) => ({
-          id: row.id,
-          title: row.title,
-          parentId: row.parentId,
-        })),
-    );
-    expose("conversation_get", "Get conversation details.", { id }, (a) => {
-      const row = related().find((item) => item.id === a.id);
-      ensure(row, "No access to this conversation");
-      return {
-        id: row.id,
-        title: row.title,
-        parentId: row.parentId,
-        archived: row.archived,
-        projectId: row.projectId,
-        workspaceMode: row.workspaceMode,
-      };
-    });
-    const delegate = (target: string, goal: string) => {
-      const triggerId = uid("manual");
-      const execution = dispatchTask(work, target, {
-        goal,
-        trigger: { kind: "manual", sourceId: triggerId },
-        triggerId,
-        target: "current",
-        source: "delegate",
-      });
-      work.scheduleDrain();
-      return {
-        messageId: execution.messageId,
-        runId: execution.id,
-        taskId: execution.taskId,
-        conversationId: target,
-      };
-    };
-    expose(
-      "open_conversation",
-      "Fork this conversation in its project. Start blank, include messages through a point, or select specific messages.",
-      {
-        title: text,
-        workspaceMode: z.enum(["shared", "isolated"]).default("shared"),
-        fork: forkSelection.optional(),
-        prompt: text.optional().describe("Initial prompt"),
-      },
-      async (args) => {
-        ensure(related().length <= 8, "Conversation limit reached");
-        const input = {
-          title: args.title,
-          workspaceMode: args.workspaceMode,
-          forkFrom: { conversationId, ...args.fork },
-          backend: conversation.backend,
-        };
-        const prepared = await conversations.prepareIsolated(input);
-        try {
-          return s.tx(() => {
-            ensure(related().length <= 8, "Conversation limit reached");
-            const created = conversations.new(input, "agent", prepared);
-            const assignment = args.prompt
-              ? delegate(created.id, args.prompt)
-              : undefined;
-            return {
-              ...assignment,
-              conversationId: created.id,
-              id: created.id,
-              title: created.title,
-              parentId: created.parentId,
-              projectId: created.projectId,
-              workspaceMode: created.workspaceMode,
-            };
-          });
-        } catch (error) {
-          if (prepared) work.workspaces.release(prepared.workspaceId);
-          throw error;
-        }
-      },
-    );
-    for (const [name, description] of [
-      [
-        "conversation_note",
-        "Leave a system note in a conversation you created.",
-      ],
-      [
-        "conversation_send",
-        "Send a delegated request to a conversation you created.",
-      ],
-    ] as const)
-      expose(name, description, { id, text }, (a) => {
-        ensure(
-          a.id !== conversationId && related().some((row) => row.id === a.id),
-          "Not allowed to forward to this conversation",
-        );
-        return name === "conversation_note"
-          ? messageForAgent(
-              s.add(a.id, "system", a.text, { from: conversationId }),
-            )
-          : delegate(a.id, a.text);
-      });
-  }
 }

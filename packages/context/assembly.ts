@@ -1,4 +1,5 @@
 import { assistantName } from "../contracts/profile.ts";
+import { formatPresetsPrompt, parseAgentPresets } from "../contracts/presets.ts";
 import type { TaskReport, TaskReportEntry } from "../contracts/tasks.ts";
 import { readProfile } from "../storage/profile.ts";
 import { actionsFor } from "./actions.ts";
@@ -132,10 +133,16 @@ export function context(
   fields?: string[],
   refs: string[] = [],
 ) {
-  const include = (field: string) => !fields || fields.includes(field);
   const now = Date.now();
   const timezone = resolveTimezone(this.s.prefs().timezone);
   const conversation = this.s.need(message.conversationId, "conversation");
+  const isolated = !!conversation.isolatedContext;
+  const include = (field: string) =>
+    (!fields || fields.includes(field)) &&
+    (!isolated ||
+      !["profile", "memory", "commitments", "schedules", "intentions"].includes(
+        field,
+      ));
   const workspaceRow = conversation.workspaceId
     ? this.s.get(String(conversation.workspaceId))
     : undefined;
@@ -197,6 +204,7 @@ export function context(
     workspaceId: workspace?.id,
     ...clock(this.s, now),
     identity: identity(this.s, include("profile")),
+    presets: formatPresetsPrompt(parseAgentPresets(this.s.prefs()["agent.presets"])),
     source: message.source,
     reports: message.meta.taskReport
       ? reportsFor(this.s, conversation.id, message.meta.taskReport)
